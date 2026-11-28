@@ -1355,6 +1355,604 @@ pub fn live_values(
 /// .unwrap();
 /// assert!((analysis.regression.unwrap().slope - 2.0).abs() < 1e-12);
 /// ```
+struct AxisFit<'a> {
+    points: &'a [(f64, f64)],
+    contexts: &'a [PointContext],
+    axis_trees: &'a [Node; 2],
+    compiled: &'a CompiledIntermediates<'a>,
+    inputs: &'a PointInputs<'a>,
+}
+
+fn shared_loads<'q>(
+    shared: &[&'q PracticeQuantity],
+    us: &HashMap<String, f64>,
+    axes: &AxisFit,
+    warnings: &mut Vec<String>,
+) -> Vec<Load<'q>> {
+    let axis_formulas: HashMap<&str, &Node> = axes
+        .compiled
+        .iter()
+        .map(|(it, tree)| (it.symbol.as_str(), tree))
+        .collect();
+    let on_axes: std::collections::HashSet<&str> = axes
+        .axis_trees
+        .iter()
+        .flat_map(|t| dependencies(t, &axis_formulas).1)
+        .collect();
+    shared
+        .iter()
+        .map(|q| q.symbol.as_str())
+        .filter_map(|m| {
+            let u = us.get(m).copied().filter(|u| u.is_finite() && *u > 0.0)?;
+            if !on_axes.contains(m) {
+                return None;
+            }
+            shared_load(m, u, axes, warnings)
+        })
+        .collect()
+}
+
+fn shared_load<'q>(
+    m: &'q str,
+    u: f64,
+    axes: &AxisFit,
+    warnings: &mut Vec<String>,
+) -> Option<Load<'q>> {
+    let mut kink = false;
+    let d_points: Vec<(f64, f64)> = axes
+        .contexts
+        .iter()
+        .enumerate()
+        .map(|(i, ctx)| {
+            let (d, k) = axis_derivatives(axes.axis_trees, axes.compiled, axes.inputs, ctx, i, m);
+            kink |= k;
+            d
+        })
+        .collect();
+    let (slope, intercept) = analysis::line_sensitivity(axes.points, &d_points);
+    if !(slope.is_finite() && intercept.is_finite()) {
+        warnings.push(format!(
+            "No se puede calcular cuánto mueve \"{m}\" la recta (la fórmula de un eje no es derivable ahí o le falta un valor en algún punto); su incertidumbre se toma como independiente de la pendiente y la ordenada."
+        ));
+        return None;
+    }
+    if kink {
+        warnings.push(format!(
+            "En algún punto, un eje cae justo en un quiebre de su fórmula respecto de \"{m}\" (un valor absoluto en 0 o un mínimo/máximo empatado): cuánto mueve \"{m}\" la recta se calculó con una sola de las ramas, así que puede no ser exacto."
+        ));
+    }
+    Some(Load {
+        symbol: m,
+        u,
+        slope,
+        intercept,
+    })
+}
+
+type LineFactors<'a> = Vec<Vec<(&'a str, f64)>>;
+
+fn line_factors<'q>(
+    fit: &analysis::LinearRegression,
+    loads: &[Load<'q>],
+) -> (LineFactors<'q>, Option<f64>, Option<f64>) {
+    let mut line = vec![
+        vec![
+            ("slope", fit.u_slope),
+            ("intercept", -fit.mean_x * fit.u_slope),
+        ],
+        vec![("intercept", fit.u_mean_y)],
+    ];
+    let (mut u_slope, mut u_intercept) = (fit.u_slope, fit.u_intercept);
+    for l in loads {
+        line.push(vec![
+            ("slope", l.slope * l.u),
+            ("intercept", l.intercept * l.u),
+            (l.symbol, l.u),
+        ]);
+        u_slope = uncertainty::combine(u_slope, l.slope * l.u);
+        u_intercept = uncertainty::combine(u_intercept, l.intercept * l.u);
+    }
+    if loads.is_empty() {
+        (line, None, None)
+    } else {
+        (line, Some(u_slope), Some(u_intercept))
+    }
+}
+
+fn point_result_symbols(
+    quantities: &[PracticeQuantity],
+    intermediates: &[PracticeIntermediate],
+    derived: &[DerivedComputation],
+) -> Vec<String> {
+    quantities
+        .iter()
+        .map(|q| q.symbol.clone())
+        .chain(intermediates.iter().map(|it| it.symbol.clone()))
+        .chain(derived.iter().map(|d| d.symbol.clone()))
+        .chain(["slope".to_string(), "intercept".to_string()])
+        .collect()
+}
+
+fn compile_point_results<'p>(
+    point_results: &'p [PracticePointResult],
+    allowed: &[String],
+    warnings: &mut Vec<String>,
+) -> Vec<(&'p PracticePointResult, Node)> {
+    point_results
+        .iter()
+        .filter_map(|pr| match compile_formula(&pr.formula, allowed) {
+            Ok(tree) => Some((pr, tree)),
+            Err(e) => {
+                warnings.push(skipped("la derivada por punto", &pr.symbol, &e));
+                None
+            }
+        })
+        .collect()
+}
+
+fn aggregate_roots(aggregates: &[PracticeAggregate]) -> Vec<String> {
+    aggregates
+        .iter()
+        .filter(|a| a.has_uncertainty)
+        .flat_map(|a| super::formula_symbols(&a.formula))
+        .map(|s| match endpoint_of(&s) {
+            Some((base, _)) => base.to_string(),
+            None => s,
+        })
+        .collect()
+}
+
+fn reachable_symbols(formulas: &HashMap<&str, &Node>, roots: Vec<&str>) -> Vec<String> {
+    let mut stack: Vec<String> = roots.into_iter().map(str::to_string).collect();
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(symbol) = stack.pop() {
+        if seen.contains(&symbol) {
+            continue;
+        }
+        if let Some(tree) = formulas.get(symbol.as_str()) {
+            stack.extend(tree.iter_variable_identifiers().map(str::to_string));
+        }
+        seen.push(symbol);
+    }
+    seen
+}
+
+fn axis_point_us(
+    run: &RunCtx,
+    axes: &AxisFit,
+    states: &[RunState],
+    labels: [&str; 2],
+    warnings: &mut Vec<String>,
+) -> Vec<(f64, f64)> {
+    let mut flags = [(false, false); 2];
+    let u_points = axes
+        .contexts
+        .iter()
+        .zip(states)
+        .zip(axes.points)
+        .enumerate()
+        .map(|(i, ((ctx, state), &(x, y)))| {
+            let mut axis_u = |k: usize, value: f64| {
+                let r = run.run_u(&axes.axis_trees[k], false, i, ctx, state);
+                let (not_derivable, on_kink) = &mut flags[k];
+                uncertainty::expand(
+                    r.checked(value, not_derivable, on_kink),
+                    uncertainty::EXPANSION_K,
+                )
+            };
+            (axis_u(0, x), axis_u(1, y))
+        })
+        .collect();
+    for ((axis, formula), (not_derivable, on_kink)) in
+        [("x", labels[0]), ("y", labels[1])].into_iter().zip(flags)
+    {
+        let subject = format!("eje {axis} ({formula})");
+        warnings.extend(u_warning(("el", "del"), &subject, not_derivable, on_kink));
+    }
+    u_points
+}
+
+struct PointResultSeries {
+    values: Vec<f64>,
+    u: Vec<f64>,
+    not_derivable: bool,
+    on_kink: bool,
+}
+
+fn point_series(
+    run: &RunCtx,
+    tree: &Node,
+    contexts: &[PointContext],
+    states: &[RunState],
+    extras: &HashMap<&str, f64>,
+) -> PointResultSeries {
+    let mut series = PointResultSeries {
+        values: Vec::new(),
+        u: Vec::new(),
+        not_derivable: false,
+        on_kink: false,
+    };
+    for (i, (ctx, state)) in contexts.iter().zip(states).enumerate() {
+        let mut bound: HashMap<&str, f64> = ctx.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        bound.extend(extras);
+        let value = eval_compiled(tree, &bound);
+        let r = run.run_u(tree, false, i, ctx, state);
+        series
+            .u
+            .push(r.checked(value, &mut series.not_derivable, &mut series.on_kink));
+        series.values.push(value);
+    }
+    series
+}
+
+fn point_result_outputs(
+    run: &RunCtx,
+    compiled_points: &[(&PracticePointResult, Node)],
+    contexts: &[PointContext],
+    states: &[RunState],
+    extras: &HashMap<&str, f64>,
+    warnings: &mut Vec<String>,
+) -> Vec<PointResultComputation> {
+    compiled_points
+        .iter()
+        .map(|(pr, tree)| {
+            let series = point_series(run, tree, contexts, states, extras);
+            let subject = format!(
+                "derivada por punto \"{}\" ({} = {})",
+                pr.name, pr.symbol, pr.formula
+            );
+            warnings.extend(u_warning(
+                ("la", "de la"),
+                &subject,
+                series.not_derivable,
+                series.on_kink,
+            ));
+            PointResultComputation {
+                symbol: pr.symbol.clone(),
+                name: pr.name.clone(),
+                unit: pr.unit.clone(),
+                u_expanded: series
+                    .u
+                    .iter()
+                    .map(|&u| uncertainty::expand(u, uncertainty::EXPANSION_K))
+                    .collect(),
+                values: series.values,
+                u: series.u,
+            }
+        })
+        .collect()
+}
+
+fn point_leaf(s: &str, k: usize) -> String {
+    format!("{s}__p{k}")
+}
+
+fn run_leaf(s: &str, i: usize) -> String {
+    format!("{s}__c{i}")
+}
+
+fn endpoint_index(suffix: &str, n: usize) -> Option<usize> {
+    match suffix {
+        "_first" => (n > 0).then_some(0),
+        "_first2" => (n > 1).then_some(1),
+        "_last" => n.checked_sub(1),
+        _ => n.checked_sub(2),
+    }
+}
+
+struct AggregateEnv<'a> {
+    values: HashMap<String, f64>,
+    allowed: Vec<String>,
+    series_len: HashMap<&'a str, usize>,
+    intermediates: &'a [PracticeIntermediate],
+    n_points: usize,
+    point_leaves: HashMap<String, (f64, f64)>,
+    leaf_point: HashMap<String, (&'a str, usize, f64)>,
+    run_leaves: HashMap<String, (usize, bool)>,
+    owned_trees: Vec<(String, Node)>,
+    exact_aggregates: std::collections::HashSet<String>,
+    referenced: std::collections::HashSet<String>,
+}
+
+struct AggregateInputs<'a> {
+    formulas: &'a HashMap<&'a str, &'a Node>,
+    exact: &'a HashMap<&'a str, f64>,
+    us: &'a HashMap<String, f64>,
+    line: &'a [Vec<(&'a str, f64)>],
+    inputs: &'a PointInputs<'a>,
+}
+
+impl<'a> AggregateEnv<'a> {
+    fn new(
+        intermediates: &'a [PracticeIntermediate],
+        contexts: &[PointContext],
+        values: HashMap<String, f64>,
+    ) -> Self {
+        Self {
+            values,
+            allowed: Vec::new(),
+            series_len: HashMap::new(),
+            intermediates,
+            n_points: contexts.len(),
+            point_leaves: HashMap::new(),
+            leaf_point: HashMap::new(),
+            run_leaves: HashMap::new(),
+            owned_trees: Vec::new(),
+            exact_aggregates: Default::default(),
+            referenced: Default::default(),
+        }
+    }
+
+    fn add_series_endpoints(
+        &mut self,
+        per_point: &[&'a PracticeQuantity],
+        by_quantity: &HashMap<&str, &MeasurementInput>,
+    ) {
+        for q in per_point {
+            let sym = &q.symbol;
+            let series = by_quantity
+                .get(q.id.as_str())
+                .map(|m| m.point_values())
+                .unwrap_or_default();
+            let n = series.len();
+            self.series_len.insert(sym.as_str(), n);
+            let at = |i: usize| series.get(i).copied().unwrap_or(f64::NAN);
+            self.values.insert(format!("{sym}_first"), at(0));
+            self.values.insert(format!("{sym}_first2"), at(1));
+            self.values.insert(
+                format!("{sym}_last"),
+                if n == 0 { f64::NAN } else { series[n - 1] },
+            );
+            self.values.insert(
+                format!("{sym}_last2"),
+                if n < 2 { f64::NAN } else { series[n - 2] },
+            );
+        }
+    }
+
+    fn add_intermediate_endpoints(&mut self, contexts: &[PointContext]) {
+        let last = self.n_points - 1;
+        for it in self.intermediates {
+            let sym = &it.symbol;
+            let at = |i: usize| contexts[i].get(sym).copied().unwrap_or(f64::NAN);
+            self.values.insert(format!("{sym}_first"), at(0));
+            self.values.insert(format!("{sym}_first2"), at(1));
+            self.values.insert(format!("{sym}_last"), at(last));
+            self.values.insert(format!("{sym}_last2"), at(last - 1));
+        }
+    }
+
+    fn add_point_leaves(
+        &mut self,
+        per_point: &[&'a PracticeQuantity],
+        by_quantity: &HashMap<&str, &MeasurementInput>,
+        point_us: &PointUs,
+    ) {
+        for q in per_point {
+            let series = by_quantity
+                .get(q.id.as_str())
+                .map(|m| m.point_values())
+                .unwrap_or_default();
+            for (k, &value) in series.iter().enumerate() {
+                let (u_c, u_b) = u_at(point_us, &q.symbol, k);
+                self.point_leaves
+                    .insert(point_leaf(&q.symbol, k), (value, u_c));
+                self.leaf_point
+                    .insert(point_leaf(&q.symbol, k), (q.id.as_str(), k, u_b));
+            }
+            if series.is_empty() {
+                self.point_leaves
+                    .insert(point_leaf(&q.symbol, 0), (f64::NAN, f64::NAN));
+            }
+        }
+    }
+
+    fn add_run_leaves(&mut self, compiled: &CompiledIntermediates) {
+        let last = self.n_points - 1;
+        let mut runs: Vec<usize> = vec![0, 1, last - 1, last];
+        runs.sort_unstable();
+        runs.dedup();
+        for (it, _) in compiled {
+            for &i in &runs {
+                let renamed = rename_symbols(&it.formula, |s| self.at_run(s, i));
+                self.run_leaves
+                    .insert(run_leaf(&it.symbol, i), (i, it.on_means));
+                match super::parse(&renamed) {
+                    Ok(tree) => self.owned_trees.push((run_leaf(&it.symbol, i), tree)),
+                    Err(_) => {
+                        self.point_leaves
+                            .insert(run_leaf(&it.symbol, i), (f64::NAN, f64::NAN));
+                    }
+                }
+            }
+        }
+    }
+
+    fn is_intermediate(&self, s: &str) -> bool {
+        self.intermediates.iter().any(|i| i.symbol == s)
+    }
+
+    fn at_run(&self, s: &str, i: usize) -> Option<String> {
+        match self.series_len.get(s) {
+            Some(&n) => Some(point_leaf(s, i.min(n.saturating_sub(1)))),
+            None => self.is_intermediate(s).then(|| run_leaf(s, i)),
+        }
+    }
+
+    fn canonical(&self, s: &str) -> Option<String> {
+        let (base, suffix) = endpoint_of(s)?;
+        match self.series_len.get(base) {
+            Some(&n) => endpoint_index(suffix, n).map(|k| point_leaf(base, k)),
+            None if self.is_intermediate(base) => {
+                endpoint_index(suffix, self.n_points).map(|i| run_leaf(base, i))
+            }
+            None => None,
+        }
+    }
+
+    fn leaf(&self, s: &str, inputs: &AggregateInputs) -> (f64, f64) {
+        if let Some(&point) = self.point_leaves.get(s) {
+            point
+        } else if let Some(&v) = inputs.exact.get(s) {
+            (v, 0.0)
+        } else if self.exact_aggregates.contains(s) {
+            (self.values.get(s).copied().unwrap_or(f64::NAN), 0.0)
+        } else {
+            (
+                self.values.get(s).copied().unwrap_or(0.0),
+                inputs.us.get(s).copied().unwrap_or(0.0),
+            )
+        }
+    }
+
+    fn propagate_with_replicas(&self, tree: &Node, inputs: &AggregateInputs) -> Propagated {
+        let deps: HashMap<&str, &Node> = inputs
+            .formulas
+            .iter()
+            .map(|(&s, &t)| (s, t))
+            .chain(self.owned_trees.iter().map(|(s, t)| (s.as_str(), t)))
+            .collect();
+        let leaf = |s: &str| self.leaf(s, inputs);
+        let by_point = per_replica_points(
+            tree,
+            &deps,
+            &self.leaf_point,
+            &self.run_leaves,
+            inputs.inputs,
+            &leaf,
+        );
+        let leaf_b = |s: &str| match self.leaf_point.get(s) {
+            Some(&(_, _, u_b)) if by_point.varied.contains(s) => (leaf(s).0, u_b),
+            _ => leaf(s),
+        };
+        let mut propagated = propagate(tree, &deps, &leaf_b, inputs.line);
+        propagated.u = by_point
+            .type_a
+            .iter()
+            .fold(propagated.u, |u, &a| uncertainty::combine(u, a));
+        propagated
+    }
+
+    fn propagation(
+        &self,
+        agg: &PracticeAggregate,
+        canonical_tree: Option<&Node>,
+        value: f64,
+        inputs: &AggregateInputs,
+    ) -> Propagated {
+        match (canonical_tree, agg.has_uncertainty) {
+            (_, false) => Propagated {
+                value,
+                u: 0.0,
+                kink: false,
+            },
+            (Some(tree), true) => self.propagate_with_replicas(tree, inputs),
+            (None, true) => Propagated {
+                value,
+                u: f64::NAN,
+                kink: false,
+            },
+        }
+    }
+
+    fn record(&mut self, agg: &PracticeAggregate, value: f64, canonical_tree: Option<Node>) {
+        self.values.insert(agg.symbol.clone(), value);
+        self.allowed.push(agg.symbol.clone());
+        match (agg.has_uncertainty, canonical_tree) {
+            (false, _) => {
+                self.exact_aggregates.insert(agg.symbol.clone());
+            }
+            (true, Some(tree)) => self.owned_trees.push((agg.symbol.clone(), tree)),
+            (true, None) => {
+                self.point_leaves
+                    .insert(agg.symbol.clone(), (value, f64::NAN));
+            }
+        }
+    }
+
+    fn aggregate(
+        &mut self,
+        agg: &PracticeAggregate,
+        inputs: &AggregateInputs,
+        warnings: &mut Vec<String>,
+    ) -> Option<AggregateComputation> {
+        let tree = match compile_formula(&agg.formula, &self.allowed) {
+            Ok(tree) => tree,
+            Err(e) => {
+                warnings.push(skipped("el mensurando agregado", &agg.symbol, &e));
+                return None;
+            }
+        };
+        self.referenced
+            .extend(tree.iter_variable_identifiers().map(str::to_string));
+        let bound: HashMap<&str, f64> = self.values.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        let value = eval_compiled(&tree, &bound);
+        let canonical_tree =
+            super::parse(&rename_symbols(&agg.formula, |s| self.canonical(s))).ok();
+        let propagated = self.propagation(agg, canonical_tree.as_ref(), value, inputs);
+        let u = if value.is_finite() {
+            propagated.u
+        } else {
+            f64::NAN
+        };
+        warnings.extend(aggregate_warning(agg, value, u, propagated.kink));
+        self.record(agg, value, canonical_tree);
+        Some(AggregateComputation {
+            symbol: agg.symbol.clone(),
+            name: agg.name.clone(),
+            unit: agg.unit.clone(),
+            value,
+            u,
+            u_expanded: uncertainty::expand(u, uncertainty::EXPANSION_K),
+            has_uncertainty: agg.has_uncertainty,
+        })
+    }
+
+    fn endpoint_mismatch_warnings(
+        &self,
+        per_point: &[&PracticeQuantity],
+        warnings: &mut Vec<String>,
+    ) {
+        let n_points = self.n_points;
+        for q in per_point {
+            let sym = q.symbol.as_str();
+            let n = self.series_len.get(sym).copied().unwrap_or(0);
+            if n == n_points {
+                continue;
+            }
+            let used = ENDPOINT_SUFFIXES
+                .iter()
+                .any(|suf| self.referenced.contains(&format!("{sym}{suf}")));
+            if used {
+                warnings.push(format!(
+                    "Un mensurando agregado usa un extremo de \"{sym}\", que tiene {n} punto(s) frente a {n_points} del ajuste; el extremo se toma de la serie completa de \"{sym}\". Revisa que las cantidades de puntos coincidan."
+                ));
+            }
+        }
+    }
+}
+
+fn aggregate_warning(agg: &PracticeAggregate, value: f64, u: f64, kink: bool) -> Option<String> {
+    if !value.is_finite() {
+        Some(format!(
+            "El mensurando agregado \"{}\" ({} = {}) no dio un valor finito; revisa la formula y las lecturas (p. ej. division por cero).",
+            agg.name, agg.symbol, agg.formula
+        ))
+    } else if !u.is_finite() {
+        Some(format!(
+            "La incertidumbre del mensurando agregado \"{}\" ({} = {}) no se puede calcular con estos valores: la fórmula no es derivable ahí (p. ej. una raíz en 0) o falta la de una magnitud.",
+            agg.name, agg.symbol, agg.formula
+        ))
+    } else if kink && u > 0.0 {
+        Some(format!(
+            "El mensurando agregado \"{}\" ({} = {}) cae justo en un quiebre de la fórmula (un valor absoluto en 0 o un mínimo/máximo empatado): la incertidumbre se calculó con una sola de las ramas (la de mayor incertidumbre), así que puede no ser exacta.",
+            agg.name, agg.symbol, agg.formula
+        ))
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn compute_regresion(
     quantities: &[PracticeQuantity],
@@ -1405,81 +2003,16 @@ pub fn compute_regresion(
     allowed.push("intercept".into());
     let quantity_symbols: Vec<String> = quantities.iter().map(|q| q.symbol.clone()).collect();
     let (compiled_intermediates, _) = compile_intermediates(quantity_symbols, intermediates)?;
-    let axis_formulas: HashMap<&str, &Node> = compiled_intermediates
-        .iter()
-        .map(|(it, tree)| (it.symbol.as_str(), tree))
-        .collect();
     let point_inputs = PointInputs::new(quantities, measurements);
-    let on_axes: std::collections::HashSet<&str> = axis_trees
-        .iter()
-        .flat_map(|t| dependencies(t, &axis_formulas).1)
-        .collect();
-    let mut loads: Vec<Load> = Vec::new();
-    for m in shared.iter().map(|q| q.symbol.as_str()) {
-        let Some(u_m) = us.get(m).copied().filter(|u| u.is_finite() && *u > 0.0) else {
-            continue;
-        };
-        if !on_axes.contains(m) {
-            continue;
-        }
-        let mut kink = false;
-        let d_points: Vec<(f64, f64)> = contexts
-            .iter()
-            .enumerate()
-            .map(|(i, ctx)| {
-                let (d, k) = axis_derivatives(
-                    &axis_trees,
-                    &compiled_intermediates,
-                    &point_inputs,
-                    ctx,
-                    i,
-                    m,
-                );
-                kink |= k;
-                d
-            })
-            .collect();
-        let (slope, intercept) = analysis::line_sensitivity(&points, &d_points);
-        if slope.is_finite() && intercept.is_finite() {
-            if kink {
-                warnings.push(format!(
-                    "En algún punto, un eje cae justo en un quiebre de su fórmula respecto de \"{m}\" (un valor absoluto en 0 o un mínimo/máximo empatado): cuánto mueve \"{m}\" la recta se calculó con una sola de las ramas, así que puede no ser exacto."
-                ));
-            }
-            loads.push(Load {
-                symbol: m,
-                u: u_m,
-                slope,
-                intercept,
-            });
-        } else {
-            warnings.push(format!(
-                "No se puede calcular cuánto mueve \"{m}\" la recta (la fórmula de un eje no es derivable ahí o le falta un valor en algún punto); su incertidumbre se toma como independiente de la pendiente y la ordenada."
-            ));
-        }
-    }
-    let mut line = vec![
-        vec![
-            ("slope", fit.u_slope),
-            ("intercept", -fit.mean_x * fit.u_slope),
-        ],
-        vec![("intercept", fit.u_mean_y)],
-    ];
-    let (mut u_slope_total, mut u_intercept_total) = (fit.u_slope, fit.u_intercept);
-    for l in &loads {
-        line.push(vec![
-            ("slope", l.slope * l.u),
-            ("intercept", l.intercept * l.u),
-            (l.symbol, l.u),
-        ]);
-        u_slope_total = uncertainty::combine(u_slope_total, l.slope * l.u);
-        u_intercept_total = uncertainty::combine(u_intercept_total, l.intercept * l.u);
-    }
-    let (u_slope_total, u_intercept_total) = if loads.is_empty() {
-        (None, None)
-    } else {
-        (Some(u_slope_total), Some(u_intercept_total))
+    let axes = AxisFit {
+        points: &points,
+        contexts: &contexts,
+        axis_trees: &axis_trees,
+        compiled: &compiled_intermediates,
+        inputs: &point_inputs,
     };
+    let loads = shared_loads(&shared, &us, &axes, &mut warnings);
+    let (line, u_slope_total, u_intercept_total) = line_factors(&fit, &loads);
     let (derived, result_trees) =
         derive_results(results, &allowed, &means, &us, &line, &mut warnings)?;
 
@@ -1489,11 +2022,6 @@ pub fn compute_regresion(
     for d in &derived {
         extras.insert(d.symbol.as_str(), d.value);
     }
-    let mut pr_allowed: Vec<String> = quantities.iter().map(|q| q.symbol.clone()).collect();
-    pr_allowed.extend(intermediates.iter().map(|it| it.symbol.clone()));
-    pr_allowed.extend(derived.iter().map(|d| d.symbol.clone()));
-    pr_allowed.push("slope".into());
-    pr_allowed.push("intercept".into());
     let exact: HashMap<&str, f64> = derived
         .iter()
         .filter(|d| !d.has_uncertainty)
@@ -1509,46 +2037,22 @@ pub fn compute_regresion(
                 .map(|(s, tree)| (s.as_str(), tree)),
         )
         .collect();
-    let mut compiled_points = Vec::with_capacity(point_results.len());
-    for pr in point_results {
-        match compile_formula(&pr.formula, &pr_allowed) {
-            Ok(tree) => compiled_points.push((pr, tree)),
-            Err(e) => warnings.push(skipped("la derivada por punto", &pr.symbol, &e)),
-        }
-    }
-    let reach = |roots: Vec<&str>| {
-        let mut stack: Vec<String> = roots.into_iter().map(str::to_string).collect();
-        let mut seen: Vec<String> = Vec::new();
-        while let Some(symbol) = stack.pop() {
-            if seen.contains(&symbol) {
-                continue;
-            }
-            if let Some(tree) = formulas.get(symbol.as_str()) {
-                stack.extend(tree.iter_variable_identifiers().map(str::to_string));
-            }
-            seen.push(symbol);
-        }
-        seen
-    };
-    let aggregate_roots: Vec<String> = aggregates
-        .iter()
-        .filter(|a| a.has_uncertainty)
-        .flat_map(|a| super::formula_symbols(&a.formula))
-        .map(|s| match endpoint_of(&s) {
-            Some((base, _)) => base.to_string(),
-            None => s,
-        })
-        .collect();
-    let used = reach(
+    let compiled_points = compile_point_results(
+        point_results,
+        &point_result_symbols(quantities, intermediates, &derived),
+        &mut warnings,
+    );
+    let roots = aggregate_roots(aggregates);
+    let used = reachable_symbols(
+        &formulas,
         compiled_points
             .iter()
             .flat_map(|(_, tree)| tree.iter_variable_identifiers())
-            .chain(aggregate_roots.iter().map(String::as_str))
+            .chain(roots.iter().map(String::as_str))
             .chain(intermediates.iter().map(|it| it.symbol.as_str()))
             .chain(axis_trees.iter().flat_map(Node::iter_variable_identifiers))
             .collect(),
     );
-    let used: Vec<&str> = used.iter().map(String::as_str).collect();
     let per_point: Vec<&PracticeQuantity> = quantities
         .iter()
         .filter(|q| q.per_point && !q.is_given)
@@ -1556,7 +2060,7 @@ pub fn compute_regresion(
     let used_per_point: Vec<&PracticeQuantity> = per_point
         .iter()
         .copied()
-        .filter(|q| used.contains(&q.symbol.as_str()))
+        .filter(|q| used.contains(&q.symbol))
         .collect();
     let point_us = point_uncertainties(&used_per_point, &by_quantity, scales, &mut warnings);
     let run = RunCtx {
@@ -1579,274 +2083,45 @@ pub fn compute_regresion(
             .reps
             .extend(extras.iter().map(|(&s, &v)| (s, vec![v])));
     }
-    let mut axis_flags = [(false, false); 2];
-    let mut u_points = Vec::with_capacity(points.len());
-    for (i, ((ctx, state), &(x, y))) in contexts.iter().zip(&states).zip(&points).enumerate() {
-        let axis_u = |tree: &Node, value: f64, (nd, kink): &mut (bool, bool)| {
-            let r = run.run_u(tree, false, i, ctx, state);
-            uncertainty::expand(r.checked(value, nd, kink), uncertainty::EXPANSION_K)
-        };
-        let [fx, fy] = &mut axis_flags;
-        u_points.push((axis_u(&axis_trees[0], x, fx), axis_u(&axis_trees[1], y, fy)));
-    }
-    for ((axis, formula), (not_derivable, on_kink)) in [("x", x_formula), ("y", y_formula)]
-        .into_iter()
-        .zip(axis_flags)
-    {
-        let subject = format!("eje {axis} ({formula})");
-        warnings.extend(u_warning(("el", "del"), &subject, not_derivable, on_kink));
-    }
-    let mut point_results_out = Vec::with_capacity(point_results.len());
-    for (pr, tree) in &compiled_points {
-        let (mut values, mut u) = (Vec::new(), Vec::new());
-        let (mut not_derivable, mut on_kink) = (false, false);
-        for (i, (ctx, state)) in contexts.iter().zip(&states).enumerate() {
-            let mut bound: HashMap<&str, f64> = ctx.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-            bound.extend(&extras);
-            let value = eval_compiled(tree, &bound);
-            let r = run.run_u(tree, false, i, ctx, state);
-            u.push(r.checked(value, &mut not_derivable, &mut on_kink));
-            values.push(value);
-        }
-        let subject = format!(
-            "derivada por punto \"{}\" ({} = {})",
-            pr.name, pr.symbol, pr.formula
-        );
-        warnings.extend(u_warning(("la", "de la"), &subject, not_derivable, on_kink));
-        point_results_out.push(PointResultComputation {
-            symbol: pr.symbol.clone(),
-            name: pr.name.clone(),
-            unit: pr.unit.clone(),
-            u_expanded: u
-                .iter()
-                .map(|&u| uncertainty::expand(u, uncertainty::EXPANSION_K))
-                .collect(),
-            values,
-            u,
-        });
-    }
+    let axes = AxisFit {
+        points: &points,
+        contexts: &contexts,
+        axis_trees: &axis_trees,
+        compiled: &compiled_intermediates,
+        inputs: &run.inputs,
+    };
+    let u_points = axis_point_us(&run, &axes, &states, [x_formula, y_formula], &mut warnings);
+    let point_results_out = point_result_outputs(
+        &run,
+        &compiled_points,
+        &contexts,
+        &states,
+        &extras,
+        &mut warnings,
+    );
 
     let mut agg_values: HashMap<String, f64> = means.clone();
     for d in &derived {
         agg_values.insert(d.symbol.clone(), d.value);
     }
-    let n_points = contexts.len();
-    let last = n_points - 1;
-
-    let mut series_len: HashMap<&str, usize> = HashMap::new();
-    for q in quantities.iter().filter(|q| q.per_point && !q.is_given) {
-        let sym = &q.symbol;
-        let series = by_quantity
-            .get(q.id.as_str())
-            .map(|m| m.point_values())
-            .unwrap_or_default();
-        let n = series.len();
-        series_len.insert(sym.as_str(), n);
-        let at = |i: usize| series.get(i).copied().unwrap_or(f64::NAN);
-        agg_values.insert(format!("{sym}_first"), at(0));
-        agg_values.insert(format!("{sym}_first2"), at(1));
-        agg_values.insert(
-            format!("{sym}_last"),
-            if n == 0 { f64::NAN } else { series[n - 1] },
-        );
-        agg_values.insert(
-            format!("{sym}_last2"),
-            if n < 2 { f64::NAN } else { series[n - 2] },
-        );
-    }
-    for it in intermediates {
-        let sym = &it.symbol;
-        let at = |i: usize| contexts[i].get(sym).copied().unwrap_or(f64::NAN);
-        agg_values.insert(format!("{sym}_first"), at(0));
-        agg_values.insert(format!("{sym}_first2"), at(1));
-        agg_values.insert(format!("{sym}_last"), at(last));
-        agg_values.insert(format!("{sym}_last2"), at(last - 1));
-    }
-    let point_leaf = |s: &str, k: usize| format!("{s}__p{k}");
-    let run_leaf = |s: &str, i: usize| format!("{s}__c{i}");
-    let endpoint_index = |suffix: &str, n: usize| match suffix {
-        "_first" => (n > 0).then_some(0),
-        "_first2" => (n > 1).then_some(1),
-        "_last" => n.checked_sub(1),
-        _ => n.checked_sub(2),
+    let mut env = AggregateEnv::new(intermediates, &contexts, agg_values);
+    env.add_series_endpoints(&per_point, &by_quantity);
+    env.add_intermediate_endpoints(&contexts);
+    env.add_point_leaves(&per_point, &by_quantity, &point_us);
+    env.add_run_leaves(&compiled_intermediates);
+    env.allowed = env.values.keys().cloned().collect();
+    let inputs = AggregateInputs {
+        formulas: &formulas,
+        exact: &exact,
+        us: &us,
+        line: &line,
+        inputs: &run.inputs,
     };
-    let mut point_leaves: HashMap<String, (f64, f64)> = HashMap::new();
-    let mut leaf_point: HashMap<String, (&str, usize, f64)> = HashMap::new();
-    for q in &per_point {
-        let series = by_quantity
-            .get(q.id.as_str())
-            .map(|m| m.point_values())
-            .unwrap_or_default();
-        for (k, &value) in series.iter().enumerate() {
-            let (u_c, u_b) = u_at(&point_us, &q.symbol, k);
-            point_leaves.insert(point_leaf(&q.symbol, k), (value, u_c));
-            leaf_point.insert(point_leaf(&q.symbol, k), (q.id.as_str(), k, u_b));
-        }
-        if series.is_empty() {
-            point_leaves.insert(point_leaf(&q.symbol, 0), (f64::NAN, f64::NAN));
-        }
-    }
-    let is_intermediate = |s: &str| intermediates.iter().any(|i| i.symbol == s);
-    let at_run = |s: &str, i: usize| -> Option<String> {
-        match series_len.get(s) {
-            Some(&n) => Some(point_leaf(s, i.min(n.saturating_sub(1)))),
-            None => is_intermediate(s).then(|| run_leaf(s, i)),
-        }
-    };
-    let mut owned_trees: Vec<(String, Node)> = Vec::new();
-    let mut run_leaves: HashMap<String, (usize, bool)> = HashMap::new();
-    let mut runs: Vec<usize> = vec![0, 1, last - 1, last];
-    runs.sort_unstable();
-    runs.dedup();
-    for (it, _) in &compiled_intermediates {
-        for &i in &runs {
-            let renamed = rename_symbols(&it.formula, |s| at_run(s, i));
-            run_leaves.insert(run_leaf(&it.symbol, i), (i, it.on_means));
-            match super::parse(&renamed) {
-                Ok(tree) => owned_trees.push((run_leaf(&it.symbol, i), tree)),
-                Err(_) => {
-                    point_leaves.insert(run_leaf(&it.symbol, i), (f64::NAN, f64::NAN));
-                }
-            }
-        }
-    }
-    let canonical = |s: &str| -> Option<String> {
-        let (base, suffix) = endpoint_of(s)?;
-        match series_len.get(base) {
-            Some(&n) => endpoint_index(suffix, n).map(|k| point_leaf(base, k)),
-            None if is_intermediate(base) => {
-                endpoint_index(suffix, n_points).map(|i| run_leaf(base, i))
-            }
-            None => None,
-        }
-    };
-    let mut agg_allowed: Vec<String> = agg_values.keys().cloned().collect();
-    let mut aggregates_out = Vec::with_capacity(aggregates.len());
-    let mut referenced_endpoints: std::collections::HashSet<String> =
-        std::collections::HashSet::new();
-    let mut exact_aggregates: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for agg in aggregates {
-        let tree = match compile_formula(&agg.formula, &agg_allowed) {
-            Ok(tree) => tree,
-            Err(e) => {
-                warnings.push(skipped("el mensurando agregado", &agg.symbol, &e));
-                continue;
-            }
-        };
-        for v in tree.iter_variable_identifiers() {
-            referenced_endpoints.insert(v.to_string());
-        }
-        let bound: HashMap<&str, f64> = agg_values.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-        let value = eval_compiled(&tree, &bound);
-        let deps: HashMap<&str, &Node> = formulas
-            .iter()
-            .map(|(&s, &t)| (s, t))
-            .chain(owned_trees.iter().map(|(s, t)| (s.as_str(), t)))
-            .collect();
-        let leaf = |s: &str| {
-            if let Some(&point) = point_leaves.get(s) {
-                point
-            } else if let Some(&v) = exact.get(s) {
-                (v, 0.0)
-            } else if exact_aggregates.contains(s) {
-                (agg_values.get(s).copied().unwrap_or(f64::NAN), 0.0)
-            } else {
-                (
-                    agg_values.get(s).copied().unwrap_or(0.0),
-                    us.get(s).copied().unwrap_or(0.0),
-                )
-            }
-        };
-        let canonical_tree = super::parse(&rename_symbols(&agg.formula, canonical)).ok();
-        let propagated = match (&canonical_tree, agg.has_uncertainty) {
-            (_, false) => Propagated {
-                value,
-                u: 0.0,
-                kink: false,
-            },
-            (Some(canonical_tree), true) => {
-                let by_point = per_replica_points(
-                    canonical_tree,
-                    &deps,
-                    &leaf_point,
-                    &run_leaves,
-                    &run.inputs,
-                    &leaf,
-                );
-                let leaf_b = |s: &str| match leaf_point.get(s) {
-                    Some(&(_, _, u_b)) if by_point.varied.contains(s) => (leaf(s).0, u_b),
-                    _ => leaf(s),
-                };
-                let mut propagated = propagate(canonical_tree, &deps, &leaf_b, &line);
-                propagated.u = by_point
-                    .type_a
-                    .iter()
-                    .fold(propagated.u, |u, &a| uncertainty::combine(u, a));
-                propagated
-            }
-            (None, true) => Propagated {
-                value,
-                u: f64::NAN,
-                kink: false,
-            },
-        };
-        let u = if value.is_finite() {
-            propagated.u
-        } else {
-            f64::NAN
-        };
-        if !value.is_finite() {
-            warnings.push(format!(
-                "El mensurando agregado \"{}\" ({} = {}) no dio un valor finito; revisa la formula y las lecturas (p. ej. division por cero).",
-                agg.name, agg.symbol, agg.formula
-            ));
-        } else if !u.is_finite() {
-            warnings.push(format!(
-                "La incertidumbre del mensurando agregado \"{}\" ({} = {}) no se puede calcular con estos valores: la fórmula no es derivable ahí (p. ej. una raíz en 0) o falta la de una magnitud.",
-                agg.name, agg.symbol, agg.formula
-            ));
-        } else if propagated.kink && u > 0.0 {
-            warnings.push(format!(
-                "El mensurando agregado \"{}\" ({} = {}) cae justo en un quiebre de la fórmula (un valor absoluto en 0 o un mínimo/máximo empatado): la incertidumbre se calculó con una sola de las ramas (la de mayor incertidumbre), así que puede no ser exacta.",
-                agg.name, agg.symbol, agg.formula
-            ));
-        }
-        agg_values.insert(agg.symbol.clone(), value);
-        agg_allowed.push(agg.symbol.clone());
-        match (agg.has_uncertainty, canonical_tree) {
-            (false, _) => {
-                exact_aggregates.insert(agg.symbol.clone());
-            }
-            (true, Some(canonical_tree)) => owned_trees.push((agg.symbol.clone(), canonical_tree)),
-            (true, None) => {
-                point_leaves.insert(agg.symbol.clone(), (value, f64::NAN));
-            }
-        }
-        aggregates_out.push(AggregateComputation {
-            symbol: agg.symbol.clone(),
-            name: agg.name.clone(),
-            unit: agg.unit.clone(),
-            value,
-            u,
-            u_expanded: uncertainty::expand(u, uncertainty::EXPANSION_K),
-            has_uncertainty: agg.has_uncertainty,
-        });
-    }
-    for q in quantities.iter().filter(|q| q.per_point && !q.is_given) {
-        let sym = q.symbol.as_str();
-        let n = series_len.get(sym).copied().unwrap_or(0);
-        if n == n_points {
-            continue;
-        }
-        let used = ENDPOINT_SUFFIXES
-            .iter()
-            .any(|suf| referenced_endpoints.contains(&format!("{sym}{suf}")));
-        if used {
-            warnings.push(format!(
-                "Un mensurando agregado usa un extremo de \"{sym}\", que tiene {n} punto(s) frente a {n_points} del ajuste; el extremo se toma de la serie completa de \"{sym}\". Revisa que las cantidades de puntos coincidan."
-            ));
-        }
-    }
+    let aggregates_out: Vec<AggregateComputation> = aggregates
+        .iter()
+        .filter_map(|agg| env.aggregate(agg, &inputs, &mut warnings))
+        .collect();
+    env.endpoint_mismatch_warnings(&per_point, &mut warnings);
 
     Ok(FormAnalysis {
         quantities: Vec::new(),

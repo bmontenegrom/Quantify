@@ -4787,6 +4787,103 @@ fn on_scale(symbol: &str, replicas: Vec<Vec<f64>>) -> MeasurementInput {
     }
 }
 
+#[test]
+fn an_aggregate_endpoint_of_an_intermediate_keeps_a_shared_quantity_as_its_mean() {
+    let (c, c_m) = shared_on_axis("c", &[9.9, 10.1]);
+    let quantities = vec![quantity("px"), quantity("py"), c];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0]),
+        measurement("py", &[2.0, 4.1, 5.9]),
+        c_m,
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[intermediate("z", "c*py", false)],
+        &[],
+        &[],
+        &[aggregate("zl", "z_last"), aggregate("zl2", "z_last2")],
+        &HashMap::new(),
+        "px",
+        "py",
+        &measurements,
+    )
+    .unwrap();
+    let zl = &a.aggregates[0];
+    assert!(close(zl.value, 59.0, 1e-9), "{}", zl.value);
+    assert!(close(zl.u, 5.9 * 0.1, 1e-9), "{}", zl.u);
+    let zl2 = &a.aggregates[1];
+    assert!(close(zl2.value, 41.0, 1e-9), "{}", zl2.value);
+    assert!(close(zl2.u, 4.1 * 0.1, 1e-9), "{}", zl2.u);
+}
+
+#[test]
+fn only_an_aggregate_on_a_kink_with_uncertainty_warns_about_the_kink() {
+    let (d1, d1_m) = shared_on_axis("d1", &[12.4, 12.6]);
+    let (d2, d2_m) = shared_on_axis("d2", &[12.0, 13.0]);
+    let quantities = vec![quantity("px"), quantity("py"), d1, d2];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0]),
+        measurement("py", &[2.0, 4.1, 5.9]),
+        d1_m,
+        d2_m,
+    ];
+    let aggregates = vec![
+        aggregate("kinked", "max(d1, d2)"),
+        aggregate("plain", "d1 + d2"),
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[],
+        &[],
+        &[],
+        &aggregates,
+        &HashMap::new(),
+        "px",
+        "py",
+        &measurements,
+    )
+    .unwrap();
+    assert!(a.aggregates.iter().all(|g| g.u > 0.0));
+    let kinks: Vec<&String> = a
+        .warnings
+        .iter()
+        .filter(|w| w.contains("cae justo en un quiebre"))
+        .collect();
+    assert_eq!(kinks.len(), 1, "{:?}", a.warnings);
+    assert!(kinks[0].contains("\"kinked\""), "{}", kinks[0]);
+}
+
+#[test]
+fn a_result_named_like_an_endpoint_is_not_read_as_a_series() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+        measurement("py", &[2.0, 4.1, 5.9, 8.2]),
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[],
+        &[result("g_first", "2*slope")],
+        &[],
+        &[aggregate("a", "g_first")],
+        &HashMap::new(),
+        "px",
+        "py",
+        &measurements,
+    )
+    .unwrap();
+    let g = a.derived.iter().find(|d| d.symbol == "g_first").unwrap();
+    let agg = &a.aggregates[0];
+    assert!(
+        close(agg.value, g.value, 1e-12),
+        "{} vs {}",
+        agg.value,
+        g.value
+    );
+    assert!(g.u > 0.0);
+    assert!(close(agg.u, g.u, 1e-12), "{} vs {}", agg.u, g.u);
+}
+
 fn intermediate(symbol: &str, formula: &str, on_means: bool) -> PracticeIntermediate {
     PracticeIntermediate {
         symbol: symbol.into(),
@@ -5731,7 +5828,8 @@ fn a_shared_quantity_on_an_axis_reaches_a_result_through_the_slope() {
     assert!(close(mu.u, textbook, 1e-9), "{} vs {textbook}", mu.u);
     let total = f64::hypot(reg.u_slope, reg.slope * u_dx / dx);
     assert!(close(reg.u_slope_total.unwrap(), total, 1e-9));
-    assert!(reg.u_intercept_total.unwrap() >= reg.u_intercept);
+    let total = f64::hypot(reg.u_intercept, reg.intercept * u_dx / dx);
+    assert!(close(reg.u_intercept_total.unwrap(), total, 1e-9));
     assert_eq!(reg.shared, ["dx"]);
     let w = &a.point_results[0];
     for (i, py) in [2.0, 4.1, 5.9, 8.2].into_iter().enumerate() {
