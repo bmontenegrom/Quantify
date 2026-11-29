@@ -4792,8 +4792,8 @@ fn an_aggregate_endpoint_of_an_intermediate_keeps_a_shared_quantity_as_its_mean(
     let (c, c_m) = shared_on_axis("c", &[9.9, 10.1]);
     let quantities = vec![quantity("px"), quantity("py"), c];
     let measurements = vec![
-        measurement("px", &[1.0, 2.0, 3.0]),
-        measurement("py", &[2.0, 4.1, 5.9]),
+        measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+        measurement("py", &[2.0, 4.1, 5.9, 8.2]),
         c_m,
     ];
     let a = compute_regresion(
@@ -4809,11 +4809,11 @@ fn an_aggregate_endpoint_of_an_intermediate_keeps_a_shared_quantity_as_its_mean(
     )
     .unwrap();
     let zl = &a.aggregates[0];
-    assert!(close(zl.value, 59.0, 1e-9), "{}", zl.value);
-    assert!(close(zl.u, 5.9 * 0.1, 1e-9), "{}", zl.u);
+    assert!(close(zl.value, 82.0, 1e-9), "{}", zl.value);
+    assert!(close(zl.u, 8.2 * 0.1, 1e-9), "{}", zl.u);
     let zl2 = &a.aggregates[1];
-    assert!(close(zl2.value, 41.0, 1e-9), "{}", zl2.value);
-    assert!(close(zl2.u, 4.1 * 0.1, 1e-9), "{}", zl2.u);
+    assert!(close(zl2.value, 59.0, 1e-9), "{}", zl2.value);
+    assert!(close(zl2.u, 5.9 * 0.1, 1e-9), "{}", zl2.u);
 }
 
 #[test]
