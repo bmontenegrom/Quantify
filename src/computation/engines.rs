@@ -1331,42 +1331,18 @@ pub fn live_values(
         .collect())
 }
 
-/// Regresión lineal sobre los puntos que dan las fórmulas de eje, con mensurandos y agregados.
-///
-/// ```
-/// # use std::collections::HashMap;
-/// # use quantify::computation::{compute_regresion, MeasurementInput};
-/// # use quantify::db::PracticeQuantity;
-/// # let q = |symbol: &str| PracticeQuantity {
-/// #     id: symbol.into(), practice_id: "p".into(), symbol: symbol.into(), name: symbol.into(),
-/// #     unit: String::new(), repeated: false, quantity: None, position: 0, is_given: false,
-/// #     replicas_per_point: None, per_point: true, has_uncertainty: true, optional: false,
-/// #     default_value: None, slot_count: None, ..Default::default()
-/// # };
-/// # let m = |id: &str, values: Vec<f64>| MeasurementInput {
-/// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
-/// #     point_replicas: None, operator_replicas: None,
-/// #     operator_instruments: None,
-/// # };
-/// let analysis = compute_regresion(
-///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
-///     &[m("x", vec![1.0, 2.0, 3.0]), m("y", vec![2.0, 4.0, 6.0])],
-/// )
-/// .unwrap();
-/// assert!((analysis.regression.unwrap().slope - 2.0).abs() < 1e-12);
-/// ```
 struct AxisFit<'a> {
     points: &'a [(f64, f64)],
     contexts: &'a [PointContext],
     axis_trees: &'a [Node; 2],
     compiled: &'a CompiledIntermediates<'a>,
-    inputs: &'a PointInputs<'a>,
 }
 
 fn shared_loads<'q>(
     shared: &[&'q PracticeQuantity],
     us: &HashMap<String, f64>,
     axes: &AxisFit,
+    inputs: &PointInputs,
     warnings: &mut Vec<String>,
 ) -> Vec<Load<'q>> {
     let axis_formulas: HashMap<&str, &Node> = axes
@@ -1387,7 +1363,7 @@ fn shared_loads<'q>(
             if !on_axes.contains(m) {
                 return None;
             }
-            shared_load(m, u, axes, warnings)
+            shared_load(m, u, axes, inputs, warnings)
         })
         .collect()
 }
@@ -1396,6 +1372,7 @@ fn shared_load<'q>(
     m: &'q str,
     u: f64,
     axes: &AxisFit,
+    inputs: &PointInputs,
     warnings: &mut Vec<String>,
 ) -> Option<Load<'q>> {
     let mut kink = false;
@@ -1404,7 +1381,7 @@ fn shared_load<'q>(
         .iter()
         .enumerate()
         .map(|(i, ctx)| {
-            let (d, k) = axis_derivatives(axes.axis_trees, axes.compiled, axes.inputs, ctx, i, m);
+            let (d, k) = axis_derivatives(axes.axis_trees, axes.compiled, inputs, ctx, i, m);
             kink |= k;
             d
         })
@@ -1502,9 +1479,12 @@ fn aggregate_roots(aggregates: &[PracticeAggregate]) -> Vec<String> {
         .collect()
 }
 
-fn reachable_symbols(formulas: &HashMap<&str, &Node>, roots: Vec<&str>) -> Vec<String> {
+fn reachable_symbols(
+    formulas: &HashMap<&str, &Node>,
+    roots: Vec<&str>,
+) -> std::collections::HashSet<String> {
     let mut stack: Vec<String> = roots.into_iter().map(str::to_string).collect();
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     while let Some(symbol) = stack.pop() {
         if seen.contains(&symbol) {
             continue;
@@ -1512,7 +1492,7 @@ fn reachable_symbols(formulas: &HashMap<&str, &Node>, roots: Vec<&str>) -> Vec<S
         if let Some(tree) = formulas.get(symbol.as_str()) {
             stack.extend(tree.iter_variable_identifiers().map(str::to_string));
         }
-        seen.push(symbol);
+        seen.insert(symbol);
     }
     seen
 }
@@ -1636,7 +1616,8 @@ fn endpoint_index(suffix: &str, n: usize) -> Option<usize> {
         "_first" => (n > 0).then_some(0),
         "_first2" => (n > 1).then_some(1),
         "_last" => n.checked_sub(1),
-        _ => n.checked_sub(2),
+        "_last2" => n.checked_sub(2),
+        _ => None,
     }
 }
 
@@ -1663,6 +1644,24 @@ struct AggregateInputs<'a> {
 }
 
 impl<'a> AggregateEnv<'a> {
+    fn build(
+        intermediates: &'a [PracticeIntermediate],
+        contexts: &[PointContext],
+        values: HashMap<String, f64>,
+        per_point: &[&'a PracticeQuantity],
+        by_quantity: &HashMap<&str, &MeasurementInput>,
+        point_us: &PointUs,
+        compiled: &CompiledIntermediates,
+    ) -> Self {
+        let mut env = Self::new(intermediates, contexts, values);
+        env.add_series_endpoints(per_point, by_quantity);
+        env.add_intermediate_endpoints(contexts);
+        env.add_point_leaves(per_point, by_quantity, point_us);
+        env.add_run_leaves(compiled);
+        env.allowed = env.values.keys().cloned().collect();
+        env
+    }
+
     fn new(
         intermediates: &'a [PracticeIntermediate],
         contexts: &[PointContext],
@@ -1694,31 +1693,24 @@ impl<'a> AggregateEnv<'a> {
                 .get(q.id.as_str())
                 .map(|m| m.point_values())
                 .unwrap_or_default();
-            let n = series.len();
-            self.series_len.insert(sym.as_str(), n);
-            let at = |i: usize| series.get(i).copied().unwrap_or(f64::NAN);
-            self.values.insert(format!("{sym}_first"), at(0));
-            self.values.insert(format!("{sym}_first2"), at(1));
-            self.values.insert(
-                format!("{sym}_last"),
-                if n == 0 { f64::NAN } else { series[n - 1] },
-            );
-            self.values.insert(
-                format!("{sym}_last2"),
-                if n < 2 { f64::NAN } else { series[n - 2] },
-            );
+            self.series_len.insert(sym.as_str(), series.len());
+            self.insert_endpoints(sym, series.len(), |i| series[i]);
         }
     }
 
     fn add_intermediate_endpoints(&mut self, contexts: &[PointContext]) {
-        let last = self.n_points - 1;
         for it in self.intermediates {
             let sym = &it.symbol;
-            let at = |i: usize| contexts[i].get(sym).copied().unwrap_or(f64::NAN);
-            self.values.insert(format!("{sym}_first"), at(0));
-            self.values.insert(format!("{sym}_first2"), at(1));
-            self.values.insert(format!("{sym}_last"), at(last));
-            self.values.insert(format!("{sym}_last2"), at(last - 1));
+            self.insert_endpoints(sym, self.n_points, |i| {
+                contexts[i].get(sym).copied().unwrap_or(f64::NAN)
+            });
+        }
+    }
+
+    fn insert_endpoints(&mut self, sym: &str, n: usize, at: impl Fn(usize) -> f64) {
+        for suffix in ENDPOINT_SUFFIXES {
+            let value = endpoint_index(suffix, n).map_or(f64::NAN, &at);
+            self.values.insert(format!("{sym}{suffix}"), value);
         }
     }
 
@@ -1953,6 +1945,30 @@ fn aggregate_warning(agg: &PracticeAggregate, value: f64, u: f64, kink: bool) ->
     }
 }
 
+/// Regresión lineal sobre los puntos que dan las fórmulas de eje, con mensurandos y agregados.
+///
+/// ```
+/// # use std::collections::HashMap;
+/// # use quantify::computation::{compute_regresion, MeasurementInput};
+/// # use quantify::db::PracticeQuantity;
+/// # let q = |symbol: &str| PracticeQuantity {
+/// #     id: symbol.into(), practice_id: "p".into(), symbol: symbol.into(), name: symbol.into(),
+/// #     unit: String::new(), repeated: false, quantity: None, position: 0, is_given: false,
+/// #     replicas_per_point: None, per_point: true, has_uncertainty: true, optional: false,
+/// #     default_value: None, slot_count: None, ..Default::default()
+/// # };
+/// # let m = |id: &str, values: Vec<f64>| MeasurementInput {
+/// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
+/// #     point_replicas: None, operator_replicas: None,
+/// #     operator_instruments: None,
+/// # };
+/// let analysis = compute_regresion(
+///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
+///     &[m("x", vec![1.0, 2.0, 3.0]), m("y", vec![2.0, 4.0, 6.0])],
+/// )
+/// .unwrap();
+/// assert!((analysis.regression.unwrap().slope - 2.0).abs() < 1e-12);
+/// ```
 #[allow(clippy::too_many_arguments)]
 pub fn compute_regresion(
     quantities: &[PracticeQuantity],
@@ -2009,9 +2025,8 @@ pub fn compute_regresion(
         contexts: &contexts,
         axis_trees: &axis_trees,
         compiled: &compiled_intermediates,
-        inputs: &point_inputs,
     };
-    let loads = shared_loads(&shared, &us, &axes, &mut warnings);
+    let loads = shared_loads(&shared, &us, &axes, &point_inputs, &mut warnings);
     let (line, u_slope_total, u_intercept_total) = line_factors(&fit, &loads);
     let (derived, result_trees) =
         derive_results(results, &allowed, &means, &us, &line, &mut warnings)?;
@@ -2083,13 +2098,6 @@ pub fn compute_regresion(
             .reps
             .extend(extras.iter().map(|(&s, &v)| (s, vec![v])));
     }
-    let axes = AxisFit {
-        points: &points,
-        contexts: &contexts,
-        axis_trees: &axis_trees,
-        compiled: &compiled_intermediates,
-        inputs: &run.inputs,
-    };
     let u_points = axis_point_us(&run, &axes, &states, [x_formula, y_formula], &mut warnings);
     let point_results_out = point_result_outputs(
         &run,
@@ -2104,12 +2112,15 @@ pub fn compute_regresion(
     for d in &derived {
         agg_values.insert(d.symbol.clone(), d.value);
     }
-    let mut env = AggregateEnv::new(intermediates, &contexts, agg_values);
-    env.add_series_endpoints(&per_point, &by_quantity);
-    env.add_intermediate_endpoints(&contexts);
-    env.add_point_leaves(&per_point, &by_quantity, &point_us);
-    env.add_run_leaves(&compiled_intermediates);
-    env.allowed = env.values.keys().cloned().collect();
+    let mut env = AggregateEnv::build(
+        intermediates,
+        &contexts,
+        agg_values,
+        &per_point,
+        &by_quantity,
+        &point_us,
+        &compiled_intermediates,
+    );
     let inputs = AggregateInputs {
         formulas: &formulas,
         exact: &exact,
