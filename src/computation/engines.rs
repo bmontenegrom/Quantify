@@ -1623,7 +1623,6 @@ fn endpoint_index(suffix: &str, n: usize) -> Option<usize> {
 
 struct AggregateEnv<'a> {
     values: HashMap<String, f64>,
-    allowed: Vec<String>,
     series_len: HashMap<&'a str, usize>,
     intermediates: &'a [PracticeIntermediate],
     n_points: usize,
@@ -1640,7 +1639,7 @@ struct AggregateInputs<'a> {
     exact: &'a HashMap<&'a str, f64>,
     us: &'a HashMap<String, f64>,
     line: &'a [Vec<(&'a str, f64)>],
-    inputs: &'a PointInputs<'a>,
+    point_inputs: &'a PointInputs<'a>,
 }
 
 impl<'a> AggregateEnv<'a> {
@@ -1653,23 +1652,8 @@ impl<'a> AggregateEnv<'a> {
         point_us: &PointUs,
         compiled: &CompiledIntermediates,
     ) -> Self {
-        let mut env = Self::new(intermediates, contexts, values);
-        env.add_series_endpoints(per_point, by_quantity);
-        env.add_intermediate_endpoints(contexts);
-        env.add_point_leaves(per_point, by_quantity, point_us);
-        env.add_run_leaves(compiled);
-        env.allowed = env.values.keys().cloned().collect();
-        env
-    }
-
-    fn new(
-        intermediates: &'a [PracticeIntermediate],
-        contexts: &[PointContext],
-        values: HashMap<String, f64>,
-    ) -> Self {
-        Self {
+        let mut env = Self {
             values,
-            allowed: Vec::new(),
             series_len: HashMap::new(),
             intermediates,
             n_points: contexts.len(),
@@ -1679,13 +1663,18 @@ impl<'a> AggregateEnv<'a> {
             owned_trees: Vec::new(),
             exact_aggregates: Default::default(),
             referenced: Default::default(),
-        }
+        };
+        env.add_series(per_point, by_quantity, point_us);
+        env.add_intermediate_endpoints(contexts);
+        env.add_run_leaves(compiled);
+        env
     }
 
-    fn add_series_endpoints(
+    fn add_series(
         &mut self,
         per_point: &[&'a PracticeQuantity],
         by_quantity: &HashMap<&str, &MeasurementInput>,
+        point_us: &PointUs,
     ) {
         for q in per_point {
             let sym = &q.symbol;
@@ -1695,6 +1684,7 @@ impl<'a> AggregateEnv<'a> {
                 .unwrap_or_default();
             self.series_len.insert(sym.as_str(), series.len());
             self.insert_endpoints(sym, series.len(), |i| series[i]);
+            self.add_point_leaves(q, &series, point_us);
         }
     }
 
@@ -1714,34 +1704,25 @@ impl<'a> AggregateEnv<'a> {
         }
     }
 
-    fn add_point_leaves(
-        &mut self,
-        per_point: &[&'a PracticeQuantity],
-        by_quantity: &HashMap<&str, &MeasurementInput>,
-        point_us: &PointUs,
-    ) {
-        for q in per_point {
-            let series = by_quantity
-                .get(q.id.as_str())
-                .map(|m| m.point_values())
-                .unwrap_or_default();
-            for (k, &value) in series.iter().enumerate() {
-                let (u_c, u_b) = u_at(point_us, &q.symbol, k);
-                self.point_leaves
-                    .insert(point_leaf(&q.symbol, k), (value, u_c));
-                self.leaf_point
-                    .insert(point_leaf(&q.symbol, k), (q.id.as_str(), k, u_b));
-            }
-            if series.is_empty() {
-                self.point_leaves
-                    .insert(point_leaf(&q.symbol, 0), (f64::NAN, f64::NAN));
-            }
+    fn add_point_leaves(&mut self, q: &'a PracticeQuantity, series: &[f64], point_us: &PointUs) {
+        for (k, &value) in series.iter().enumerate() {
+            let (u_c, u_b) = u_at(point_us, &q.symbol, k);
+            self.point_leaves
+                .insert(point_leaf(&q.symbol, k), (value, u_c));
+            self.leaf_point
+                .insert(point_leaf(&q.symbol, k), (q.id.as_str(), k, u_b));
+        }
+        if series.is_empty() {
+            self.point_leaves
+                .insert(point_leaf(&q.symbol, 0), (f64::NAN, f64::NAN));
         }
     }
 
     fn add_run_leaves(&mut self, compiled: &CompiledIntermediates) {
-        let last = self.n_points - 1;
-        let mut runs: Vec<usize> = vec![0, 1, last - 1, last];
+        let mut runs: Vec<usize> = ENDPOINT_SUFFIXES
+            .iter()
+            .filter_map(|suffix| endpoint_index(suffix, self.n_points))
+            .collect();
         runs.sort_unstable();
         runs.dedup();
         for (it, _) in compiled {
@@ -1810,7 +1791,7 @@ impl<'a> AggregateEnv<'a> {
             &deps,
             &self.leaf_point,
             &self.run_leaves,
-            inputs.inputs,
+            inputs.point_inputs,
             &leaf,
         );
         let leaf_b = |s: &str| match self.leaf_point.get(s) {
@@ -1849,7 +1830,6 @@ impl<'a> AggregateEnv<'a> {
 
     fn record(&mut self, agg: &PracticeAggregate, value: f64, canonical_tree: Option<Node>) {
         self.values.insert(agg.symbol.clone(), value);
-        self.allowed.push(agg.symbol.clone());
         match (agg.has_uncertainty, canonical_tree) {
             (false, _) => {
                 self.exact_aggregates.insert(agg.symbol.clone());
@@ -1868,7 +1848,8 @@ impl<'a> AggregateEnv<'a> {
         inputs: &AggregateInputs,
         warnings: &mut Vec<String>,
     ) -> Option<AggregateComputation> {
-        let tree = match compile_formula(&agg.formula, &self.allowed) {
+        let allowed: Vec<String> = self.values.keys().cloned().collect();
+        let tree = match compile_formula(&agg.formula, &allowed) {
             Ok(tree) => tree,
             Err(e) => {
                 warnings.push(skipped("el mensurando agregado", &agg.symbol, &e));
@@ -2126,7 +2107,7 @@ pub fn compute_regresion(
         exact: &exact,
         us: &us,
         line: &line,
-        inputs: &run.inputs,
+        point_inputs: &run.inputs,
     };
     let aggregates_out: Vec<AggregateComputation> = aggregates
         .iter()
