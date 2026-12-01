@@ -402,9 +402,10 @@ pub async fn invite_table_members(
     owner_user_id: &str,
     invited_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
-    let candidates: Vec<(String,)> = sqlx::query_as(
+    sqlx::query(
         r#"
-        SELECT gm.user_id
+        INSERT INTO report_members (submission_id, user_id, role, status, invited_at)
+        SELECT ?5, gm.user_id, 'member', 'pending', ?6
         FROM group_members gm
         JOIN users u ON u.id = gm.user_id AND u.role = 'estudiante'
         LEFT JOIN practice_table_assignments pta
@@ -415,29 +416,17 @@ pub async fn invite_table_members(
         WHERE gm.group_id = ?1
           AND gm.user_id != ?3
           AND COALESCE(pta.table_number, udt.table_number) = ?4
+        ON CONFLICT(submission_id, user_id) DO NOTHING
         "#,
     )
     .bind(group_id)
     .bind(practice_id)
     .bind(owner_user_id)
     .bind(table_number)
-    .fetch_all(&mut *conn)
+    .bind(submission_id)
+    .bind(invited_at)
+    .execute(conn)
     .await?;
-
-    for (user_id,) in candidates {
-        sqlx::query(
-            r#"
-            INSERT INTO report_members (submission_id, user_id, role, status, invited_at)
-            VALUES (?1, ?2, 'member', 'pending', ?3)
-            ON CONFLICT(submission_id, user_id) DO NOTHING
-            "#,
-        )
-        .bind(submission_id)
-        .bind(user_id)
-        .bind(invited_at)
-        .execute(&mut *conn)
-        .await?;
-    }
     Ok(())
 }
 
