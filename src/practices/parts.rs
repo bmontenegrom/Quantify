@@ -173,9 +173,9 @@ impl PracticeDefinition {
         self.parts
             .iter()
             .filter(|p| {
-                self.quantities.iter().any(|q| {
-                    q.per_point && !q.is_given && self.quantity_part(&q.symbol) == Some(&p.id)
-                })
+                self.quantities
+                    .iter()
+                    .any(|q| q.measured_per_point() && self.quantity_part(&q.symbol) == Some(&p.id))
             })
             .map(|p| p.id.clone())
             .collect()
@@ -618,7 +618,7 @@ impl PracticeDefinition {
         let series: Vec<&str> = self
             .quantities
             .iter()
-            .filter(|q| q.per_point && !q.is_given)
+            .filter(|q| q.measured_per_point())
             .map(|q| q.symbol.as_str())
             .chain(self.intermediates.iter().map(|it| it.symbol.as_str()))
             .collect();
@@ -641,6 +641,6 @@ impl PracticeDefinition {
                 .any(|r| self.result_part(&r.symbol) == Some(part.id.as_str()))
             || (self.series_part().is_some_and(|s| s.id == part.id)
                 && (!self.curves.is_empty()
-                    || self.quantities.iter().any(|q| q.per_point && !q.is_given)))
+                    || self.quantities.iter().any(|q| q.measured_per_point())))
     }
 }

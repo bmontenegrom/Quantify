@@ -329,8 +329,9 @@ fn per_replica_points(
         {
             continue;
         }
+        let (fixed, varying) = bind_group(&vars, &leaves, leaf);
         let values: Vec<f64> = (0..n)
-            .map(|r| replica_value(tree, deps, (&order, &vars), &leaves, r, leaf))
+            .map(|r| replica_value(tree, deps, &order, fixed.clone(), &varying, r))
             .collect();
         if values.iter().all(|v| v.is_finite()) {
             out.type_a.push(uncertainty::type_a(&values).2);
@@ -403,21 +404,35 @@ fn shared_groups(points: &ReplicaGroups) -> Vec<usize> {
         .collect()
 }
 
-fn replica_value(
+type BoundGroup<'a> = (HashMap<&'a str, f64>, Vec<(&'a str, &'a [f64])>);
+
+fn bind_group<'a>(
+    vars: &[&'a str],
+    leaves: &[(&str, &'a [f64])],
+    leaf: &dyn Fn(&str) -> (f64, f64),
+) -> BoundGroup<'a> {
+    let mut fixed = HashMap::new();
+    let mut varying = Vec::new();
+    for &s in vars {
+        match leaves.iter().find(|(l, _)| *l == s) {
+            Some(&(_, reps)) if !reps.is_empty() => varying.push((s, reps)),
+            _ => {
+                fixed.insert(s, leaf(s).0);
+            }
+        }
+    }
+    (fixed, varying)
+}
+
+fn replica_value<'a>(
     tree: &Node,
     deps: &HashMap<&str, &Node>,
-    (order, vars): (&[&str], &[&str]),
-    leaves: &[(&str, &[f64])],
+    order: &[&'a str],
+    mut bound: HashMap<&'a str, f64>,
+    varying: &[(&'a str, &[f64])],
     r: usize,
-    leaf: &dyn Fn(&str) -> (f64, f64),
 ) -> f64 {
-    let mut bound: HashMap<&str, f64> = vars
-        .iter()
-        .map(|&s| match leaves.iter().find(|(l, _)| *l == s) {
-            Some((_, reps)) if !reps.is_empty() => (s, reps[r]),
-            _ => (s, leaf(s).0),
-        })
-        .collect();
+    bound.extend(varying.iter().map(|&(s, reps)| (s, reps[r])));
     for &name in order {
         let value = eval_compiled(deps[name], &bound);
         bound.insert(name, value);
@@ -545,9 +560,9 @@ fn compute_quantities(
         let instrument = measurement.map_or((None, None), |m| m.instrument_for(operator));
         let values = quantity_values(measurement, operator);
         let result = if quantity.is_given {
-            given_result(quantity, measurement, &values, warnings)
+            given_result(quantity, measurement, values, warnings)
         } else {
-            measured_result(quantity, instrument.1, &values, scales, warnings)?
+            measured_result(quantity, instrument.1, values, scales, warnings)?
         };
         means.insert(quantity.symbol.clone(), result.mean);
         us.insert(quantity.symbol.clone(), result.u_c);
@@ -558,22 +573,21 @@ fn compute_quantities(
             unit: quantity.unit.clone(),
             instrument_id: instrument.0.map(Into::into),
             scale_id: instrument.1.map(Into::into),
-            values,
+            values: values.to_vec(),
             result,
         });
     }
     Ok(computed)
 }
 
-fn quantity_values(measurement: Option<&MeasurementInput>, operator: Option<usize>) -> Vec<f64> {
+fn quantity_values(measurement: Option<&MeasurementInput>, operator: Option<usize>) -> &[f64] {
     match operator {
         Some(i) => measurement
             .and_then(|m| m.operator_replicas.as_ref())
-            .and_then(|ops| ops.get(i))
-            .cloned()
-            .unwrap_or_default(),
-        None => measurement.map(|m| m.values.clone()).unwrap_or_default(),
+            .and_then(|ops| ops.get(i)),
+        None => measurement.map(|m| &m.values),
     }
+    .map_or(&[][..], Vec::as_slice)
 }
 
 fn given_result(
@@ -1030,25 +1044,24 @@ type BuiltPoints = (PointSeries, Vec<String>, Vec<PointContext>, [Node; 2]);
 
 pub type PointContext = HashMap<String, f64>;
 
-fn per_point_quantities(
-    quantities: &[PracticeQuantity],
-) -> impl Iterator<Item = &PracticeQuantity> {
-    quantities.iter().filter(|q| q.per_point && !q.is_given)
-}
-
 fn per_point_quantity_symbols(quantities: &[PracticeQuantity]) -> impl Iterator<Item = &str> {
-    per_point_quantities(quantities).map(|q| q.symbol.as_str())
+    quantities
+        .iter()
+        .filter(|q| q.measured_per_point())
+        .map(|q| q.symbol.as_str())
 }
 
 fn used_point_us<'a>(
-    per_point: impl IntoIterator<Item = &'a PracticeQuantity>,
+    quantities: &'a [PracticeQuantity],
     used: impl Fn(&str) -> bool,
     by_quantity: &HashMap<&str, &MeasurementInput>,
     scales: &HashMap<String, InstrumentScale>,
     warnings: &mut Vec<String>,
 ) -> PointUs<'a> {
-    let used_per_point: Vec<&PracticeQuantity> =
-        per_point.into_iter().filter(|q| used(&q.symbol)).collect();
+    let used_per_point: Vec<&PracticeQuantity> = quantities
+        .iter()
+        .filter(|q| q.measured_per_point() && used(&q.symbol))
+        .collect();
     point_uncertainties(&used_per_point, by_quantity, scales, warnings)
 }
 
@@ -1076,7 +1089,7 @@ impl<'a> PointInputs<'a> {
             .collect();
         let shared_ids: std::collections::HashSet<&str> = quantities
             .iter()
-            .filter(|q| !q.per_point || q.is_given)
+            .filter(|q| !q.measured_per_point())
             .map(|q| q.id.as_str())
             .collect();
         let shared_repr = |m: &MeasurementInput| -> f64 {
@@ -2141,7 +2154,7 @@ pub fn compute_regresion(
         .collect();
     let shared: Vec<&PracticeQuantity> = quantities
         .iter()
-        .filter(|q| !q.per_point || q.is_given)
+        .filter(|q| !q.measured_per_point())
         .collect();
     let mut means: HashMap<String, f64> = HashMap::new();
     let mut us: HashMap<String, f64> = HashMap::new();
@@ -2210,9 +2223,12 @@ pub fn compute_regresion(
             .chain(axis_trees.iter().flat_map(Node::iter_variable_identifiers))
             .collect(),
     );
-    let per_point: Vec<&PracticeQuantity> = per_point_quantities(quantities).collect();
+    let per_point: Vec<&PracticeQuantity> = quantities
+        .iter()
+        .filter(|q| q.measured_per_point())
+        .collect();
     let point_us = used_point_us(
-        per_point.iter().copied(),
+        quantities,
         |s| used.contains(s),
         &by_quantity,
         scales,
@@ -2924,7 +2940,7 @@ fn run_curva(
     let scalar_qtys: Vec<&PracticeQuantity> = definition
         .quantities
         .iter()
-        .filter(|q| !q.per_point || q.is_given)
+        .filter(|q| !q.measured_per_point())
         .collect();
     let mut symbols: Vec<String> = scalar_qtys.iter().map(|q| q.symbol.clone()).collect();
     let by_quantity: HashMap<&str, &MeasurementInput> = measurements
@@ -2950,13 +2966,13 @@ fn run_curva(
             .collect(),
         &definition.intermediates,
     )?;
+    let used: std::collections::HashSet<&str> = compiled_intermediates
+        .iter()
+        .flat_map(|(_, tree)| tree.iter_variable_identifiers())
+        .collect();
     let point_us = used_point_us(
-        per_point_quantities(&definition.quantities),
-        |s| {
-            compiled_intermediates
-                .iter()
-                .any(|(_, tree)| tree.iter_variable_identifiers().any(|v| v == s))
-        },
+        &definition.quantities,
+        |s| used.contains(s),
         &by_quantity,
         scales,
         &mut analysis.warnings,

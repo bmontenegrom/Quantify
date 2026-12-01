@@ -32,7 +32,7 @@ fn series_quantity_ids(
     definition
         .quantities
         .iter()
-        .filter(|q| q.per_point && !q.is_given)
+        .filter(|q| q.measured_per_point())
         .map(|q| q.id.clone())
         .collect()
 }
