@@ -119,7 +119,8 @@ fn arithmetic(op: &Operator, a: &Dual, b: &Dual) -> Dual {
             mix(a, 1.0 / b.v, b, -v / b.v, v)
         }
         Operator::Mod => remainder(a, b),
-        _ => power(a, b),
+        Operator::Exp => power(a, b),
+        _ => unreachable!(),
     }
 }
 
@@ -187,7 +188,7 @@ fn extreme(winner: &Dual, args: &[Dual], weigh: Weigh) -> Dual {
 
 type Unary = (&'static str, fn(f64) -> f64, fn(f64) -> f64);
 
-const UNARY: [Unary; 20] = [
+const UNARY: [Unary; 19] = [
     ("math::sqrt", f64::sqrt, |x| 0.5 / x.sqrt()),
     ("math::cbrt", f64::cbrt, |x| 1.0 / (3.0 * x.cbrt().powi(2))),
     ("math::ln", f64::ln, |x| 1.0 / x),
@@ -201,7 +202,6 @@ const UNARY: [Unary; 20] = [
     ("math::exp2", f64::exp2, |x| {
         x.exp2() * std::f64::consts::LN_2
     }),
-    ("math::abs", f64::abs, f64::signum),
     ("math::sin", f64::sin, f64::cos),
     ("math::cos", f64::cos, |x| -x.sin()),
     ("math::tan", f64::tan, |x| 1.0 / x.cos().powi(2)),
@@ -217,14 +217,6 @@ const UNARY: [Unary; 20] = [
 ];
 
 fn function(name: &str, args: &[Dual], n: usize, weigh: Weigh) -> Dual {
-    if let ("math::abs", [a]) = (name, args) {
-        if a.v == 0.0 {
-            return Dual {
-                kink: weigh(&a.d) > 0.0,
-                ..a.chain(0.0, 1.0)
-            };
-        }
-    }
     if let Some(&(_, f, df)) = UNARY.iter().find(|(u, _, _)| *u == name) {
         return match args {
             [a] => a.chain(f(a.v), df(a.v)),
@@ -232,9 +224,21 @@ fn function(name: &str, args: &[Dual], n: usize, weigh: Weigh) -> Dual {
         };
     }
     match (name, args) {
+        ("math::abs", [a]) => absolute(a, weigh),
         ("min", [first, ..]) => extreme(pick(first, args, |a, best| a < best), args, weigh),
         ("max", [first, ..]) => extreme(pick(first, args, |a, best| a > best), args, weigh),
         _ => binary_function(name, args).unwrap_or_else(|| Dual::nan(n)),
+    }
+}
+
+fn absolute(a: &Dual, weigh: Weigh) -> Dual {
+    if a.v == 0.0 {
+        Dual {
+            kink: weigh(&a.d) > 0.0,
+            ..a.chain(0.0, 1.0)
+        }
+    } else {
+        a.chain(a.v.abs(), a.v.signum())
     }
 }
 
@@ -448,6 +452,10 @@ mod tests {
         assert!(dual.d[1].is_nan() && !dual.kink);
         let (dual, _, _) = at("min(a, b)", &[("a", 2.0), ("b", 2.0)]);
         assert_eq!(dual.d, vec![1.0, 0.0]);
+    }
+
+    #[test]
+    fn an_abs_at_zero_without_uncertainty_is_not_a_kink() {
         let (dual, _, _) = at("math::abs(a - a)", &[("a", 1.0)]);
         assert!(!dual.kink);
     }

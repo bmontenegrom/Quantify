@@ -141,7 +141,10 @@ pub async fn create_form_submission(
     let now = Utc::now();
     let row = NewSubmission {
         id: &id,
-        input: &input,
+        course_id: &input.course_id,
+        group_id: &input.group_id,
+        practice_id: &input.practice_id,
+        student_results: &input.student_results,
         user_id: &user.id,
         version_id: &version_id,
         table_number,
@@ -173,43 +176,38 @@ async fn resolve_table(
     user: &AuthUser,
     input: &FormSubmissionInput,
 ) -> anyhow::Result<Option<i64>> {
-    if matches!(user.role.as_str(), "docente" | "admin") {
-        if let Some(t) = input.table_number {
-            check_table(pool, input, t).await?;
-        }
+    if input.table_number.is_some() || matches!(user.role.as_str(), "docente" | "admin") {
         return Ok(input.table_number);
     }
-    let t = match input.table_number {
-        Some(t) => t,
-        None => db::resolve_user_table(pool, &user.id, &input.group_id, &input.practice_id)
-            .await?
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "No tenés una mesa asignada para esta práctica. \
+    db::resolve_user_table(pool, &user.id, &input.group_id, &input.practice_id)
+        .await?
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "No tenés una mesa asignada para esta práctica. \
                      Pedile al docente que te asigne una mesa."
-                )
-            })?,
-    };
-    check_table(pool, input, t).await?;
-    Ok(Some(t))
+            )
+        })
+        .map(Some)
 }
 
 async fn check_table(
-    pool: &sqlx::SqlitePool,
-    input: &FormSubmissionInput,
-    t: i64,
+    conn: &mut sqlx::SqliteConnection,
+    row: &NewSubmission<'_>,
 ) -> anyhow::Result<()> {
+    let Some(t) = row.table_number else {
+        return Ok(());
+    };
     let table_count: Option<(i64,)> =
         sqlx::query_as("SELECT table_count FROM lab_groups WHERE id = ?1")
-            .bind(&input.group_id)
-            .fetch_optional(pool)
+            .bind(row.group_id)
+            .fetch_optional(&mut *conn)
             .await?;
     if let Some((count,)) = table_count {
         if t < 1 || t > count {
             anyhow::bail!("El número de mesa {t} no es válido para este grupo (1..={count})");
         }
     }
-    if db::find_existing_report(pool, &input.practice_id, &input.group_id, t)
+    if db::find_existing_report(&mut *conn, row.practice_id, row.group_id, t)
         .await?
         .is_some()
     {
@@ -251,11 +249,12 @@ async fn write_submission(
     prepared: &Prepared,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    check_table(&mut tx, row).await?;
     insert_submission(&mut tx, row, prepared).await?;
     insert_owner(&mut tx, row.id, row.user_id, row.now).await?;
     insert_measurements(&mut tx, row.id, &prepared.measurements, &prepared.series).await?;
-    if !row.input.student_results.is_empty() {
-        db::save_student_results_in(&mut tx, row.id, &row.input.student_results).await?;
+    if !row.student_results.is_empty() {
+        db::save_student_results_in(&mut tx, row.id, row.student_results).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -263,7 +262,10 @@ async fn write_submission(
 
 struct NewSubmission<'a> {
     id: &'a str,
-    input: &'a FormSubmissionInput,
+    course_id: &'a str,
+    group_id: &'a str,
+    practice_id: &'a str,
+    student_results: &'a [db::StudentResultInput],
     user_id: &'a str,
     version_id: &'a str,
     table_number: Option<i64>,
@@ -310,9 +312,9 @@ async fn insert_submission(
     )
     .bind(row.id)
     .bind(row.user_id)
-    .bind(&row.input.group_id)
-    .bind(&row.input.course_id)
-    .bind(&row.input.practice_id)
+    .bind(row.group_id)
+    .bind(row.course_id)
+    .bind(row.practice_id)
     .bind(&prepared.analysis_json)
     .bind(row.now)
     .bind(&prepared.meta_json)
@@ -335,7 +337,7 @@ async fn insert_submission(
     if inserted.rows_affected() == 0 {
         let current: Option<String> =
             sqlx::query_scalar("SELECT current_version_id FROM practices WHERE id = ?1")
-                .bind(&row.input.practice_id)
+                .bind(row.practice_id)
                 .fetch_one(&mut *conn)
                 .await?;
         if current.as_deref() != Some(row.version_id) {
@@ -415,6 +417,9 @@ pub fn check_student_result_symbols(
     definition: &crate::practices::PracticeDefinition,
     results: &[db::StudentResultInput],
 ) -> Result<(), String> {
+    if results.is_empty() {
+        return Ok(());
+    }
     let symbols = ResultSymbols::new(definition);
     match results
         .iter()
@@ -430,7 +435,7 @@ pub fn check_student_result_symbols(
 
 struct ResultSymbols<'a> {
     finals: std::collections::HashSet<&'a str>,
-    valid: std::collections::HashSet<&'a str>,
+    aggregates: std::collections::HashSet<&'a str>,
     point_symbols: std::collections::HashSet<&'a str>,
     repeated: Vec<(String, crate::practices::Determinations)>,
     averaged: Vec<String>,
@@ -438,26 +443,19 @@ struct ResultSymbols<'a> {
 
 impl<'a> ResultSymbols<'a> {
     fn new(definition: &'a crate::practices::PracticeDefinition) -> Self {
-        let finals: std::collections::HashSet<&str> = definition
-            .results
-            .iter()
-            .filter(|r| r.is_final)
-            .map(|r| r.symbol.as_str())
-            .collect();
-        let valid = finals
-            .iter()
-            .copied()
-            .chain(
-                definition
-                    .aggregates
-                    .iter()
-                    .filter(|a| a.is_final)
-                    .map(|a| a.symbol.as_str()),
-            )
-            .collect();
         ResultSymbols {
-            finals,
-            valid,
+            finals: definition
+                .results
+                .iter()
+                .filter(|r| r.is_final)
+                .map(|r| r.symbol.as_str())
+                .collect(),
+            aggregates: definition
+                .aggregates
+                .iter()
+                .filter(|a| a.is_final)
+                .map(|a| a.symbol.as_str())
+                .collect(),
             point_symbols: definition
                 .point_results
                 .iter()
@@ -472,7 +470,8 @@ impl<'a> ResultSymbols<'a> {
         match symbol.split_once('#') {
             Some((base, idx)) => self.accepts_indexed(base, idx),
             None => {
-                self.valid.contains(symbol) && !self.repeated.iter().any(|(s, _)| s == symbol)
+                (self.finals.contains(symbol) || self.aggregates.contains(symbol))
+                    && !self.repeated.iter().any(|(s, _)| s == symbol)
                     || symbol.strip_suffix("_medio").is_some_and(|b| {
                         self.finals.contains(b) && self.averaged.iter().any(|a| a == b)
                     })
