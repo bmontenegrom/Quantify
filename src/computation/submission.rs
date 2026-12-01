@@ -273,7 +273,14 @@ async fn invite_table(
     )
     .await
     .map_err(|e| {
-        tracing::error!(error = ?e, "no se pudo invitar a la mesa");
+        tracing::error!(
+            error = ?e,
+            submission_id = row.id,
+            group_id = row.group_id,
+            practice_id = row.practice_id,
+            table_number = t,
+            "no se pudo invitar a la mesa"
+        );
         anyhow::anyhow!(
             "No se pudo invitar a los integrantes de tu mesa, así que la entrega no se guardó. \
              Lo que cargaste queda guardado como borrador: volvé a entregar en un momento."
