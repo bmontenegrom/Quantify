@@ -305,6 +305,8 @@ struct ReplicaPoints {
     varied: std::collections::HashSet<String>,
 }
 
+type ReplicaGroups<'a> = std::collections::BTreeMap<usize, Vec<(&'a str, &'a [f64])>>;
+
 fn per_replica_points(
     tree: &Node,
     deps: &HashMap<&str, &Node>,
@@ -313,48 +315,7 @@ fn per_replica_points(
     inputs: &PointInputs,
     leaf: &dyn Fn(&str) -> (f64, f64),
 ) -> ReplicaPoints {
-    let mut stack: Vec<(&str, bool, Option<usize>)> = tree
-        .iter_variable_identifiers()
-        .map(|v| (v, false, None))
-        .collect();
-    let mut seen = std::collections::HashSet::new();
-    let mut points: std::collections::BTreeMap<usize, Vec<(&str, &[f64])>> = Default::default();
-    let mut on_means = std::collections::HashSet::new();
-    while let Some((s, under_means, run)) = stack.pop() {
-        if !seen.insert((s, under_means, run)) {
-            continue;
-        }
-        if let Some(&(id, k, _)) = leaf_point.get(s) {
-            let g = run.unwrap_or(k);
-            if under_means {
-                on_means.insert(g);
-            }
-            let reps = inputs
-                .point_matrix
-                .get(id)
-                .and_then(|m| m.get(k))
-                .filter(|_| !inputs.broadcastable.contains(id))
-                .map_or(&[][..], Vec::as_slice);
-            let group = points.entry(g).or_default();
-            if !group.iter().any(|(l, _)| *l == s) {
-                group.push((s, reps));
-            }
-        }
-        let (under_means, run) = match run_leaves.get(s) {
-            Some(&(i, means)) => (under_means || means, Some(i)),
-            None => (under_means, run),
-        };
-        if let Some(t) = deps.get(s) {
-            stack.extend(t.iter_variable_identifiers().map(|v| (v, under_means, run)));
-        }
-    }
-    let mut groups_of: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (&g, leaves) in &points {
-        for (l, _) in leaves.iter().filter(|(_, r)| !r.is_empty()) {
-            groups_of.entry(l).or_default().push(g);
-        }
-    }
-    on_means.extend(groups_of.values().filter(|gs| gs.len() > 1).flatten());
+    let (points, on_means) = replica_groups(tree, deps, leaf_point, run_leaves, inputs);
     let mut out = ReplicaPoints {
         type_a: Vec::new(),
         varied: std::collections::HashSet::new(),
@@ -368,21 +329,9 @@ fn per_replica_points(
         {
             continue;
         }
+        let (fixed, varying) = bind_group(&vars, &leaves, leaf);
         let values: Vec<f64> = (0..n)
-            .map(|r| {
-                let mut bound: HashMap<&str, f64> = vars
-                    .iter()
-                    .map(|&s| match leaves.iter().find(|(l, _)| *l == s) {
-                        Some((_, reps)) if !reps.is_empty() => (s, reps[r]),
-                        _ => (s, leaf(s).0),
-                    })
-                    .collect();
-                for &name in &order {
-                    let value = eval_compiled(deps[name], &bound);
-                    bound.insert(name, value);
-                }
-                eval_compiled(tree, &bound)
-            })
+            .map(|r| replica_value(tree, deps, &order, fixed.clone(), &varying, r))
             .collect();
         if values.iter().all(|v| v.is_finite()) {
             out.type_a.push(uncertainty::type_a(&values).2);
@@ -395,6 +344,100 @@ fn per_replica_points(
         }
     }
     out
+}
+
+fn replica_groups<'a>(
+    tree: &'a Node,
+    deps: &HashMap<&str, &'a Node>,
+    leaf_point: &HashMap<String, (&str, usize, f64)>,
+    run_leaves: &HashMap<String, (usize, bool)>,
+    inputs: &'a PointInputs,
+) -> (ReplicaGroups<'a>, std::collections::HashSet<usize>) {
+    let mut stack: Vec<(&str, bool, Option<usize>)> = tree
+        .iter_variable_identifiers()
+        .map(|v| (v, false, None))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut points = ReplicaGroups::default();
+    let mut on_means = std::collections::HashSet::new();
+    let mut add_leaf = |s: &'a str, under_means: bool, run: Option<usize>| {
+        let Some(&(id, k, _)) = leaf_point.get(s) else {
+            return;
+        };
+        let g = run.unwrap_or(k);
+        if under_means {
+            on_means.insert(g);
+        }
+        let group = points.entry(g).or_default();
+        if !group.iter().any(|(l, _)| *l == s) {
+            group.push((s, inputs.replicas_at(id, k)));
+        }
+    };
+    while let Some((s, under_means, run)) = stack.pop() {
+        if !seen.insert((s, under_means, run)) {
+            continue;
+        }
+        add_leaf(s, under_means, run);
+        let (under_means, run) = match run_leaves.get(s) {
+            Some(&(i, means)) => (under_means || means, Some(i)),
+            None => (under_means, run),
+        };
+        if let Some(t) = deps.get(s) {
+            stack.extend(t.iter_variable_identifiers().map(|v| (v, under_means, run)));
+        }
+    }
+    on_means.extend(shared_groups(&points));
+    (points, on_means)
+}
+
+fn shared_groups(points: &ReplicaGroups) -> Vec<usize> {
+    let mut groups_of: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (&g, leaves) in points {
+        for (l, _) in leaves.iter().filter(|(_, r)| !r.is_empty()) {
+            groups_of.entry(l).or_default().push(g);
+        }
+    }
+    groups_of
+        .into_values()
+        .filter(|gs| gs.len() > 1)
+        .flatten()
+        .collect()
+}
+
+type BoundGroup<'a> = (HashMap<&'a str, f64>, Vec<(&'a str, &'a [f64])>);
+
+fn bind_group<'a>(
+    vars: &[&'a str],
+    leaves: &[(&str, &'a [f64])],
+    leaf: &dyn Fn(&str) -> (f64, f64),
+) -> BoundGroup<'a> {
+    let mut fixed = HashMap::new();
+    let mut varying = Vec::new();
+    for &s in vars {
+        match leaves.iter().find(|(l, _)| *l == s) {
+            Some(&(_, reps)) if !reps.is_empty() => varying.push((s, reps)),
+            _ => {
+                fixed.insert(s, leaf(s).0);
+            }
+        }
+    }
+    (fixed, varying)
+}
+
+fn replica_value<'a>(
+    tree: &Node,
+    deps: &HashMap<&str, &Node>,
+    order: &[&'a str],
+    mut bound: HashMap<&'a str, f64>,
+    varying: &[(&'a str, &[f64])],
+    r: usize,
+) -> f64 {
+    bound.extend(varying.iter().map(|&(s, reps)| (s, reps[r])));
+    for &name in order {
+        let value = eval_compiled(deps[name], &bound);
+        bound.insert(name, value);
+    }
+    eval_compiled(tree, &bound)
 }
 
 struct Load<'a> {
@@ -513,44 +556,14 @@ fn compute_quantities(
 ) -> anyhow::Result<Vec<QuantityComputation>> {
     let mut computed = Vec::with_capacity(quantities.len());
     for &quantity in quantities {
-        let measurement = by_quantity.get(quantity.id.as_str());
+        let measurement = by_quantity.get(quantity.id.as_str()).copied();
         let instrument = measurement.map_or((None, None), |m| m.instrument_for(operator));
-        let values: Vec<f64> = match operator {
-            Some(i) => measurement
-                .and_then(|m| m.operator_replicas.as_ref())
-                .and_then(|ops| ops.get(i))
-                .cloned()
-                .unwrap_or_default(),
-            None => measurement.map(|m| m.values.clone()).unwrap_or_default(),
-        };
-
+        let values = quantity_values(measurement, operator);
         let result = if quantity.is_given {
-            let value = values.first().copied().unwrap_or(f64::NAN);
-            let u_exp = if quantity.has_uncertainty {
-                measurement.and_then(|m| m.given_u).unwrap_or(0.0)
-            } else {
-                0.0
-            };
-            if value.is_nan() {
-                warnings.push(format!(
-                    "El dato \"{}\" ({}) no tiene valor cargado.",
-                    quantity.name, quantity.symbol
-                ));
-            }
-            uncertainty::measured_given(value, u_exp)
+            given_result(quantity, measurement, values, warnings)
         } else {
-            if values.is_empty() {
-                warnings.push(format!(
-                    "La magnitud \"{}\" ({}) no tiene lecturas cargadas.",
-                    quantity.name, quantity.symbol
-                ));
-            }
-            match scale_type_b(quantity, instrument.1, scales, !values.is_empty(), warnings)? {
-                Some(type_b) => uncertainty::measured_with(&values, type_b),
-                None => uncertainty::measured_quantity(&values, None),
-            }
+            measured_result(quantity, instrument.1, values, scales, warnings)?
         };
-
         means.insert(quantity.symbol.clone(), result.mean);
         us.insert(quantity.symbol.clone(), result.u_c);
         computed.push(QuantityComputation {
@@ -560,11 +573,63 @@ fn compute_quantities(
             unit: quantity.unit.clone(),
             instrument_id: instrument.0.map(Into::into),
             scale_id: instrument.1.map(Into::into),
-            values,
+            values: values.to_vec(),
             result,
         });
     }
     Ok(computed)
+}
+
+fn quantity_values(measurement: Option<&MeasurementInput>, operator: Option<usize>) -> &[f64] {
+    match operator {
+        Some(i) => measurement
+            .and_then(|m| m.operator_replicas.as_ref())
+            .and_then(|ops| ops.get(i)),
+        None => measurement.map(|m| &m.values),
+    }
+    .map_or(&[][..], Vec::as_slice)
+}
+
+fn given_result(
+    quantity: &PracticeQuantity,
+    measurement: Option<&MeasurementInput>,
+    values: &[f64],
+    warnings: &mut Vec<String>,
+) -> uncertainty::QuantityResult {
+    let value = values.first().copied().unwrap_or(f64::NAN);
+    let u_exp = if quantity.has_uncertainty {
+        measurement.and_then(|m| m.given_u).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    if value.is_nan() {
+        warnings.push(format!(
+            "El dato \"{}\" ({}) no tiene valor cargado.",
+            quantity.name, quantity.symbol
+        ));
+    }
+    uncertainty::measured_given(value, u_exp)
+}
+
+fn measured_result(
+    quantity: &PracticeQuantity,
+    scale_id: Option<&str>,
+    values: &[f64],
+    scales: &HashMap<String, InstrumentScale>,
+    warnings: &mut Vec<String>,
+) -> anyhow::Result<uncertainty::QuantityResult> {
+    if values.is_empty() {
+        warnings.push(format!(
+            "La magnitud \"{}\" ({}) no tiene lecturas cargadas.",
+            quantity.name, quantity.symbol
+        ));
+    }
+    Ok(
+        match scale_type_b(quantity, scale_id, scales, !values.is_empty(), warnings)? {
+            Some(type_b) => uncertainty::measured_with(values, type_b),
+            None => uncertainty::measured_quantity(values, None),
+        },
+    )
 }
 
 /// Análisis estadístico: media e incertidumbre de cada magnitud y propagación a los mensurandos.
@@ -735,150 +800,43 @@ fn compute_determinations(
         quantities.iter().filter(|q| !q.per_determination).collect();
     let repeated: Vec<&PracticeQuantity> =
         quantities.iter().filter(|q| q.per_determination).collect();
-    let mut means = HashMap::new();
-    let mut us = HashMap::new();
+    let mut ex = Expansion::new(count, &common);
     let common_computed = compute_quantities(
         &common,
         by_quantity,
         scales,
         None,
-        &mut means,
-        &mut us,
+        &mut ex.means,
+        &mut ex.us,
         &mut warnings,
     )?;
+    let per_quantities = (1..=count)
+        .map(|k| ex.quantities_at(k, &repeated, by_quantity, scales))
+        .collect::<anyhow::Result<Vec<_>>>()?;
 
     let repeated_symbols = per_determination_symbols(quantities, results);
-    let per_result = |r: &PracticeResult| repeated_symbols.contains(&r.symbol);
-
-    let label = |k: usize| format!("{} {k}", determinations.label.trim());
-    let mut renamed: HashMap<String, (String, usize)> = HashMap::new();
-    let mut grouped: Vec<(String, Vec<usize>)> = Vec::new();
-    let mut per_quantities = Vec::with_capacity(count);
-    let mut allowed: Vec<String> = common.iter().map(|q| q.symbol.clone()).collect();
-    for k in 1..=count {
-        let mut local_means = HashMap::new();
-        let mut local_us = HashMap::new();
-        let mut local_warnings = Vec::new();
-        let computed = compute_quantities(
-            &repeated,
-            by_quantity,
-            scales,
-            Some(k - 1),
-            &mut local_means,
-            &mut local_us,
-            &mut local_warnings,
-        )?;
-        for w in local_warnings {
-            group_warning(&mut grouped, w, Some(k));
-        }
-        for q in &repeated {
-            let symbol = determination_symbol(&q.symbol, k);
-            means.insert(symbol.clone(), local_means[&q.symbol]);
-            us.insert(symbol.clone(), local_us[&q.symbol]);
-            allowed.push(symbol.clone());
-            renamed.insert(symbol, (q.symbol.clone(), k));
-        }
-        per_quantities.push(computed);
-    }
-
-    let per_results: Vec<&PracticeResult> = results.iter().filter(|r| per_result(r)).collect();
-    let mut expanded: Vec<PracticeResult> =
-        results.iter().filter(|r| !per_result(r)).cloned().collect();
-    for k in 1..=count {
-        for r in &per_results {
-            let symbol = determination_symbol(&r.symbol, k);
-            renamed.insert(symbol.clone(), (r.symbol.clone(), k));
-            expanded.push(PracticeResult {
-                symbol,
-                formula: rename_symbols(&r.formula, |s| {
-                    repeated_symbols
-                        .iter()
-                        .any(|x| x == s)
-                        .then(|| determination_symbol(s, k))
-                }),
-                ..(*r).clone()
-            });
-        }
-    }
-    let mut averaged: HashMap<String, &str> = HashMap::new();
-    let mut average_texts: Vec<(String, String)> = Vec::new();
+    let (per_results, plain): (Vec<&PracticeResult>, Vec<&PracticeResult>) = results
+        .iter()
+        .partition(|r| repeated_symbols.contains(&r.symbol));
+    let mut expanded: Vec<PracticeResult> = plain.into_iter().cloned().collect();
+    expanded.extend(ex.expand_results(&per_results, &repeated_symbols));
     if determinations.average {
-        for r in &per_results {
-            let symbol = format!("{}_medio", r.symbol);
-            let formula = format!(
-                "({})/{count}",
-                (1..=count)
-                    .map(|k| determination_symbol(&r.symbol, k))
-                    .collect::<Vec<_>>()
-                    .join(" + ")
-            );
-            average_texts.push((
-                formula.clone(),
-                format!("promedio de {} en las {count} determinaciones", r.symbol),
-            ));
-            averaged.insert(symbol.clone(), &r.symbol);
-            expanded.push(PracticeResult {
-                symbol,
-                name: format!("{} (promedio)", r.name),
-                formula,
-                ..(*r).clone()
-            });
-        }
+        expanded.extend(ex.average_results(&per_results));
     }
 
     let mut derive_warnings = Vec::new();
-    let (mut derived, _) =
-        derive_results(&expanded, &allowed, &means, &us, &[], &mut derive_warnings)?;
-    for mut w in derive_warnings {
-        for (formula, text) in &average_texts {
-            w = w.replace(formula, text);
-        }
-        let k = std::cell::Cell::new(None);
-        let average = std::cell::Cell::new(false);
-        let cleaned = rename_symbols(&w, |s| {
-            average.set(average.get() || averaged.contains_key(s));
-            renamed.get(s).map(|(base, n)| {
-                k.set(k.get().or(Some(*n)));
-                base.clone()
-            })
-        });
-        group_warning(&mut grouped, cleaned, k.get().filter(|_| !average.get()));
-    }
-    for (text, ks) in grouped {
-        warnings.push(if ks.is_empty() || ks.len() == count {
-            text
-        } else {
-            let list: Vec<String> = ks.iter().map(|k| k.to_string()).collect();
-            format!(
-                "{} {}: {text}",
-                determinations.label.trim(),
-                list.join(", ")
-            )
-        });
-    }
-
-    let formulas: HashMap<&str, &str> = results
-        .iter()
-        .map(|r| (r.symbol.as_str(), r.formula.as_str()))
-        .collect();
-    let mut by_determination: Vec<Vec<DerivedComputation>> =
-        (0..count).map(|_| Vec::new()).collect();
-    let mut shared = Vec::new();
-    for mut d in derived.drain(..) {
-        if let Some(((base, k), formula)) = renamed
-            .get(&d.symbol)
-            .and_then(|r| Some((r, *formulas.get(r.0.as_str())?)))
-        {
-            d.formula = formula.to_string();
-            d.symbol = base.clone();
-            by_determination[k - 1].push(d);
-        } else {
-            if let Some(base) = averaged.get(&d.symbol) {
-                d.formula = format!("promedio de {base} en las {count} determinaciones");
-            }
-            shared.push(d);
-        }
-    }
+    let (derived, _) = derive_results(
+        &expanded,
+        &ex.allowed,
+        &ex.means,
+        &ex.us,
+        &[],
+        &mut derive_warnings,
+    )?;
+    ex.regroup_warnings(derive_warnings);
+    let label = determinations.label.trim();
+    warnings.extend(ex.labeled_warnings(label));
+    let (by_determination, shared) = ex.split_by_determination(derived, results);
 
     Ok(FormAnalysis {
         quantities: common_computed,
@@ -890,7 +848,7 @@ fn compute_determinations(
             .zip(by_determination)
             .enumerate()
             .map(|(i, (quantities, derived))| DeterminationComputation {
-                label: label(i + 1),
+                label: format!("{label} {}", i + 1),
                 quantities,
                 derived,
             })
@@ -903,6 +861,184 @@ fn compute_determinations(
     })
 }
 
+struct Expansion<'a> {
+    count: usize,
+    means: HashMap<String, f64>,
+    us: HashMap<String, f64>,
+    allowed: Vec<String>,
+    renamed: HashMap<String, (String, usize)>,
+    averaged: HashMap<String, &'a str>,
+    average_texts: Vec<(String, String)>,
+    grouped: Vec<(String, Vec<usize>)>,
+}
+
+impl<'a> Expansion<'a> {
+    fn new(count: usize, common: &[&PracticeQuantity]) -> Self {
+        Expansion {
+            count,
+            means: HashMap::new(),
+            us: HashMap::new(),
+            allowed: common.iter().map(|q| q.symbol.clone()).collect(),
+            renamed: HashMap::new(),
+            averaged: HashMap::new(),
+            average_texts: Vec::new(),
+            grouped: Vec::new(),
+        }
+    }
+
+    fn quantities_at(
+        &mut self,
+        k: usize,
+        repeated: &[&PracticeQuantity],
+        by_quantity: &HashMap<&str, &MeasurementInput>,
+        scales: &HashMap<String, InstrumentScale>,
+    ) -> anyhow::Result<Vec<QuantityComputation>> {
+        let mut local_means = HashMap::new();
+        let mut local_us = HashMap::new();
+        let mut local_warnings = Vec::new();
+        let computed = compute_quantities(
+            repeated,
+            by_quantity,
+            scales,
+            Some(k - 1),
+            &mut local_means,
+            &mut local_us,
+            &mut local_warnings,
+        )?;
+        for w in local_warnings {
+            group_warning(&mut self.grouped, w, Some(k));
+        }
+        for q in repeated {
+            let symbol = determination_symbol(&q.symbol, k);
+            self.means.insert(symbol.clone(), local_means[&q.symbol]);
+            self.us.insert(symbol.clone(), local_us[&q.symbol]);
+            self.allowed.push(symbol.clone());
+            self.renamed.insert(symbol, (q.symbol.clone(), k));
+        }
+        Ok(computed)
+    }
+
+    fn expand_results(
+        &mut self,
+        per_results: &[&PracticeResult],
+        repeated_symbols: &[String],
+    ) -> Vec<PracticeResult> {
+        let mut expanded = Vec::with_capacity(per_results.len() * self.count);
+        for k in 1..=self.count {
+            for r in per_results {
+                let symbol = determination_symbol(&r.symbol, k);
+                self.renamed.insert(symbol.clone(), (r.symbol.clone(), k));
+                expanded.push(PracticeResult {
+                    symbol,
+                    formula: rename_symbols(&r.formula, |s| {
+                        repeated_symbols
+                            .iter()
+                            .any(|x| x == s)
+                            .then(|| determination_symbol(s, k))
+                    }),
+                    ..(*r).clone()
+                });
+            }
+        }
+        expanded
+    }
+
+    fn average_results(&mut self, per_results: &[&'a PracticeResult]) -> Vec<PracticeResult> {
+        let count = self.count;
+        per_results
+            .iter()
+            .map(|r| {
+                let symbol = format!("{}_medio", r.symbol);
+                let formula = format!(
+                    "({})/{count}",
+                    (1..=count)
+                        .map(|k| determination_symbol(&r.symbol, k))
+                        .collect::<Vec<_>>()
+                        .join(" + ")
+                );
+                self.average_texts.push((
+                    formula.clone(),
+                    format!("promedio de {} en las {count} determinaciones", r.symbol),
+                ));
+                self.averaged.insert(symbol.clone(), &r.symbol);
+                PracticeResult {
+                    symbol,
+                    name: format!("{} (promedio)", r.name),
+                    formula,
+                    ..(*r).clone()
+                }
+            })
+            .collect()
+    }
+
+    fn regroup_warnings(&mut self, derive_warnings: Vec<String>) {
+        for mut w in derive_warnings {
+            for (formula, text) in &self.average_texts {
+                w = w.replace(formula, text);
+            }
+            let k = std::cell::Cell::new(None);
+            let average = std::cell::Cell::new(false);
+            let cleaned = rename_symbols(&w, |s| {
+                average.set(average.get() || self.averaged.contains_key(s));
+                self.renamed.get(s).map(|(base, n)| {
+                    k.set(k.get().or(Some(*n)));
+                    base.clone()
+                })
+            });
+            group_warning(
+                &mut self.grouped,
+                cleaned,
+                k.get().filter(|_| !average.get()),
+            );
+        }
+    }
+
+    fn labeled_warnings(&mut self, label: &str) -> Vec<String> {
+        let count = self.count;
+        std::mem::take(&mut self.grouped)
+            .into_iter()
+            .map(|(text, ks)| {
+                if ks.is_empty() || ks.len() == count {
+                    return text;
+                }
+                let list: Vec<String> = ks.iter().map(|k| k.to_string()).collect();
+                format!("{label} {}: {text}", list.join(", "))
+            })
+            .collect()
+    }
+
+    fn split_by_determination(
+        &self,
+        derived: Vec<DerivedComputation>,
+        results: &[PracticeResult],
+    ) -> (Vec<Vec<DerivedComputation>>, Vec<DerivedComputation>) {
+        let formulas: HashMap<&str, &str> = results
+            .iter()
+            .map(|r| (r.symbol.as_str(), r.formula.as_str()))
+            .collect();
+        let mut by_determination: Vec<Vec<DerivedComputation>> =
+            (0..self.count).map(|_| Vec::new()).collect();
+        let mut shared = Vec::new();
+        for mut d in derived {
+            if let Some(((base, k), formula)) = self
+                .renamed
+                .get(&d.symbol)
+                .and_then(|r| Some((r, *formulas.get(r.0.as_str())?)))
+            {
+                d.formula = formula.to_string();
+                d.symbol = base.clone();
+                by_determination[k - 1].push(d);
+            } else {
+                if let Some(base) = self.averaged.get(&d.symbol) {
+                    d.formula = format!("promedio de {base} en las {} determinaciones", self.count);
+                }
+                shared.push(d);
+            }
+        }
+        (by_determination, shared)
+    }
+}
+
 type PointSeries = Vec<(f64, f64)>;
 type BuiltPoints = (PointSeries, Vec<String>, Vec<PointContext>, [Node; 2]);
 
@@ -911,8 +1047,23 @@ pub type PointContext = HashMap<String, f64>;
 fn per_point_quantity_symbols(quantities: &[PracticeQuantity]) -> impl Iterator<Item = &str> {
     quantities
         .iter()
-        .filter(|q| q.per_point && !q.is_given)
+        .filter(|q| q.measured_per_point())
         .map(|q| q.symbol.as_str())
+}
+
+fn used_point_us<'a>(
+    per_point: &[&'a PracticeQuantity],
+    used: impl Fn(&str) -> bool,
+    by_quantity: &HashMap<&str, &MeasurementInput>,
+    scales: &HashMap<String, InstrumentScale>,
+    warnings: &mut Vec<String>,
+) -> PointUs<'a> {
+    let used_per_point: Vec<&PracticeQuantity> = per_point
+        .iter()
+        .copied()
+        .filter(|q| used(&q.symbol))
+        .collect();
+    point_uncertainties(&used_per_point, by_quantity, scales, warnings)
 }
 
 struct PointInputs<'a> {
@@ -923,6 +1074,14 @@ struct PointInputs<'a> {
 }
 
 impl<'a> PointInputs<'a> {
+    fn replicas_at(&self, id: &str, k: usize) -> &[f64] {
+        self.point_matrix
+            .get(id)
+            .and_then(|m| m.get(k))
+            .filter(|_| !self.broadcastable.contains(id))
+            .map_or(&[][..], Vec::as_slice)
+    }
+
     fn new(quantities: &'a [PracticeQuantity], measurements: &'a [MeasurementInput]) -> Self {
         let given_ids: std::collections::HashSet<&str> = quantities
             .iter()
@@ -931,7 +1090,7 @@ impl<'a> PointInputs<'a> {
             .collect();
         let shared_ids: std::collections::HashSet<&str> = quantities
             .iter()
-            .filter(|q| !q.per_point || q.is_given)
+            .filter(|q| !q.measured_per_point())
             .map(|q| q.id.as_str())
             .collect();
         let shared_repr = |m: &MeasurementInput| -> f64 {
@@ -1006,97 +1165,25 @@ pub(crate) fn build_points(
 ) -> anyhow::Result<BuiltPoints> {
     let mut warnings = Vec::new();
     let magnitude_symbols: Vec<String> = quantities.iter().map(|q| q.symbol.clone()).collect();
-
     let inputs = PointInputs::new(quantities, measurements);
-    let PointInputs {
-        point_values,
-        symbol_to_id,
-        ..
-    } = &inputs;
-    let per_point_syms: std::collections::HashSet<&str> =
-        per_point_quantity_symbols(quantities).collect();
-
     let (compiled_intermediates, axis_symbols) =
         compile_intermediates(magnitude_symbols, intermediates)?;
     let x_tree = compile_formula(x_formula, &axis_symbols)?;
     let y_tree = compile_formula(y_formula, &axis_symbols)?;
-    let intermediate_symbols: std::collections::HashSet<&str> = compiled_intermediates
-        .iter()
-        .map(|(it, _)| it.symbol.as_str())
-        .collect();
-
     let axis_refs: std::collections::HashSet<&str> = x_tree
         .iter_variable_identifiers()
         .chain(y_tree.iter_variable_identifiers())
         .collect();
-    let mut needed: std::collections::HashSet<&str> = compiled_intermediates
-        .iter()
-        .filter(|(it, _)| axis_refs.contains(it.symbol.as_str()))
-        .map(|(it, _)| it.symbol.as_str())
-        .collect();
-    for (it, tree) in compiled_intermediates.iter().rev() {
-        if needed.contains(it.symbol.as_str()) {
-            for v in tree.iter_variable_identifiers() {
-                if intermediate_symbols.contains(v) {
-                    needed.insert(v);
-                }
-            }
-        }
-    }
-
-    let mut conditioning: std::collections::HashSet<&str> = axis_refs
-        .iter()
-        .copied()
-        .filter(|s| per_point_syms.contains(s))
-        .collect();
-    for (it, tree) in &compiled_intermediates {
-        if needed.contains(it.symbol.as_str()) {
-            for v in tree.iter_variable_identifiers() {
-                if per_point_syms.contains(v) {
-                    conditioning.insert(v);
-                }
-            }
-        }
-    }
-
-    let lengths: Vec<usize> = conditioning
-        .iter()
-        .filter_map(|sym| symbol_to_id.get(sym))
-        .map(|id| point_values.get(id).map_or(0, |v| v.len()))
-        .collect();
-    let n_points = lengths.iter().copied().min().unwrap_or(0);
-    if lengths.iter().any(|&l| l != n_points) {
-        warnings.push(
-            "Las magnitudes tienen distinta cantidad de puntos; se usa la menor cantidad comun."
-                .into(),
-        );
-    }
+    let conditioning = conditioning_symbols(quantities, &compiled_intermediates, &axis_refs);
+    let n_points = common_point_count(&conditioning, &inputs, &mut warnings);
     if n_points < 2 {
         anyhow::bail!("{too_few_msg}");
     }
 
-    let magnitude_at = |id: &str, i: usize| -> f64 {
-        point_values
-            .get(id)
-            .and_then(|v| v.get(i).or_else(|| v.last()))
-            .copied()
-            .unwrap_or(f64::NAN)
-    };
-
     let mut points = Vec::with_capacity(n_points);
     let mut contexts = Vec::with_capacity(n_points);
     for i in 0..n_points {
-        let mut context: PointContext = quantities
-            .iter()
-            .map(|q| (q.symbol.clone(), magnitude_at(q.id.as_str(), i)))
-            .collect();
-        let mut intermediate_values: HashMap<&str, Vec<f64>> = HashMap::new();
-        for (it, tree) in &compiled_intermediates {
-            let replicas = point_intermediate(it.on_means, tree, &inputs, &intermediate_values, i);
-            context.insert(it.symbol.clone(), mean(&replicas));
-            intermediate_values.insert(it.symbol.as_str(), replicas);
-        }
-
+        let context = point_context(quantities, &compiled_intermediates, &inputs, i);
         let bound: HashMap<&str, f64> = context.iter().map(|(k, v)| (k.as_str(), *v)).collect();
         let x = eval_compiled(&x_tree, &bound);
         let y = eval_compiled(&y_tree, &bound);
@@ -1109,6 +1196,94 @@ pub(crate) fn build_points(
         contexts.push(context);
     }
     Ok((points, warnings, contexts, [x_tree, y_tree]))
+}
+
+fn needed_intermediates<'a>(
+    compiled_intermediates: &'a CompiledIntermediates,
+    axis_refs: &std::collections::HashSet<&str>,
+) -> std::collections::HashSet<&'a str> {
+    let intermediate_symbols: std::collections::HashSet<&str> = compiled_intermediates
+        .iter()
+        .map(|(it, _)| it.symbol.as_str())
+        .collect();
+    let mut needed: std::collections::HashSet<&str> = intermediate_symbols
+        .iter()
+        .copied()
+        .filter(|s| axis_refs.contains(s))
+        .collect();
+    for (it, tree) in compiled_intermediates.iter().rev() {
+        if needed.contains(it.symbol.as_str()) {
+            needed.extend(
+                tree.iter_variable_identifiers()
+                    .filter(|v| intermediate_symbols.contains(v)),
+            );
+        }
+    }
+    needed
+}
+
+fn conditioning_symbols<'a>(
+    quantities: &'a [PracticeQuantity],
+    compiled_intermediates: &'a CompiledIntermediates,
+    axis_refs: &std::collections::HashSet<&'a str>,
+) -> std::collections::HashSet<&'a str> {
+    let per_point_syms: std::collections::HashSet<&str> =
+        per_point_quantity_symbols(quantities).collect();
+    let needed = needed_intermediates(compiled_intermediates, axis_refs);
+    compiled_intermediates
+        .iter()
+        .filter(|(it, _)| needed.contains(it.symbol.as_str()))
+        .flat_map(|(_, tree)| tree.iter_variable_identifiers())
+        .chain(axis_refs.iter().copied())
+        .filter(|s| per_point_syms.contains(s))
+        .collect()
+}
+
+fn common_point_count(
+    conditioning: &std::collections::HashSet<&str>,
+    inputs: &PointInputs,
+    warnings: &mut Vec<String>,
+) -> usize {
+    let lengths: Vec<usize> = conditioning
+        .iter()
+        .filter_map(|sym| inputs.symbol_to_id.get(sym))
+        .map(|id| inputs.point_values.get(id).map_or(0, |v| v.len()))
+        .collect();
+    let n_points = lengths.iter().copied().min().unwrap_or(0);
+    if lengths.iter().any(|&l| l != n_points) {
+        warnings.push(
+            "Las magnitudes tienen distinta cantidad de puntos; se usa la menor cantidad comun."
+                .into(),
+        );
+    }
+    n_points
+}
+
+fn point_context(
+    quantities: &[PracticeQuantity],
+    compiled_intermediates: &CompiledIntermediates,
+    inputs: &PointInputs,
+    i: usize,
+) -> PointContext {
+    let magnitude_at = |id: &str| -> f64 {
+        inputs
+            .point_values
+            .get(id)
+            .and_then(|v| v.get(i).or_else(|| v.last()))
+            .copied()
+            .unwrap_or(f64::NAN)
+    };
+    let mut context: PointContext = quantities
+        .iter()
+        .map(|q| (q.symbol.clone(), magnitude_at(q.id.as_str())))
+        .collect();
+    let mut intermediate_values: HashMap<&str, Vec<f64>> = HashMap::new();
+    for (it, tree) in compiled_intermediates {
+        let replicas = point_intermediate(it.on_means, tree, inputs, &intermediate_values, i);
+        context.insert(it.symbol.clone(), mean(&replicas));
+        intermediate_values.insert(it.symbol.as_str(), replicas);
+    }
+    context
 }
 
 fn mean(values: &[f64]) -> f64 {
@@ -1980,7 +2155,7 @@ pub fn compute_regresion(
         .collect();
     let shared: Vec<&PracticeQuantity> = quantities
         .iter()
-        .filter(|q| !q.per_point || q.is_given)
+        .filter(|q| !q.measured_per_point())
         .collect();
     let mut means: HashMap<String, f64> = HashMap::new();
     let mut us: HashMap<String, f64> = HashMap::new();
@@ -2051,14 +2226,15 @@ pub fn compute_regresion(
     );
     let per_point: Vec<&PracticeQuantity> = quantities
         .iter()
-        .filter(|q| q.per_point && !q.is_given)
+        .filter(|q| q.measured_per_point())
         .collect();
-    let used_per_point: Vec<&PracticeQuantity> = per_point
-        .iter()
-        .copied()
-        .filter(|q| used.contains(&q.symbol))
-        .collect();
-    let point_us = point_uncertainties(&used_per_point, &by_quantity, scales, &mut warnings);
+    let point_us = used_point_us(
+        &per_point,
+        |s| used.contains(s),
+        &by_quantity,
+        scales,
+        &mut warnings,
+    );
     let run = RunCtx {
         means: Some(&means),
         exact: Some(&exact),
@@ -2329,54 +2505,17 @@ fn derive_results(
 ) -> anyhow::Result<(Vec<DerivedComputation>, CompiledResults)> {
     let mut scope = allowed.to_vec();
     scope.extend(results.iter().map(|r| r.symbol.clone()));
-    let index: HashMap<&str, usize> = results
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.symbol.as_str(), i))
-        .collect();
-    let mut trees: Vec<Option<Node>> = Vec::with_capacity(results.len());
-    for result in results {
-        match compile_formula(&result.formula, &scope) {
-            Ok(tree) => trees.push(Some(tree)),
-            Err(e) => {
-                warnings.push(skipped("el mensurando", &result.symbol, &e));
-                trees.push(None);
-            }
-        }
-    }
-    let vars_of = |i: usize| -> Vec<String> {
-        trees[i].as_ref().map_or_else(Vec::new, |tree| {
-            tree.iter_variable_identifiers()
-                .filter(|v| !CONSTANTS.iter().any(|(name, _)| name == v))
-                .map(|s| s.to_string())
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect()
-        })
-    };
-    let uses: Vec<Vec<usize>> = (0..results.len())
-        .map(|i| {
-            if trees[i].is_none() {
-                return vec![i];
-            }
-            vars_of(i)
-                .iter()
-                .filter_map(|v| index.get(v.as_str()).copied())
-                .collect()
-        })
-        .collect();
-    let (order, blocked) = super::formula::chain_order(&uses);
-    for &i in &blocked {
-        if trees[i].is_some() {
-            warnings.push(format!(
-                "No se calculó el mensurando {}: depende de sí mismo o de un mensurando que no se pudo calcular. Revisá su fórmula en la práctica.",
-                results[i].symbol
-            ));
-        }
+    let trees = compile_results(results, &scope, warnings);
+    let (order, blocked) = super::formula::chain_order(&result_uses(results, &trees));
+    for &i in blocked.iter().filter(|&&i| trees[i].is_some()) {
+        warnings.push(format!(
+            "No se calculó el mensurando {}: depende de sí mismo o de un mensurando que no se pudo calcular. Revisá su fórmula en la práctica.",
+            results[i].symbol
+        ));
     }
 
     let mut computed: Vec<Option<DerivedComputation>> = (0..results.len()).map(|_| None).collect();
-    let mut notes: Vec<Vec<String>> = vec![Vec::new(); results.len()];
+    let mut notes: Vec<Option<String>> = vec![None; results.len()];
     {
         let formulas: HashMap<&str, &Node> = results
             .iter()
@@ -2397,24 +2536,9 @@ fn derive_results(
                     u_by_symbol.get(s).copied().unwrap_or(0.0),
                 ),
             };
-            let Propagated { value, u, kink } = propagate(tree, &formulas, &leaf, factors);
-            let note = &mut notes[i];
-            if !value.is_finite() {
-                note.push(format!(
-                    "El mensurando \"{}\" ({} = {}) no dio un valor finito; revisa la formula y las lecturas (p. ej. division por cero).",
-                    result.name, result.symbol, result.formula
-                ));
-            } else if result.has_uncertainty && !u.is_finite() {
-                note.push(format!(
-                    "La incertidumbre del mensurando \"{}\" ({} = {}) no se puede calcular con estos valores: la fórmula no es derivable ahí (p. ej. una raíz en 0).",
-                    result.name, result.symbol, result.formula
-                ));
-            } else if result.has_uncertainty && kink && u > 0.0 {
-                note.push(format!(
-                    "El mensurando \"{}\" ({} = {}) cae justo en un quiebre de la fórmula (un valor absoluto en 0 o un mínimo/máximo empatado): la incertidumbre se calculó con una sola de las ramas (la de mayor incertidumbre), así que puede no ser exacta.",
-                    result.name, result.symbol, result.formula
-                ));
-            }
+            let propagated = propagate(tree, &formulas, &leaf, factors);
+            notes[i] = result_note(result, &propagated);
+            let Propagated { value, u, .. } = propagated;
             if !result.has_uncertainty {
                 exact.insert(result.symbol.as_str(), value);
             }
@@ -2439,6 +2563,72 @@ fn derive_results(
         .collect();
     let derived = computed.into_iter().flatten().collect();
     Ok((derived, compiled))
+}
+
+fn compile_results(
+    results: &[PracticeResult],
+    scope: &[String],
+    warnings: &mut Vec<String>,
+) -> Vec<Option<Node>> {
+    results
+        .iter()
+        .map(|result| match compile_formula(&result.formula, scope) {
+            Ok(tree) => Some(tree),
+            Err(e) => {
+                warnings.push(skipped("el mensurando", &result.symbol, &e));
+                None
+            }
+        })
+        .collect()
+}
+
+fn result_uses(results: &[PracticeResult], trees: &[Option<Node>]) -> Vec<Vec<usize>> {
+    let index: HashMap<&str, usize> = results
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.symbol.as_str(), i))
+        .collect();
+    trees
+        .iter()
+        .enumerate()
+        .map(|(i, tree)| {
+            let Some(tree) = tree else {
+                return vec![i];
+            };
+            tree.iter_variable_identifiers()
+                .filter(|v| !CONSTANTS.iter().any(|(name, _)| name == v))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|v| index.get(v).copied())
+                .collect()
+        })
+        .collect()
+}
+
+fn result_note(result: &PracticeResult, propagated: &Propagated) -> Option<String> {
+    let Propagated { value, u, kink } = *propagated;
+    let PracticeResult {
+        name,
+        symbol,
+        formula,
+        has_uncertainty,
+        ..
+    } = result;
+    if !value.is_finite() {
+        Some(format!(
+            "El mensurando \"{name}\" ({symbol} = {formula}) no dio un valor finito; revisa la formula y las lecturas (p. ej. division por cero)."
+        ))
+    } else if *has_uncertainty && !u.is_finite() {
+        Some(format!(
+            "La incertidumbre del mensurando \"{name}\" ({symbol} = {formula}) no se puede calcular con estos valores: la fórmula no es derivable ahí (p. ej. una raíz en 0)."
+        ))
+    } else if *has_uncertainty && kink && u > 0.0 {
+        Some(format!(
+            "El mensurando \"{name}\" ({symbol} = {formula}) cae justo en un quiebre de la fórmula (un valor absoluto en 0 o un mínimo/máximo empatado): la incertidumbre se calculó con una sola de las ramas (la de mayor incertidumbre), así que puede no ser exacta."
+        ))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -2751,7 +2941,7 @@ fn run_curva(
     let scalar_qtys: Vec<&PracticeQuantity> = definition
         .quantities
         .iter()
-        .filter(|q| !q.per_point || q.is_given)
+        .filter(|q| !q.measured_per_point())
         .collect();
     let mut symbols: Vec<String> = scalar_qtys.iter().map(|q| q.symbol.clone()).collect();
     let by_quantity: HashMap<&str, &MeasurementInput> = measurements
@@ -2777,9 +2967,18 @@ fn run_curva(
             .collect(),
         &definition.intermediates,
     )?;
-    let point_us = curve_point_us(
-        &definition.quantities,
-        &compiled_intermediates,
+    let used: std::collections::HashSet<&str> = compiled_intermediates
+        .iter()
+        .flat_map(|(_, tree)| tree.iter_variable_identifiers())
+        .collect();
+    let per_point: Vec<&PracticeQuantity> = definition
+        .quantities
+        .iter()
+        .filter(|q| q.measured_per_point())
+        .collect();
+    let point_us = used_point_us(
+        &per_point,
+        |s| used.contains(s),
         &by_quantity,
         scales,
         &mut analysis.warnings,
@@ -2822,25 +3021,6 @@ fn run_curva(
     )?
     .0;
     Ok(analysis)
-}
-
-fn curve_point_us<'a>(
-    quantities: &'a [PracticeQuantity],
-    compiled_intermediates: &CompiledIntermediates,
-    by_quantity: &HashMap<&str, &MeasurementInput>,
-    scales: &HashMap<String, InstrumentScale>,
-    warnings: &mut Vec<String>,
-) -> PointUs<'a> {
-    let used_per_point: Vec<&PracticeQuantity> = quantities
-        .iter()
-        .filter(|q| q.per_point && !q.is_given)
-        .filter(|q| {
-            compiled_intermediates
-                .iter()
-                .any(|(_, tree)| tree.iter_variable_identifiers().any(|v| v == q.symbol))
-        })
-        .collect();
-    point_uncertainties(&used_per_point, by_quantity, scales, warnings)
 }
 
 fn add_curve_maximum(

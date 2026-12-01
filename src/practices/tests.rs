@@ -1015,7 +1015,7 @@ async fn the_library_loads_p3_as_two_parts() {
     for symbol in ["R", "Rint", "C", "T_oc", "tmedio"] {
         assert_eq!(def.quantity_part(symbol), Some("p3-relajacion-directa"));
         let q = def.quantities.iter().find(|q| q.symbol == symbol).unwrap();
-        assert!(!q.per_point || q.is_given, "{symbol} no es una serie");
+        assert!(!q.measured_per_point(), "{symbol} no es una serie");
     }
     for symbol in ["f", "a", "b"] {
         assert_eq!(def.quantity_part(symbol), Some("p3-relajacion-desfasaje"));

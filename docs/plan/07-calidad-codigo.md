@@ -166,7 +166,7 @@ tests de siempre. Las funciones de complejidad son las 69 de
 | M4 | `test(rutas): tests de integración de auth, entregas, cursos e instrumentos` | Router en memoria con `tower::ServiceExt::oneshot`, el mismo patrón que los tests de `src/routes/practice_admin.rs`. | Cobertura de líneas ≥ 70 % en `routes/auth.rs`, `routes/submissions.rs`, `routes/courses.rs` y `routes/instruments.rs`. Logrado: 91,0 %, 93,2 %, 99,3 % y 98,2 % (Rust total 85,5 % → 91,9 %). |
 | M5.1 | `refactor(motor): partir compute_regresion` | `compute_regresion` (ciclomática 52, cognitiva 66) se parte en etapas con nombre (`shared_loads`, `line_factors`, `axis_point_us`, `AggregateEnv`, …). Antes, tests que maten los mutantes no detectados de la función. | `compute_regresion` y sus funciones nuevas bajo los umbrales; sin mutantes no detectados nuevos. |
 | M5.2 | `refactor(motor): partir analyze_definition y run_kind_raw` | `analyze_definition` (29/50) y `run_kind_raw` (16/32), con el mismo método: primero los tests de mutantes, después el refactor. | Esas funciones bajo los umbrales; sin mutantes no detectados nuevos. Logrado: `analyze_definition` 7/5 y `run_kind_raw` 4/1; la etapa más alta es `add_curve_maximum` (7/11). Los 3 mutantes no detectados de antes (instrumentos sin determinaciones, magnitudes por punto de una curva y empate del máximo) quedan cubiertos. |
-| M5.3 | `refactor(motor): complejidad restante de engines.rs` | `build_points`, `compute_determinations`, `per_replica_points`, `compute_quantities` y `derive_results`, con el mismo método. Además, `compute_regresion` y `curve_point_us` comparten en un helper la elección de las magnitudes por punto con incertidumbre propia (`per_point && !is_given` y usadas en alguna fórmula), que hoy está duplicada (review de #185). | Ninguna función de `engines.rs` sobre los umbrales. |
+| M5.3 | `refactor(motor): complejidad restante de engines.rs` | `build_points`, `compute_determinations`, `per_replica_points`, `compute_quantities` y `derive_results`, con el mismo método. Además, `compute_regresion` y `curve_point_us` comparten en un helper la elección de las magnitudes por punto con incertidumbre propia (`per_point && !is_given` y usadas en alguna fórmula), que hoy está duplicada (review de #185). | Ninguna función de `engines.rs` sobre los umbrales. Logrado: `per_replica_points` 6/6, `compute_quantities` 4/4, `compute_determinations` 5/1, `build_points` 8/5 y `derive_results` 4/5. `curve_point_us` desaparece en favor de `used_point_us`. Los 3 mutantes no detectados de antes (réplicas compartidas, aviso en todas las determinaciones y quiebre sin incertidumbre) y el que apareció después (promedio con nombre de una determinación) quedan cubiertos. |
 | M6 | `refactor(motor): complejidad de submission.rs y dual.rs` | `create_form_submission`, `check_student_result_symbols`, `update_form_submission`, `eval_dual` y `function`, con tests para los mutantes no detectados de esos archivos. | Esos archivos sin funciones sobre los umbrales. |
 | M7 | `refactor(practicas): complejidad de routes/practice_admin.rs` | Las 14 funciones (3 de prioridad 1 y 11 de prioridad 2). Si el diff crece mucho, se parte en dos PRs por prioridad. | El archivo sin funciones sobre los umbrales. |
 | M8 | `refactor(frontend): complejidad de formularios y análisis` | `forms.js` (5), `lib.js` (4), `analysis.js`, `forms-draft.js` y `forms-chrono.js`. | Esos archivos sin funciones sobre los umbrales. |
@@ -187,6 +187,17 @@ tests de siempre. Las funciones de complejidad son las 69 de
   - `subgroups_for_course` (`src/courses/subgroup.rs`) deja de hacer una consulta por subgrupo
     (N+1).
   - `submission_list_for_user` (`src/submissions/mod.rs`) unifica sus dos consultas casi iguales.
+
+**Corrección pendiente** (del review de #186, en una PR `fix(motor)` aparte porque cambia
+comportamiento): `Expansion::regroup_warnings` (`src/computation/engines.rs`) pasa
+`rename_symbols` sobre todo el aviso, también sobre el nombre visible del mensurando, y la
+determinación del aviso la fija el primer símbolo renombrado que aparece. Un nombre que parece un
+símbolo generado (por ejemplo `f__2`) se muestra cambiado (`f`) y el aviso se atribuye a la
+determinación del nombre y no a la que falló: con `f` llamado `f__2` y la determinación 1 en
+1/0, sale «Medida 2: El mensurando "f" (f = …)». Pasa con los promedios y con cualquier aviso por
+determinación. Hay que renombrar solo los símbolos y que el test
+`an_average_named_after_one_determination_is_not_blamed_on_it` (que hoy solo mira el prefijo)
+compruebe también el nombre y la determinación.
 
 **Orden.** Primero lo barato y lo que corrige riesgos (M1–M3). Después M4, porque los tests de rutas
 cubren los refactors de M7, M11 y M12. Los refactors del motor (M5 y M6) agregan sus tests de

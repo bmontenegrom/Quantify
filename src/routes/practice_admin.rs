@@ -559,7 +559,7 @@ fn line_correlation_warnings(def: &practices::PracticeDefinition) -> Vec<Problem
         .filter(|s| {
             def.quantities
                 .iter()
-                .any(|q| q.symbol == *s && q.per_point && !q.is_given)
+                .any(|q| q.symbol == *s && q.measured_per_point())
         })
         .collect();
     let point_results = def.point_results.iter().map(|pr| {
@@ -1782,7 +1782,7 @@ fn aggregate_scope(view: &practices::PracticeDefinition, exclude_id: Option<&str
     let mut allowed: Vec<String> = view
         .quantities
         .iter()
-        .filter(|q| !q.per_point || q.is_given)
+        .filter(|q| !q.measured_per_point())
         .map(|q| q.symbol.clone())
         .collect();
     allowed.extend(view.results.iter().map(|r| r.symbol.clone()));
@@ -1805,7 +1805,7 @@ fn aggregate_scope(view: &practices::PracticeDefinition, exclude_id: Option<&str
     let endpoint_bases = view
         .quantities
         .iter()
-        .filter(|q| q.per_point && !q.is_given)
+        .filter(|q| q.measured_per_point())
         .map(|q| q.symbol.clone())
         .chain(view.intermediates.iter().map(|it| it.symbol.clone()));
     for base in endpoint_bases {
@@ -2157,7 +2157,7 @@ fn uses_series(def: &practices::PracticeDefinition, x: &str, y: &str) -> Result<
     let mut series: Vec<String> = view
         .quantities
         .iter()
-        .filter(|q| q.per_point && !q.is_given)
+        .filter(|q| q.measured_per_point())
         .map(|q| q.symbol.clone())
         .collect();
     for it in &view.intermediates {
@@ -2241,7 +2241,7 @@ fn result_scope_in(def: &practices::PracticeDefinition) -> Vec<String> {
     let shared = def
         .quantities
         .iter()
-        .filter(|q| !q.per_point || q.is_given)
+        .filter(|q| !q.measured_per_point())
         .map(|q| q.symbol.clone())
         .chain(def.results.iter().map(|r| r.symbol.clone()));
     match def.analysis_kind.as_deref() {
@@ -2252,7 +2252,7 @@ fn result_scope_in(def: &practices::PracticeDefinition) -> Vec<String> {
             let per_point: Vec<&str> = def
                 .quantities
                 .iter()
-                .filter(|q| q.per_point && !q.is_given)
+                .filter(|q| q.measured_per_point())
                 .map(|q| q.symbol.as_str())
                 .chain(def.intermediates.iter().map(|it| it.symbol.as_str()))
                 .collect();
@@ -5461,7 +5461,7 @@ mod tests {
         let series: Vec<String> = def
             .quantities
             .iter()
-            .filter(|q| q.per_point && !q.is_given)
+            .filter(|q| q.measured_per_point())
             .map(|q| q.symbol.clone())
             .collect();
         def.sections.push(practices::PracticeSection {

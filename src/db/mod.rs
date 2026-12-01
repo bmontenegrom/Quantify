@@ -175,6 +175,18 @@ pub struct PracticeQuantity {
     pub default_u: Option<f64>,
 }
 
+impl PracticeQuantity {
+    /// Una magnitud medida en cada punto de la serie (por punto y no dato).
+    ///
+    /// ```
+    /// let q = quantify::db::PracticeQuantity { per_point: true, is_given: true, ..Default::default() };
+    /// assert!(!q.measured_per_point());
+    /// ```
+    pub fn measured_per_point(&self) -> bool {
+        self.per_point && !self.is_given
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, FromRow)]
 #[serde(default)]
 pub struct PracticeResult {
