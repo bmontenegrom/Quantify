@@ -43,7 +43,7 @@ function partSuffix(title) {
 export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, title = null) {
   const rows = compareResults(autoDerived, studentResults, tolerances);
   if (!rows.length) return "";
-  const uTag = rows.some((r) => r.hasUncertainty) ? ` (± ${U_LABEL})` : "";
+  const uTag = rows.some((r) => r.hasUncertainty && (r.auto.u > 0 || r.student?.u > 0)) ? ` (± ${U_LABEL})` : "";
   const hasVerdicts = rows.some((r) => r.verdict != null);
   const verdictCell = (r) => {
     if (!hasVerdicts) return "";
