@@ -223,7 +223,7 @@ function quantitiesTableMarkup(quantities) {
 
 export function derivedBlockMarkup(derived, heading = "Mensurandos") {
   if (!derived.length) return "";
-  const uTag = derived.some(hasUncertainty) ? ` <span class="submission-meta">± ${U_LABEL}</span>` : "";
+  const uTag = derived.some((d) => hasUncertainty(d) && d.u_expanded > 0) ? ` <span class="submission-meta">± ${U_LABEL}</span>` : "";
   return `
     ${heading ? `<h3>${escapeHtml(heading)}${uTag}</h3>` : uTag ? `<p>${uTag}</p>` : ""}
     <div class="metrics">
@@ -286,7 +286,7 @@ function aggregatesMarkup(aggregates) {
     <h3>Mensurandos agregados</h3>
     <div class="data-table-wrap">
       <table class="data-table">
-        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor${aggregates.some(hasUncertainty) ? ` ± ${U_LABEL}` : ""}</th></tr></thead>
+        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor${aggregates.some((a) => hasUncertainty(a) && a.u_expanded > 0) ? ` ± ${U_LABEL}` : ""}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;

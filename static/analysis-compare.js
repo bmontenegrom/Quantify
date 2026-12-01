@@ -3,6 +3,7 @@ import { U_LABEL, escapeHtml, symbolHtml, unitHtml, measureText, format, num, pc
 export function measuredVsTheoreticalMarkup(quantities, derived, pairs) {
   const rows = compareMeasuredVsTheoretical(quantities, derived, pairs);
   if (!rows.length) return "";
+  const uTag = rows.some((r) => r.exp.u > 0 || r.teo.u > 0) ? ` (± ${U_LABEL})` : "";
   return `
     <h3>Medido vs teórico (automático)</h3>
     <p class="submission-meta">Cada magnitud medida comparada con el valor teórico que calcula el programa (con su U propagada).</p>
@@ -10,7 +11,7 @@ export function measuredVsTheoreticalMarkup(quantities, derived, pairs) {
       <table class="data-table compare-table measured-vs-theoretical">
         <thead>
           <tr>
-            <th>Magnitud</th><th>Medido (± ${U_LABEL})</th><th>Teórico (± ${U_LABEL})</th>
+            <th>Magnitud</th><th>Medido${uTag}</th><th>Teórico${uTag}</th>
             <th>Δ valor</th><th>Δ valor (%)</th><th>Δ U</th><th>Δ U (%)</th>
           </tr>
         </thead>
@@ -42,6 +43,7 @@ function partSuffix(title) {
 export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, title = null) {
   const rows = compareResults(autoDerived, studentResults, tolerances);
   if (!rows.length) return "";
+  const uTag = rows.some((r) => r.hasUncertainty) ? ` (± ${U_LABEL})` : "";
   const hasVerdicts = rows.some((r) => r.verdict != null);
   const verdictCell = (r) => {
     if (!hasVerdicts) return "";
@@ -55,7 +57,7 @@ export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, t
       <table class="data-table compare-table">
         <thead>
           <tr>
-            <th>Mensurando</th><th>Automático (± ${U_LABEL})</th><th>Tus cálculos (± ${U_LABEL})</th>
+            <th>Mensurando</th><th>Automático${uTag}</th><th>Tus cálculos${uTag}</th>
             <th>Δ valor</th><th>Δ valor (%)</th><th>Δ U</th><th>Δ U (%)</th>
             ${hasVerdicts ? "<th>Veredicto</th>" : ""}
           </tr>

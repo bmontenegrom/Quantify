@@ -9,11 +9,11 @@ export function regressionMarkup(regression) {
   return `
     <div class="metrics">
       <div class="metric">
-        <div class="metric-label">Pendiente${uTag(regression.u_slope)}</div>
+        <div class="metric-label">Pendiente${uTag(Math.max(regression.u_slope ?? 0, regression.u_slope_total ?? 0))}</div>
         ${lineUncertainty(regression, regression.slope, regression.u_slope, regression.u_slope_total)}
       </div>
       <div class="metric">
-        <div class="metric-label">Intercepto${uTag(regression.u_intercept)}</div>
+        <div class="metric-label">Intercepto${uTag(Math.max(regression.u_intercept ?? 0, regression.u_intercept_total ?? 0))}</div>
         ${lineUncertainty(regression, regression.intercept, regression.u_intercept, regression.u_intercept_total)}
       </div>
       <div class="metric">

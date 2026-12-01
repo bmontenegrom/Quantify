@@ -28,3 +28,8 @@ test("regressionMarkup sin incertidumbre (dos puntos) no muestra la etiqueta de 
   const html = regressionMarkup({ ...base, points: [[0, 1], [1, 3]], u_slope: 0, u_intercept: 0 });
   assert.ok(!html.includes("U (k = 2)"));
 });
+
+test("regressionMarkup con U solo por las compartidas igual dice cuál es", () => {
+  const html = regressionMarkup({ ...base, u_slope: 0, u_intercept: 0, u_slope_total: 0.15, u_intercept_total: 0.25, shared: ["dx"] });
+  assert.equal(html.match(/± U \(k = 2\)/g).length, 2);
+});

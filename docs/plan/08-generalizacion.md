@@ -110,7 +110,8 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
    - Del review de #194: sacar a un alumno de un grupo (`remove_group_member`,
      `src/courses/group.rs`) también borra ese grupo como su grupo por defecto (y su subgrupo), y
      elegir "— sin grupo —" en "Mi cuenta" lo borra (hoy `/auth/profile` ignora el valor vacío y
-     el grupo anterior queda).
+     el grupo anterior queda). Lo mismo con "— sin mesa —": hoy queda la fila vieja de
+     `user_default_tables` y el formulario sigue exigiendo esa mesa.
 6. **`feat(grupos): nombre opcional del subgrupo`**: `subgroup_names(group_id, number, name)`; lo
    editan los integrantes y el docente; se muestra como "2 · Los Ohmios" en entregas, invitaciones y
    filtros.
