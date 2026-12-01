@@ -223,8 +223,9 @@ function quantitiesTableMarkup(quantities) {
 
 export function derivedBlockMarkup(derived, heading = "Mensurandos") {
   if (!derived.length) return "";
+  const uTag = derived.some(hasUncertainty) ? ` <span class="submission-meta">± ${U_LABEL}</span>` : "";
   return `
-    ${heading ? `<h3>${escapeHtml(heading)} <span class="submission-meta">± ${U_LABEL}</span></h3>` : `<p class="submission-meta">± ${U_LABEL}</p>`}
+    ${heading ? `<h3>${escapeHtml(heading)}${uTag}</h3>` : uTag ? `<p>${uTag}</p>` : ""}
     <div class="metrics">
       ${derived
         .map(
@@ -257,7 +258,7 @@ function pointResultsMarkup(pointResults) {
     return `<tr><td>${i + 1}</td>${cells}</tr>`;
   }).join("");
   return `
-    <h3>Por corrida <span class="submission-meta">± ${U_LABEL}</span></h3>
+    <h3>Por corrida${pointResults.some((p) => p.u_expanded?.some((u) => u > 0)) ? ` <span class="submission-meta">± ${U_LABEL}</span>` : ""}</h3>
     <div class="data-table-wrap">
       <table class="data-table">
         <thead><tr><th>#</th>${headers}</tr></thead>
@@ -285,7 +286,7 @@ function aggregatesMarkup(aggregates) {
     <h3>Mensurandos agregados</h3>
     <div class="data-table-wrap">
       <table class="data-table">
-        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor ± ${U_LABEL}</th></tr></thead>
+        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor${aggregates.some(hasUncertainty) ? ` ± ${U_LABEL}` : ""}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;

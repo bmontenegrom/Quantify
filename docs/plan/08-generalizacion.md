@@ -93,6 +93,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      por `course_staff` para docentes. Prácticas (globales) las edita `docente_admin` y admin.
    - Usuarios: solo admin crea/edita docentes y admins; `docente_admin` crea estudiantes.
    - Tests de rutas (`src/routes/tests.rs`) por rol: qué puede y qué no.
+   - Del review de #194: `is_last_admin` y `update_user` (`src/routes/courses.rs`) van en la misma
+     transacción (`begin_write`). Hoy dos pedidos simultáneos que bajan de rol a dos admins
+     distintos pueden dejar el sistema sin admin.
 4. **`feat(usuarios): pantallas por rol`** (front): pestañas según rol (`canReview` → por permiso),
    "Personal del curso" en la edición de curso, selector de rol limitado.
 
@@ -104,6 +107,10 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      `user_default_tables` pasa a `group_members.subgroup_number`. Se borran `practice_subgroups` y
      `practice_subgroup_members` (y `src/courses/subgroup.rs` se reescribe sobre lo nuevo).
    - API, JS, textos, E2E y golden con "subgrupo".
+   - Del review de #194: sacar a un alumno de un grupo (`remove_group_member`,
+     `src/courses/group.rs`) también borra ese grupo como su grupo por defecto (y su subgrupo), y
+     elegir "— sin grupo —" en "Mi cuenta" lo borra (hoy `/auth/profile` ignora el valor vacío y
+     el grupo anterior queda).
 6. **`feat(grupos): nombre opcional del subgrupo`**: `subgroup_names(group_id, number, name)`; lo
    editan los integrantes y el docente; se muestra como "2 · Los Ohmios" en entregas, invitaciones y
    filtros.
@@ -136,7 +143,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 10. **`feat(incertidumbres): k configurable por práctica`**: `PracticeConfig.expansion`
     (`{mode: "k", k}`), `EXPANSION_K` pasa a parámetro del motor; editor y versionado. El U dado de
-    cátedra sigue con k = 2 salvo que se indique.
+    cátedra sigue con k = 2 salvo que se indique. `EXPANSION_K` y `U_LABEL` de `static/lib.js`
+    (#194) dejan de ser constantes: el k y su etiqueta vienen en el análisis que manda el servidor,
+    así el front no puede quedar desfasado del motor.
 11. **`feat(incertidumbres): grados de libertad efectivos`**: ν por fuente (tipo A `n−1`, tipo B y
     datos de cátedra ∞, regresión `n−2`), Welch–Satterthwaite sobre las contribuciones de
     `propagated_u`; se muestra ν_eff, sin cambiar U. Tests de mutantes del motor como en M5/M6.

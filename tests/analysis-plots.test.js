@@ -23,3 +23,8 @@ test("regressionMarkup muestra pendiente y ordenada con U = k·u y dice cuál es
   assert.ok(html.includes("1 ± 0,4"));
   assert.equal(html.match(/± U \(k = 2\)/g).length, 2);
 });
+
+test("regressionMarkup sin incertidumbre (dos puntos) no muestra la etiqueta de U", () => {
+  const html = regressionMarkup({ ...base, points: [[0, 1], [1, 3]], u_slope: 0, u_intercept: 0 });
+  assert.ok(!html.includes("U (k = 2)"));
+});

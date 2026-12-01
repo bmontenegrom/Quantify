@@ -1,6 +1,7 @@
 import { EXPANSION_K, U_LABEL, escapeHtml, format, measureText, regressionPlot, scatterPlot } from "./lib.js";
 
 let plotCount = 0;
+const uTag = (u) => (u > 0 ? ` <span class="submission-meta">± ${U_LABEL}</span>` : "");
 const isClipped = (p) => [p.ex, p.ey].some((bar) => bar?.clipped.some(Boolean));
 
 export function regressionMarkup(regression) {
@@ -8,11 +9,11 @@ export function regressionMarkup(regression) {
   return `
     <div class="metrics">
       <div class="metric">
-        <div class="metric-label">Pendiente <span class="submission-meta">± ${U_LABEL}</span></div>
+        <div class="metric-label">Pendiente${uTag(regression.u_slope)}</div>
         ${lineUncertainty(regression, regression.slope, regression.u_slope, regression.u_slope_total)}
       </div>
       <div class="metric">
-        <div class="metric-label">Intercepto <span class="submission-meta">± ${U_LABEL}</span></div>
+        <div class="metric-label">Intercepto${uTag(regression.u_intercept)}</div>
         ${lineUncertainty(regression, regression.intercept, regression.u_intercept, regression.u_intercept_total)}
       </div>
       <div class="metric">
