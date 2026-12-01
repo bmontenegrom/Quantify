@@ -5948,3 +5948,134 @@ fn a_shared_quantity_at_a_kink_of_an_axis_warns() {
     );
     assert_eq!(a.regression.unwrap().shared, ["m"]);
 }
+
+fn curva_definition(
+    quantities: Vec<PracticeQuantity>,
+    intermediates: Vec<PracticeIntermediate>,
+    results: Vec<PracticeResult>,
+) -> crate::practices::PracticeDefinition {
+    crate::practices::PracticeDefinition {
+        analysis_kind: Some("curva".into()),
+        quantities,
+        intermediates,
+        results,
+        curves: vec![crate::practices::PracticeCurve {
+            id: "c".into(),
+            practice_id: "p".into(),
+            position: 0,
+            x_formula: "px".into(),
+            y_formula: "py".into(),
+            x_log: false,
+        }],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn analyze_curva_max_keeps_the_first_point_on_a_tie() {
+    let (pool, _dir) = setup().await;
+    let def = curva_definition(
+        vec![quantity("px"), quantity("py")],
+        vec![],
+        vec![result("r", "px_at_py_max")],
+    );
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 4.0]),
+        measurement("py", &[1.0, 3.0, 3.0]),
+    ];
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let r = a.derived.iter().find(|d| d.symbol == "r").expect("r");
+    assert_eq!(r.value, 2.0);
+}
+
+#[tokio::test]
+async fn analyze_curva_scalar_in_intermediate_keeps_its_uncertainty() {
+    let (pool, _dir) = setup().await;
+    let mut k = quantity("k");
+    k.per_point = false;
+    let def = curva_definition(
+        vec![quantity("px"), quantity("py"), k],
+        vec![intermediate("D", "px*k", false)],
+        vec![],
+    );
+    let measurements = vec![
+        measurement("px", &[1.0, 3.0]),
+        measurement("py", &[1.0, 2.0]),
+        measurement("k", &[2.0, 2.2]),
+    ];
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let d = intermediate_u(&a, "D");
+    assert!(close(d.u[0], 0.1, 1e-9), "{:?}", d.u);
+    assert!(close(d.u[1], 0.3, 1e-9), "{:?}", d.u);
+}
+
+#[tokio::test]
+async fn analyze_rejects_instruments_on_a_quantity_without_determinations() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![quantity("a")],
+        ..Default::default()
+    };
+    let measurements = vec![MeasurementInput {
+        operator_instruments: Some(vec![]),
+        ..measurement("a", &[1.0])
+    }];
+    let err = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no lleva un instrumento"), "{err}");
+}
+
+#[tokio::test]
+async fn analyze_rejects_instruments_on_a_given_quantity_per_determination() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![PracticeQuantity {
+            per_determination: true,
+            is_given: true,
+            ..quantity("a")
+        }],
+        ..Default::default()
+    };
+    let measurements = vec![MeasurementInput {
+        operator_instruments: Some(vec![]),
+        ..measurement("a", &[1.0])
+    }];
+    let err = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no lleva un instrumento"), "{err}");
+}
+
+#[tokio::test]
+async fn analyze_rejects_a_scale_from_another_instrument() {
+    let (pool, _dir) = setup().await;
+    db::seed_academic(&pool).await.unwrap();
+    crate::instruments::seed_instruments(&pool, "fisica-experimental-i-2026")
+        .await
+        .unwrap();
+    let (scale_id,): (String,) = sqlx::query_as("SELECT id FROM instrument_scales LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![quantity("a")],
+        ..Default::default()
+    };
+    let measurements = vec![MeasurementInput {
+        instrument_id: Some("otro".into()),
+        scale_id: Some(scale_id),
+        ..measurement("a", &[1.0])
+    }];
+    let err = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("no pertenece al instrumento"),
+        "{err}"
+    );
+}

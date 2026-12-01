@@ -2477,85 +2477,127 @@ pub async fn analyze_definition(
                 quantity.symbol
             );
         }
-        if measurement.operator_replicas.is_some()
-            && !(quantity.per_determination
-                && definition
-                    .quantity_determinations(&quantity.symbol)
-                    .is_some())
-        {
+        check_measurement(definition, quantity, measurement)?;
+    }
+    let scales = load_scales(pool, measurements).await?;
+    check_scales(measurements, &scales)?;
+    if definition.parts.is_empty() {
+        return run_kind(definition, &scales, measurements);
+    }
+    analyze_parts(definition, &scales, measurements)
+}
+
+fn check_measurement(
+    definition: &crate::practices::PracticeDefinition,
+    quantity: &PracticeQuantity,
+    measurement: &MeasurementInput,
+) -> anyhow::Result<()> {
+    let determinations = quantity
+        .per_determination
+        .then(|| definition.quantity_determinations(&quantity.symbol))
+        .flatten();
+    if measurement.operator_replicas.is_some() && determinations.is_none() {
+        anyhow::bail!(
+            "\"{}\" ({}) no se carga por determinación: va como un único grupo de lecturas",
+            quantity.name,
+            quantity.symbol
+        );
+    }
+    check_instruments(quantity, measurement)?;
+    if let Some(d) = determinations {
+        check_determinations(definition, quantity, measurement, d)?;
+    }
+    if let Some(n) = quantity.slot_count {
+        check_slots(quantity, measurement, n)?;
+    }
+    Ok(())
+}
+
+fn check_instruments(
+    quantity: &PracticeQuantity,
+    measurement: &MeasurementInput,
+) -> anyhow::Result<()> {
+    if measurement.operator_instruments.is_some()
+        && (!quantity.per_determination || quantity.is_given)
+    {
+        anyhow::bail!(
+            "\"{}\" ({}) no lleva un instrumento por determinación",
+            quantity.name,
+            quantity.symbol
+        );
+    }
+    let instruments = measurement
+        .operator_instruments
+        .as_ref()
+        .map_or(0, Vec::len);
+    if instruments > measurement.operator_replicas.as_ref().map_or(0, Vec::len) {
+        anyhow::bail!(
+            "\"{}\" ({}) trae instrumentos para más determinaciones que lecturas",
+            quantity.name,
+            quantity.symbol
+        );
+    }
+    Ok(())
+}
+
+fn check_determinations(
+    definition: &crate::practices::PracticeDefinition,
+    quantity: &PracticeQuantity,
+    measurement: &MeasurementInput,
+    d: &crate::practices::Determinations,
+) -> anyhow::Result<()> {
+    if !measurement.values.is_empty() || measurement.point_replicas.is_some() {
+        anyhow::bail!(
+            "\"{}\" ({}) se carga en cada determinación ({} 1, {} 2…), no como un único valor",
+            quantity.name,
+            quantity.symbol,
+            d.label.trim(),
+            d.label.trim()
+        );
+    }
+    let groups = measurement.operator_replicas.as_ref().map_or(0, Vec::len);
+    if groups > d.count as usize {
+        let place = definition
+            .part_of_quantity(&quantity.symbol)
+            .map_or("la práctica".to_string(), |p| {
+                format!("la parte \"{}\"", p.title)
+            });
+        anyhow::bail!(
+            "\"{}\" ({}) trae lecturas para {groups} determinaciones, pero {place} tiene {}",
+            quantity.name,
+            quantity.symbol,
+            d.count
+        );
+    }
+    Ok(())
+}
+
+fn check_slots(
+    quantity: &PracticeQuantity,
+    measurement: &MeasurementInput,
+    n: i64,
+) -> anyhow::Result<()> {
+    let nested = [&measurement.point_replicas, &measurement.operator_replicas];
+    let all = measurement
+        .values
+        .iter()
+        .chain(nested.into_iter().flatten().flatten().flatten());
+    for &v in all {
+        if v.fract() != 0.0 || !(1.0..=n as f64).contains(&v) {
             anyhow::bail!(
-                "\"{}\" ({}) no se carga por determinación: va como un único grupo de lecturas",
+                "\"{}\" ({}) tiene que ser una de las ranuras, un entero de 1 a {n} (se cargó {v})",
                 quantity.name,
                 quantity.symbol
             );
-        }
-        if measurement.operator_instruments.is_some()
-            && (!quantity.per_determination || quantity.is_given)
-        {
-            anyhow::bail!(
-                "\"{}\" ({}) no lleva un instrumento por determinación",
-                quantity.name,
-                quantity.symbol
-            );
-        }
-        let instruments = measurement
-            .operator_instruments
-            .as_ref()
-            .map_or(0, Vec::len);
-        if instruments > measurement.operator_replicas.as_ref().map_or(0, Vec::len) {
-            anyhow::bail!(
-                "\"{}\" ({}) trae instrumentos para más determinaciones que lecturas",
-                quantity.name,
-                quantity.symbol
-            );
-        }
-        if quantity.per_determination {
-            if let Some(d) = definition.quantity_determinations(&quantity.symbol) {
-                let groups = measurement.operator_replicas.as_ref().map_or(0, Vec::len);
-                if !measurement.values.is_empty() || measurement.point_replicas.is_some() {
-                    anyhow::bail!(
-                        "\"{}\" ({}) se carga en cada determinación ({} 1, {} 2…), no como un único valor",
-                        quantity.name,
-                        quantity.symbol,
-                        d.label.trim(),
-                        d.label.trim()
-                    );
-                }
-                if groups > d.count as usize {
-                    let place = definition
-                        .part_of_quantity(&quantity.symbol)
-                        .map_or("la práctica".to_string(), |p| {
-                            format!("la parte \"{}\"", p.title)
-                        });
-                    anyhow::bail!(
-                        "\"{}\" ({}) trae lecturas para {groups} determinaciones, pero {place} tiene {}",
-                        quantity.name,
-                        quantity.symbol,
-                        d.count
-                    );
-                }
-            }
-        }
-        if let Some(n) = quantity.slot_count {
-            let nested = [&measurement.point_replicas, &measurement.operator_replicas];
-            let all = measurement
-                .values
-                .iter()
-                .chain(nested.into_iter().flatten().flatten().flatten());
-            for &v in all {
-                if v.fract() != 0.0 || !(1.0..=n as f64).contains(&v) {
-                    anyhow::bail!(
-                        "\"{}\" ({}) tiene que ser una de las ranuras, un entero de 1 a {n} (se cargó {v})",
-                        quantity.name,
-                        quantity.symbol
-                    );
-                }
-            }
         }
     }
+    Ok(())
+}
 
-    let scales = load_scales(pool, measurements).await?;
-
+fn check_scales(
+    measurements: &[MeasurementInput],
+    scales: &HashMap<String, InstrumentScale>,
+) -> anyhow::Result<()> {
     for (instrument_id, scale_id) in measurements.iter().flat_map(|m| m.all_instruments()) {
         if let (Some(instrument_id), Some(scale)) =
             (instrument_id, scale_id.and_then(|s| scales.get(s)))
@@ -2565,34 +2607,36 @@ pub async fn analyze_definition(
             }
         }
     }
+    Ok(())
+}
 
-    if definition.parts.is_empty() {
-        return run_kind(definition, &scales, measurements);
-    }
+fn analyze_parts(
+    definition: &crate::practices::PracticeDefinition,
+    scales: &HashMap<String, InstrumentScale>,
+    measurements: &[MeasurementInput],
+) -> anyhow::Result<FormAnalysis> {
     let shared = definition.shared_view();
-    let mut analysis = run_kind(&shared, &scales, &measurements_of(&shared, measurements))?;
+    let mut analysis = run_kind(&shared, scales, &measurements_of(&shared, measurements))?;
     let shared_symbols: Vec<&str> = shared
         .quantities
         .iter()
         .map(|q| q.symbol.as_str())
         .collect();
     let shared_results: Vec<&str> = shared.results.iter().map(|r| r.symbol.as_str()).collect();
-    for part in &definition.parts {
-        if !definition.part_has_content(part) {
-            continue;
-        }
+    for part in definition
+        .parts
+        .iter()
+        .filter(|p| definition.part_has_content(p))
+    {
         let view = definition.part_view(part);
-        let mut part_analysis = match run_kind(
-            &view,
-            &scales,
-            &measurements_of(&view, measurements),
-        ) {
+        let mut part_analysis = match run_kind(&view, scales, &measurements_of(&view, measurements))
+        {
             Ok(part_analysis) => part_analysis,
             Err(e) => {
                 analysis.warnings.push(format!(
-                        "No se pudo calcular la parte \"{}\": {e}. Revisá su configuración en la práctica.",
-                        part.title
-                    ));
+                    "No se pudo calcular la parte \"{}\": {e}. Revisá su configuración en la práctica.",
+                    part.title
+                ));
                 continue;
             }
         };
@@ -2642,157 +2686,193 @@ fn run_kind_raw(
     scales: &HashMap<String, InstrumentScale>,
     measurements: &[MeasurementInput],
 ) -> anyhow::Result<FormAnalysis> {
-    if definition.analysis_kind.as_deref() == Some("regresion_lineal") {
-        let (Some(x_formula), Some(y_formula)) = (
-            definition.x_formula.as_deref(),
-            definition.y_formula.as_deref(),
-        ) else {
-            anyhow::bail!(
-                "la practica es de regresion pero no tiene definidas las formulas de los ejes"
-            );
-        };
-        return compute_regresion(
+    match definition.analysis_kind.as_deref() {
+        Some("regresion_lineal") => run_regresion(definition, scales, measurements),
+        Some("curva") => run_curva(definition, scales, measurements),
+        _ => compute(
             &definition.quantities,
-            &definition.intermediates,
             &definition.results,
-            &definition.point_results,
-            &definition.aggregates,
             scales,
-            x_formula,
-            y_formula,
             measurements,
-        );
+            definition.determinations.as_ref(),
+        ),
     }
+}
 
-    if definition.analysis_kind.as_deref() == Some("curva") {
-        if definition.curves.is_empty() {
-            anyhow::bail!("la practica es de curva pero no tiene curvas definidas");
-        }
-        let curves: Vec<CurveSpec> = definition
-            .curves
-            .iter()
-            .map(|c| CurveSpec {
-                x_formula: &c.x_formula,
-                y_formula: &c.y_formula,
-                x_log: c.x_log,
-            })
-            .collect();
-        let (mut analysis, contexts) = compute_curva(
-            &definition.quantities,
-            &definition.intermediates,
-            &curves,
-            measurements,
-        )?;
-        let scalar_qtys: Vec<&PracticeQuantity> = definition
+fn run_regresion(
+    definition: &crate::practices::PracticeDefinition,
+    scales: &HashMap<String, InstrumentScale>,
+    measurements: &[MeasurementInput],
+) -> anyhow::Result<FormAnalysis> {
+    let (Some(x_formula), Some(y_formula)) = (
+        definition.x_formula.as_deref(),
+        definition.y_formula.as_deref(),
+    ) else {
+        anyhow::bail!(
+            "la practica es de regresion pero no tiene definidas las formulas de los ejes"
+        );
+    };
+    compute_regresion(
+        &definition.quantities,
+        &definition.intermediates,
+        &definition.results,
+        &definition.point_results,
+        &definition.aggregates,
+        scales,
+        x_formula,
+        y_formula,
+        measurements,
+    )
+}
+
+fn run_curva(
+    definition: &crate::practices::PracticeDefinition,
+    scales: &HashMap<String, InstrumentScale>,
+    measurements: &[MeasurementInput],
+) -> anyhow::Result<FormAnalysis> {
+    if definition.curves.is_empty() {
+        anyhow::bail!("la practica es de curva pero no tiene curvas definidas");
+    }
+    let curves: Vec<CurveSpec> = definition
+        .curves
+        .iter()
+        .map(|c| CurveSpec {
+            x_formula: &c.x_formula,
+            y_formula: &c.y_formula,
+            x_log: c.x_log,
+        })
+        .collect();
+    let (mut analysis, contexts) = compute_curva(
+        &definition.quantities,
+        &definition.intermediates,
+        &curves,
+        measurements,
+    )?;
+    let scalar_qtys: Vec<&PracticeQuantity> = definition
+        .quantities
+        .iter()
+        .filter(|q| !q.per_point || q.is_given)
+        .collect();
+    let mut symbols: Vec<String> = scalar_qtys.iter().map(|q| q.symbol.clone()).collect();
+    let by_quantity: HashMap<&str, &MeasurementInput> = measurements
+        .iter()
+        .map(|m| (m.quantity_id.as_str(), m))
+        .collect();
+    let mut means = HashMap::new();
+    let mut us = HashMap::new();
+    analysis.quantities = compute_quantities(
+        &scalar_qtys,
+        &by_quantity,
+        scales,
+        None,
+        &mut means,
+        &mut us,
+        &mut analysis.warnings,
+    )?;
+    let (compiled_intermediates, _) = compile_intermediates(
+        definition
             .quantities
             .iter()
-            .filter(|q| !q.per_point || q.is_given)
-            .collect();
-        let mut symbols: Vec<String> = scalar_qtys.iter().map(|q| q.symbol.clone()).collect();
-        let by_quantity: HashMap<&str, &MeasurementInput> = measurements
-            .iter()
-            .map(|m| (m.quantity_id.as_str(), m))
-            .collect();
-        let mut means = HashMap::new();
-        let mut us = HashMap::new();
-        analysis.quantities = compute_quantities(
-            &scalar_qtys,
-            &by_quantity,
-            scales,
-            None,
+            .map(|q| q.symbol.clone())
+            .collect(),
+        &definition.intermediates,
+    )?;
+    let point_us = curve_point_us(
+        &definition.quantities,
+        &compiled_intermediates,
+        &by_quantity,
+        scales,
+        &mut analysis.warnings,
+    );
+    let formulas: HashMap<&str, &Node> = compiled_intermediates
+        .iter()
+        .map(|(it, tree)| (it.symbol.as_str(), tree))
+        .collect();
+    let run = RunCtx::new(
+        PointInputs::new(&definition.quantities, measurements),
+        &definition.quantities,
+        &compiled_intermediates,
+        &formulas,
+        &point_us,
+        &us,
+    );
+    (analysis.intermediates, _) =
+        intermediate_uncertainties(&run, &contexts, &mut analysis.warnings);
+    let per_point_syms: Vec<String> = per_point_quantity_symbols(&definition.quantities)
+        .map(String::from)
+        .chain(definition.intermediates.iter().map(|it| it.symbol.clone()))
+        .collect();
+    for s in &per_point_syms {
+        add_curve_maximum(
+            s,
+            &per_point_syms,
+            &contexts,
             &mut means,
             &mut us,
-            &mut analysis.warnings,
-        )?;
-        let (compiled_intermediates, _) = compile_intermediates(
-            definition
-                .quantities
+            &mut symbols,
+        );
+    }
+    analysis.derived = derive_results(
+        &definition.results,
+        &symbols,
+        &means,
+        &us,
+        &[],
+        &mut analysis.warnings,
+    )?
+    .0;
+    Ok(analysis)
+}
+
+fn curve_point_us<'a>(
+    quantities: &'a [PracticeQuantity],
+    compiled_intermediates: &CompiledIntermediates,
+    by_quantity: &HashMap<&str, &MeasurementInput>,
+    scales: &HashMap<String, InstrumentScale>,
+    warnings: &mut Vec<String>,
+) -> PointUs<'a> {
+    let used_per_point: Vec<&PracticeQuantity> = quantities
+        .iter()
+        .filter(|q| q.per_point && !q.is_given)
+        .filter(|q| {
+            compiled_intermediates
                 .iter()
-                .map(|q| q.symbol.clone())
-                .collect(),
-            &definition.intermediates,
-        )?;
-        let used_per_point: Vec<&PracticeQuantity> = definition
-            .quantities
-            .iter()
-            .filter(|q| q.per_point && !q.is_given)
-            .filter(|q| {
-                compiled_intermediates
-                    .iter()
-                    .any(|(_, tree)| tree.iter_variable_identifiers().any(|v| v == q.symbol))
-            })
-            .collect();
-        let point_us = point_uncertainties(
-            &used_per_point,
-            &by_quantity,
-            scales,
-            &mut analysis.warnings,
-        );
-        let formulas: HashMap<&str, &Node> = compiled_intermediates
-            .iter()
-            .map(|(it, tree)| (it.symbol.as_str(), tree))
-            .collect();
-        let run = RunCtx::new(
-            PointInputs::new(&definition.quantities, measurements),
-            &definition.quantities,
-            &compiled_intermediates,
-            &formulas,
-            &point_us,
-            &us,
-        );
-        (analysis.intermediates, _) =
-            intermediate_uncertainties(&run, &contexts, &mut analysis.warnings);
-        let per_point_syms: Vec<String> = per_point_quantity_symbols(&definition.quantities)
-            .map(String::from)
-            .chain(definition.intermediates.iter().map(|it| it.symbol.clone()))
-            .collect();
-        for s in &per_point_syms {
-            let mut best: Option<(usize, f64)> = None;
-            for (i, ctx) in contexts.iter().enumerate() {
-                if let Some(&v) = ctx.get(s) {
-                    if v.is_finite() && best.is_none_or(|(_, bv)| v > bv) {
-                        best = Some((i, v));
-                    }
-                }
-            }
-            let Some((idx, max_value)) = best else {
-                continue;
-            };
-            let max_symbol = format!("{s}_max");
-            means.insert(max_symbol.clone(), max_value);
-            us.insert(max_symbol.clone(), 0.0);
-            symbols.push(max_symbol);
-            for t in &per_point_syms {
-                if t == s {
-                    continue;
-                }
-                if let Some(&tv) = contexts[idx].get(t) {
-                    let at_symbol = format!("{t}_at_{s}_max");
-                    means.insert(at_symbol.clone(), tv);
-                    us.insert(at_symbol.clone(), 0.0);
-                    symbols.push(at_symbol);
-                }
+                .any(|(_, tree)| tree.iter_variable_identifiers().any(|v| v == q.symbol))
+        })
+        .collect();
+    point_uncertainties(&used_per_point, by_quantity, scales, warnings)
+}
+
+fn add_curve_maximum(
+    s: &str,
+    per_point_syms: &[String],
+    contexts: &[PointContext],
+    means: &mut HashMap<String, f64>,
+    us: &mut HashMap<String, f64>,
+    symbols: &mut Vec<String>,
+) {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, ctx) in contexts.iter().enumerate() {
+        if let Some(&v) = ctx.get(s) {
+            if v.is_finite() && best.is_none_or(|(_, bv)| v > bv) {
+                best = Some((i, v));
             }
         }
-        analysis.derived = derive_results(
-            &definition.results,
-            &symbols,
-            &means,
-            &us,
-            &[],
-            &mut analysis.warnings,
-        )?
-        .0;
-        return Ok(analysis);
     }
-
-    compute(
-        &definition.quantities,
-        &definition.results,
-        scales,
-        measurements,
-        definition.determinations.as_ref(),
-    )
+    let Some((idx, max_value)) = best else {
+        return;
+    };
+    let mut put = |symbol: String, value: f64| {
+        means.insert(symbol.clone(), value);
+        us.insert(symbol.clone(), 0.0);
+        symbols.push(symbol);
+    };
+    put(format!("{s}_max"), max_value);
+    for t in per_point_syms.iter().filter(|t| *t != s) {
+        if let Some(&tv) = contexts[idx].get(t) {
+            put(format!("{t}_at_{s}_max"), tv);
+        }
+    }
 }
 
 async fn load_scales(
