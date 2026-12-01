@@ -359,6 +359,15 @@ fn validate_password(password: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+fn email_taken(err: anyhow::Error) -> AppError {
+    match err.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Database(db)) if db.is_unique_violation() => {
+            AppError::conflict("ya existe un usuario con ese email")
+        }
+        _ => AppError::from(err),
+    }
+}
+
 fn is_valid_email(email: &str) -> bool {
     let email = email.trim();
     let Some((local, domain)) = email.split_once('@') else {

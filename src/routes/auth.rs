@@ -1,6 +1,6 @@
 use super::{
-    compute_csrf, current_user, is_valid_email, session_cookie, session_token, validate_password,
-    Health, SharedState,
+    compute_csrf, current_user, email_taken, is_valid_email, session_cookie, session_token,
+    validate_password, Health, SharedState,
 };
 use crate::{db, error::AppError};
 use axum::{
@@ -150,7 +150,8 @@ pub(super) async fn update_profile(
             role: user.role,
         },
     )
-    .await?
+    .await
+    .map_err(email_taken)?
     .ok_or_else(|| AppError::not_found("usuario no encontrado"))?;
     tx.commit().await?;
 

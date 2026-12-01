@@ -345,7 +345,7 @@ async fn the_default_group_must_be_one_of_the_student() {
 
     let taken = json!({ "display_name": "Otra", "email": TEACHER.0, "default_group_id": group_id, "default_table_number": 3 });
     let (status, _) = app.post("/auth/profile", &session, taken).await;
-    assert!(!status.is_success());
+    assert_eq!(status, StatusCode::CONFLICT);
     let (_, me) = app.get("/auth/me", Some(&session)).await;
     assert_eq!(me["user"]["display_name"], "Ana");
     assert_eq!(me["user"]["default_table_number"], 2);
@@ -435,6 +435,22 @@ async fn students_and_anonymous_users_cannot_manage_courses_or_users() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = app.get("/academic/context", None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_repeated_email_is_a_conflict() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let user = |email: &str| json!({ "email": email, "display_name": "Repetido", "role": "estudiante", "password": "clave-segura" });
+    let (status, body) = app.post("/users", &teacher, user(STUDENT.0)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"], "ya existe un usuario con ese email");
+
+    let student = app.user_id(&teacher, STUDENT.0).await;
+    let (status, _) = app
+        .post(&format!("/users/{student}"), &teacher, user(TEACHER.0))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
