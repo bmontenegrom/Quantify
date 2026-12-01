@@ -4054,6 +4054,35 @@ fn a_quantity_missing_in_every_determination_warns_once() {
 }
 
 #[test]
+fn an_average_named_after_one_determination_is_not_blamed_on_it() {
+    let mut t = quantity("T");
+    t.per_determination = true;
+    let f = PracticeResult {
+        name: "f__2".into(),
+        ..det_result("f", "1/T")
+    };
+    let a = compute(
+        &[t],
+        &[f],
+        &HashMap::new(),
+        &[MeasurementInput {
+            operator_replicas: Some(vec![vec![2.0], vec![0.0], vec![4.0]]),
+            operator_instruments: None,
+            ..measurement("T", &[])
+        }],
+        Some(&determinations(true)),
+    )
+    .unwrap();
+    let average: Vec<_> = a
+        .warnings
+        .iter()
+        .filter(|w| w.contains("f_medio"))
+        .collect();
+    assert_eq!(average.len(), 1, "{:?}", a.warnings);
+    assert!(!average[0].starts_with("Medida"), "{:?}", a.warnings);
+}
+
+#[test]
 fn a_result_named_like_a_generated_symbol_does_not_crash() {
     let mut t = quantity("T");
     t.per_determination = true;
@@ -6077,5 +6106,89 @@ async fn analyze_rejects_a_scale_from_another_instrument() {
     assert!(
         err.to_string().contains("no pertenece al instrumento"),
         "{err}"
+    );
+}
+
+#[test]
+fn a_warning_in_every_determination_has_no_label() {
+    let mut t = quantity("T");
+    t.per_determination = true;
+    let measurements = vec![MeasurementInput {
+        operator_replicas: Some(vec![vec![], vec![], vec![]]),
+        ..measurement("T", &[])
+    }];
+    let a = compute(
+        &[t],
+        &[det_result("f", "1/T")],
+        &HashMap::new(),
+        &measurements,
+        Some(&determinations(false)),
+    )
+    .unwrap();
+    assert!(
+        a.warnings
+            .iter()
+            .any(|w| w == "La magnitud \"T\" (T) no tiene lecturas cargadas."),
+        "{:?}",
+        a.warnings
+    );
+    assert!(
+        !a.warnings.iter().any(|w| w.starts_with("Medida")),
+        "{:?}",
+        a.warnings
+    );
+}
+
+#[test]
+fn a_reading_shared_by_two_endpoints_propagates_on_the_means() {
+    let quantities = vec![quantity("px"), quantity("py"), amp("V"), amp("t")];
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), fab_scale())].into();
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0]),
+        measurement("py", &[2.0, 4.1, 5.9]),
+        on_scale("V", vec![vec![10.0, 10.2, 9.8], vec![20.0, 20.4, 19.6]]),
+        on_scale("t", vec![vec![5.0, 5.1, 4.9], vec![5.0, 5.2, 4.9]]),
+    ];
+    let a = with_aggregates(
+        &quantities,
+        &[
+            intermediate("Q", "V/t", false),
+            intermediate("W", "V/t + V", true),
+        ],
+        &[aggregate("x", "Q_last + V_last"), aggregate("w", "W_last")],
+        &scales,
+        &measurements,
+    );
+    assert!(
+        close(aggregate_u(&a, "x"), aggregate_u(&a, "w"), 1e-12),
+        "{} vs {}",
+        aggregate_u(&a, "x"),
+        aggregate_u(&a, "w")
+    );
+}
+
+#[test]
+fn a_kink_without_uncertainty_does_not_warn() {
+    let a = PracticeQuantity {
+        is_given: true,
+        per_point: false,
+        ..quantity("a")
+    };
+    let analysis = compute(
+        &[a],
+        &[result("r", "math::abs(a) - math::abs(a)")],
+        &HashMap::new(),
+        &[MeasurementInput {
+            given_u: Some(0.2),
+            ..measurement("a", &[0.0])
+        }],
+        None,
+    )
+    .unwrap();
+    assert_eq!(analysis.derived[0].u, 0.0);
+    assert!(
+        !analysis.warnings.iter().any(|w| w.contains("quiebre")),
+        "{:?}",
+        analysis.warnings
     );
 }
