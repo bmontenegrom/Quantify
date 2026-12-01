@@ -194,6 +194,9 @@ comportamiento): `Expansion::regroup_warnings` (`src/computation/engines.rs`) pa
 determinación del aviso la fijaba el primer símbolo renombrado. Con `f` llamado `f__2` y la
 determinación 1 en 1/0, salía «Medida 2: El mensurando "f" (f = …)». Ahora los nombres
 (`"{name}"`) se copian sin cambios (`rename_outside`) y solo se renombran los símbolos.
+Mejora posible (review de #187): que `derive_results` marque cada aviso con su mensurando al
+crearlo, en vez de deducir mensurando y determinación del texto. Eso eliminaría `rename_outside` y
+el reemplazo de `average_texts`, pero cambia la firma que comparten todos los motores.
 
 **Orden.** Primero lo barato y lo que corrige riesgos (M1–M3). Después M4, porque los tests de rutas
 cubren los refactors de M7, M11 y M12. Los refactors del motor (M5 y M6) agregan sus tests de

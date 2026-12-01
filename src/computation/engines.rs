@@ -992,7 +992,9 @@ impl<'a> Expansion<'a> {
     }
 
     fn regroup_warnings(&mut self, derive_warnings: Vec<String>, expanded: &[PracticeResult]) {
-        let names: Vec<String> = expanded.iter().map(|r| format!("\"{}\"", r.name)).collect();
+        let mut names: Vec<String> = expanded.iter().map(|r| format!("\"{}\"", r.name)).collect();
+        names.sort_unstable();
+        names.dedup();
         for mut w in derive_warnings {
             for (formula, text) in &self.average_texts {
                 w = w.replace(formula, text);

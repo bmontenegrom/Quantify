@@ -4119,6 +4119,32 @@ fn a_result_named_like_a_generated_symbol_keeps_its_name_and_determination() {
 }
 
 #[test]
+fn a_formula_quoted_in_a_compile_error_shows_the_original_symbols() {
+    let mut t = quantity("T");
+    t.per_determination = true;
+    let a = compute(
+        &[t],
+        &[det_result("h", "T*zzz")],
+        &HashMap::new(),
+        &[MeasurementInput {
+            operator_replicas: Some(vec![vec![2.0], vec![3.0], vec![4.0]]),
+            operator_instruments: None,
+            ..measurement("T", &[])
+        }],
+        Some(&determinations(false)),
+    )
+    .unwrap();
+    let skipped: Vec<_> = a
+        .warnings
+        .iter()
+        .filter(|w| w.contains("mensurando h:"))
+        .collect();
+    assert_eq!(skipped.len(), 1, "{:?}", a.warnings);
+    assert!(skipped[0].contains("\"T*zzz\""), "{:?}", a.warnings);
+    assert!(!skipped[0].contains("__"), "{:?}", a.warnings);
+}
+
+#[test]
 fn a_result_named_like_a_generated_symbol_does_not_crash() {
     let mut t = quantity("T");
     t.per_determination = true;
