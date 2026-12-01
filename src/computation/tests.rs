@@ -1703,7 +1703,10 @@ async fn a_student_submits_at_a_table_of_the_group_or_at_their_assigned_one() {
     let err = create_form_submission(&pool, &student, mk(None))
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("No tenés una mesa"), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "No tenés una mesa asignada para esta práctica. Pedile al docente que te asigne una mesa."
+    );
     db::set_user_default_table(&pool, &student.id, &group.id, 4)
         .await
         .unwrap()
@@ -1712,6 +1715,13 @@ async fn a_student_submits_at_a_table_of_the_group_or_at_their_assigned_one() {
         .await
         .unwrap();
     assert_eq!(detail.table_number, Some(4));
+    let err = create_form_submission(&pool, &student, mk(None))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Ya existe un informe para la mesa 4 en esta práctica. Si sos parte de esa mesa, aceptá la invitación desde tus notificaciones."
+    );
 }
 
 fn result(symbol: &str, formula: &str) -> PracticeResult {

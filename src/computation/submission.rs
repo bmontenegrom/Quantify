@@ -185,7 +185,8 @@ async fn resolve_table(
             .await?
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "No tenés una mesa asignada para esta práctica.                      Pedile al docente que te asigne una mesa."
+                    "No tenés una mesa asignada para esta práctica. \
+                     Pedile al docente que te asigne una mesa."
                 )
             })?,
     };
@@ -213,7 +214,8 @@ async fn check_table(
         .is_some()
     {
         anyhow::bail!(
-            "Ya existe un informe para la mesa {t} en esta práctica.              Si sos parte de esa mesa, aceptá la invitación desde tus notificaciones."
+            "Ya existe un informe para la mesa {t} en esta práctica. \
+             Si sos parte de esa mesa, aceptá la invitación desde tus notificaciones."
         );
     }
     Ok(())
