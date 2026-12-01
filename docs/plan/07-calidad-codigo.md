@@ -198,14 +198,10 @@ Mejora posible (review de #187): que `derive_results` marque cada aviso con su m
 crearlo, en vez de deducir mensurando y determinación del texto. Eso eliminaría `rename_outside` y
 el reemplazo de `average_texts`, pero cambia la firma que comparten todos los motores.
 
-**Pendientes del review de #188** (para una PR `fix` aparte, porque cambian comportamiento y ya
-estaban antes de M6):
-- `create_form_submission` (`src/computation/submission.rs`) descarta con `let _ =` el resultado de
-  `invite_table_members`. Si la invitación falla después del commit, la entrega queda creada sin
-  invitar a la mesa y sin registrar el error.
-- `resolve_table` acepta cualquier `table_number` que mande un estudiante, aunque no sea su mesa
-  asignada. Solo se verifica el rango y que no exista otro informe, así que puede crear el informe
-  de otra mesa e invitar a sus integrantes.
+**Review de #188** (resuelto en una PR `fix(entregas)`): las invitaciones a la mesa se hacen dentro
+de la transacción de la entrega, y si fallan no se guarda nada. Que un estudiante elija su mesa es
+por diseño: el formulario lo asigna con `/academic/groups/{id}/practice-table` antes de entregar.
+`resolve_table` solo rechaza un `table_number` que no coincida con esa asignación.
 
 **Orden.** Primero lo barato y lo que corrige riesgos (M1–M3). Después M4, porque los tests de rutas
 cubren los refactors de M7, M11 y M12. Los refactors del motor (M5 y M6) agregan sus tests de

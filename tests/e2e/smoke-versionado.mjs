@@ -168,6 +168,7 @@ await withE2E({ port: PORT, dbName: "quantify-versionado.db" }, async ({ login }
   step("una entrega nueva usa la fórmula nueva");
   await sPage.reload();
   await sPage.waitForSelector("#app-shell:not(.hidden)");
+  await apiPost(sPage, `/api/academic/groups/${groupId}/practice-table`, { practice_id: ID, table_number: 2 });
   const created = await apiPost(sPage, "/api/submissions/form", {
     course_id: courseId,
     group_id: groupId,

@@ -1621,7 +1621,7 @@ async fn create_form_submission_rejects_unknown_course_and_rolls_back() {
 }
 
 #[tokio::test]
-async fn a_student_submits_at_a_table_of_the_group_or_at_their_assigned_one() {
+async fn a_student_submits_only_at_their_assigned_table() {
     let (pool, _dir) = setup().await;
     p1_partes(&pool).await;
     let course = db::create_course(
@@ -1644,12 +1644,10 @@ async fn a_student_submits_at_a_table_of_the_group_or_at_their_assigned_one() {
     )
     .await
     .unwrap();
-    let student = db::users(&pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|u| u.email == "estudiante@quantify.local")
-        .unwrap();
+    let users = db::users(&pool).await.unwrap();
+    let by_email = |email: &str| users.iter().find(|u| u.email == email).unwrap().clone();
+    let student = by_email("estudiante@quantify.local");
+    let teacher = by_email("docente@quantify.local");
     db::enroll_course_member(&pool, &course.id, &student.id)
         .await
         .unwrap();
@@ -1695,26 +1693,90 @@ async fn a_student_submits_at_a_table_of_the_group_or_at_their_assigned_one() {
         practice_version: None,
     };
     for table in [0, 5] {
-        let err = create_form_submission(&pool, &student, mk(Some(table)))
+        let err = create_form_submission(&pool, &teacher, mk(Some(table)))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("no es válido"), "{err}");
     }
-    let err = create_form_submission(&pool, &student, mk(None))
-        .await
-        .unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "No tenés una mesa asignada para esta práctica. Pedile al docente que te asigne una mesa."
-    );
+    for table in [None, Some(4)] {
+        let err = create_form_submission(&pool, &student, mk(table))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "No tenés una mesa asignada para esta práctica. Pedile al docente que te asigne una mesa."
+        );
+    }
     db::set_user_default_table(&pool, &student.id, &group.id, 4)
         .await
         .unwrap()
         .unwrap();
-    let detail = create_form_submission(&pool, &student, mk(None))
+    let err = create_form_submission(&pool, &student, mk(Some(3)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Tu mesa asignada para esta práctica es la 4, no la 3. Elegí tu mesa en el formulario y volvé a entregar: lo que cargaste queda guardado como borrador."
+    );
+    let partner = db::create_user(
+        &pool,
+        db::CreateUser {
+            email: "compa@quantify.local".into(),
+            display_name: "Compa".into(),
+            role: "estudiante".into(),
+            password: "clave-segura".into(),
+        },
+    )
+    .await
+    .unwrap();
+    db::enroll_course_member(&pool, &course.id, &partner.id)
+        .await
+        .unwrap();
+    db::add_group_member(
+        &pool,
+        &group.id,
+        db::AddGroupMember {
+            user_id: partner.id.clone(),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    db::set_user_default_table(&pool, &partner.id, &group.id, 4)
+        .await
+        .unwrap()
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER no_invites BEFORE INSERT ON report_members WHEN NEW.role = 'member' \
+         BEGIN SELECT RAISE(ABORT, 'sin invitaciones'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let err = create_form_submission(&pool, &student, mk(Some(4)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No se pudo invitar a los integrantes de tu mesa, así que la entrega no se guardó. Lo que cargaste queda guardado como borrador: volvé a entregar en un momento."
+    );
+    let subs: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(subs.0, 0);
+    sqlx::query("DROP TRIGGER no_invites")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let detail = create_form_submission(&pool, &student, mk(Some(4)))
         .await
         .unwrap();
     assert_eq!(detail.table_number, Some(4));
+    let invitations = db::pending_invitations_for(&pool, &partner.id)
+        .await
+        .unwrap();
+    assert_eq!(invitations.len(), 1);
     let err = create_form_submission(&pool, &student, mk(None))
         .await
         .unwrap_err();
