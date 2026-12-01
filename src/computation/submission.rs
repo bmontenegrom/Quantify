@@ -122,65 +122,15 @@ pub async fn create_form_submission(
     user: &AuthUser,
     input: FormSubmissionInput,
 ) -> anyhow::Result<db::SubmissionDetail> {
-    let is_teacher = matches!(user.role.as_str(), "docente" | "admin");
-
-    let table_number = if let Some(t) = input.table_number {
-        Some(t)
-    } else if !is_teacher {
-        db::resolve_user_table(pool, &user.id, &input.group_id, &input.practice_id).await?
-    } else {
-        None
-    };
-
-    if !is_teacher && table_number.is_none() {
-        anyhow::bail!(
-            "No tenés una mesa asignada para esta práctica. \
-             Pedile al docente que te asigne una mesa."
-        );
-    }
-
-    if let Some(t) = table_number {
-        let table_count: Option<(i64,)> =
-            sqlx::query_as("SELECT table_count FROM lab_groups WHERE id = ?1")
-                .bind(&input.group_id)
-                .fetch_optional(pool)
-                .await?;
-        if let Some((count,)) = table_count {
-            if t < 1 || t > count {
-                anyhow::bail!("El número de mesa {t} no es válido para este grupo (1..={count})");
-            }
-        }
-
-        if db::find_existing_report(pool, &input.practice_id, &input.group_id, t)
-            .await?
-            .is_some()
-        {
-            anyhow::bail!(
-                "Ya existe un informe para la mesa {t} en esta práctica. \
-                 Si sos parte de esa mesa, aceptá la invitación desde tus notificaciones."
-            );
-        }
-    }
-
-    let version =
-        crate::practices::version_for_form(pool, &input.practice_id, input.practice_version)
-            .await?;
+    let table_number = resolve_table(pool, user, &input).await?;
     let crate::practices::PracticeVersion {
         id: version_id,
         definition,
         ..
-    } = version;
+    } = crate::practices::version_for_form(pool, &input.practice_id, input.practice_version)
+        .await?;
     validate_student_results(&definition, &input.student_results)?;
-
-    let measurements = super::with_fixed_values(&definition.quantities, &input.measurements);
-    let analysis = analyze_definition(pool, &definition, &measurements).await?;
-    check_determination_groups(&definition, &measurements)?;
-    let series = series_quantity_ids(&definition);
-    let analysis_json = serde_json::to_string(&analysis)?;
-    let meta_json = match &input.meta {
-        Some(value) => Some(serde_json::to_string(value)?),
-        None => None,
-    };
+    let prepared = prepare(pool, &definition, &input.measurements, input.meta.as_ref()).await?;
     let student_comment = input
         .student_comment
         .as_deref()
@@ -189,8 +139,145 @@ pub async fn create_form_submission(
 
     let id = Uuid::new_v4().to_string();
     let now = Utc::now();
+    let row = NewSubmission {
+        id: &id,
+        course_id: &input.course_id,
+        group_id: &input.group_id,
+        practice_id: &input.practice_id,
+        student_results: &input.student_results,
+        user_id: &user.id,
+        version_id: &version_id,
+        table_number,
+        student_comment,
+        now,
+    };
+    write_submission(pool, &row, &prepared).await?;
 
+    if let Some(t) = table_number {
+        let _ = db::invite_table_members(
+            pool,
+            &id,
+            &input.group_id,
+            &input.practice_id,
+            t,
+            &user.id,
+            now,
+        )
+        .await;
+    }
+
+    db::submission_detail(pool, &id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+}
+
+async fn resolve_table(
+    pool: &sqlx::SqlitePool,
+    user: &AuthUser,
+    input: &FormSubmissionInput,
+) -> anyhow::Result<Option<i64>> {
+    if input.table_number.is_some() || matches!(user.role.as_str(), "docente" | "admin") {
+        return Ok(input.table_number);
+    }
+    db::resolve_user_table(pool, &user.id, &input.group_id, &input.practice_id)
+        .await?
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "No tenés una mesa asignada para esta práctica. \
+                     Pedile al docente que te asigne una mesa."
+            )
+        })
+        .map(Some)
+}
+
+async fn check_table(
+    conn: &mut sqlx::SqliteConnection,
+    row: &NewSubmission<'_>,
+) -> anyhow::Result<()> {
+    let Some(t) = row.table_number else {
+        return Ok(());
+    };
+    let table_count: Option<(i64,)> =
+        sqlx::query_as("SELECT table_count FROM lab_groups WHERE id = ?1")
+            .bind(row.group_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if let Some((count,)) = table_count {
+        if t < 1 || t > count {
+            anyhow::bail!("El número de mesa {t} no es válido para este grupo (1..={count})");
+        }
+    }
+    if db::find_existing_report(&mut *conn, row.practice_id, row.group_id, t)
+        .await?
+        .is_some()
+    {
+        anyhow::bail!(
+            "Ya existe un informe para la mesa {t} en esta práctica. \
+             Si sos parte de esa mesa, aceptá la invitación desde tus notificaciones."
+        );
+    }
+    Ok(())
+}
+
+struct Prepared {
+    measurements: Vec<MeasurementInput>,
+    analysis_json: String,
+    meta_json: Option<String>,
+    series: std::collections::HashSet<String>,
+}
+
+async fn prepare(
+    pool: &sqlx::SqlitePool,
+    definition: &crate::practices::PracticeDefinition,
+    measurements: &[MeasurementInput],
+    meta: Option<&serde_json::Value>,
+) -> anyhow::Result<Prepared> {
+    let measurements = super::with_fixed_values(&definition.quantities, measurements);
+    let analysis = analyze_definition(pool, definition, &measurements).await?;
+    check_determination_groups(definition, &measurements)?;
+    Ok(Prepared {
+        analysis_json: serde_json::to_string(&analysis)?,
+        meta_json: meta.map(serde_json::to_string).transpose()?,
+        series: series_quantity_ids(definition),
+        measurements,
+    })
+}
+
+async fn write_submission(
+    pool: &sqlx::SqlitePool,
+    row: &NewSubmission<'_>,
+    prepared: &Prepared,
+) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    check_table(&mut tx, row).await?;
+    insert_submission(&mut tx, row, prepared).await?;
+    insert_owner(&mut tx, row.id, row.user_id, row.now).await?;
+    insert_measurements(&mut tx, row.id, &prepared.measurements, &prepared.series).await?;
+    if !row.student_results.is_empty() {
+        db::save_student_results_in(&mut tx, row.id, row.student_results).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+struct NewSubmission<'a> {
+    id: &'a str,
+    course_id: &'a str,
+    group_id: &'a str,
+    practice_id: &'a str,
+    student_results: &'a [db::StudentResultInput],
+    user_id: &'a str,
+    version_id: &'a str,
+    table_number: Option<i64>,
+    student_comment: Option<&'a str>,
+    now: chrono::DateTime<Utc>,
+}
+
+async fn insert_submission(
+    conn: &mut sqlx::SqliteConnection,
+    row: &NewSubmission<'_>,
+    prepared: &Prepared,
+) -> anyhow::Result<()> {
     let inserted = sqlx::query(
         r#"
         INSERT INTO submissions (
@@ -223,18 +310,18 @@ pub async fn create_form_submission(
             AND p.id = ?5 AND p.current_version_id = ?11
         "#,
     )
-    .bind(&id)
-    .bind(&user.id)
-    .bind(&input.group_id)
-    .bind(&input.course_id)
-    .bind(&input.practice_id)
-    .bind(&analysis_json)
-    .bind(now)
-    .bind(&meta_json)
-    .bind(table_number)
-    .bind(student_comment)
-    .bind(&version_id)
-    .execute(&mut *tx)
+    .bind(row.id)
+    .bind(row.user_id)
+    .bind(row.group_id)
+    .bind(row.course_id)
+    .bind(row.practice_id)
+    .bind(&prepared.analysis_json)
+    .bind(row.now)
+    .bind(&prepared.meta_json)
+    .bind(row.table_number)
+    .bind(row.student_comment)
+    .bind(row.version_id)
+    .execute(&mut *conn)
     .await
     .map_err(|e| {
         if e.to_string().contains("UNIQUE constraint failed") {
@@ -250,10 +337,10 @@ pub async fn create_form_submission(
     if inserted.rows_affected() == 0 {
         let current: Option<String> =
             sqlx::query_scalar("SELECT current_version_id FROM practices WHERE id = ?1")
-                .bind(&input.practice_id)
-                .fetch_one(&mut *tx)
+                .bind(row.practice_id)
+                .fetch_one(&mut *conn)
                 .await?;
-        if current.as_deref() != Some(version_id.as_str()) {
+        if current.as_deref() != Some(row.version_id) {
             anyhow::bail!(
                 "La práctica se actualizó mientras entregabas: recargá la página (lo que \
                  cargaste queda guardado como borrador)."
@@ -262,40 +349,27 @@ pub async fn create_form_submission(
         anyhow::bail!("el curso o el grupo indicados no existen");
     }
 
+    Ok(())
+}
+
+async fn insert_owner(
+    conn: &mut sqlx::SqliteConnection,
+    id: &str,
+    user_id: &str,
+    now: chrono::DateTime<Utc>,
+) -> anyhow::Result<()> {
     sqlx::query(
         r#"
         INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at)
         VALUES (?1, ?2, 'owner', 'accepted', ?3, ?3)
         "#,
     )
-    .bind(&id)
-    .bind(&user.id)
+    .bind(id)
+    .bind(user_id)
     .bind(now)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-
-    insert_measurements(&mut tx, &id, &measurements, &series).await?;
-    if !input.student_results.is_empty() {
-        db::save_student_results_in(&mut tx, &id, &input.student_results).await?;
-    }
-    tx.commit().await?;
-
-    if let Some(t) = table_number {
-        let _ = db::invite_table_members(
-            pool,
-            &id,
-            &input.group_id,
-            &input.practice_id,
-            t,
-            &user.id,
-            now,
-        )
-        .await;
-    }
-
-    db::submission_detail(pool, &id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+    Ok(())
 }
 
 /// Rechaza los resultados del estudiante con símbolos que la práctica no pide.
@@ -343,61 +417,80 @@ pub fn check_student_result_symbols(
     definition: &crate::practices::PracticeDefinition,
     results: &[db::StudentResultInput],
 ) -> Result<(), String> {
-    let finals: std::collections::HashSet<&str> = definition
-        .results
+    if results.is_empty() {
+        return Ok(());
+    }
+    let symbols = ResultSymbols::new(definition);
+    match results
         .iter()
-        .filter(|r| r.is_final)
-        .map(|r| r.symbol.as_str())
-        .collect();
-    let valid: std::collections::HashSet<&str> = finals
-        .iter()
-        .copied()
-        .chain(
-            definition
+        .map(|r| r.symbol.trim())
+        .find(|s| !symbols.accepts(s))
+    {
+        Some(symbol) => Err(format!(
+            "el simbolo \"{symbol}\" no es un mensurando de esta practica"
+        )),
+        None => Ok(()),
+    }
+}
+
+struct ResultSymbols<'a> {
+    finals: std::collections::HashSet<&'a str>,
+    aggregates: std::collections::HashSet<&'a str>,
+    point_symbols: std::collections::HashSet<&'a str>,
+    repeated: Vec<(String, crate::practices::Determinations)>,
+    averaged: Vec<String>,
+}
+
+impl<'a> ResultSymbols<'a> {
+    fn new(definition: &'a crate::practices::PracticeDefinition) -> Self {
+        ResultSymbols {
+            finals: definition
+                .results
+                .iter()
+                .filter(|r| r.is_final)
+                .map(|r| r.symbol.as_str())
+                .collect(),
+            aggregates: definition
                 .aggregates
                 .iter()
                 .filter(|a| a.is_final)
-                .map(|a| a.symbol.as_str()),
-        )
-        .collect();
-    let point_symbols: std::collections::HashSet<&str> = definition
-        .point_results
-        .iter()
-        .map(|p| p.symbol.as_str())
-        .collect();
-    let repeated = definition.determination_results();
-    let averaged = definition.averaged_results();
-    for result in results {
-        let symbol = result.symbol.trim();
-        if let Some((base, idx)) = symbol.split_once('#') {
-            let Ok(k) = idx.parse::<i64>() else {
-                return Err(format!(
-                    "el simbolo \"{symbol}\" no es un mensurando de esta practica"
-                ));
-            };
-            if point_symbols.contains(base) && k >= 0 && k.to_string() == idx {
-                continue;
-            }
-            if k.to_string() == idx
-                && finals.contains(base)
-                && repeated
-                    .iter()
-                    .any(|(s, d)| s == base && (1..=d.count).contains(&k))
-            {
-                continue;
-            }
-        } else if valid.contains(symbol) && !repeated.iter().any(|(s, _)| s == symbol)
-            || symbol
-                .strip_suffix("_medio")
-                .is_some_and(|b| finals.contains(b) && averaged.iter().any(|a| a == b))
-        {
-            continue;
+                .map(|a| a.symbol.as_str())
+                .collect(),
+            point_symbols: definition
+                .point_results
+                .iter()
+                .map(|p| p.symbol.as_str())
+                .collect(),
+            repeated: definition.determination_results(),
+            averaged: definition.averaged_results(),
         }
-        return Err(format!(
-            "el simbolo \"{symbol}\" no es un mensurando de esta practica"
-        ));
     }
-    Ok(())
+
+    fn accepts(&self, symbol: &str) -> bool {
+        match symbol.split_once('#') {
+            Some((base, idx)) => self.accepts_indexed(base, idx),
+            None => {
+                (self.finals.contains(symbol) || self.aggregates.contains(symbol))
+                    && !self.repeated.iter().any(|(s, _)| s == symbol)
+                    || symbol.strip_suffix("_medio").is_some_and(|b| {
+                        self.finals.contains(b) && self.averaged.iter().any(|a| a == b)
+                    })
+            }
+        }
+    }
+
+    fn accepts_indexed(&self, base: &str, idx: &str) -> bool {
+        let Ok(k) = idx.parse::<i64>() else {
+            return false;
+        };
+        k.to_string() == idx
+            && (self.point_symbols.contains(base) && k >= 0
+                || self.finals.contains(base)
+                    && self
+                        .repeated
+                        .iter()
+                        .any(|(s, d)| s == base && (1..=d.count).contains(&k)))
+    }
 }
 
 pub(crate) fn check_determination_groups(
@@ -439,24 +532,37 @@ pub async fn update_form_submission(
         validate_student_results(&definition, results)?;
     }
 
-    let measurements = &super::with_fixed_values(&definition.quantities, measurements);
-    let analysis = analyze_definition(pool, &definition, measurements).await?;
-    check_determination_groups(&definition, measurements)?;
-    let series = series_quantity_ids(&definition);
-    let analysis_json = serde_json::to_string(&analysis)?;
-    let meta_json = match meta {
-        Some(value) => Some(serde_json::to_string(value)?),
-        None => None,
-    };
+    let prepared = prepare(pool, &definition, measurements, meta).await?;
 
+    rewrite_submission(
+        pool,
+        submission_id,
+        &prepared,
+        student_results,
+        student_comment,
+    )
+    .await?;
+
+    db::submission_detail(pool, submission_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega editada"))
+}
+
+async fn rewrite_submission(
+    pool: &sqlx::SqlitePool,
+    submission_id: &str,
+    prepared: &Prepared,
+    student_results: Option<&[db::StudentResultInput]>,
+    student_comment: Option<&str>,
+) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     sqlx::query(
         "UPDATE submissions SET analysis_json = ?2, measurement_meta_json = ?3, \
          student_comment = ?4 WHERE id = ?1",
     )
     .bind(submission_id)
-    .bind(&analysis_json)
-    .bind(&meta_json)
+    .bind(&prepared.analysis_json)
+    .bind(&prepared.meta_json)
     .bind(student_comment)
     .execute(&mut *tx)
     .await?;
@@ -465,13 +571,16 @@ pub async fn update_form_submission(
         .execute(&mut *tx)
         .await?;
 
-    insert_measurements(&mut tx, submission_id, measurements, &series).await?;
+    insert_measurements(
+        &mut tx,
+        submission_id,
+        &prepared.measurements,
+        &prepared.series,
+    )
+    .await?;
     if let Some(results) = student_results {
         db::save_student_results_in(&mut tx, submission_id, results).await?;
     }
     tx.commit().await?;
-
-    db::submission_detail(pool, submission_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega editada"))
+    Ok(())
 }

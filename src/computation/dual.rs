@@ -87,47 +87,17 @@ pub(crate) fn eval_dual(
             let a = child(0);
             a.chain(-a.v, -1.0)
         }
-        Operator::Add => {
-            let (a, b) = (child(0), child(1));
-            mix(&a, 1.0, &b, 1.0, a.v + b.v)
-        }
-        Operator::Sub => {
-            let (a, b) = (child(0), child(1));
-            mix(&a, 1.0, &b, -1.0, a.v - b.v)
-        }
-        Operator::Mul => {
-            let (a, b) = (child(0), child(1));
-            mix(&a, b.v, &b, a.v, a.v * b.v)
-        }
-        Operator::Div => {
-            let (a, b) = (child(0), child(1));
-            let v = a.v / b.v;
-            mix(&a, 1.0 / b.v, &b, -v / b.v, v)
-        }
-        Operator::Mod => {
-            let (a, b) = (child(0), child(1));
-            let rest = a.v % b.v;
-            let (wa, wb) = if rest == 0.0 && a.v != 0.0 {
-                (f64::NAN, f64::NAN)
-            } else {
-                (1.0, -((a.v - rest) / b.v).round())
-            };
-            mix(&a, wa, &b, wb, rest)
-        }
+        op @ (Operator::Add
+        | Operator::Sub
+        | Operator::Mul
+        | Operator::Div
+        | Operator::Mod
+        | Operator::Exp) => arithmetic(op, &child(0), &child(1)),
         Operator::Chain => child(children.len().saturating_sub(1)),
-        Operator::Exp => power(&child(0), &child(1)),
         Operator::Const {
             value: Value::Float(v),
         } => Dual::constant(*v, n),
-        Operator::VariableIdentifierRead { identifier } => {
-            match CONSTANTS.iter().find(|(name, _)| name == identifier) {
-                Some(&(_, v)) => Dual::constant(v, n),
-                None => bindings
-                    .get(identifier.as_str())
-                    .cloned()
-                    .unwrap_or_else(|| Dual::nan(n)),
-            }
-        }
+        Operator::VariableIdentifierRead { identifier } => variable(identifier, bindings, n),
         Operator::FunctionIdentifier { identifier } => {
             let args: Vec<Dual> = arguments(children)
                 .into_iter()
@@ -136,6 +106,41 @@ pub(crate) fn eval_dual(
             function(identifier, &args, n, weigh)
         }
         _ => Dual::nan(n),
+    }
+}
+
+fn arithmetic(op: &Operator, a: &Dual, b: &Dual) -> Dual {
+    match op {
+        Operator::Add => mix(a, 1.0, b, 1.0, a.v + b.v),
+        Operator::Sub => mix(a, 1.0, b, -1.0, a.v - b.v),
+        Operator::Mul => mix(a, b.v, b, a.v, a.v * b.v),
+        Operator::Div => {
+            let v = a.v / b.v;
+            mix(a, 1.0 / b.v, b, -v / b.v, v)
+        }
+        Operator::Mod => remainder(a, b),
+        Operator::Exp => power(a, b),
+        _ => unreachable!(),
+    }
+}
+
+fn remainder(a: &Dual, b: &Dual) -> Dual {
+    let rest = a.v % b.v;
+    let (wa, wb) = if rest == 0.0 && a.v != 0.0 {
+        (f64::NAN, f64::NAN)
+    } else {
+        (1.0, -((a.v - rest) / b.v).round())
+    };
+    mix(a, wa, b, wb, rest)
+}
+
+fn variable(identifier: &str, bindings: &HashMap<&str, Dual>, n: usize) -> Dual {
+    match CONSTANTS.iter().find(|(name, _)| *name == identifier) {
+        Some(&(_, v)) => Dual::constant(v, n),
+        None => bindings
+            .get(identifier)
+            .cloned()
+            .unwrap_or_else(|| Dual::nan(n)),
     }
 }
 
@@ -181,36 +186,74 @@ fn extreme(winner: &Dual, args: &[Dual], weigh: Weigh) -> Dual {
     }
 }
 
+type Unary = (&'static str, fn(f64) -> f64, fn(f64) -> f64);
+
+const UNARY: [Unary; 19] = [
+    ("math::sqrt", f64::sqrt, |x| 0.5 / x.sqrt()),
+    ("math::cbrt", f64::cbrt, |x| 1.0 / (3.0 * x.cbrt().powi(2))),
+    ("math::ln", f64::ln, |x| 1.0 / x),
+    ("math::log10", f64::log10, |x| {
+        1.0 / (x * std::f64::consts::LN_10)
+    }),
+    ("math::log2", f64::log2, |x| {
+        1.0 / (x * std::f64::consts::LN_2)
+    }),
+    ("math::exp", f64::exp, f64::exp),
+    ("math::exp2", f64::exp2, |x| {
+        x.exp2() * std::f64::consts::LN_2
+    }),
+    ("math::sin", f64::sin, f64::cos),
+    ("math::cos", f64::cos, |x| -x.sin()),
+    ("math::tan", f64::tan, |x| 1.0 / x.cos().powi(2)),
+    ("math::asin", f64::asin, |x| 1.0 / (1.0 - x * x).sqrt()),
+    ("math::acos", f64::acos, |x| -1.0 / (1.0 - x * x).sqrt()),
+    ("math::atan", f64::atan, |x| 1.0 / (1.0 + x * x)),
+    ("math::sinh", f64::sinh, f64::cosh),
+    ("math::cosh", f64::cosh, f64::sinh),
+    ("math::tanh", f64::tanh, |x| 1.0 - x.tanh().powi(2)),
+    ("math::asinh", f64::asinh, |x| 1.0 / (x * x + 1.0).sqrt()),
+    ("math::acosh", f64::acosh, |x| 1.0 / (x * x - 1.0).sqrt()),
+    ("math::atanh", f64::atanh, |x| 1.0 / (1.0 - x * x)),
+];
+
 fn function(name: &str, args: &[Dual], n: usize, weigh: Weigh) -> Dual {
-    let one = |f: fn(f64) -> f64, df: fn(f64) -> f64| match args {
-        [a] => a.chain(f(a.v), df(a.v)),
-        _ => Dual::nan(n),
-    };
+    if let Some(&(_, f, df)) = UNARY.iter().find(|(u, _, _)| *u == name) {
+        return match args {
+            [a] => a.chain(f(a.v), df(a.v)),
+            _ => Dual::nan(n),
+        };
+    }
     match (name, args) {
-        ("math::sqrt", _) => one(f64::sqrt, |x| 0.5 / x.sqrt()),
-        ("math::cbrt", _) => one(f64::cbrt, |x| 1.0 / (3.0 * x.cbrt().powi(2))),
-        ("math::ln", _) => one(f64::ln, |x| 1.0 / x),
-        ("math::log10", _) => one(f64::log10, |x| 1.0 / (x * std::f64::consts::LN_10)),
-        ("math::log2", _) => one(f64::log2, |x| 1.0 / (x * std::f64::consts::LN_2)),
-        ("math::exp", _) => one(f64::exp, f64::exp),
-        ("math::exp2", _) => one(f64::exp2, |x| x.exp2() * std::f64::consts::LN_2),
-        ("math::abs", [a]) if a.v == 0.0 => Dual {
+        ("math::abs", [a]) => absolute(a, weigh),
+        ("min", [first, ..]) => extreme(pick(first, args, |a, best| a < best), args, weigh),
+        ("max", [first, ..]) => extreme(pick(first, args, |a, best| a > best), args, weigh),
+        _ => binary_function(name, args).unwrap_or_else(|| Dual::nan(n)),
+    }
+}
+
+fn absolute(a: &Dual, weigh: Weigh) -> Dual {
+    if a.v == 0.0 {
+        Dual {
             kink: weigh(&a.d) > 0.0,
             ..a.chain(0.0, 1.0)
-        },
-        ("math::abs", _) => one(f64::abs, f64::signum),
-        ("math::sin", _) => one(f64::sin, f64::cos),
-        ("math::cos", _) => one(f64::cos, |x| -x.sin()),
-        ("math::tan", _) => one(f64::tan, |x| 1.0 / x.cos().powi(2)),
-        ("math::asin", _) => one(f64::asin, |x| 1.0 / (1.0 - x * x).sqrt()),
-        ("math::acos", _) => one(f64::acos, |x| -1.0 / (1.0 - x * x).sqrt()),
-        ("math::atan", _) => one(f64::atan, |x| 1.0 / (1.0 + x * x)),
-        ("math::sinh", _) => one(f64::sinh, f64::cosh),
-        ("math::cosh", _) => one(f64::cosh, f64::sinh),
-        ("math::tanh", _) => one(f64::tanh, |x| 1.0 - x.tanh().powi(2)),
-        ("math::asinh", _) => one(f64::asinh, |x| 1.0 / (x * x + 1.0).sqrt()),
-        ("math::acosh", _) => one(f64::acosh, |x| 1.0 / (x * x - 1.0).sqrt()),
-        ("math::atanh", _) => one(f64::atanh, |x| 1.0 / (1.0 - x * x)),
+        }
+    } else {
+        a.chain(a.v.abs(), a.v.signum())
+    }
+}
+
+fn pick<'a>(first: &'a Dual, args: &'a [Dual], better: fn(f64, f64) -> bool) -> &'a Dual {
+    args[1..].iter().fold(first, |best, a| {
+        if best.v.is_nan() || better(a.v, best.v) {
+            a
+        } else {
+            best
+        }
+    })
+}
+
+fn binary_function(name: &str, args: &[Dual]) -> Option<Dual> {
+    Some(match (name, args) {
         ("math::pow", [base, exponent]) => power(base, exponent),
         ("math::hypot", [a, b]) => {
             let v = a.v.hypot(b.v);
@@ -225,30 +268,8 @@ fn function(name: &str, args: &[Dual], n: usize, weigh: Weigh) -> Dual {
             let v = x.v.ln() / ln_base;
             mix(x, 1.0 / (x.v * ln_base), base, -v / (base.v * ln_base), v)
         }
-        ("min", [first, rest @ ..]) => extreme(
-            rest.iter().fold(first, |best, a| {
-                if best.v.is_nan() || a.v < best.v {
-                    a
-                } else {
-                    best
-                }
-            }),
-            args,
-            weigh,
-        ),
-        ("max", [first, rest @ ..]) => extreme(
-            rest.iter().fold(first, |best, a| {
-                if best.v.is_nan() || a.v > best.v {
-                    a
-                } else {
-                    best
-                }
-            }),
-            args,
-            weigh,
-        ),
-        _ => Dual::nan(n),
-    }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -302,6 +323,7 @@ mod tests {
             ("math::log10(a)", &[("a", 2.0)]),
             ("math::log2(a)", &[("a", 2.0)]),
             ("math::exp(a)", &[("a", 0.4)]),
+            ("math::exp(-a)", &[("a", 0.4)]),
             ("math::exp2(a)", &[("a", 0.4)]),
             ("math::abs(a)", &[("a", -0.4)]),
             ("math::sin(a)", &[("a", 0.4)]),
@@ -418,6 +440,24 @@ mod tests {
         assert_eq!((dual.d, dual.kink), (vec![-1.0], false));
         let (dual, _, _) = at("max(a^b, c)", &[("a", -2.0), ("b", 2.0), ("c", 1.0)]);
         assert!(dual.d[1].is_nan() && !dual.kink);
+    }
+
+    #[test]
+    fn a_tie_prefers_the_argument_with_a_known_uncertainty() {
+        let (dual, _, _) = at("max(a^b, a^2)", &[("a", -2.0), ("b", 2.0)]);
+        assert_eq!((dual.d, dual.kink), (vec![-4.0, 0.0], true));
+        let (dual, _, _) = at("max(a^2, a^b)", &[("a", -2.0), ("b", 2.0)]);
+        assert_eq!((dual.d, dual.kink), (vec![-4.0, 0.0], true));
+        let (dual, _, _) = at("max(a^b, a^b + c)", &[("a", -2.0), ("b", 2.0), ("c", 0.0)]);
+        assert!(dual.d[1].is_nan() && !dual.kink);
+        let (dual, _, _) = at("min(a, b)", &[("a", 2.0), ("b", 2.0)]);
+        assert_eq!(dual.d, vec![1.0, 0.0]);
+    }
+
+    #[test]
+    fn an_abs_at_zero_without_uncertainty_is_not_a_kink() {
+        let (dual, _, _) = at("math::abs(a - a)", &[("a", 1.0)]);
+        assert!(!dual.kink);
     }
 
     #[test]

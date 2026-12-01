@@ -1609,12 +1609,119 @@ async fn create_form_submission_rejects_unknown_course_and_rolls_back() {
         student_comment: None,
         practice_version: None,
     };
-    assert!(create_form_submission(&pool, &user, input).await.is_err());
+    let err = create_form_submission(&pool, &user, input)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("el curso o el grupo"), "{err}");
     let subs: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(subs.0, 0);
+}
+
+#[tokio::test]
+async fn a_student_submits_at_a_table_of_the_group_or_at_their_assigned_one() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    let course = db::create_course(
+        &pool,
+        db::CreateCourse {
+            name: "Curso".into(),
+            term: "2026".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let group = db::create_group(
+        &pool,
+        &course.id,
+        db::CreateGroup {
+            name: "Grupo 1".into(),
+            table_count: Some(4),
+            group_type: None,
+        },
+    )
+    .await
+    .unwrap();
+    let student = db::users(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|u| u.email == "estudiante@quantify.local")
+        .unwrap();
+    db::enroll_course_member(&pool, &course.id, &student.id)
+        .await
+        .unwrap();
+    db::add_group_member(
+        &pool,
+        &group.id,
+        db::AddGroupMember {
+            user_id: student.id.clone(),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let def = crate::practices::definition(&pool, "p1-partes")
+        .await
+        .unwrap()
+        .unwrap();
+    let t_id = def
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "T1")
+        .unwrap()
+        .id
+        .clone();
+    let mk = |table_number| FormSubmissionInput {
+        course_id: course.id.clone(),
+        group_id: group.id.clone(),
+        practice_id: "p1-partes".into(),
+        measurements: vec![MeasurementInput {
+            quantity_id: t_id.clone(),
+            instrument_id: None,
+            scale_id: None,
+            values: vec![5.0, 5.2, 4.9],
+            given_u: None,
+            point_replicas: None,
+            operator_replicas: None,
+            operator_instruments: None,
+        }],
+        meta: None,
+        table_number,
+        student_results: vec![],
+        student_comment: None,
+        practice_version: None,
+    };
+    for table in [0, 5] {
+        let err = create_form_submission(&pool, &student, mk(Some(table)))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("no es válido"), "{err}");
+    }
+    let err = create_form_submission(&pool, &student, mk(None))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No tenés una mesa asignada para esta práctica. Pedile al docente que te asigne una mesa."
+    );
+    db::set_user_default_table(&pool, &student.id, &group.id, 4)
+        .await
+        .unwrap()
+        .unwrap();
+    let detail = create_form_submission(&pool, &student, mk(None))
+        .await
+        .unwrap();
+    assert_eq!(detail.table_number, Some(4));
+    let err = create_form_submission(&pool, &student, mk(None))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Ya existe un informe para la mesa 4 en esta práctica. Si sos parte de esa mesa, aceptá la invitación desde tus notificaciones."
+    );
 }
 
 fn result(symbol: &str, formula: &str) -> PracticeResult {

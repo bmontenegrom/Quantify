@@ -341,7 +341,7 @@ pub async fn resolve_user_table(
 }
 
 pub async fn find_existing_report(
-    pool: &SqlitePool,
+    conn: impl sqlx::SqliteExecutor<'_>,
     practice_id: &str,
     group_id: &str,
     table_number: i64,
@@ -352,7 +352,7 @@ pub async fn find_existing_report(
     .bind(practice_id)
     .bind(group_id)
     .bind(table_number)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?;
     Ok(row.map(|(id,)| id))
 }
