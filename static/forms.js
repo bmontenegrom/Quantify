@@ -117,6 +117,7 @@ let latestFormRequest = 0;
 export async function loadSubmissionForm() {
   if (!measurementFields) return;
   const request = ++latestFormRequest;
+  delete measurementFields.dataset.practiceId;
   const previewing = Boolean(state.draftPreviewPracticeId);
   if (canReview(state.user) && !previewing) {
     if (practicaSubtitle) practicaSubtitle.textContent = DEFAULT_SUBTITLE;
@@ -189,6 +190,7 @@ export async function loadSubmissionForm() {
     restoreUnitChoices(measurementFields, draft?.units);
     if (carried) applyMeasurementPrefill(draftMeasurementsByQuantity(carried.measurements), carried.finalResults, "");
     applyPartVisibility();
+    measurementFields.dataset.practiceId = practiceId;
     if (fillButton && previewing) fillButton.disabled = false;
   } catch (error) {
     if (request !== latestFormRequest) return;

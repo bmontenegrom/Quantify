@@ -5,20 +5,13 @@ import { ARTIFACTS, STUDENT, assert, waitForDraft, withE2E } from "./lib.mjs";
 const PORT = process.env.E2E_PORT ?? "8141";
 
 async function openPractice(page, practiceId) {
-  const navItem = page.locator(`#practice-nav-children .nav-child[data-practice-id="${practiceId}"]`);
-  if (await navItem.count()) {
-    await navItem.click();
-  } else {
-    await page.evaluate((id) => {
-      const select = document.querySelector("#practice-select");
-      select.value = id;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-      document.querySelector('#practice-nav-children .nav-child')?.click();
-      select.value = id;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    }, practiceId);
-  }
-  await page.waitForSelector("#measurement-fields .measurement-row, #measurement-fields .series-table");
+  await page.locator(`#practice-nav-children .nav-child[data-practice-id="${practiceId}"]`).click();
+  await page
+    .locator(`#measurement-fields[data-practice-id="${practiceId}"]`)
+    .locator(".measurement-row, .series-table")
+    .filter({ visible: true })
+    .first()
+    .waitFor();
 }
 
 async function liveText(row, expected) {
