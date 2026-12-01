@@ -1,0 +1,233 @@
+# 08 — Generalización: roles, subgrupos, calificación, incertidumbres y front
+
+Escrito el 2026-12-01, con `development` en `231d933` (después de #189).
+
+## Índice
+
+1. [Contexto](#contexto)
+2. [Relevamiento](#relevamiento-2026-12-01-development-en-231d933)
+3. [Decisiones](#decisiones)
+4. [PRs](#prs)
+5. [Verificación](#verificación-cada-pr)
+
+## Contexto
+
+Quantify nació para el laboratorio de Física 103 y arrastra decisiones de ese caso: "mesas" numeradas
+que elige el alumno, `admin` y `docente` con los mismos permisos (`require_teacher` acepta los dos,
+`src/routes/mod.rs:399`; un docente puede crear admins y ve todos los cursos), `k = 2` fijo
+(`EXPANSION_K`, `src/uncertainty.rs:3`), resultados mostrados con 5 cifras significativas fijas
+(`format`, `static/lib.js:86`) y listas sin búsqueda ni paginación. Este plan lo vuelve genérico y
+suma lo que falta para un curso real: tres niveles de usuario, subgrupos con nombre asignables por el
+docente, adjuntos, t de Student y pruebas de compatibilidad, valor de referencia, expresión del
+resultado configurable, calificación por curso con escala y asistencia, importar inscriptos de
+bedelía, exportar en PDF, y un front más legible.
+
+Cada ítem es una PR squash a `development`, título Conventional Commits,
+cuerpo con la plantilla, README "Funcionalidades" actualizado en cada `feat`.
+
+## Relevamiento (2026-12-01, `development` en `231d933`)
+
+- **Roles:** `users.role CHECK IN ('estudiante','docente','admin')`; sin roles por curso;
+  `course_members` solo tiene estudiantes. ~100 chequeos `require_teacher` / `matches!(role, "docente"|"admin")`.
+- **Mesas:** solo un número 1..`lab_groups.table_count`. Por práctica en `practice_table_assignments`,
+  por defecto en `user_default_tables`; siempre las elige el alumno
+  (`POST /academic/groups/{id}/practice-table` escribe el `user.id` de quien llama). El docente no puede
+  asignar. `practice_subgroups` / `practice_subgroup_members` están a medio hacer (nada escribe miembros).
+  Un informe por mesa y práctica (índice único `submissions(practice_id, group_id, table_number)`).
+- **Esquema:** `db::migrate` idempotente (`CREATE IF NOT EXISTS`, `add_column_if_missing`); sin versiones.
+  Para el CHECK de roles hay que reconstruir `users`; los renombres van con `ALTER TABLE … RENAME COLUMN`.
+  No hay producción: no se endurecen las migraciones.
+- **Motor:** tipo A `s/√n`, tipo B por escala, combinada, `U = 2·u_c` en todos lados; sin ν ni t. La
+  regresión muestra `u` y no `U` (`static/analysis-plots.js:33`). Autocomparación: veredicto solo por
+  `tolerance` % del valor (`lib.js:481`), ΔU se muestra sin veredicto. Medido vs teórico sin veredicto.
+- **Formato:** Rust devuelve f64 crudos; JS `format()` 5 cifras; `exactNumber` (`lib.js:71`) ya alinea
+  decimales con U pero solo se usa en datos de cátedra.
+- **Archivos:** axum con `multipart`; `UPLOAD_DIR` (`data/uploads`); límite por defecto 2 MB.
+- **Front:** sin paginación ni búsqueda; tablas con `innerHTML`; paleta de un acento (teal) con 39
+  tokens y ~10 colores escritos a mano.
+- **Devolución:** `submissions.teacher_comment` ya existe y el alumno lo ve (`submissions.js:316`). No
+  se replanifica.
+- **ODS de bedelía:** una hoja, encabezado `Materia: 308 FÍSICA 103`, columnas
+  `Horario | Dias dictado | Documento | Nombre` (apellidos primero, mayúsculas); horarios G1, G2, G3 y GX
+  (`---`). Sin email.
+
+## Decisiones
+
+| Tema | Decisión |
+|---|---|
+| Roles | Tres niveles + estudiante: **admin** (usuarios de cualquier rol, cursos, asigna personal a cursos), **docente administrador** (`docente_admin`: estructura de *sus* cursos, prácticas, instrumentos, alta e inscripción de estudiantes, asigna docentes comunes a sus cursos), **docente** (en sus cursos: revisar, notas, asignar subgrupos). Tabla `course_staff(course_id, user_id)`. |
+| Subgrupos | Reemplazan a las mesas. **Fijo dentro del grupo** con **excepción por práctica**. Número + **nombre opcional** que ponen los alumnos (o el docente). Los asigna el docente; el alumno puede elegir solo si no tiene uno. |
+| Incertidumbre expandida | Modo por práctica: **k fijo** (1, 2, 3) o **t de Student** con `ν_eff` (Welch–Satterthwaite) y nivel de confianza (68,27 / 90 / 95 / 95,45 / 99 %). Default: k = 2 (golden sin cambios). |
+| Compatibilidad | Prueba t de **una o dos colas** con nivel de significación, en medido vs teórico y contra el valor de referencia. Autocomparación: veredicto también para la U. |
+| Valor de referencia | Lo carga el docente **por subgrupo** (default por curso), oculto al alumno hasta que se habilite; muestra apartamiento % y prueba. |
+| Formato del resultado | **Por curso**: cifras significativas de U (1, 2, o "2 si empieza con 1 o 2"), notación (automática / decimal / científica); el valor con los mismos decimales que U. Misma lógica en Rust (PDF) y JS, con fixture compartido. |
+| Importación | **ODS de bedelía** (no CSV). Usuario = cédula normalizada; **clave inicial = cédula**, cambio obligatorio y email en el primer ingreso; login por email o cédula. Cada Horario es un grupo (GX también); vista previa antes de confirmar. |
+| PDF | **Generado en el servidor** con Typst embebido (`typst` + `typst-pdf`), plantillas en el repo. |
+| Calificación | **Por curso.** Categorías (preguntas, informes, parciales, exámenes, concepto, otras) con puntaje total, cantidad de ítems y valor igual o individual por ítem; generación por práctica habilitada (N preguntas por práctica, un informe por práctica). Siempre se muestran puntos y % por categoría y sobre el total. **Escala** simbólica (UdelaR: Excelente, Muy bueno, Bueno, Aceptable / Insuficiente, Muy insuficiente) o numérica, con cortes en %. **Estados** (p. ej. Exonera, Gana el curso, Reprueba) con umbrales y **mínimos por categoría**. **Informe:** se califica al revisarlo, la nota se copia a los integrantes aceptados y se puede ajustar por alumno. |
+| Archivos | En disco bajo `UPLOAD_DIR/files/{uuid}`, metadatos en una tabla. Extensiones: pdf, png, jpg, jpeg, gif, doc, docx, odt, xls, xlsx, ods, csv, txt. 10 MB por archivo. Descarga como `attachment` con `nosniff`. |
+
+## PRs
+
+Orden pensado por dependencias; se puede reordenar dentro de cada fase.
+
+### Fase 0 — Plan y arreglos chicos
+
+1. **`docs(plan): plan 08`**: este archivo e índice en `docs/plan/README.md`.
+2. **`fix: U de la regresión y grupo por defecto`**: la pendiente y la ordenada se muestran hoy
+   `± u` sin decirlo, mientras todo lo demás va `± U` (k = 2). La GUM admite informar `u_c` o `U`,
+   pero exige decir cuál y con qué k: se muestran con `U = k·u` como el resto.
+   **Regla general (desde este PR):** toda incertidumbre que se muestra dice cuál es. Los
+   encabezados y etiquetas indican `U (k = 2)`, y la tabla de magnitudes separa `u_A`, `u_B` y `u_c`
+   de `U`. Con k configurable (PR 10) se usa el k de la práctica; en modo t (PR 12) dice
+   `U (t, 95 %, ν = …)`, y la regresión usa `t(n−2, p)`, porque con pocos puntos `k = 2` subestima
+   (6 puntos al 95 %: t = 2,78). Lo mismo vale en el PDF (PR 23). `set_user_default_group` (`src/users.rs:224`) valida la membresía.
+
+### Fase 1 — Roles
+
+3. **`feat(usuarios): tres niveles de docente y personal por curso`** (backend).
+   - Reconstruir `users` una vez con el CHECK nuevo (`docente_admin`); `course_staff` y backfill:
+     cada `docente` existente queda en todos los cursos actuales.
+   - Reemplazar `require_teacher` por `require_admin`, `require_course_manager(course_id)` y
+     `require_course_staff(course_id)` en `src/routes/mod.rs`; los `matches!` sueltos pasan por un
+     `fn is_staff(role)`. Listados (`all_course_summaries`, gradebook, entregas, instrumentos) filtran
+     por `course_staff` para docentes. Prácticas (globales) las edita `docente_admin` y admin.
+   - Usuarios: solo admin crea/edita docentes y admins; `docente_admin` crea estudiantes.
+   - Tests de rutas (`src/routes/tests.rs`) por rol: qué puede y qué no.
+4. **`feat(usuarios): pantallas por rol`** (front): pestañas según rol (`canReview` → por permiso),
+   "Personal del curso" en la edición de curso, selector de rol limitado.
+
+### Fase 2 — Subgrupos
+
+5. **`refactor(grupos)!: de mesas a subgrupos`**: sin cambiar comportamiento.
+   - `table_count` → `subgroup_count`, `table_number` → `subgroup_number`
+     (`submissions`, `practice_table_assignments` → `practice_subgroup_assignments`);
+     `user_default_tables` pasa a `group_members.subgroup_number`. Se borran `practice_subgroups` y
+     `practice_subgroup_members` (y `src/courses/subgroup.rs` se reescribe sobre lo nuevo).
+   - API, JS, textos, E2E y golden con "subgrupo".
+6. **`feat(grupos): nombre opcional del subgrupo`**: `subgroup_names(group_id, number, name)`; lo
+   editan los integrantes y el docente; se muestra como "2 · Los Ohmios" en entregas, invitaciones y
+   filtros.
+7. **`feat(grupos): asignación de estudiantes a grupos y subgrupos`**.
+   - En la página del grupo: columnas por subgrupo + "Sin asignar"; mover con clic (elegir alumnos,
+     elegir destino) y arrastrar (HTML5 DnD nativo); "Repartir" automático (parejo, alfabético);
+     agregar al grupo estudiantes del curso desde ahí (selección múltiple).
+   - Excepción por práctica en la misma vista (selector de práctica).
+   - Endpoint en lote `PUT /academic/groups/{id}/subgroups` (mapa usuario → subgrupo), solo personal
+     del curso. El mensaje "pedile al docente" pasa a ser cierto.
+
+### Fase 3 — Importar inscriptos
+
+8. **`feat(usuarios): importar inscriptos desde el ODS de bedelía`**.
+   - `calamine` lee el `.ods`; se busca la fila de encabezado por nombres de columna.
+   - Vista previa: grupos a crear, alumnos nuevos / ya existentes (por cédula), filas con error;
+     confirmar crea usuarios, inscribe al curso y al grupo en una transacción. Reimportar no duplica.
+   - `users.must_change_password`; login acepta email o usuario (cédula); primer ingreso pide clave
+     nueva y email. Nombre: se guarda tal cual (mayúsculas) y se muestra en formato título.
+
+### Fase 4 — Expresión del resultado
+
+9. **`feat(resultados): expresión del resultado por curso`**.
+   - `courses.u_sig_figs` (`1`, `2`, `auto`) y `courses.notation`; editable en el curso.
+   - JS: `measureText` usa la regla (extiende `exactNumber`); Rust: `format_measure` para el PDF.
+     Fixture `tests/fixtures/formato.json` probado por `node --test` y `cargo test`.
+   - Aplica a resultados, agregados, regresión y tabla de magnitudes (mean/u/U).
+
+### Fase 5 — Incertidumbres y comparación
+
+10. **`feat(incertidumbres): k configurable por práctica`**: `PracticeConfig.expansion`
+    (`{mode: "k", k}`), `EXPANSION_K` pasa a parámetro del motor; editor y versionado. El U dado de
+    cátedra sigue con k = 2 salvo que se indique.
+11. **`feat(incertidumbres): grados de libertad efectivos`**: ν por fuente (tipo A `n−1`, tipo B y
+    datos de cátedra ∞, regresión `n−2`), Welch–Satterthwaite sobre las contribuciones de
+    `propagated_u`; se muestra ν_eff, sin cambiar U. Tests de mutantes del motor como en M5/M6.
+12. **`feat(incertidumbres): t de Student`**: modo `{mode: "t", confidence}`; `U = t(ν_eff, p)·u_c`
+    con `statrs` (cuantil t). Golden nuevos para P1 en modo t.
+13. **`feat(comparacion): pruebas de compatibilidad`**: por resultado, colas (`dos`, `mayor`,
+    `menor`) y significación de la práctica; veredicto en "medido vs teórico". Autocomparación:
+    `tolerance_u` % y veredicto para la U del alumno contra la de la app.
+14. **`feat(comparacion): valor de referencia por subgrupo`**: `reference_values(course_id,
+    practice_id, result_id, group_id?, subgroup_number?, value, u)`; carga en la revisión/curso;
+    apartamiento % y prueba; visible al alumno solo si el docente lo habilita.
+15. **`feat(regresion): regresión ponderada`**: opción por parte; pesos `1/u_y²`; mismas salidas.
+
+### Fase 6 — Archivos
+
+16. **`feat(archivos): archivos de la práctica`**: tabla `files(id, owner_kind, owner_id,
+    original_name, ext, size, uploaded_by, created_at)`, guardado en disco, validación de extensión
+    y tamaño (`DefaultBodyLimit` solo en esa ruta), descarga con permisos. El docente adjunta guías;
+    el alumno las ve en el formulario.
+17. **`feat(archivos): adjuntos de la entrega`**: los integrantes adjuntan hasta que se revisa; el
+    docente los ve en la revisión.
+
+### Fase 7 — Front
+
+18. **`style(frontend): paleta y acentos`**: tokens nuevos (info, acento secundario, superficies de
+    estado), fuera los colores escritos a mano, contraste AA en claro y oscuro.
+19. **`feat(frontend): tablas con búsqueda, orden y paginación`**: un helper en `lib.js` que
+    reciben usuarios, estudiantes, entregas, grupos, instrumentos y prácticas.
+20. **`feat(frontend): vistas densas`**: libreta de notas como grilla, miembros como conteo con
+    desplegable, secciones colapsables en curso/práctica, menos texto pegado.
+
+### Fase 8 — Extras
+
+21. **`feat(cursos): fechas de apertura y cierre`** por práctica y grupo; `user_can_submit` las
+    respeta; el docente ve el estado.
+22. **`feat(exportar): notas y entregas a CSV`**.
+23. **`feat(exportar): PDF de entrega y de notas`**: Typst embebido; informe de entrega
+    (datos, resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG) y
+    libreta del curso. Primero un spike del tamaño del binario y las fuentes.
+24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia
+    grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
+
+### Fase 9 — Calificación
+
+Numeradas al final para no renumerar, pero **van después de la Fase 2** (los informes usan los
+subgrupos) **y antes de las PRs 20, 22 y 23** (libreta en grilla, CSV y PDF de notas).
+
+Hoy: `grade_components(course_id, kind ∈ pregunta|informe|parcial, max_points, weight_points)` y
+`grade_scores` cargados a mano; la nota de la revisión (`submissions.score`, 0–100) no llega a la
+libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
+
+25. **`feat(notas)!: esquema de calificación por curso`**.
+    - `grade_categories(id, course_id, kind, name, total_points, equal_items, min_pct?, position)`
+      con `kind` ∈ pregunta, informe, parcial, examen, concepto, otro. `grade_components` pasa a
+      colgar de una categoría (`category_id`, `practice_id?`); con `equal_items` el máximo de cada
+      ítem es `total / cantidad` y se recalcula al agregar o quitar. Los componentes actuales se
+      migran a una categoría por `kind` (`weight_points` desaparece: el total es el de la categoría).
+    - Asistente en el curso: "N preguntas por práctica habilitada", "un informe por práctica",
+      "K parciales", "examen", "concepto"; editable después ítem por ítem.
+    - Totales en `StudentGradeSummary`: puntos y % por categoría y sobre el total del curso.
+      Tests de los cálculos (iguales, individuales, ítems sin nota).
+26. **`feat(notas): informes calificados desde la revisión`**.
+    - La revisión de una entrega pide puntos sobre el máximo del componente de informe de esa
+      práctica (reemplaza el 0–100). Al guardar, se copia a los integrantes aceptados
+      (`grade_scores.source = 'informe'`); un ajuste en la libreta queda `manual` y no se pisa.
+    - Agregar o quitar integrantes actualiza sus notas de informe.
+27. **`feat(notas): escala de notas y estado del curso`**.
+    - `grade_scale(course_id, label, min_pct, passing, position)` con plantillas: UdelaR simbólica
+      (cortes editables, a confirmar con la cátedra) y numérica; o a mano.
+    - `course_outcomes(course_id, label, min_pct, position)` (Exonera, Gana el curso, …). El estado
+      es el primero cuyo umbral se cumple **y** con todos los mínimos por categoría cumplidos; si no,
+      el último (Reprueba). Mínimos por estado distintos: solo si aparece el caso.
+    - Libreta y vista del alumno con nota simbólica, estado y qué mínimo falta.
+28. **`feat(cursos): asistencia a las prácticas`** (después de la 26).
+    - Asistió a una práctica si es integrante aceptado de una entrega de esa práctica en el curso,
+      o si tiene nota en una pregunta de esa práctica (`grade_components.practice_id`). Se calcula
+      al leer; solo se guardan las correcciones del docente:
+      `attendance_overrides(course_id, practice_id, user_id, present, updated_by, updated_at)`.
+    - Vista "Asistencia" del curso: grilla alumnos × prácticas habilitadas (✓ / ✗, con marca si la
+      corrigió el docente), clic para corregir, filtros "faltó a alguna práctica" y "faltó a la
+      práctica X", y por grupo. Entra en el CSV y el PDF de notas.
+    - La vista se puede filtrar por fecha de cierre (PR 21): solo cuentan como faltas las prácticas
+      ya cerradas para su grupo. Ausencia justificada o un mínimo de asistencia en el estado del
+      curso: solo si aparece el caso.
+
+## Verificación (cada PR)
+
+- `cargo test` (incluye golden y tests de rutas), `npm test`, `npm run test:e2e`, `cargo clippy`.
+- Rutas nuevas con tests en `src/routes/tests.rs` (un caso permitido y uno prohibido por rol).
+- Cambios de esquema: la app arranca sobre una copia de `data/quantify.db` actual.
+- Motor: golden sin cambios con los valores por defecto (k = 2); casos nuevos con resultados
+  verificados a mano (t de tabla para ν entero).
+- Front: smoke E2E de la vista tocada y captura en claro y oscuro.
+- Importación: test con un ODS sintético (sin datos reales) en `tests/fixtures/`.
