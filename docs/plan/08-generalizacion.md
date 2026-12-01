@@ -222,6 +222,22 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       ya cerradas para su grupo. Ausencia justificada o un mínimo de asistencia en el estado del
       curso: solo si aparece el caso.
 
+### Fase 10 — Cierre
+
+29. **`refactor: revisión de código y calidad del plan 08`** (al final; si el diff crece, se parte
+    en varias PRs `refactor` por área).
+    - Medición nueva con el método v1 del plan 07 (`scripts/calidad/medir.sh`, mutantes y
+      complejidad incluidos) y su informe en `docs/calidad/`, comparando contra la línea base.
+    - Separar los módulos que hayan crecido de más. Candidatos de hoy: `src/routes/practice_admin.rs`
+      (6.238 líneas), `src/computation/engines.rs` (3.094), `static/practices-admin.js` (2.031),
+      `src/submissions/mod.rs`, `src/db/mod.rs` y `static/app.css`; más lo que sumen las fases
+      anteriores (permisos, calificación, archivos, PDF). Criterio: un archivo por responsabilidad,
+      sin funciones sobre los umbrales del plan 07.
+    - Revisión de duplicación y código muerto (Sonar, knip, `cargo-machete`) y de la política de
+      comentarios y doctests.
+    - Mismas reglas que los refactors del plan 07: sin cambios de comportamiento, tests, E2E y
+      golden sin cambios.
+
 ## Verificación (cada PR)
 
 - `cargo test` (incluye golden y tests de rutas), `npm test`, `npm run test:e2e`, `cargo clippy`.
