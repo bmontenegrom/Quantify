@@ -329,9 +329,9 @@ fn per_replica_points(
         {
             continue;
         }
-        let (mut bound, varying) = bind_group(&vars, &leaves, leaf);
+        let (fixed, varying) = bind_group(&vars, &leaves, leaf);
         let values: Vec<f64> = (0..n)
-            .map(|r| replica_value(tree, deps, &order, &mut bound, &varying, r))
+            .map(|r| replica_value(tree, deps, &order, fixed.clone(), &varying, r))
             .collect();
         if values.iter().all(|v| v.is_finite()) {
             out.type_a.push(uncertainty::type_a(&values).2);
@@ -428,16 +428,16 @@ fn replica_value<'a>(
     tree: &Node,
     deps: &HashMap<&str, &Node>,
     order: &[&'a str],
-    bound: &mut HashMap<&'a str, f64>,
+    mut bound: HashMap<&'a str, f64>,
     varying: &[(&'a str, &[f64])],
     r: usize,
 ) -> f64 {
     bound.extend(varying.iter().map(|&(s, reps)| (s, reps[r])));
     for &name in order {
-        let value = eval_compiled(deps[name], bound);
+        let value = eval_compiled(deps[name], &bound);
         bound.insert(name, value);
     }
-    eval_compiled(tree, bound)
+    eval_compiled(tree, &bound)
 }
 
 struct Load<'a> {
