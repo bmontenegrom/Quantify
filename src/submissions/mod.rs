@@ -394,7 +394,7 @@ pub async fn report_members_for(
 }
 
 pub async fn invite_table_members(
-    pool: &SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     submission_id: &str,
     group_id: &str,
     practice_id: &str,
@@ -421,7 +421,7 @@ pub async fn invite_table_members(
     .bind(practice_id)
     .bind(owner_user_id)
     .bind(table_number)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     for (user_id,) in candidates {
@@ -435,7 +435,7 @@ pub async fn invite_table_members(
         .bind(submission_id)
         .bind(user_id)
         .bind(invited_at)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
     }
     Ok(())

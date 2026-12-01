@@ -153,19 +153,6 @@ pub async fn create_form_submission(
     };
     write_submission(pool, &row, &prepared).await?;
 
-    if let Some(t) = table_number {
-        let _ = db::invite_table_members(
-            pool,
-            &id,
-            &input.group_id,
-            &input.practice_id,
-            t,
-            &user.id,
-            now,
-        )
-        .await;
-    }
-
     db::submission_detail(pool, &id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
@@ -176,18 +163,25 @@ async fn resolve_table(
     user: &AuthUser,
     input: &FormSubmissionInput,
 ) -> anyhow::Result<Option<i64>> {
-    if input.table_number.is_some() || matches!(user.role.as_str(), "docente" | "admin") {
+    if matches!(user.role.as_str(), "docente" | "admin") {
         return Ok(input.table_number);
     }
-    db::resolve_user_table(pool, &user.id, &input.group_id, &input.practice_id)
+    let assigned = db::resolve_user_table(pool, &user.id, &input.group_id, &input.practice_id)
         .await?
         .ok_or_else(|| {
             anyhow::anyhow!(
                 "No tenés una mesa asignada para esta práctica. \
-                     Pedile al docente que te asigne una mesa."
+                 Pedile al docente que te asigne una mesa."
             )
-        })
-        .map(Some)
+        })?;
+    match input.table_number {
+        Some(t) if t != assigned => anyhow::bail!(
+            "Tu mesa asignada para esta práctica es la {assigned}, no la {t}. \
+             Elegí tu mesa en el formulario y volvé a entregar: lo que cargaste queda \
+             guardado como borrador."
+        ),
+        _ => Ok(Some(assigned)),
+    }
 }
 
 async fn check_table(
@@ -252,12 +246,39 @@ async fn write_submission(
     check_table(&mut tx, row).await?;
     insert_submission(&mut tx, row, prepared).await?;
     insert_owner(&mut tx, row.id, row.user_id, row.now).await?;
+    invite_table(&mut tx, row).await?;
     insert_measurements(&mut tx, row.id, &prepared.measurements, &prepared.series).await?;
     if !row.student_results.is_empty() {
         db::save_student_results_in(&mut tx, row.id, row.student_results).await?;
     }
     tx.commit().await?;
     Ok(())
+}
+
+async fn invite_table(
+    conn: &mut sqlx::SqliteConnection,
+    row: &NewSubmission<'_>,
+) -> anyhow::Result<()> {
+    let Some(t) = row.table_number else {
+        return Ok(());
+    };
+    db::invite_table_members(
+        conn,
+        row.id,
+        row.group_id,
+        row.practice_id,
+        t,
+        row.user_id,
+        row.now,
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!(error = ?e, "no se pudo invitar a la mesa");
+        anyhow::anyhow!(
+            "No se pudo invitar a los integrantes de tu mesa, así que la entrega no se guardó. \
+             Lo que cargaste queda guardado como borrador: volvé a entregar en un momento."
+        )
+    })
 }
 
 struct NewSubmission<'a> {
