@@ -4080,6 +4080,42 @@ fn an_average_named_after_one_determination_is_not_blamed_on_it() {
         .collect();
     assert_eq!(average.len(), 1, "{:?}", a.warnings);
     assert!(!average[0].starts_with("Medida"), "{:?}", a.warnings);
+    assert!(
+        average[0].contains("\"f__2 (promedio)\""),
+        "{:?}",
+        a.warnings
+    );
+}
+
+#[test]
+fn a_result_named_like_a_generated_symbol_keeps_its_name_and_determination() {
+    let mut t = quantity("T");
+    t.per_determination = true;
+    let f = PracticeResult {
+        name: "f__2".into(),
+        ..det_result("f", "1/T")
+    };
+    let a = compute(
+        &[t],
+        &[f],
+        &HashMap::new(),
+        &[MeasurementInput {
+            operator_replicas: Some(vec![vec![0.0], vec![2.0], vec![4.0]]),
+            operator_instruments: None,
+            ..measurement("T", &[])
+        }],
+        Some(&determinations(false)),
+    )
+    .unwrap();
+    let not_finite: Vec<_> = a
+        .warnings
+        .iter()
+        .filter(|w| w.contains("no dio un valor finito"))
+        .collect();
+    assert_eq!(not_finite.len(), 1, "{:?}", a.warnings);
+    let w = not_finite[0];
+    assert!(w.starts_with("Medida 1:"), "{w}");
+    assert!(w.contains("\"f__2\" (f = 1/T)"), "{w}");
 }
 
 #[test]

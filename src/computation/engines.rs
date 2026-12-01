@@ -750,6 +750,26 @@ pub fn rename_symbols(formula: &str, rename: impl Fn(&str) -> Option<String>) ->
     out
 }
 
+fn rename_outside(
+    text: &str,
+    protected: &[String],
+    rename: impl Fn(&str) -> Option<String>,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((at, kept)) = protected
+        .iter()
+        .filter_map(|p| rest.find(p.as_str()).map(|at| (at, p)))
+        .min_by_key(|&(at, _)| at)
+    {
+        out.push_str(&rename_symbols(&rest[..at], &rename));
+        out.push_str(kept);
+        rest = &rest[at + kept.len()..];
+    }
+    out.push_str(&rename_symbols(rest, &rename));
+    out
+}
+
 fn determination_symbol(symbol: &str, k: usize) -> String {
     format!("{symbol}__{k}")
 }
@@ -833,7 +853,7 @@ fn compute_determinations(
         &[],
         &mut derive_warnings,
     )?;
-    ex.regroup_warnings(derive_warnings);
+    ex.regroup_warnings(derive_warnings, &expanded);
     let label = determinations.label.trim();
     warnings.extend(ex.labeled_warnings(label));
     let (by_determination, shared) = ex.split_by_determination(derived, results);
@@ -971,25 +991,20 @@ impl<'a> Expansion<'a> {
             .collect()
     }
 
-    fn regroup_warnings(&mut self, derive_warnings: Vec<String>) {
+    fn regroup_warnings(&mut self, derive_warnings: Vec<String>, expanded: &[PracticeResult]) {
+        let names: Vec<String> = expanded.iter().map(|r| format!("\"{}\"", r.name)).collect();
         for mut w in derive_warnings {
             for (formula, text) in &self.average_texts {
                 w = w.replace(formula, text);
             }
             let k = std::cell::Cell::new(None);
-            let average = std::cell::Cell::new(false);
-            let cleaned = rename_symbols(&w, |s| {
-                average.set(average.get() || self.averaged.contains_key(s));
+            let cleaned = rename_outside(&w, &names, |s| {
                 self.renamed.get(s).map(|(base, n)| {
                     k.set(k.get().or(Some(*n)));
                     base.clone()
                 })
             });
-            group_warning(
-                &mut self.grouped,
-                cleaned,
-                k.get().filter(|_| !average.get()),
-            );
+            group_warning(&mut self.grouped, cleaned, k.get());
         }
     }
 
