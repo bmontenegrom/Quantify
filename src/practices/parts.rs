@@ -481,7 +481,7 @@ impl PracticeDefinition {
                 .quantities
                 .iter()
                 .filter(|q| self.quantity_part(&q.symbol).is_none())
-                .filter(|q| !q.per_point || q.is_given || !has_series)
+                .filter(|q| !q.measured_per_point() || !has_series)
                 .cloned()
                 .collect(),
             results: self
@@ -516,7 +516,7 @@ impl PracticeDefinition {
                 .iter()
                 .filter(|q| match self.quantity_part(&q.symbol) {
                     Some(p) => p == part.id,
-                    None => !q.per_point || q.is_given || is_series || series.is_none(),
+                    None => !q.measured_per_point() || is_series || series.is_none(),
                 })
                 .cloned()
                 .collect(),

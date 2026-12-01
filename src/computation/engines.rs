@@ -329,9 +329,9 @@ fn per_replica_points(
         {
             continue;
         }
-        let (fixed, varying) = bind_group(&vars, &leaves, leaf);
+        let (mut bound, varying) = bind_group(&vars, &leaves, leaf);
         let values: Vec<f64> = (0..n)
-            .map(|r| replica_value(tree, deps, &order, fixed.clone(), &varying, r))
+            .map(|r| replica_value(tree, deps, &order, &mut bound, &varying, r))
             .collect();
         if values.iter().all(|v| v.is_finite()) {
             out.type_a.push(uncertainty::type_a(&values).2);
@@ -428,16 +428,16 @@ fn replica_value<'a>(
     tree: &Node,
     deps: &HashMap<&str, &Node>,
     order: &[&'a str],
-    mut bound: HashMap<&'a str, f64>,
+    bound: &mut HashMap<&'a str, f64>,
     varying: &[(&'a str, &[f64])],
     r: usize,
 ) -> f64 {
     bound.extend(varying.iter().map(|&(s, reps)| (s, reps[r])));
     for &name in order {
-        let value = eval_compiled(deps[name], &bound);
+        let value = eval_compiled(deps[name], bound);
         bound.insert(name, value);
     }
-    eval_compiled(tree, &bound)
+    eval_compiled(tree, bound)
 }
 
 struct Load<'a> {
@@ -1052,15 +1052,16 @@ fn per_point_quantity_symbols(quantities: &[PracticeQuantity]) -> impl Iterator<
 }
 
 fn used_point_us<'a>(
-    quantities: &'a [PracticeQuantity],
+    per_point: &[&'a PracticeQuantity],
     used: impl Fn(&str) -> bool,
     by_quantity: &HashMap<&str, &MeasurementInput>,
     scales: &HashMap<String, InstrumentScale>,
     warnings: &mut Vec<String>,
 ) -> PointUs<'a> {
-    let used_per_point: Vec<&PracticeQuantity> = quantities
+    let used_per_point: Vec<&PracticeQuantity> = per_point
         .iter()
-        .filter(|q| q.measured_per_point() && used(&q.symbol))
+        .copied()
+        .filter(|q| used(&q.symbol))
         .collect();
     point_uncertainties(&used_per_point, by_quantity, scales, warnings)
 }
@@ -2228,7 +2229,7 @@ pub fn compute_regresion(
         .filter(|q| q.measured_per_point())
         .collect();
     let point_us = used_point_us(
-        quantities,
+        &per_point,
         |s| used.contains(s),
         &by_quantity,
         scales,
@@ -2970,8 +2971,13 @@ fn run_curva(
         .iter()
         .flat_map(|(_, tree)| tree.iter_variable_identifiers())
         .collect();
+    let per_point: Vec<&PracticeQuantity> = definition
+        .quantities
+        .iter()
+        .filter(|q| q.measured_per_point())
+        .collect();
     let point_us = used_point_us(
-        &definition.quantities,
+        &per_point,
         |s| used.contains(s),
         &by_quantity,
         scales,

@@ -1782,7 +1782,7 @@ fn aggregate_scope(view: &practices::PracticeDefinition, exclude_id: Option<&str
     let mut allowed: Vec<String> = view
         .quantities
         .iter()
-        .filter(|q| !q.per_point || q.is_given)
+        .filter(|q| !q.measured_per_point())
         .map(|q| q.symbol.clone())
         .collect();
     allowed.extend(view.results.iter().map(|r| r.symbol.clone()));
@@ -2241,7 +2241,7 @@ fn result_scope_in(def: &practices::PracticeDefinition) -> Vec<String> {
     let shared = def
         .quantities
         .iter()
-        .filter(|q| !q.per_point || q.is_given)
+        .filter(|q| !q.measured_per_point())
         .map(|q| q.symbol.clone())
         .chain(def.results.iter().map(|r| r.symbol.clone()));
     match def.analysis_kind.as_deref() {

@@ -190,10 +190,14 @@ tests de siempre. Las funciones de complejidad son las 69 de
 
 **Corrección pendiente** (del review de #186, en una PR `fix(motor)` aparte porque cambia
 comportamiento): `Expansion::regroup_warnings` (`src/computation/engines.rs`) pasa
-`rename_symbols` sobre todo el aviso, también sobre el nombre visible del mensurando. Un nombre
-que parece un símbolo generado (por ejemplo `f__2`) se muestra cambiado y se le atribuye a esa
-determinación. Hay que renombrar solo los símbolos y ajustar el test
-`an_average_named_after_one_determination_is_not_blamed_on_it`, que hoy solo mira el prefijo.
+`rename_symbols` sobre todo el aviso, también sobre el nombre visible del mensurando, y la
+determinación del aviso la fija el primer símbolo renombrado que aparece. Un nombre que parece un
+símbolo generado (por ejemplo `f__2`) se muestra cambiado (`f`) y el aviso se atribuye a la
+determinación del nombre y no a la que falló: con `f` llamado `f__2` y la determinación 1 en
+1/0, sale «Medida 2: El mensurando "f" (f = …)». Pasa con los promedios y con cualquier aviso por
+determinación. Hay que renombrar solo los símbolos y que el test
+`an_average_named_after_one_determination_is_not_blamed_on_it` (que hoy solo mira el prefijo)
+compruebe también el nombre y la determinación.
 
 **Orden.** Primero lo barato y lo que corrige riesgos (M1–M3). Después M4, porque los tests de rutas
 cubren los refactors de M7, M11 y M12. Los refactors del motor (M5 y M6) agregan sus tests de
