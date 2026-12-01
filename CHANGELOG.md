@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.1](https://github.com/bmontenegrom/Quantify/compare/v0.9.0...v0.9.1) (2026-12-01)
+
+
+### Correcciones
+
+* **deps:** actualizar dependencias con avisos de RustSec ([#180](https://github.com/bmontenegrom/Quantify/issues/180)) ([1e27c88](https://github.com/bmontenegrom/Quantify/commit/1e27c882cc435e1f795e1b3db521b49355fdcff0))
+* **entregas:** invitaciones en la transacción y mesa asignada del estudiante ([#189](https://github.com/bmontenegrom/Quantify/issues/189)) ([231d933](https://github.com/bmontenegrom/Quantify/commit/231d933b674ffa1cd5dc28fb684e3b835584e5d7))
+* **frontend:** manejar promesas sin capturar y etiquetas de index.html ([#182](https://github.com/bmontenegrom/Quantify/issues/182)) ([6c69c83](https://github.com/bmontenegrom/Quantify/commit/6c69c83e2b1bf2650c6d075974e262f45faed6c1))
+* **motor:** los avisos por determinación no tocan el nombre de los mensurandos ([#187](https://github.com/bmontenegrom/Quantify/issues/187)) ([83893ff](https://github.com/bmontenegrom/Quantify/commit/83893ff1f5b08f572145d319647184beeed0a43e))
+
 ## [0.9.0](https://github.com/bmontenegrom/Quantify/compare/v0.8.0...v0.9.0) (2026-11-28)
 
 
