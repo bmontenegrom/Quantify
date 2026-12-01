@@ -6031,6 +6031,27 @@ async fn analyze_rejects_instruments_on_a_quantity_without_determinations() {
 }
 
 #[tokio::test]
+async fn analyze_rejects_instruments_on_a_given_quantity_per_determination() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![PracticeQuantity {
+            per_determination: true,
+            is_given: true,
+            ..quantity("a")
+        }],
+        ..Default::default()
+    };
+    let measurements = vec![MeasurementInput {
+        operator_instruments: Some(vec![]),
+        ..measurement("a", &[1.0])
+    }];
+    let err = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no lleva un instrumento"), "{err}");
+}
+
+#[tokio::test]
 async fn analyze_rejects_a_scale_from_another_instrument() {
     let (pool, _dir) = setup().await;
     db::seed_academic(&pool).await.unwrap();
