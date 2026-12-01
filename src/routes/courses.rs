@@ -65,7 +65,7 @@ pub(super) async fn update_user(
             "no se puede quitar el rol al unico administrador",
         ));
     }
-    let updated = db::update_user(&state.pool, &id, input)
+    let updated = db::update_user(&mut *state.pool.acquire().await?, &id, input)
         .await?
         .ok_or_else(|| AppError::not_found("usuario no encontrado"))?;
     Ok(Json(updated))

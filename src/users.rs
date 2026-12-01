@@ -1,6 +1,6 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::db::{hash_password, verify_password, VerifyResult};
@@ -118,7 +118,7 @@ pub async fn reset_password(
 }
 
 pub async fn update_user(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     user_id: &str,
     input: UpdateUser,
 ) -> anyhow::Result<Option<AuthUser>> {
@@ -140,7 +140,7 @@ pub async fn update_user(
     .bind(&email)
     .bind(&display_name)
     .bind(&role)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
 
     if result.rows_affected() == 0 {
@@ -152,7 +152,7 @@ pub async fn update_user(
             "SELECT id, username, email, display_name, role FROM users WHERE id = ?1",
         )
         .bind(user_id)
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await?,
     ))
 }
@@ -222,7 +222,7 @@ pub async fn me_user(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<
 }
 
 pub async fn set_user_default_group(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     user_id: &str,
     group_id: &str,
 ) -> anyhow::Result<Option<()>> {
@@ -235,21 +235,21 @@ pub async fn set_user_default_group(
     )
     .bind(group_id)
     .bind(user_id)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?
     .rows_affected();
     Ok((updated > 0).then_some(()))
 }
 
 pub async fn set_user_default_table(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     user_id: &str,
     group_id: &str,
     table_number: i64,
 ) -> anyhow::Result<Option<()>> {
     let group: Option<(i64,)> = sqlx::query_as("SELECT table_count FROM lab_groups WHERE id = ?1")
         .bind(group_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await?;
 
     let Some((table_count,)) = group else {
@@ -264,7 +264,7 @@ pub async fn set_user_default_table(
         sqlx::query_as("SELECT 1 FROM group_members WHERE group_id = ?1 AND user_id = ?2")
             .bind(group_id)
             .bind(user_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *conn)
             .await?;
 
     if is_member.is_none() {
@@ -284,7 +284,7 @@ pub async fn set_user_default_table(
     .bind(group_id)
     .bind(table_number)
     .bind(Utc::now())
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
 
     Ok(Some(()))
@@ -400,7 +400,7 @@ mod tests {
         let (pool, _dir) = seeded().await;
         let user = find_user(&pool, TEACHER).await;
         let updated = update_user(
-            &pool,
+            &mut pool.acquire().await.unwrap(),
             &user.id,
             UpdateUser {
                 email: "nuevo@test.local".into(),
@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(updated.role, "estudiante");
 
         let not_found = update_user(
-            &pool,
+            &mut pool.acquire().await.unwrap(),
             "id-inexistente",
             UpdateUser {
                 email: "x@x.com".into(),

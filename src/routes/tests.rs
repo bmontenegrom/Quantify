@@ -329,6 +329,7 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (_, me) = app.get("/auth/me", Some(&session)).await;
     assert_ne!(me["user"]["display_name"], "Ana");
+    assert_eq!(me["user"]["default_group_id"], Value::Null);
 
     let (status, me) = app
         .post(
@@ -341,6 +342,13 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(me["display_name"], "Ana");
     assert_eq!(me["default_group_id"], json!(group_id));
     assert_eq!(me["default_table_number"], 2);
+
+    let taken = json!({ "display_name": "Otra", "email": TEACHER.0, "default_group_id": group_id, "default_table_number": 3 });
+    let (status, _) = app.post("/auth/profile", &session, taken).await;
+    assert!(!status.is_success());
+    let (_, me) = app.get("/auth/me", Some(&session)).await;
+    assert_eq!(me["user"]["display_name"], "Ana");
+    assert_eq!(me["user"]["default_table_number"], 2);
 }
 
 #[tokio::test]
