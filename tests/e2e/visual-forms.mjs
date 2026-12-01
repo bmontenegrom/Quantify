@@ -5,6 +5,9 @@ import { ARTIFACTS, STUDENT, assert, waitForDraft, withE2E } from "./lib.mjs";
 const PORT = process.env.E2E_PORT ?? "8141";
 
 async function openPractice(page, practiceId) {
+  const fields = page.locator("#measurement-fields");
+  await page.locator("#measurement-fields[data-practice-id]").waitFor({ state: "attached" });
+  await fields.evaluate((el) => delete el.dataset.practiceId);
   await page.locator(`#practice-nav-children .nav-child[data-practice-id="${practiceId}"]`).click();
   await page
     .locator(`#measurement-fields[data-practice-id="${practiceId}"]`)
