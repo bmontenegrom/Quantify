@@ -1609,12 +1609,181 @@ async fn create_form_submission_rejects_unknown_course_and_rolls_back() {
         student_comment: None,
         practice_version: None,
     };
-    assert!(create_form_submission(&pool, &user, input).await.is_err());
+    let err = create_form_submission(&pool, &user, input)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("el curso o el grupo"), "{err}");
     let subs: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(subs.0, 0);
+}
+
+#[tokio::test]
+async fn a_student_submits_only_at_their_assigned_table() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    let course = db::create_course(
+        &pool,
+        db::CreateCourse {
+            name: "Curso".into(),
+            term: "2026".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let group = db::create_group(
+        &pool,
+        &course.id,
+        db::CreateGroup {
+            name: "Grupo 1".into(),
+            table_count: Some(4),
+            group_type: None,
+        },
+    )
+    .await
+    .unwrap();
+    let users = db::users(&pool).await.unwrap();
+    let by_email = |email: &str| users.iter().find(|u| u.email == email).unwrap().clone();
+    let student = by_email("estudiante@quantify.local");
+    let teacher = by_email("docente@quantify.local");
+    db::enroll_course_member(&pool, &course.id, &student.id)
+        .await
+        .unwrap();
+    db::add_group_member(
+        &pool,
+        &group.id,
+        db::AddGroupMember {
+            user_id: student.id.clone(),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let def = crate::practices::definition(&pool, "p1-partes")
+        .await
+        .unwrap()
+        .unwrap();
+    let t_id = def
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "T1")
+        .unwrap()
+        .id
+        .clone();
+    let mk = |table_number| FormSubmissionInput {
+        course_id: course.id.clone(),
+        group_id: group.id.clone(),
+        practice_id: "p1-partes".into(),
+        measurements: vec![MeasurementInput {
+            quantity_id: t_id.clone(),
+            instrument_id: None,
+            scale_id: None,
+            values: vec![5.0, 5.2, 4.9],
+            given_u: None,
+            point_replicas: None,
+            operator_replicas: None,
+            operator_instruments: None,
+        }],
+        meta: None,
+        table_number,
+        student_results: vec![],
+        student_comment: None,
+        practice_version: None,
+    };
+    for table in [0, 5] {
+        let err = create_form_submission(&pool, &teacher, mk(Some(table)))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("no es válido"), "{err}");
+    }
+    for table in [None, Some(4)] {
+        let err = create_form_submission(&pool, &student, mk(table))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "No tenés una mesa asignada para esta práctica. Pedile al docente que te asigne una mesa."
+        );
+    }
+    db::set_user_default_table(&pool, &student.id, &group.id, 4)
+        .await
+        .unwrap()
+        .unwrap();
+    let err = create_form_submission(&pool, &student, mk(Some(3)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Tu mesa asignada para esta práctica es la 4, no la 3. Elegí tu mesa en el formulario y volvé a entregar: lo que cargaste queda guardado como borrador."
+    );
+    let partner = db::create_user(
+        &pool,
+        db::CreateUser {
+            email: "compa@quantify.local".into(),
+            display_name: "Compa".into(),
+            role: "estudiante".into(),
+            password: "clave-segura".into(),
+        },
+    )
+    .await
+    .unwrap();
+    db::enroll_course_member(&pool, &course.id, &partner.id)
+        .await
+        .unwrap();
+    db::add_group_member(
+        &pool,
+        &group.id,
+        db::AddGroupMember {
+            user_id: partner.id.clone(),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    db::set_user_default_table(&pool, &partner.id, &group.id, 4)
+        .await
+        .unwrap()
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER no_invites BEFORE INSERT ON report_members WHEN NEW.role = 'member' \
+         BEGIN SELECT RAISE(ABORT, 'sin invitaciones'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let err = create_form_submission(&pool, &student, mk(Some(4)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No se pudo invitar a los integrantes de tu mesa, así que la entrega no se guardó. Lo que cargaste queda guardado como borrador: volvé a entregar en un momento."
+    );
+    let subs: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(subs.0, 0);
+    sqlx::query("DROP TRIGGER no_invites")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let detail = create_form_submission(&pool, &student, mk(Some(4)))
+        .await
+        .unwrap();
+    assert_eq!(detail.table_number, Some(4));
+    let invitations = db::pending_invitations_for(&pool, &partner.id)
+        .await
+        .unwrap();
+    assert_eq!(invitations.len(), 1);
+    let err = create_form_submission(&pool, &student, mk(None))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Ya existe un informe para la mesa 4 en esta práctica. Si sos parte de esa mesa, aceptá la invitación desde tus notificaciones."
+    );
 }
 
 fn result(symbol: &str, formula: &str) -> PracticeResult {
@@ -4054,6 +4223,97 @@ fn a_quantity_missing_in_every_determination_warns_once() {
 }
 
 #[test]
+fn an_average_named_after_one_determination_is_not_blamed_on_it() {
+    let mut t = quantity("T");
+    t.per_determination = true;
+    let f = PracticeResult {
+        name: "f__2".into(),
+        ..det_result("f", "1/T")
+    };
+    let a = compute(
+        &[t],
+        &[f],
+        &HashMap::new(),
+        &[MeasurementInput {
+            operator_replicas: Some(vec![vec![2.0], vec![0.0], vec![4.0]]),
+            operator_instruments: None,
+            ..measurement("T", &[])
+        }],
+        Some(&determinations(true)),
+    )
+    .unwrap();
+    let average: Vec<_> = a
+        .warnings
+        .iter()
+        .filter(|w| w.contains("f_medio"))
+        .collect();
+    assert_eq!(average.len(), 1, "{:?}", a.warnings);
+    assert!(!average[0].starts_with("Medida"), "{:?}", a.warnings);
+    assert!(
+        average[0].contains("\"f__2 (promedio)\""),
+        "{:?}",
+        a.warnings
+    );
+}
+
+#[test]
+fn a_result_named_like_a_generated_symbol_keeps_its_name_and_determination() {
+    let mut t = quantity("T");
+    t.per_determination = true;
+    let f = PracticeResult {
+        name: "f__2".into(),
+        ..det_result("f", "1/T")
+    };
+    let a = compute(
+        &[t],
+        &[f],
+        &HashMap::new(),
+        &[MeasurementInput {
+            operator_replicas: Some(vec![vec![0.0], vec![2.0], vec![4.0]]),
+            operator_instruments: None,
+            ..measurement("T", &[])
+        }],
+        Some(&determinations(false)),
+    )
+    .unwrap();
+    let not_finite: Vec<_> = a
+        .warnings
+        .iter()
+        .filter(|w| w.contains("no dio un valor finito"))
+        .collect();
+    assert_eq!(not_finite.len(), 1, "{:?}", a.warnings);
+    let w = not_finite[0];
+    assert!(w.starts_with("Medida 1:"), "{w}");
+    assert!(w.contains("\"f__2\" (f = 1/T)"), "{w}");
+}
+
+#[test]
+fn a_formula_quoted_in_a_compile_error_shows_the_original_symbols() {
+    let mut t = quantity("T");
+    t.per_determination = true;
+    let a = compute(
+        &[t],
+        &[det_result("h", "T*zzz")],
+        &HashMap::new(),
+        &[MeasurementInput {
+            operator_replicas: Some(vec![vec![2.0], vec![3.0], vec![4.0]]),
+            operator_instruments: None,
+            ..measurement("T", &[])
+        }],
+        Some(&determinations(false)),
+    )
+    .unwrap();
+    let skipped: Vec<_> = a
+        .warnings
+        .iter()
+        .filter(|w| w.contains("mensurando h:"))
+        .collect();
+    assert_eq!(skipped.len(), 1, "{:?}", a.warnings);
+    assert!(skipped[0].contains("\"T*zzz\""), "{:?}", a.warnings);
+    assert!(!skipped[0].contains("__"), "{:?}", a.warnings);
+}
+
+#[test]
 fn a_result_named_like_a_generated_symbol_does_not_crash() {
     let mut t = quantity("T");
     t.per_determination = true;
@@ -4785,6 +5045,103 @@ fn on_scale(symbol: &str, replicas: Vec<Vec<f64>>) -> MeasurementInput {
         point_replicas: Some(replicas),
         ..measurement(symbol, &[])
     }
+}
+
+#[test]
+fn an_aggregate_endpoint_of_an_intermediate_keeps_a_shared_quantity_as_its_mean() {
+    let (c, c_m) = shared_on_axis("c", &[9.9, 10.1]);
+    let quantities = vec![quantity("px"), quantity("py"), c];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+        measurement("py", &[2.0, 4.1, 5.9, 8.2]),
+        c_m,
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[intermediate("z", "c*py", false)],
+        &[],
+        &[],
+        &[aggregate("zl", "z_last"), aggregate("zl2", "z_last2")],
+        &HashMap::new(),
+        "px",
+        "py",
+        &measurements,
+    )
+    .unwrap();
+    let zl = &a.aggregates[0];
+    assert!(close(zl.value, 82.0, 1e-9), "{}", zl.value);
+    assert!(close(zl.u, 8.2 * 0.1, 1e-9), "{}", zl.u);
+    let zl2 = &a.aggregates[1];
+    assert!(close(zl2.value, 59.0, 1e-9), "{}", zl2.value);
+    assert!(close(zl2.u, 5.9 * 0.1, 1e-9), "{}", zl2.u);
+}
+
+#[test]
+fn only_an_aggregate_on_a_kink_with_uncertainty_warns_about_the_kink() {
+    let (d1, d1_m) = shared_on_axis("d1", &[12.4, 12.6]);
+    let (d2, d2_m) = shared_on_axis("d2", &[12.0, 13.0]);
+    let quantities = vec![quantity("px"), quantity("py"), d1, d2];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0]),
+        measurement("py", &[2.0, 4.1, 5.9]),
+        d1_m,
+        d2_m,
+    ];
+    let aggregates = vec![
+        aggregate("kinked", "max(d1, d2)"),
+        aggregate("plain", "d1 + d2"),
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[],
+        &[],
+        &[],
+        &aggregates,
+        &HashMap::new(),
+        "px",
+        "py",
+        &measurements,
+    )
+    .unwrap();
+    assert!(a.aggregates.iter().all(|g| g.u > 0.0));
+    let kinks: Vec<&String> = a
+        .warnings
+        .iter()
+        .filter(|w| w.contains("cae justo en un quiebre"))
+        .collect();
+    assert_eq!(kinks.len(), 1, "{:?}", a.warnings);
+    assert!(kinks[0].contains("\"kinked\""), "{}", kinks[0]);
+}
+
+#[test]
+fn a_result_named_like_an_endpoint_is_not_read_as_a_series() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+        measurement("py", &[2.0, 4.1, 5.9, 8.2]),
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[],
+        &[result("g_first", "2*slope")],
+        &[],
+        &[aggregate("a", "g_first")],
+        &HashMap::new(),
+        "px",
+        "py",
+        &measurements,
+    )
+    .unwrap();
+    let g = a.derived.iter().find(|d| d.symbol == "g_first").unwrap();
+    let agg = &a.aggregates[0];
+    assert!(
+        close(agg.value, g.value, 1e-12),
+        "{} vs {}",
+        agg.value,
+        g.value
+    );
+    assert!(g.u > 0.0);
+    assert!(close(agg.u, g.u, 1e-12), "{} vs {}", agg.u, g.u);
 }
 
 fn intermediate(symbol: &str, formula: &str, on_means: bool) -> PracticeIntermediate {
@@ -5731,7 +6088,8 @@ fn a_shared_quantity_on_an_axis_reaches_a_result_through_the_slope() {
     assert!(close(mu.u, textbook, 1e-9), "{} vs {textbook}", mu.u);
     let total = f64::hypot(reg.u_slope, reg.slope * u_dx / dx);
     assert!(close(reg.u_slope_total.unwrap(), total, 1e-9));
-    assert!(reg.u_intercept_total.unwrap() >= reg.u_intercept);
+    let total = f64::hypot(reg.u_intercept, reg.intercept * u_dx / dx);
+    assert!(close(reg.u_intercept_total.unwrap(), total, 1e-9));
     assert_eq!(reg.shared, ["dx"]);
     let w = &a.point_results[0];
     for (i, py) in [2.0, 4.1, 5.9, 8.2].into_iter().enumerate() {
@@ -5849,4 +6207,219 @@ fn a_shared_quantity_at_a_kink_of_an_axis_warns() {
         a.warnings
     );
     assert_eq!(a.regression.unwrap().shared, ["m"]);
+}
+
+fn curva_definition(
+    quantities: Vec<PracticeQuantity>,
+    intermediates: Vec<PracticeIntermediate>,
+    results: Vec<PracticeResult>,
+) -> crate::practices::PracticeDefinition {
+    crate::practices::PracticeDefinition {
+        analysis_kind: Some("curva".into()),
+        quantities,
+        intermediates,
+        results,
+        curves: vec![crate::practices::PracticeCurve {
+            id: "c".into(),
+            practice_id: "p".into(),
+            position: 0,
+            x_formula: "px".into(),
+            y_formula: "py".into(),
+            x_log: false,
+        }],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn analyze_curva_max_keeps_the_first_point_on_a_tie() {
+    let (pool, _dir) = setup().await;
+    let def = curva_definition(
+        vec![quantity("px"), quantity("py")],
+        vec![],
+        vec![result("r", "px_at_py_max")],
+    );
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 4.0]),
+        measurement("py", &[1.0, 3.0, 3.0]),
+    ];
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let r = a.derived.iter().find(|d| d.symbol == "r").expect("r");
+    assert_eq!(r.value, 2.0);
+}
+
+#[tokio::test]
+async fn analyze_curva_scalar_in_intermediate_keeps_its_uncertainty() {
+    let (pool, _dir) = setup().await;
+    let mut k = quantity("k");
+    k.per_point = false;
+    let def = curva_definition(
+        vec![quantity("px"), quantity("py"), k],
+        vec![intermediate("D", "px*k", false)],
+        vec![],
+    );
+    let measurements = vec![
+        measurement("px", &[1.0, 3.0]),
+        measurement("py", &[1.0, 2.0]),
+        measurement("k", &[2.0, 2.2]),
+    ];
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let d = intermediate_u(&a, "D");
+    assert!(close(d.u[0], 0.1, 1e-9), "{:?}", d.u);
+    assert!(close(d.u[1], 0.3, 1e-9), "{:?}", d.u);
+}
+
+#[tokio::test]
+async fn analyze_rejects_instruments_on_a_quantity_without_determinations() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![quantity("a")],
+        ..Default::default()
+    };
+    let measurements = vec![MeasurementInput {
+        operator_instruments: Some(vec![]),
+        ..measurement("a", &[1.0])
+    }];
+    let err = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no lleva un instrumento"), "{err}");
+}
+
+#[tokio::test]
+async fn analyze_rejects_instruments_on_a_given_quantity_per_determination() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![PracticeQuantity {
+            per_determination: true,
+            is_given: true,
+            ..quantity("a")
+        }],
+        ..Default::default()
+    };
+    let measurements = vec![MeasurementInput {
+        operator_instruments: Some(vec![]),
+        ..measurement("a", &[1.0])
+    }];
+    let err = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no lleva un instrumento"), "{err}");
+}
+
+#[tokio::test]
+async fn analyze_rejects_a_scale_from_another_instrument() {
+    let (pool, _dir) = setup().await;
+    db::seed_academic(&pool).await.unwrap();
+    crate::instruments::seed_instruments(&pool, "fisica-experimental-i-2026")
+        .await
+        .unwrap();
+    let (scale_id,): (String,) = sqlx::query_as("SELECT id FROM instrument_scales LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![quantity("a")],
+        ..Default::default()
+    };
+    let measurements = vec![MeasurementInput {
+        instrument_id: Some("otro".into()),
+        scale_id: Some(scale_id),
+        ..measurement("a", &[1.0])
+    }];
+    let err = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("no pertenece al instrumento"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_warning_in_every_determination_has_no_label() {
+    let mut t = quantity("T");
+    t.per_determination = true;
+    let measurements = vec![MeasurementInput {
+        operator_replicas: Some(vec![vec![], vec![], vec![]]),
+        ..measurement("T", &[])
+    }];
+    let a = compute(
+        &[t],
+        &[det_result("f", "1/T")],
+        &HashMap::new(),
+        &measurements,
+        Some(&determinations(false)),
+    )
+    .unwrap();
+    assert!(
+        a.warnings
+            .iter()
+            .any(|w| w == "La magnitud \"T\" (T) no tiene lecturas cargadas."),
+        "{:?}",
+        a.warnings
+    );
+    assert!(
+        !a.warnings.iter().any(|w| w.starts_with("Medida")),
+        "{:?}",
+        a.warnings
+    );
+}
+
+#[test]
+fn a_reading_shared_by_two_endpoints_propagates_on_the_means() {
+    let quantities = vec![quantity("px"), quantity("py"), amp("V"), amp("t")];
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), fab_scale())].into();
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0]),
+        measurement("py", &[2.0, 4.1, 5.9]),
+        on_scale("V", vec![vec![10.0, 10.2, 9.8], vec![20.0, 20.4, 19.6]]),
+        on_scale("t", vec![vec![5.0, 5.1, 4.9], vec![5.0, 5.2, 4.9]]),
+    ];
+    let a = with_aggregates(
+        &quantities,
+        &[
+            intermediate("Q", "V/t", false),
+            intermediate("W", "V/t + V", true),
+        ],
+        &[aggregate("x", "Q_last + V_last"), aggregate("w", "W_last")],
+        &scales,
+        &measurements,
+    );
+    assert!(
+        close(aggregate_u(&a, "x"), aggregate_u(&a, "w"), 1e-12),
+        "{} vs {}",
+        aggregate_u(&a, "x"),
+        aggregate_u(&a, "w")
+    );
+}
+
+#[test]
+fn a_kink_without_uncertainty_does_not_warn() {
+    let a = PracticeQuantity {
+        is_given: true,
+        per_point: false,
+        ..quantity("a")
+    };
+    let analysis = compute(
+        &[a],
+        &[result("r", "math::abs(a) - math::abs(a)")],
+        &HashMap::new(),
+        &[MeasurementInput {
+            given_u: Some(0.2),
+            ..measurement("a", &[0.0])
+        }],
+        None,
+    )
+    .unwrap();
+    assert_eq!(analysis.derived[0].u, 0.0);
+    assert!(
+        !analysis.warnings.iter().any(|w| w.contains("quiebre")),
+        "{:?}",
+        analysis.warnings
+    );
 }
