@@ -129,6 +129,17 @@ pub(super) async fn update_profile(
     if !is_valid_email(&input.email) || input.display_name.trim().is_empty() {
         return Err(AppError::bad_request("datos de usuario invalidos"));
     }
+    if let Some(group_id) = input.default_group_id.as_deref().filter(|s| !s.is_empty()) {
+        db::set_user_default_group(&state.pool, &user.id, group_id)
+            .await?
+            .ok_or_else(|| AppError::bad_request("no perteneces a ese grupo"))?;
+        if let Some(table_number) = input.default_table_number {
+            db::set_user_default_table(&state.pool, &user.id, group_id, table_number)
+                .await?
+                .ok_or_else(|| AppError::bad_request("mesa no disponible para este grupo"))?;
+        }
+    }
+
     db::update_user(
         &state.pool,
         &user.id,
@@ -140,13 +151,6 @@ pub(super) async fn update_profile(
     )
     .await?
     .ok_or_else(|| AppError::not_found("usuario no encontrado"))?;
-
-    if let Some(group_id) = input.default_group_id.as_deref().filter(|s| !s.is_empty()) {
-        db::set_user_default_group(&state.pool, &user.id, group_id).await?;
-        if let Some(table_number) = input.default_table_number {
-            db::set_user_default_table(&state.pool, &user.id, group_id, table_number).await?;
-        }
-    }
 
     let me = db::me_user(&state.pool, &user.id)
         .await?

@@ -225,13 +225,20 @@ pub async fn set_user_default_group(
     pool: &SqlitePool,
     user_id: &str,
     group_id: &str,
-) -> anyhow::Result<()> {
-    sqlx::query("UPDATE users SET default_group_id = ?1 WHERE id = ?2")
-        .bind(group_id)
-        .bind(user_id)
-        .execute(pool)
-        .await?;
-    Ok(())
+) -> anyhow::Result<Option<()>> {
+    let updated = sqlx::query(
+        r#"
+        UPDATE users SET default_group_id = ?1
+        WHERE id = ?2
+          AND EXISTS (SELECT 1 FROM group_members WHERE group_id = ?1 AND user_id = ?2)
+        "#,
+    )
+    .bind(group_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok((updated > 0).then_some(()))
 }
 
 pub async fn set_user_default_table(

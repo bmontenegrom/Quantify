@@ -1,4 +1,4 @@
-import { escapeHtml, symbolHtml, unitHtml, measureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
+import { U_LABEL, escapeHtml, symbolHtml, unitHtml, measureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
 
 export function measuredVsTheoreticalMarkup(quantities, derived, pairs) {
   const rows = compareMeasuredVsTheoretical(quantities, derived, pairs);
@@ -10,7 +10,7 @@ export function measuredVsTheoreticalMarkup(quantities, derived, pairs) {
       <table class="data-table compare-table measured-vs-theoretical">
         <thead>
           <tr>
-            <th>Magnitud</th><th>Medido (±U)</th><th>Teórico (±U)</th>
+            <th>Magnitud</th><th>Medido (± ${U_LABEL})</th><th>Teórico (± ${U_LABEL})</th>
             <th>Δ valor</th><th>Δ valor (%)</th><th>Δ U</th><th>Δ U (%)</th>
           </tr>
         </thead>
@@ -55,7 +55,7 @@ export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, t
       <table class="data-table compare-table">
         <thead>
           <tr>
-            <th>Mensurando</th><th>Automático</th><th>Tus cálculos</th>
+            <th>Mensurando</th><th>Automático (± ${U_LABEL})</th><th>Tus cálculos (± ${U_LABEL})</th>
             <th>Δ valor</th><th>Δ valor (%)</th><th>Δ U</th><th>Δ U (%)</th>
             ${hasVerdicts ? "<th>Veredicto</th>" : ""}
           </tr>
