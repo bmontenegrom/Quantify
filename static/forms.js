@@ -7,6 +7,7 @@ import {
 import { fetchJson, postJson, deleteJson } from "./api.js";
 import { showToast, showError } from "./toast.js";
 import {
+  U_LABEL,
   escapeHtml, symbolHtml, setDisplaySymbols, inlineMathHtml, unitHtml, canReview,
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
@@ -116,6 +117,7 @@ let latestFormRequest = 0;
 export async function loadSubmissionForm() {
   if (!measurementFields) return;
   const request = ++latestFormRequest;
+  delete measurementFields.dataset.practiceId;
   const previewing = Boolean(state.draftPreviewPracticeId);
   if (canReview(state.user) && !previewing) {
     if (practicaSubtitle) practicaSubtitle.textContent = DEFAULT_SUBTITLE;
@@ -188,6 +190,7 @@ export async function loadSubmissionForm() {
     restoreUnitChoices(measurementFields, draft?.units);
     if (carried) applyMeasurementPrefill(draftMeasurementsByQuantity(carried.measurements), carried.finalResults, "");
     applyPartVisibility();
+    measurementFields.dataset.practiceId = practiceId;
     if (fillButton && previewing) fillButton.disabled = false;
   } catch (error) {
     if (request !== latestFormRequest) return;
@@ -388,7 +391,7 @@ function quantityRowRenderer(definition, instruments, draft) {
     if (q.is_given) {
       const uField = !hasUncertainty(q)
         ? ""
-        : `<label>Incertidumbre U (expandida)
+        : `<label>Incertidumbre ${U_LABEL}
               <div class="replica-input-wrap">
                 <input class="measure-given-u" type="number" step="any" min="0" placeholder="U" />
                 ${unitSelectHtml(quantityUnits(q))}
@@ -455,7 +458,7 @@ function quantityRowRenderer(definition, instruments, draft) {
       .join("");
     const sharedU = !hasUncertainty(q)
       ? ""
-      : `<label>Incertidumbre U (expandida, la misma en todas)
+      : `<label>Incertidumbre ${U_LABEL}, la misma en todas
           <div class="replica-input-wrap">
             <input class="measure-given-u" type="number" step="any" min="0" placeholder="U" />
             ${unitSelectHtml(quantityUnits(q))}
@@ -586,7 +589,7 @@ export function finalResultRowHtml(r, sectionId) {
   const uField = !hasUncertainty(r)
     ? ""
     : `
-        <label>Incertidumbre U (expandida)
+        <label>Incertidumbre ${U_LABEL}
           <div class="replica-input-wrap">
             <input class="final-result-u" type="number" step="any" min="0" placeholder="U" />
             ${unitSelectHtml(inputUnits(r.base ?? r.symbol, r.unit))}

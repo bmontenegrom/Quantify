@@ -300,6 +300,58 @@ async fn logout_ends_the_session() {
 }
 
 #[tokio::test]
+async fn the_default_group_must_be_one_of_the_student() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let (status, other) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo 2", "table_count": 4 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    let session = app.login(STUDENT).await;
+    let profile = |name: &str, group: &Value, table: i64| json!({ "display_name": name, "email": STUDENT.0, "default_group_id": group, "default_table_number": table });
+
+    let (status, _) = app
+        .post("/auth/profile", &session, profile("Ana", &other["id"], 1))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post(
+            "/auth/profile",
+            &session,
+            profile("Ana", &json!(group_id), 9),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, me) = app.get("/auth/me", Some(&session)).await;
+    assert_ne!(me["user"]["display_name"], "Ana");
+    assert_eq!(me["user"]["default_group_id"], Value::Null);
+
+    let (status, me) = app
+        .post(
+            "/auth/profile",
+            &session,
+            profile("Ana", &json!(group_id), 2),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["display_name"], "Ana");
+    assert_eq!(me["default_group_id"], json!(group_id));
+    assert_eq!(me["default_table_number"], 2);
+
+    let taken = json!({ "display_name": "Otra", "email": TEACHER.0, "default_group_id": group_id, "default_table_number": 3 });
+    let (status, _) = app.post("/auth/profile", &session, taken).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, me) = app.get("/auth/me", Some(&session)).await;
+    assert_eq!(me["user"]["display_name"], "Ana");
+    assert_eq!(me["user"]["default_table_number"], 2);
+}
+
+#[tokio::test]
 async fn a_user_changes_the_profile_and_the_password() {
     let app = TestApp::new().await;
     let session = app.login(STUDENT).await;
@@ -383,6 +435,22 @@ async fn students_and_anonymous_users_cannot_manage_courses_or_users() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = app.get("/academic/context", None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_repeated_email_is_a_conflict() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let user = |email: &str| json!({ "email": email, "display_name": "Repetido", "role": "estudiante", "password": "clave-segura" });
+    let (status, body) = app.post("/users", &teacher, user(STUDENT.0)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"], "ya existe un usuario con ese email");
+
+    let student = app.user_id(&teacher, STUDENT.0).await;
+    let (status, _) = app
+        .post(&format!("/users/{student}"), &teacher, user(TEACHER.0))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]

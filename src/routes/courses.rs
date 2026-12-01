@@ -1,6 +1,6 @@
 use super::{
-    current_user, is_valid_email, not_blank, require_teacher, validate_password, Health,
-    SharedState,
+    current_user, email_taken, is_valid_email, not_blank, require_teacher, validate_password,
+    Health, SharedState,
 };
 use crate::{db, error::AppError};
 use axum::{
@@ -30,7 +30,11 @@ pub(super) async fn create_user(
         return Err(AppError::bad_request("datos de usuario invalidos"));
     }
     validate_password(&input.password)?;
-    Ok(Json(db::create_user(&state.pool, input).await?))
+    Ok(Json(
+        db::create_user(&state.pool, input)
+            .await
+            .map_err(email_taken)?,
+    ))
 }
 
 pub(super) async fn reset_password(
@@ -65,8 +69,9 @@ pub(super) async fn update_user(
             "no se puede quitar el rol al unico administrador",
         ));
     }
-    let updated = db::update_user(&state.pool, &id, input)
-        .await?
+    let updated = db::update_user(&mut *state.pool.acquire().await?, &id, input)
+        .await
+        .map_err(email_taken)?
         .ok_or_else(|| AppError::not_found("usuario no encontrado"))?;
     Ok(Json(updated))
 }

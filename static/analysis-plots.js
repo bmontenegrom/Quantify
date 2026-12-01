@@ -1,6 +1,7 @@
-import { escapeHtml, format, measureText, regressionPlot, scatterPlot } from "./lib.js";
+import { EXPANSION_K, U_LABEL, escapeHtml, format, measureText, regressionPlot, scatterPlot } from "./lib.js";
 
 let plotCount = 0;
+const uTag = (u) => (u > 0 ? ` <span class="submission-meta">± ${U_LABEL}</span>` : "");
 const isClipped = (p) => [p.ex, p.ey].some((bar) => bar?.clipped.some(Boolean));
 
 export function regressionMarkup(regression) {
@@ -8,11 +9,11 @@ export function regressionMarkup(regression) {
   return `
     <div class="metrics">
       <div class="metric">
-        <div class="metric-label">Pendiente</div>
+        <div class="metric-label">Pendiente${uTag(Math.max(regression.u_slope ?? 0, regression.u_slope_total ?? 0))}</div>
         ${lineUncertainty(regression, regression.slope, regression.u_slope, regression.u_slope_total)}
       </div>
       <div class="metric">
-        <div class="metric-label">Intercepto</div>
+        <div class="metric-label">Intercepto${uTag(Math.max(regression.u_intercept ?? 0, regression.u_intercept_total ?? 0))}</div>
         ${lineUncertainty(regression, regression.intercept, regression.u_intercept, regression.u_intercept_total)}
       </div>
       <div class="metric">
@@ -25,17 +26,18 @@ export function regressionMarkup(regression) {
       </div>
     </div>
     ${plot ? regressionSvg(plot, regression.x_label, regression.y_label) : `<p class="submission-meta">No se puede graficar: el rango de los datos es nulo.</p>`}
+    ${plot?.scatter.some((p) => p.ex || p.ey) ? `<p class="submission-meta">Barras de error: ± ${U_LABEL}.</p>` : ""}
     ${plot?.scatter.some(isClipped) ? `<p class="submission-meta">Las barras con flecha siguen fuera del gráfico: su incertidumbre es mayor que lo dibujado.</p>` : ""}
     ${plot?.scatter.some((p) => p.noU) ? `<p class="submission-meta">Los puntos huecos no tienen incertidumbre en al menos un eje (el que no lleva barra): falta la de alguna magnitud o la fórmula no es derivable ahí (ver avisos).</p>` : ""}
   `;
 }
 
 function lineUncertainty(regression, value, uFit, uTotal) {
-  const fit = `<div class="metric-value metric-text">${escapeHtml(measureText(value, uFit))}</div>`;
+  const fit = `<div class="metric-value metric-text">${escapeHtml(measureText(value, EXPANSION_K * uFit))}</div>`;
   if (uTotal == null) return fit;
   const names = (regression.shared ?? []).map(escapeHtml).join(", ");
   return `${fit}<div class="submission-meta">ajuste</div>
-        <div class="metric-value metric-text">${escapeHtml(measureText(value, uTotal))}</div><div class="submission-meta">total (incluye ${names})</div>`;
+        <div class="metric-value metric-text">${escapeHtml(measureText(value, EXPANSION_K * uTotal))}</div><div class="submission-meta">total (incluye ${names})</div>`;
 }
 
 function plotSvg(plot, { ariaLabel, lineMarkup = "", xText, yLabel }) {

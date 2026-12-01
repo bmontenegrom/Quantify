@@ -83,6 +83,9 @@ export function exactNumber(value, uncertainty = null) {
   return (decimalsOf(v) < places ? v.toFixed(places) : String(v)).replace(".", ",");
 }
 
+export const EXPANSION_K = 2;
+export const U_LABEL = `U (k = ${EXPANSION_K})`;
+
 export function format(value) {
   return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5 });
 }

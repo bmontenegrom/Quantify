@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { escapeHtml, symbolHtml, setDisplaySymbols, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { U_LABEL, escapeHtml, symbolHtml, setDisplaySymbols, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
@@ -198,7 +198,7 @@ function quantitiesTableMarkup(quantities) {
     <div class="data-table-wrap">
       <table class="data-table">
         <thead>
-          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>U</th></tr>
+          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${U_LABEL}</th></tr>
         </thead>
         <tbody>
           ${quantities
@@ -223,8 +223,9 @@ function quantitiesTableMarkup(quantities) {
 
 export function derivedBlockMarkup(derived, heading = "Mensurandos") {
   if (!derived.length) return "";
+  const uTag = derived.some((d) => hasUncertainty(d) && d.u_expanded > 0) ? ` <span class="submission-meta">± ${U_LABEL}</span>` : "";
   return `
-    ${heading ? `<h3>${escapeHtml(heading)}</h3>` : ""}
+    ${heading ? `<h3>${escapeHtml(heading)}${uTag}</h3>` : uTag ? `<p>${uTag}</p>` : ""}
     <div class="metrics">
       ${derived
         .map(
@@ -257,7 +258,7 @@ function pointResultsMarkup(pointResults) {
     return `<tr><td>${i + 1}</td>${cells}</tr>`;
   }).join("");
   return `
-    <h3>Por corrida</h3>
+    <h3>Por corrida${pointResults.some((p) => p.u_expanded?.some((u) => u > 0)) ? ` <span class="submission-meta">± ${U_LABEL}</span>` : ""}</h3>
     <div class="data-table-wrap">
       <table class="data-table">
         <thead><tr><th>#</th>${headers}</tr></thead>
@@ -285,7 +286,7 @@ function aggregatesMarkup(aggregates) {
     <h3>Mensurandos agregados</h3>
     <div class="data-table-wrap">
       <table class="data-table">
-        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor</th></tr></thead>
+        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor${aggregates.some((a) => hasUncertainty(a) && a.u_expanded > 0) ? ` ± ${U_LABEL}` : ""}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;
@@ -411,7 +412,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
       <p class="submission-meta">${helpText}</p>
       <div class="data-table-wrap">
         <table class="data-table">
-          <thead><tr><th>Mensurando</th><th>Valor</th><th>U</th></tr></thead>
+          <thead><tr><th>Mensurando</th><th>Valor</th><th>${U_LABEL}</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>

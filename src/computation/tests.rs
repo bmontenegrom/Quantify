@@ -1707,10 +1707,15 @@ async fn a_student_submits_only_at_their_assigned_table() {
             "No tenés una mesa asignada para esta práctica. Pedile al docente que te asigne una mesa."
         );
     }
-    db::set_user_default_table(&pool, &student.id, &group.id, 4)
-        .await
-        .unwrap()
-        .unwrap();
+    db::set_user_default_table(
+        &mut pool.acquire().await.unwrap(),
+        &student.id,
+        &group.id,
+        4,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let err = create_form_submission(&pool, &student, mk(Some(3)))
         .await
         .unwrap_err();
@@ -1742,10 +1747,15 @@ async fn a_student_submits_only_at_their_assigned_table() {
     .await
     .unwrap()
     .unwrap();
-    db::set_user_default_table(&pool, &partner.id, &group.id, 4)
-        .await
-        .unwrap()
-        .unwrap();
+    db::set_user_default_table(
+        &mut pool.acquire().await.unwrap(),
+        &partner.id,
+        &group.id,
+        4,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     sqlx::query(
         "CREATE TRIGGER no_invites BEFORE INSERT ON report_members WHEN NEW.role = 'member' \
          BEGIN SELECT RAISE(ABORT, 'sin invitaciones'); END",

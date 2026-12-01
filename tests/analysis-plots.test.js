@@ -16,3 +16,20 @@ test("regressionMarkup sin compartidas muestra solo la U del ajuste", () => {
   assert.ok(!html.includes(">ajuste<"));
   assert.ok(!html.includes("total (incluye"));
 });
+
+test("regressionMarkup muestra pendiente y ordenada con U = k·u y dice cuál es", () => {
+  const html = regressionMarkup(base);
+  assert.ok(html.includes("2 ± 0,2"));
+  assert.ok(html.includes("1 ± 0,4"));
+  assert.equal(html.match(/± U \(k = 2\)/g).length, 2);
+});
+
+test("regressionMarkup sin incertidumbre (dos puntos) no muestra la etiqueta de U", () => {
+  const html = regressionMarkup({ ...base, points: [[0, 1], [1, 3]], u_slope: 0, u_intercept: 0 });
+  assert.ok(!html.includes("U (k = 2)"));
+});
+
+test("regressionMarkup con U solo por las compartidas igual dice cuál es", () => {
+  const html = regressionMarkup({ ...base, u_slope: 0, u_intercept: 0, u_slope_total: 0.15, u_intercept_total: 0.25, shared: ["dx"] });
+  assert.equal(html.match(/± U \(k = 2\)/g).length, 2);
+});
