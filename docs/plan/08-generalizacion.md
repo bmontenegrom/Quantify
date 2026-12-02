@@ -55,7 +55,7 @@ cuerpo con la plantilla, README "Funcionalidades" actualizado en cada `feat`.
 
 | Tema | Decisión |
 |---|---|
-| Roles | Tres niveles + estudiante: **admin** (usuarios de cualquier rol, cursos, asigna personal a cursos), **docente administrador** (`docente_admin`: estructura de *sus* cursos, prácticas, instrumentos, alta e inscripción de estudiantes, asigna docentes comunes a sus cursos), **docente** (en sus cursos: revisar, notas, asignar subgrupos). Tabla `course_staff(course_id, user_id)`. |
+| Roles | Globales **admin**, **docente** y **estudiante**. El personal de cada curso va en `course_staff(course_id, user_id, manager)`: quien tiene `manager` administra ese curso (estructura, instrumentos, inscripciones, componentes de nota, y puede editar las prácticas, que son globales) y los demás son docentes comunes (revisar, notas, grupos). Una persona puede administrar un curso y ser docente común en otro. Solo el admin crea cursos, edita cuentas, resetea claves y decide quién administra. |
 | Subgrupos | Reemplazan a las mesas. **Fijo dentro del grupo** con **excepción por práctica**. Número + **nombre opcional** que ponen los alumnos (o el docente). Los asigna el docente; el alumno puede elegir solo si no tiene uno. |
 | Incertidumbre expandida | Modo por práctica: **k fijo** (1, 2, 3) o **t de Student** con `ν_eff` (Welch–Satterthwaite) y nivel de confianza (68,27 / 90 / 95 / 95,45 / 99 %). Default: k = 2 (golden sin cambios). |
 | Compatibilidad | Prueba t de **una o dos colas** con nivel de significación, en medido vs teórico y contra el valor de referencia. Autocomparación: veredicto también para la U. |
@@ -84,21 +84,18 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 ### Fase 1 — Roles
 
-3. **`feat(usuarios): tres niveles de docente y personal por curso`** (backend).
-   - Reconstruir `users` una vez con el CHECK nuevo (`docente_admin`); `course_staff` y backfill:
-     cada `docente` existente queda en todos los cursos actuales.
-   - Reemplazar `require_teacher` por `require_admin`, `require_course_manager(course_id)` y
-     `require_course_staff(course_id)` en `src/routes/mod.rs`; los `matches!` sueltos pasan por un
-     `fn is_staff(role)`. Listados (`all_course_summaries`, gradebook, entregas, instrumentos) filtran
-     por `course_staff` para docentes. Prácticas (globales) las edita `docente_admin` y admin.
-   - Usuarios: solo admin crea/edita docentes y admins; `docente_admin` crea estudiantes.
-   - Tests de rutas (`src/routes/tests.rs`) por rol: qué puede y qué no.
-   - Del review de #194: `is_last_admin` y `update_user` (`src/routes/courses.rs`) van en la misma
-     transacción (`begin_write`). Hoy dos pedidos simultáneos que bajan de rol a dos admins
-     distintos pueden dejar el sistema sin admin.
-4. ~~**`feat(usuarios): pantallas por rol`**~~: se hizo dentro de la PR 3 (#195). Hay un panel
-   "Personal docente" en el curso, y los controles se ocultan por rol con las clases `manager-only` y
-   `admin-only`. Solo el admin edita cuentas y resetea claves.
+3. **`feat(usuarios): personal por curso con administración por curso`** (#195).
+   - `course_staff(course_id, user_id, manager)`. Al crearla, cada docente que ya existe queda como
+     administrador de todos los cursos actuales, para que no pierda lo que hace hoy. El rol global
+     no cambia (`admin`, `docente`, `estudiante`), así que no se reconstruye `users`.
+   - `require_teacher` se reemplaza por `require_admin`, `require_staff`, `require_manager`
+     (administra algún curso: prácticas, alta de estudiantes) y `require_course_staff` /
+     `require_course_manager` (por curso). Los listados se filtran por los cursos del docente.
+   - Del review de #194: `is_last_admin` y `update_user` en la misma transacción.
+   - Front: "Nuevo curso" (admin), panel "Personal docente" (agregar, quitar y marcar quién
+     administra) y controles ocultos por rol y por curso (`manager-only` con `data-course-scope`,
+     `admin-only`).
+4. ~~**`feat(usuarios): pantallas por rol`**~~: se hizo dentro de la PR 3 (#195).
 
 ### Fase 2 — Subgrupos
 

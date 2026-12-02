@@ -55,13 +55,11 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 
 **Curso y revisión**
 - Cursos, grupos, mesas, estudiantes y prácticas habilitadas por curso.
-- Roles en tres niveles más el estudiante:
-  - **admin**: usuarios y cursos;
-  - **docente administrador**: la estructura de sus cursos y las prácticas;
-  - **docente**: revisión, notas y grupos en sus cursos.
-
-  Cada curso tiene su personal docente, y un docente solo ve y gestiona los cursos donde está
-  asignado.
+- Roles admin, docente y estudiante.
+- Personal docente por curso: cada curso tiene sus docentes, y en cada uno el admin marca quién lo
+  administra (estructura del curso y prácticas) y quién es docente común (revisión, notas y
+  grupos). Un docente solo ve los cursos donde está asignado, y puede administrar uno y ser
+  docente común en otro.
 - Revisión docente de cada entrega; el docente puede habilitar que el alumno vea el cálculo
   automático y compare sus propios resultados, con una tolerancia por mensurando.
 - Notas por curso: preguntas, informes y parciales, con normalización a un total.

@@ -15,7 +15,10 @@ export function renderGradeCourseOptions() {
   const options = state.academic.courses
     .map((course) => `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})</option>`)
     .join("");
-  gradeCourseSelect.innerHTML = options;
+  gradeCourseSelect.innerHTML = state.academic.courses
+    .filter((course) => course.can_manage)
+    .map((course) => `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})</option>`)
+    .join("");
   gradebookCourseFilter.innerHTML = options;
 }
 

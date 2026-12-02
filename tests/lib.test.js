@@ -283,13 +283,16 @@ test("studentGroups devuelve los grupos del estudiante con datos del curso", () 
   assert.equal(groups[0].courseTerm, "2026");
 });
 
-test("availableCoursesForStudent excluye los cursos actuales", () => {
+test("availableCoursesForStudent ofrece los cursos que administro y no tiene", () => {
   const academic = academicFixture();
+  academic.courses.forEach((course) => (course.can_manage = true));
   assert.deepEqual(
     availableCoursesForStudent(academic, "s1").map((c) => c.id),
     ["c2"],
   );
   assert.deepEqual(availableCoursesForStudent(academic, "s2"), []);
+  academic.courses.find((course) => course.id === "c2").can_manage = false;
+  assert.deepEqual(availableCoursesForStudent(academic, "s1"), []);
 });
 
 test("availableGroupsForStudent ofrece grupos no asignados dentro de sus cursos", () => {

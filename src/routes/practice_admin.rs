@@ -4249,6 +4249,7 @@ mod tests {
     }
 
     async fn session_token(pool: &sqlx::SqlitePool, role: &str) -> String {
+        crate::db::seed_academic(pool).await.unwrap();
         let (user_id,): (String,) = sqlx::query_as("SELECT id FROM users WHERE role = ?1 LIMIT 1")
             .bind(role)
             .fetch_one(pool)
@@ -4276,7 +4277,7 @@ mod tests {
         let (pool, dir) = crate::computation::tests::setup().await;
         let state = crate::routes::tests::test_state(pool.clone(), &dir);
         let student = session_token(&pool, "estudiante").await;
-        let teacher = session_token(&pool, "docente_admin").await;
+        let teacher = session_token(&pool, "docente").await;
         let request = |token: Option<&str>, body: axum::body::Body| {
             let mut builder = axum::http::Request::post("/practices/lock-body/quantities")
                 .header("content-type", "application/json");
@@ -5821,7 +5822,7 @@ mod tests {
             status(import(session("estudiante").await, "x").await),
             Some(axum::http::StatusCode::FORBIDDEN)
         );
-        let teacher = session("docente_admin").await;
+        let teacher = session("docente").await;
         assert_eq!(
             status(import(teacher.clone(), "slope").await),
             Some(axum::http::StatusCode::BAD_REQUEST)
@@ -6022,12 +6023,9 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(
             axum::http::header::COOKIE,
-            format!(
-                "quantify_session={}",
-                session_token(&pool, "docente_admin").await
-            )
-            .parse()
-            .unwrap(),
+            format!("quantify_session={}", session_token(&pool, "docente").await)
+                .parse()
+                .unwrap(),
         );
         let template: practices::PracticeTemplate = serde_json::from_value(serde_json::json!({
             "schema_version": 1, "name": "Sin partes", "analysis_kind": "estadistico"

@@ -1812,6 +1812,7 @@ async fn only_published_practices_reach_courses_and_students() {
         acceptance_window_hours: 0.0,
         members: vec![],
         staff: vec![],
+        can_manage: false,
         groups: vec![],
         practices: db::practices_for_course(&pool, course).await.unwrap(),
         subgroups: vec![],

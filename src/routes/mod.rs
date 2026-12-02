@@ -451,13 +451,12 @@ async fn require_manager(
     state: &SharedState,
     headers: &HeaderMap,
 ) -> Result<db::AuthUser, AppError> {
-    require_role(
-        state,
-        headers,
-        db::is_manager,
-        "se requiere rol docente administrador",
-    )
-    .await
+    let user = require_staff(state, headers).await?;
+    if db::manages_any_course(&state.pool, &user).await? {
+        Ok(user)
+    } else {
+        Err(AppError::forbidden("se requiere administrar algun curso"))
+    }
 }
 
 async fn require_staff(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
@@ -482,7 +481,7 @@ async fn require_course_manager(
     headers: &HeaderMap,
     course_id: &str,
 ) -> Result<db::AuthUser, AppError> {
-    let user = require_manager(state, headers).await?;
+    let user = require_staff(state, headers).await?;
     if db::is_course_manager(&state.pool, &user, course_id).await? {
         Ok(user)
     } else {

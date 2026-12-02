@@ -354,7 +354,7 @@ fn demo_accounts() -> [SeedAccount; 2] {
         demo_account(
             "docente@quantify.local",
             "Docente de prueba",
-            "docente_admin",
+            "docente",
             "SEED_TEACHER_PASSWORD",
             "docente123",
         ),
@@ -488,8 +488,8 @@ pub async fn seed_academic(pool: &SqlitePool) -> anyhow::Result<()> {
 async fn add_test_teacher_to_course(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
     sqlx::query(
         r#"
-        INSERT INTO course_staff (course_id, user_id, created_at)
-        SELECT ?1, id, ?2 FROM users WHERE email = 'docente@quantify.local'
+        INSERT INTO course_staff (course_id, user_id, manager, created_at)
+        SELECT ?1, id, 1, ?2 FROM users WHERE email = 'docente@quantify.local'
         ON CONFLICT DO NOTHING
         "#,
     )
@@ -820,7 +820,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn migrate_rebuilds_users_with_the_teacher_admin_role() {
+    async fn migrate_makes_existing_teachers_managers_of_existing_courses() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite:{}", dir.path().join("old.db").to_string_lossy());
         let opts = SqliteConnectOptions::from_str(&url)
@@ -834,10 +834,8 @@ mod tests {
             .unwrap();
         for sql in [
             "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,              display_name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('estudiante', 'docente', 'admin')),              password_hash TEXT NOT NULL, created_at TEXT NOT NULL)",
-            "CREATE TABLE sessions (token TEXT PRIMARY KEY,              user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,              created_at TEXT NOT NULL, expires_at TEXT NOT NULL)",
             "CREATE TABLE courses (id TEXT PRIMARY KEY, name TEXT NOT NULL, term TEXT NOT NULL,              active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)",
             "INSERT INTO users VALUES ('d', 'docente', 'Docente', 'docente', 'x', '2026-01-01'),              ('e', 'estudiante', 'Estudiante', 'estudiante', 'x', '2026-01-01')",
-            "INSERT INTO sessions VALUES ('t', 'd', '2026-01-01', '2099-01-01')",
             "INSERT INTO courses VALUES ('c', 'Curso', '2026', 1, '2026-01-01')",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
@@ -846,35 +844,11 @@ mod tests {
         migrate(&pool).await.unwrap();
         migrate(&pool).await.unwrap();
 
-        let (role,): (String,) = sqlx::query_as("SELECT role FROM users WHERE id = 'd'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(role, "docente_admin");
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM sessions").await, 1);
         assert_eq!(
-            count(
-                &pool,
-                "SELECT COUNT(*) FROM course_staff WHERE course_id = 'c' AND user_id = 'd'"
-            )
-            .await,
+            count(&pool, "SELECT COUNT(*) FROM course_staff WHERE course_id = 'c' AND user_id = 'd' AND manager = 1").await,
             1
         );
         assert_eq!(count(&pool, "SELECT COUNT(*) FROM course_staff").await, 1);
-        assert_eq!(
-            count(
-                &pool,
-                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_users_email_unique'"
-            )
-            .await,
-            1
-        );
-        sqlx::query("DELETE FROM users WHERE id = 'd'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM sessions").await, 0);
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM course_staff").await, 0);
     }
 
     async fn count(pool: &SqlitePool, sql: &str) -> i64 {

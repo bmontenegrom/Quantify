@@ -328,27 +328,38 @@ pub(super) async fn disable_course_practice(
     Ok(Json(Health { status: "ok" }))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct StaffInput {
+    user_id: String,
+    #[serde(default)]
+    manager: bool,
+}
+
 pub(super) async fn add_course_staff(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(course_id): Path<String>,
-    Json(input): Json<db::AddGroupMember>,
+    Json(input): Json<StaffInput>,
 ) -> Result<Json<Health>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
     let role = found(
         db::user_role(&state.pool, &input.user_id).await?,
         "usuario no encontrado",
     )?;
-    let allowed = match user.role.as_str() {
-        "admin" => matches!(role.as_str(), "docente" | "docente_admin"),
-        _ => role == "docente",
-    };
-    if !allowed {
+    if role != "docente" {
         return Err(AppError::bad_request(
-            "solo se agregan docentes al personal (un docente administrador agrega docentes comunes)",
+            "solo se agregan docentes al personal",
         ));
     }
-    db::add_course_staff(&state.pool, &course_id, &input.user_id).await?;
+    if user.role != "admin" {
+        let current = db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await?;
+        if input.manager || current == Some(true) {
+            return Err(AppError::forbidden(
+                "solo un admin define quien administra el curso",
+            ));
+        }
+    }
+    db::add_course_staff(&state.pool, &course_id, &input.user_id, input.manager).await?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -359,20 +370,16 @@ pub(super) async fn remove_course_staff(
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
-    let role = found(
-        db::user_role(&state.pool, &input.user_id).await?,
-        "usuario no encontrado",
+    let current = found(
+        db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await?,
+        "el docente no es del personal del curso",
     )?;
-    if user.role != "admin" && role != "docente" {
+    if user.role != "admin" && current {
         return Err(AppError::forbidden(
-            "solo un admin quita docentes administradores",
+            "solo un admin quita a quien administra el curso",
         ));
     }
-    if !db::remove_course_staff(&state.pool, &course_id, &input.user_id).await? {
-        return Err(AppError::not_found(
-            "el docente no es del personal del curso",
-        ));
-    }
+    db::remove_course_staff(&state.pool, &course_id, &input.user_id).await?;
     Ok(Json(Health { status: "ok" }))
 }
 

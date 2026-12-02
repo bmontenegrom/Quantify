@@ -202,7 +202,7 @@ impl TestApp {
             .post(
                 &format!("/academic/courses/{course_id}/staff"),
                 &admin,
-                json!({ "user_id": staff }),
+                json!({ "user_id": staff, "manager": true }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -464,6 +464,7 @@ async fn students_and_anonymous_users_cannot_manage_courses_or_users() {
 #[tokio::test]
 async fn a_repeated_email_is_a_conflict() {
     let app = TestApp::new().await;
+    app.new_course(TEACHER.0).await;
     let teacher = app.login(TEACHER).await;
     let user = |email: &str| json!({ "email": email, "display_name": "Repetido", "role": "estudiante", "password": "clave-segura" });
     let (status, body) = app.post("/users", &teacher, user(STUDENT.0)).await;
@@ -1293,8 +1294,9 @@ fn compute_csrf_output_is_valid_hex() {
 }
 
 #[tokio::test]
-async fn a_teacher_admin_only_manages_students() {
+async fn a_course_manager_only_manages_students() {
     let app = TestApp::new().await;
+    app.new_course(TEACHER.0).await;
     let teacher = app.login(TEACHER).await;
     let (status, users) = app.get("/users", Some(&teacher)).await;
     assert_eq!(status, StatusCode::OK);
@@ -1305,7 +1307,7 @@ async fn a_teacher_admin_only_manages_students() {
         .all(|u| u["role"] == "estudiante"));
 
     let user = |role: &str| json!({ "email": "nuevo@quantify.local", "display_name": "Nuevo", "role": role, "password": "clave-segura" });
-    for role in ["docente", "docente_admin", "admin"] {
+    for role in ["docente", "admin"] {
         let (status, _) = app.post("/users", &teacher, user(role)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{role}");
     }
@@ -1442,8 +1444,7 @@ async fn a_teacher_does_not_reach_other_courses() {
     assert_eq!(status, StatusCode::OK, "{created}");
     let submission = created["id"].as_str().unwrap().to_string();
 
-    app.new_user(&admin, "otro@quantify.local", "docente_admin")
-        .await;
+    app.new_user(&admin, "otro@quantify.local", "docente").await;
     let other_course = app.new_course("otro@quantify.local").await;
     let other = app.login(("otro@quantify.local", "clave-segura")).await;
 
@@ -1560,8 +1561,7 @@ async fn only_the_admin_edits_accounts_and_teachers_see_their_students() {
     let unenrolled = app.new_student(&teacher, "sin-curso@quantify.local").await;
 
     let foreign = app.new_student(&admin, "ajeno@quantify.local").await;
-    app.new_user(&admin, "otro@quantify.local", "docente_admin")
-        .await;
+    app.new_user(&admin, "otro@quantify.local", "docente").await;
     let other_course = app.new_course("otro@quantify.local").await;
     let (status, _) = app
         .post(
@@ -1648,4 +1648,99 @@ async fn staff_cannot_submit_with_a_group_of_another_course() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = app.submit_form(&teacher, &course_id, &group_id, 1).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_teacher_manages_one_course_and_is_plain_staff_in_another() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (managed, _) = app.course_with_student(&teacher).await;
+    let (_, plain) = app
+        .post(
+            "/academic/courses",
+            &admin,
+            json!({ "name": "Física II", "term": "2026" }),
+        )
+        .await;
+    let plain = plain["id"].as_str().unwrap().to_string();
+    let teacher_id = app.user_id(&admin, TEACHER.0).await;
+    let staff = |manager: bool| json!({ "user_id": teacher_id, "manager": manager });
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{plain}/staff"),
+            &admin,
+            staff(false),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let can_manage = |id: &str| {
+        context["courses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()["can_manage"]
+            .clone()
+    };
+    assert_eq!(can_manage(&managed), json!(true));
+    assert_eq!(can_manage(&plain), json!(false));
+    assert_eq!(context["can_manage"], json!(true));
+
+    let group = json!({ "name": "Grupo X" });
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{managed}/groups"),
+            &teacher,
+            group.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{plain}/groups"),
+            &teacher,
+            group.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    app.new_user(&admin, "colega@quantify.local", "docente")
+        .await;
+    let colleague = app.user_id(&admin, "colega@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{managed}/staff"),
+            &teacher,
+            json!({ "user_id": colleague, "manager": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{managed}/staff/remove"),
+            &teacher,
+            json!({ "user_id": teacher_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{plain}/staff"),
+            &admin,
+            staff(true),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{plain}/groups"),
+            &teacher,
+            group,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
 }

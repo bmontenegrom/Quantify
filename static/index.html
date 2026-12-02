@@ -206,7 +206,7 @@
           <p>Administra cada grupo desde una ficha con nombre, curso y estudiantes asignados.</p>
         </div>
 
-        <section id="group-workspace" class="panel hidden"></section>
+        <section id="group-workspace" class="panel hidden" data-course-scope></section>
 
         <section class="panel catalog-panel">
           <div class="list-head">
@@ -222,7 +222,7 @@
           <p>Administra cada curso desde una ficha con grupos, subgrupos y practicas habilitadas.</p>
         </div>
 
-        <section id="course-workspace" class="panel hidden"></section>
+        <section id="course-workspace" class="panel hidden" data-course-scope></section>
 
         <section class="panel catalog-panel">
           <div class="list-head">
@@ -272,7 +272,6 @@
               <select name="role" required>
                 <option value="estudiante">estudiante</option>
                 <option value="docente" class="admin-only">docente</option>
-                <option value="docente_admin" class="admin-only">docente_admin</option>
                 <option value="admin" class="admin-only">admin</option>
               </select>
             </label>

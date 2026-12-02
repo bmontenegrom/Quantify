@@ -33,6 +33,7 @@ export function renderCoursesPage() {
     return;
   }
 
+  courseWorkspace.toggleAttribute("data-can-manage", Boolean(course.can_manage));
   courseWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>
@@ -101,11 +102,17 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
   courseWorkspace.querySelector("#course-staff-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const userId = new FormData(event.currentTarget).get("user_id");
-    changeCourseStaff(course, "staff", userId, "Docente agregado");
+    const data = new FormData(event.currentTarget);
+    changeCourseStaff(course, "staff", { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado");
   });
   courseWorkspace.querySelectorAll("[data-remove-staff]").forEach((button) => {
-    button.addEventListener("click", () => changeCourseStaff(course, "staff/remove", button.dataset.userId, "Docente quitado"));
+    button.addEventListener("click", () => changeCourseStaff(course, "staff/remove", { user_id: button.dataset.userId }, "Docente quitado"));
+  });
+  courseWorkspace.querySelectorAll("[data-toggle-manager]").forEach((button) => {
+    const manager = button.dataset.manager !== "true";
+    button.addEventListener("click", () =>
+      changeCourseStaff(course, "staff", { user_id: button.dataset.userId, manager }, manager ? "Ahora administra el curso" : "Ya no administra el curso"),
+    );
   });
   courseWorkspace.querySelectorAll("[data-disable-practice]").forEach((button) => {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
@@ -251,20 +258,19 @@ function renderCoursePracticesPanel(course) {
   `;
 }
 
-const ROLE_LABELS = { docente: "Docente", docente_admin: "Docente administrador", admin: "Admin" };
-
 function renderCourseStaffPanel(course) {
+  const isAdmin = state.user?.role === "admin";
   const teachers = state.academic?.teachers ?? [];
-  const assignable = new Set(teachers.map((teacher) => teacher.id));
   const inCourse = new Set(course.staff.map((member) => member.id));
   const available = teachers.filter((teacher) => !inCourse.has(teacher.id));
   const rows = course.staff.map(
     (member) => `
       <tr>
         <td class="directory-primary"><strong>${escapeHtml(member.display_name)}</strong> <span class="submission-meta">${escapeHtml(member.email)}</span></td>
-        <td><span class="chip">${escapeHtml(ROLE_LABELS[member.role] ?? member.role)}</span></td>
+        <td><span class="chip">${member.manager ? "Administra el curso" : "Docente"}</span></td>
         <td class="directory-actions">
-          ${assignable.has(member.id) ? `<button type="button" class="btn-danger" data-remove-staff data-user-id="${escapeHtml(member.id)}">Quitar</button>` : ""}
+          ${isAdmin ? `<button type="button" data-toggle-manager data-manager="${member.manager}" data-user-id="${escapeHtml(member.id)}">${member.manager ? "Quitar administración" : "Hacer administrador"}</button>` : ""}
+          ${isAdmin || !member.manager ? `<button type="button" class="btn-danger manager-only" data-remove-staff data-user-id="${escapeHtml(member.id)}">Quitar</button>` : ""}
         </td>
       </tr>
     `,
@@ -275,32 +281,29 @@ function renderCourseStaffPanel(course) {
         ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
         : `<p class="submission-meta">El curso no tiene docentes asignados.</p>`
     }
-    ${
-      teachers.length
-        ? `<form id="course-staff-form" class="detail-form compact">
+    <form id="course-staff-form" class="detail-form compact manager-only">
       <label>
         Agregar docente
         <select name="user_id" ${available.length ? "" : "disabled"}>
           ${
             available.length
-              ? available.map((teacher) => `<option value="${escapeHtml(teacher.id)}">${escapeHtml(teacher.display_name)} (${escapeHtml(ROLE_LABELS[teacher.role] ?? teacher.role)})</option>`).join("")
+              ? available.map((teacher) => `<option value="${escapeHtml(teacher.id)}">${escapeHtml(teacher.display_name)}</option>`).join("")
               : `<option value="">Sin docentes disponibles</option>`
           }
         </select>
       </label>
+      ${isAdmin ? `<label class="checkbox-field"><input type="checkbox" name="manager" /> Administra el curso</label>` : ""}
       <div class="detail-actions">
         <button type="submit" ${available.length ? "" : "disabled"}>Agregar</button>
       </div>
-    </form>`
-        : ""
-    }
+    </form>
   `;
 }
 
-async function changeCourseStaff(course, action, userId, done) {
+async function changeCourseStaff(course, action, body, done) {
   try {
     state.courseActionStatus = "";
-    await postJson(`/api/academic/courses/${course.id}/${action}`, { user_id: userId });
+    await postJson(`/api/academic/courses/${course.id}/${action}`, body);
     state.courseActionStatus = done;
     await refreshAcademic(done);
   } catch (error) {

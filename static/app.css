@@ -2143,6 +2143,7 @@ button.back-link {
 }
 
 :root:not([data-can-manage]) .manager-only,
+[data-course-scope]:not([data-can-manage]) .manager-only,
 :root:not([data-is-admin]) .admin-only {
   display: none !important;
 }

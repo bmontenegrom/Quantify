@@ -61,26 +61,29 @@ pub struct ChangePassword {
     pub new_password: String,
 }
 
-pub const ROLES: [&str; 4] = ["estudiante", "docente", "docente_admin", "admin"];
+pub const ROLES: [&str; 3] = ["estudiante", "docente", "admin"];
 
-/// Si el rol es personal docente (docente, docente administrador o admin).
+/// Si el rol es personal docente (docente o admin).
 ///
 /// ```
 /// assert!(quantify::users::is_staff("docente"));
 /// assert!(!quantify::users::is_staff("estudiante"));
 /// ```
 pub fn is_staff(role: &str) -> bool {
-    matches!(role, "docente" | "docente_admin" | "admin")
+    matches!(role, "docente" | "admin")
 }
 
-/// Si el rol administra cursos y prácticas (docente administrador o admin).
-///
-/// ```
-/// assert!(quantify::users::is_manager("docente_admin"));
-/// assert!(!quantify::users::is_manager("docente"));
-/// ```
-pub fn is_manager(role: &str) -> bool {
-    matches!(role, "docente_admin" | "admin")
+pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::Result<bool> {
+    if user.role == "admin" {
+        return Ok(true);
+    }
+    let (manages,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM course_staff WHERE user_id = ?1 AND manager = 1)",
+    )
+    .bind(&user.id)
+    .fetch_one(pool)
+    .await?;
+    Ok(manages)
 }
 
 pub async fn users(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
@@ -91,14 +94,16 @@ pub async fn users(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     .await?)
 }
 
-pub async fn assignable_teachers(pool: &SqlitePool, role: &str) -> anyhow::Result<Vec<AuthUser>> {
-    if !is_manager(role) {
+pub async fn assignable_teachers(
+    pool: &SqlitePool,
+    user: &AuthUser,
+) -> anyhow::Result<Vec<AuthUser>> {
+    if !manages_any_course(pool, user).await? {
         return Ok(Vec::new());
     }
     Ok(sqlx::query_as::<_, AuthUser>(
-        "SELECT id, username, email, display_name, role FROM users          WHERE role = 'docente' OR (?1 = 'admin' AND role = 'docente_admin') ORDER BY display_name",
+        "SELECT id, username, email, display_name, role FROM users WHERE role = 'docente' ORDER BY display_name",
     )
-    .bind(role)
     .fetch_all(pool)
     .await?)
 }

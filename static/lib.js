@@ -137,12 +137,8 @@ export function scalePayload(raw) {
   };
 }
 
-export function canManage(user) {
-  return !!(user && ["docente_admin", "admin"].includes(user.role));
-}
-
 export function canReview(user) {
-  return !!(user && ["docente", "docente_admin", "admin"].includes(user.role));
+  return !!(user && ["docente", "admin"].includes(user.role));
 }
 
 export function studentCourses(academic, studentId) {
@@ -156,6 +152,7 @@ export function allGroups(academic) {
     course.groups.map((group) => ({
       ...group,
       courseId: course.id,
+      courseCanManage: course.can_manage,
       courseName: course.name,
       courseTerm: course.term,
     })),
@@ -172,7 +169,7 @@ export function studentGroups(academic, studentId) {
 
 export function availableCoursesForStudent(academic, studentId) {
   const currentCourses = new Set(studentCourses(academic, studentId).map((course) => course.id));
-  return academic.courses.filter((course) => !currentCourses.has(course.id));
+  return academic.courses.filter((course) => course.can_manage && !currentCourses.has(course.id));
 }
 
 export function availableGroupsForStudent(academic, studentId) {

@@ -78,6 +78,7 @@ export function renderGroupsPage() {
     return;
   }
 
+  groupWorkspace.toggleAttribute("data-can-manage", Boolean(group.courseCanManage));
   groupWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>

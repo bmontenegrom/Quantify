@@ -8,7 +8,7 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
             id TEXT PRIMARY KEY,
             username TEXT NOT NULL UNIQUE,
             display_name TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('estudiante', 'docente', 'docente_admin', 'admin')),
+            role TEXT NOT NULL CHECK(role IN ('estudiante', 'docente', 'admin')),
             password_hash TEXT NOT NULL,
             created_at TEXT NOT NULL
         )
@@ -699,7 +699,6 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .await?;
 
-    rebuild_users_with_teacher_admin(pool).await?;
     create_course_staff(pool).await?;
 
     add_column_if_missing(
@@ -757,74 +756,6 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn rebuild_users_with_teacher_admin(pool: &SqlitePool) -> anyhow::Result<()> {
-    let (sql,): (String,) =
-        sqlx::query_as("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
-            .fetch_one(pool)
-            .await?;
-    if sql.contains("docente_admin") {
-        return Ok(());
-    }
-    let mut conn = pool.acquire().await?;
-    sqlx::query("PRAGMA foreign_keys = OFF")
-        .execute(&mut *conn)
-        .await?;
-    let rebuilt = rebuild_users(&mut conn).await;
-    sqlx::query("PRAGMA foreign_keys = ON")
-        .execute(&mut *conn)
-        .await?;
-    rebuilt
-}
-
-async fn rebuild_users(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
-    #[allow(clippy::disallowed_methods)]
-    let mut tx = sqlx::Connection::begin_with(&mut *conn, "BEGIN IMMEDIATE").await?;
-    sqlx::query(
-        r#"
-        CREATE TABLE users_new (
-            id TEXT PRIMARY KEY,
-            username TEXT NOT NULL UNIQUE,
-            display_name TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('estudiante', 'docente', 'docente_admin', 'admin')),
-            password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            email TEXT,
-            default_group_id TEXT
-        )
-        "#,
-    )
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        r#"
-        INSERT INTO users_new
-            (id, username, display_name, role, password_hash, created_at, email, default_group_id)
-        SELECT id, username, display_name,
-               CASE role WHEN 'docente' THEN 'docente_admin' ELSE role END,
-               password_hash, created_at, email, default_group_id
-        FROM users
-        "#,
-    )
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("DROP TABLE users").execute(&mut *tx).await?;
-    sqlx::query("ALTER TABLE users_new RENAME TO users")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(email)")
-        .execute(&mut *tx)
-        .await?;
-    let broken: Vec<(String,)> = sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")
-        .fetch_all(&mut *tx)
-        .await?;
-    anyhow::ensure!(
-        broken.is_empty(),
-        "claves foraneas rotas al reconstruir users: {broken:?}"
-    );
-    tx.commit().await?;
-    Ok(())
-}
-
 async fn create_course_staff(pool: &SqlitePool) -> anyhow::Result<()> {
     let exists: Option<(i64,)> = sqlx::query_as(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'course_staff'",
@@ -840,6 +771,7 @@ async fn create_course_staff(pool: &SqlitePool) -> anyhow::Result<()> {
         CREATE TABLE course_staff (
             course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            manager INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             PRIMARY KEY(course_id, user_id)
         )
@@ -849,10 +781,10 @@ async fn create_course_staff(pool: &SqlitePool) -> anyhow::Result<()> {
     .await?;
     sqlx::query(
         r#"
-        INSERT INTO course_staff (course_id, user_id, created_at)
-        SELECT c.id, u.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        INSERT INTO course_staff (course_id, user_id, manager, created_at)
+        SELECT c.id, u.id, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         FROM courses c CROSS JOIN users u
-        WHERE u.role IN ('docente', 'docente_admin')
+        WHERE u.role = 'docente'
         "#,
     )
     .execute(&mut *tx)

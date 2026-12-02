@@ -2,7 +2,7 @@ import { showError } from "./toast.js";
 import { state } from "./state.js";
 import { loginScreen, appShell } from "./dom.js";
 import { fetchJson, setCsrfToken } from "./api.js";
-import { canManage, canReview } from "./lib.js";
+import { canReview } from "./lib.js";
 import { renderSessionUser, renderAccount, setupAuth } from "./auth.js";
 import { selectView } from "./navigation.js";
 import { loadAcademic } from "./academic.js";
@@ -39,7 +39,6 @@ async function startApp() {
   renderSessionUser();
   renderAccount();
 
-  document.documentElement.toggleAttribute("data-can-manage", canManage(state.user));
   document.documentElement.toggleAttribute("data-is-admin", state.user?.role === "admin");
   document.querySelectorAll(".teacher-only").forEach((el) => {
     el.classList.toggle("hidden", !canReview(state.user));
