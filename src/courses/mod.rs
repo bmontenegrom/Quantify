@@ -80,13 +80,13 @@ pub async fn academic_context(
         courses,
         practices: crate::db::practices_for_role(pool, &user.role).await?,
         students: if is_staff(&user.role) {
-            crate::users::students(pool).await?
+            crate::users::students_for_staff(pool, user).await?
         } else {
             Vec::new()
         },
         users: match user.role.as_str() {
             "admin" => crate::users::users(pool).await?,
-            "docente_admin" => crate::users::students(pool).await?,
+            "docente_admin" => crate::users::students_for_staff(pool, user).await?,
             _ => Vec::new(),
         },
         teachers: crate::users::assignable_teachers(pool, &user.role).await?,
@@ -241,7 +241,8 @@ pub async fn user_can_submit(
     practice_id: &str,
 ) -> anyhow::Result<bool> {
     if is_staff(&user.role) {
-        return is_course_staff(pool, user, course_id).await;
+        return Ok(is_course_staff(pool, user, course_id).await?
+            && course_of_group(pool, group_id).await?.as_deref() == Some(course_id));
     }
 
     let allowed: Option<(i64,)> = sqlx::query_as(

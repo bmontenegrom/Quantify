@@ -719,7 +719,7 @@ pub async fn submission_detail(
             s.measurement_meta_json,
             s.course_id,
             s.group_id,
-            COALESCE(c.submission_edit_hours, 4) AS submission_edit_hours,
+            COALESCE(c.submission_edit_hours, 4.0) AS submission_edit_hours,
             s.table_number,
             s.student_comment
         FROM submissions s

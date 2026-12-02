@@ -395,7 +395,9 @@ async fn ensure_submission_member(
     submission_id: &str,
     forbidden: &str,
 ) -> Result<(), AppError> {
-    let allowed = if db::is_staff(&user.role) {
+    let allowed = if user.role == "admin" {
+        true
+    } else if db::is_staff(&user.role) {
         let course = found(
             db::course_of_submission(&state.pool, submission_id).await?,
             "entrega no encontrada",
@@ -495,11 +497,22 @@ async fn group_course(state: &SharedState, group_id: &str) -> Result<String, App
     )
 }
 
-async fn submission_course(state: &SharedState, submission_id: &str) -> Result<String, AppError> {
-    found(
-        db::course_of_submission(&state.pool, submission_id).await?,
-        "entrega no encontrada",
-    )
+async fn require_submission_staff(
+    state: &SharedState,
+    headers: &HeaderMap,
+    submission_id: &str,
+) -> Result<Option<String>, AppError> {
+    let user = require_staff(state, headers).await?;
+    let course = db::course_of_submission(&state.pool, submission_id).await?;
+    if user.role == "admin" {
+        return Ok(course);
+    }
+    let course = found(course, "entrega no encontrada")?;
+    if db::is_course_staff(&state.pool, &user, &course).await? {
+        Ok(Some(course))
+    } else {
+        Err(AppError::forbidden("no sos docente de este curso"))
+    }
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {

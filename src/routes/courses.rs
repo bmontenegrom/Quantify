@@ -18,7 +18,7 @@ pub(super) async fn users(
     Ok(Json(if user.role == "admin" {
         db::users(&state.pool).await?
     } else {
-        db::students(&state.pool).await?
+        db::students_for_staff(&state.pool, &user).await?
     }))
 }
 
@@ -105,7 +105,11 @@ async fn target_editable(
         db::user_role(&state.pool, target_id).await?,
         "usuario no encontrado",
     )?;
-    only_students_unless_admin(user, &role)
+    only_students_unless_admin(user, &role)?;
+    if !db::student_manageable(&state.pool, user, target_id).await? {
+        return Err(AppError::forbidden("el estudiante no es de tus cursos"));
+    }
+    Ok(())
 }
 
 pub(super) async fn grades(

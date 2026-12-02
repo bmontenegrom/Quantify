@@ -103,6 +103,59 @@ pub async fn assignable_teachers(pool: &SqlitePool, role: &str) -> anyhow::Resul
     .await?)
 }
 
+macro_rules! staff_students {
+    () => {
+        r#"
+    SELECT u.id, u.username, u.email, u.display_name, u.role
+    FROM users u
+    WHERE u.role = 'estudiante'
+      AND (
+        NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id)
+        OR EXISTS (
+            SELECT 1 FROM course_members cm
+            JOIN course_staff cs ON cs.course_id = cm.course_id
+            WHERE cm.user_id = u.id AND cs.user_id = ?1
+        )
+      )
+"#
+    };
+}
+
+pub async fn students_for_staff(
+    pool: &SqlitePool,
+    staff: &AuthUser,
+) -> anyhow::Result<Vec<AuthUser>> {
+    if staff.role == "admin" {
+        return students(pool).await;
+    }
+    Ok(
+        sqlx::query_as::<_, AuthUser>(concat!(staff_students!(), " ORDER BY u.display_name"))
+            .bind(&staff.id)
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
+pub async fn student_manageable(
+    pool: &SqlitePool,
+    staff: &AuthUser,
+    student_id: &str,
+) -> anyhow::Result<bool> {
+    if staff.role == "admin" {
+        return Ok(true);
+    }
+    let row: Option<(String,)> = sqlx::query_as(concat!(
+        "SELECT id FROM (",
+        staff_students!(),
+        ") WHERE id = ?2"
+    ))
+    .bind(&staff.id)
+    .bind(student_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
 pub async fn students(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(
         "SELECT id, username, email, display_name, role FROM users WHERE role = 'estudiante' ORDER BY display_name",

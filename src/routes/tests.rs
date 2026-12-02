@@ -25,6 +25,7 @@ struct Session {
 
 struct TestApp {
     app: Router,
+    pool: sqlx::SqlitePool,
     _dir: TempDir,
 }
 
@@ -32,8 +33,12 @@ impl TestApp {
     async fn new() -> Self {
         let (pool, dir) = crate::computation::tests::setup().await;
         crate::computation::tests::p1_partes(&pool).await;
-        let app = api_router(test_state(pool, &dir));
-        TestApp { app, _dir: dir }
+        let app = api_router(test_state(pool.clone(), &dir));
+        TestApp {
+            app,
+            pool,
+            _dir: dir,
+        }
     }
 
     async fn send(
@@ -1542,4 +1547,106 @@ async fn cross_course_references_are_rejected() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = app.delete(&path, &teacher).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_teacher_admin_only_touches_students_of_its_courses() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let own = app.user_id(&admin, STUDENT.0).await;
+    let unenrolled = app.new_student(&teacher, "sin-curso@quantify.local").await;
+
+    let foreign = app.new_student(&admin, "ajeno@quantify.local").await;
+    app.new_user(&admin, "otro@quantify.local", "docente_admin")
+        .await;
+    let other_course = app.new_course("otro@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{other_course}/members"),
+            &admin,
+            json!({ "user_id": foreign }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, users) = app.get("/users", Some(&teacher)).await;
+    let listed = users.to_string();
+    assert!(listed.contains(&own) && listed.contains(&unenrolled));
+    assert!(!listed.contains(&foreign));
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert!(!context["students"].to_string().contains(&foreign));
+
+    let reset = json!({ "password": "otra-clave-segura" });
+    for (id, expected) in [
+        (&own, StatusCode::OK),
+        (&unenrolled, StatusCode::OK),
+        (&foreign, StatusCode::FORBIDDEN),
+    ] {
+        let (status, _) = app
+            .post(&format!("/users/{id}/password"), &teacher, reset.clone())
+            .await;
+        assert_eq!(status, expected, "{id}");
+    }
+    let (status, _) = app
+        .post(
+            &format!("/users/{foreign}"),
+            &teacher,
+            json!({ "email": "mio@quantify.local", "display_name": "Mío", "role": "estudiante" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_admin_reaches_a_submission_without_course() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE submissions SET course_id = NULL, group_id = NULL WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let (status, _) = app.get(&format!("/submissions/{id}"), Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &admin,
+            json!({ "status": "aprobada", "teacher_comment": "", "score": 10 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn staff_cannot_submit_with_a_group_of_another_course() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let other_course = app.new_course(TEACHER.0).await;
+    let (_, other_group) = app
+        .post(
+            &format!("/academic/courses/{other_course}/groups"),
+            &teacher,
+            json!({ "name": "Grupo B" }),
+        )
+        .await;
+    let other_group = other_group["id"].as_str().unwrap().to_string();
+
+    let (status, body) = app.submit_form(&teacher, &course_id, &other_group, 1).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = app.submit_form(&teacher, &course_id, &group_id, 1).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

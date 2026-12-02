@@ -1,6 +1,6 @@
 use super::{
     current_user, ensure_submission_access, ensure_submission_member, read_text,
-    require_course_staff, required, submission_course, Health, SharedState,
+    require_submission_staff, required, Health, SharedState,
 };
 use crate::{
     analysis,
@@ -260,7 +260,7 @@ pub(super) async fn review_submission(
     Path(id): Path<String>,
     Json(review): Json<ReviewSubmission>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    require_course_staff(&state, &headers, &submission_course(&state, &id).await?).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     if !matches!(
         review.status.as_str(),
         "pendiente" | "observada" | "aprobada"
@@ -404,7 +404,7 @@ pub(super) async fn submission_members(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
-    require_course_staff(&state, &headers, &submission_course(&state, &id).await?).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     let members = db::report_members_for(&state.pool, &id).await?;
     Ok(Json(members))
 }
@@ -422,7 +422,7 @@ pub(super) async fn add_submission_member(
     Path(id): Path<String>,
     Json(body): Json<AddMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
-    require_course_staff(&state, &headers, &submission_course(&state, &id).await?).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept).await?;
     if !added {
         return Err(AppError::not_found(
@@ -443,7 +443,7 @@ pub(super) async fn remove_submission_member(
     Path(id): Path<String>,
     Json(body): Json<RemoveMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
-    require_course_staff(&state, &headers, &submission_course(&state, &id).await?).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     let removed = db::remove_report_member(&state.pool, &id, &body.user_id).await?;
     if !removed {
         return Err(AppError::not_found("miembro no encontrado en este informe"));
@@ -463,9 +463,8 @@ pub(super) async fn update_report_meta(
     Path(id): Path<String>,
     Json(body): Json<UpdateReportMeta>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    let course = submission_course(&state, &id).await?;
-    require_course_staff(&state, &headers, &course).await?;
-    if let Some(group_id) = body.group_id.as_deref() {
+    let course = require_submission_staff(&state, &headers, &id).await?;
+    if let (Some(group_id), Some(course)) = (body.group_id.as_deref(), course) {
         if db::course_of_group(&state.pool, group_id).await?.as_deref() != Some(&course) {
             return Err(AppError::bad_request(
                 "el grupo no es del curso de la entrega",
