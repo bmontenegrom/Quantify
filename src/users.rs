@@ -91,6 +91,18 @@ pub async fn users(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     .await?)
 }
 
+pub async fn assignable_teachers(pool: &SqlitePool, role: &str) -> anyhow::Result<Vec<AuthUser>> {
+    if !is_manager(role) {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_as::<_, AuthUser>(
+        "SELECT id, username, email, display_name, role FROM users          WHERE role = 'docente' OR (?1 = 'admin' AND role = 'docente_admin') ORDER BY display_name",
+    )
+    .bind(role)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn students(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(
         "SELECT id, username, email, display_name, role FROM users WHERE role = 'estudiante' ORDER BY display_name",

@@ -44,6 +44,7 @@ pub struct AcademicContext {
     pub practices: Vec<Practice>,
     pub students: Vec<AuthUser>,
     pub users: Vec<AuthUser>,
+    pub teachers: Vec<AuthUser>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,11 +84,12 @@ pub async fn academic_context(
         } else {
             Vec::new()
         },
-        users: if user.role == "admin" {
-            crate::users::users(pool).await?
-        } else {
-            Vec::new()
+        users: match user.role.as_str() {
+            "admin" => crate::users::users(pool).await?,
+            "docente_admin" => crate::users::students(pool).await?,
+            _ => Vec::new(),
         },
+        teachers: crate::users::assignable_teachers(pool, &user.role).await?,
     })
 }
 
@@ -576,16 +578,29 @@ mod tests {
         let teacher_ctx = academic_context(&pool, &teacher).await.unwrap();
         assert!(!teacher_ctx.courses.is_empty());
         assert!(!teacher_ctx.students.is_empty());
-        assert!(teacher_ctx.users.is_empty());
+        assert_eq!(teacher_ctx.users.len(), 1);
+        assert_eq!(teacher_ctx.users[0].role, "estudiante");
+        assert!(teacher_ctx.teachers.is_empty());
 
         let admin = find_user(&pool, "admin@quantify.local").await;
         let admin_ctx = academic_context(&pool, &admin).await.unwrap();
         assert_eq!(admin_ctx.users.len(), 3);
+        assert_eq!(admin_ctx.teachers.len(), 1);
+        assert_eq!(admin_ctx.teachers[0].role, "docente_admin");
+        assert!(student_ctx_has_no_teachers(&pool, &student).await);
 
         let student_ctx = academic_context(&pool, &student).await.unwrap();
         assert!(!student_ctx.courses.is_empty());
         assert!(student_ctx.students.is_empty());
         assert!(student_ctx.users.is_empty());
+    }
+
+    async fn student_ctx_has_no_teachers(pool: &SqlitePool, student: &AuthUser) -> bool {
+        academic_context(pool, student)
+            .await
+            .unwrap()
+            .teachers
+            .is_empty()
     }
 
     #[tokio::test]

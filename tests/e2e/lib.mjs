@@ -12,6 +12,7 @@ export const ARTIFACTS = join(ROOT, "tests", "e2e", "artifacts");
 
 export const STUDENT = { email: "estudiante@quantify.local", password: "estudiante123" };
 export const TEACHER = { email: "docente@quantify.local", password: "docente123" };
+export const ADMIN = { email: "admin@quantify.local", password: "admin123" };
 
 let currentStep = "(inicio)";
 

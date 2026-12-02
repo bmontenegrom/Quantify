@@ -56,6 +56,11 @@ export function renderCoursesPage() {
       </section>
     </div>
 
+    <section class="panel workspace-panel">
+      <h3>Personal docente</h3>
+      ${renderCourseStaffPanel(course)}
+    </section>
+
     <section class="panel workspace-panel group-profile-panel">
       <h3>Practicas habilitadas</h3>
       ${renderCoursePracticesPanel(course)}
@@ -79,6 +84,14 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector("#course-subgroup-form")?.addEventListener("submit", saveCourseSubgroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
+  courseWorkspace.querySelector("#course-staff-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const userId = new FormData(event.currentTarget).get("user_id");
+    changeCourseStaff(course, "staff", userId, "Docente agregado");
+  });
+  courseWorkspace.querySelectorAll("[data-remove-staff]").forEach((button) => {
+    button.addEventListener("click", () => changeCourseStaff(course, "staff/remove", button.dataset.userId, "Docente quitado"));
+  });
   courseWorkspace.querySelectorAll("[data-disable-practice]").forEach((button) => {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
   });
@@ -221,6 +234,64 @@ function renderCoursePracticesPanel(course) {
       </div>
     </form>
   `;
+}
+
+const ROLE_LABELS = { docente: "Docente", docente_admin: "Docente administrador", admin: "Admin" };
+
+function renderCourseStaffPanel(course) {
+  const teachers = state.academic?.teachers ?? [];
+  const assignable = new Set(teachers.map((teacher) => teacher.id));
+  const inCourse = new Set(course.staff.map((member) => member.id));
+  const available = teachers.filter((teacher) => !inCourse.has(teacher.id));
+  const rows = course.staff.map(
+    (member) => `
+      <tr>
+        <td class="directory-primary"><strong>${escapeHtml(member.display_name)}</strong> <span class="submission-meta">${escapeHtml(member.email)}</span></td>
+        <td><span class="chip">${escapeHtml(ROLE_LABELS[member.role] ?? member.role)}</span></td>
+        <td class="directory-actions">
+          ${assignable.has(member.id) ? `<button type="button" class="btn-danger" data-remove-staff data-user-id="${escapeHtml(member.id)}">Quitar</button>` : ""}
+        </td>
+      </tr>
+    `,
+  );
+  return `
+    ${
+      rows.length
+        ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
+        : `<p class="submission-meta">El curso no tiene docentes asignados.</p>`
+    }
+    ${
+      teachers.length
+        ? `<form id="course-staff-form" class="detail-form compact">
+      <label>
+        Agregar docente
+        <select name="user_id" ${available.length ? "" : "disabled"}>
+          ${
+            available.length
+              ? available.map((teacher) => `<option value="${escapeHtml(teacher.id)}">${escapeHtml(teacher.display_name)} (${escapeHtml(ROLE_LABELS[teacher.role] ?? teacher.role)})</option>`).join("")
+              : `<option value="">Sin docentes disponibles</option>`
+          }
+        </select>
+      </label>
+      <div class="detail-actions">
+        <button type="submit" ${available.length ? "" : "disabled"}>Agregar</button>
+      </div>
+    </form>`
+        : ""
+    }
+  `;
+}
+
+async function changeCourseStaff(course, action, userId, done) {
+  try {
+    state.courseActionStatus = "";
+    await postJson(`/api/academic/courses/${course.id}/${action}`, { user_id: userId });
+    state.courseActionStatus = done;
+    await refreshAcademic(done);
+  } catch (error) {
+    state.courseActionStatus = error.message;
+    renderCoursesPage();
+  }
 }
 
 function renderCourseGroupsTable(course) {
