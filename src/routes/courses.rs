@@ -202,7 +202,8 @@ pub(super) async fn update_group(
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
     let updated = db::update_group(&state.pool, &group_id, input)
-        .await?
+        .await
+        .map_err(AppError::from_domain_or_db)?
         .ok_or_else(|| AppError::not_found("grupo no encontrado"))?;
     Ok(Json(updated))
 }

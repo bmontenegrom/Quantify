@@ -841,7 +841,7 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
-        update_group(
+        let refused = update_group(
             &pool,
             GROUP,
             UpdateGroup {
@@ -851,16 +851,19 @@ mod tests {
             },
         )
         .await
-        .unwrap()
-        .unwrap();
-        let (left,): (i64,) = sqlx::query_as(
+        .unwrap_err();
+        assert!(refused
+            .to_string()
+            .contains("No se puede bajar a 4 subgrupos"));
+        let (kept,): (i64,) = sqlx::query_as(
             "SELECT (SELECT COUNT(*) FROM group_members WHERE subgroup_number > 4) \
-             + (SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number > 4)",
+             + (SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number > 4) \
+             + (SELECT COUNT(*) FROM lab_groups WHERE subgroup_count = 6)",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(left, 0);
+        assert_eq!(kept, 3);
 
         assert!(update_group(
             &pool,

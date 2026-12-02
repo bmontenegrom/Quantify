@@ -1248,7 +1248,14 @@ async fn a_teacher_moves_a_report_to_another_subgroup() {
             json!({ "name": "Grupo 1", "subgroup_count": 1, "group_type": "regular" }),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("No se puede bajar a 1 subgrupos"),
+        "{body}"
+    );
     let (status, body) = app
         .post(
             &format!("/submissions/{id}/report"),

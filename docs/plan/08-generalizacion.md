@@ -110,6 +110,14 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      elegir "— sin grupo —" en "Mi cuenta" lo borra (hoy `/auth/profile` ignora el valor vacío y
      el grupo anterior queda). Lo mismo con "— sin mesa —": hoy queda la fila vieja de
      `user_default_tables` y el formulario sigue exigiendo esa mesa.
+   - **Cambios de comportamiento que sí trajo (#196):** el subgrupo pertenece a cada grupo del
+     alumno, no al grupo por defecto: cambiar o vaciar el grupo por defecto no borra subgrupos, y
+     `/auth/me` devuelve `subgroups` (grupo → subgrupo) para precargarlo en "Mi cuenta" y en el
+     formulario. En `/auth/profile`, `default_group_id: ""` borra el grupo por defecto, y mandar un
+     grupo sin `default_subgroup_number` deja ese subgrupo vacío. El formulario de entrega pide
+     elegir subgrupo si el alumno no tiene uno (antes preseleccionaba el 1). Bajar la cantidad de
+     subgrupos de un grupo se rechaza mientras haya alumnos, asignaciones o informes en los que
+     quedarían afuera. Mover un informe valida que el subgrupo exista en el grupo.
 6. **`feat(grupos): nombre opcional del subgrupo`**: `subgroup_names(group_id, number, name)`; lo
    editan los integrantes y el docente; se muestra como "2 · Los Ohmios" en entregas, invitaciones y
    filtros.

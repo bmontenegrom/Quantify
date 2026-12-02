@@ -84,8 +84,10 @@ export function updateSubgroupSelector() {
   const assignment = selectedSubgroupAssignment();
   const profileSubgroup = state.user?.subgroups?.[groupSelect.value] ?? null;
   const subgroupCount = group?.subgroup_count ?? 0;
+  const unknown = !assignment && profileSubgroup == null;
   subgroupSelect.innerHTML = subgroupCount
-    ? Array.from({ length: subgroupCount }, (_, index) => {
+    ? (unknown ? `<option value="" selected>— elegí subgrupo —</option>` : "") +
+      Array.from({ length: subgroupCount }, (_, index) => {
         const subgroupNumber = index + 1;
         const selected =
           assignment?.subgroup_number === subgroupNumber ||
