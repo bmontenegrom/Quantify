@@ -1726,6 +1726,23 @@ async fn a_teacher_manages_one_course_and_is_plain_staff_in_another() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{managed}/staff"),
+            &teacher,
+            staff(false),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let still_manages = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == managed.as_str())
+        .unwrap()["can_manage"]
+        .clone();
+    assert_eq!(still_manages, json!(true));
 
     let (status, _) = app
         .post(

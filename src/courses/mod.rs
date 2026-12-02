@@ -402,7 +402,11 @@ pub async fn add_course_staff(
     manager: bool,
 ) -> anyhow::Result<()> {
     sqlx::query(
-        "INSERT INTO course_staff (course_id, user_id, manager, created_at) VALUES (?1, ?2, ?3, ?4)          ON CONFLICT(course_id, user_id) DO UPDATE SET manager = excluded.manager",
+        r#"
+        INSERT INTO course_staff (course_id, user_id, manager, created_at)
+        VALUES (?1, ?2, ?3, ?4)
+        ON CONFLICT(course_id, user_id) DO UPDATE SET manager = excluded.manager
+        "#,
     )
     .bind(course_id)
     .bind(user_id)
@@ -413,16 +417,40 @@ pub async fn add_course_staff(
     Ok(())
 }
 
+pub async fn add_plain_course_staff(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO course_staff (course_id, user_id, manager, created_at)
+        VALUES (?1, ?2, 0, ?3)
+        ON CONFLICT(course_id, user_id) DO NOTHING
+        "#,
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .bind(Utc::now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn remove_course_staff(
     pool: &SqlitePool,
     course_id: &str,
     user_id: &str,
+    only_plain: bool,
 ) -> anyhow::Result<bool> {
-    let result = sqlx::query("DELETE FROM course_staff WHERE course_id = ?1 AND user_id = ?2")
-        .bind(course_id)
-        .bind(user_id)
-        .execute(pool)
-        .await?;
+    let result = sqlx::query(
+        "DELETE FROM course_staff WHERE course_id = ?1 AND user_id = ?2 AND (?3 = 0 OR manager = 0)",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .bind(only_plain)
+    .execute(pool)
+    .await?;
     Ok(result.rows_affected() > 0)
 }
 

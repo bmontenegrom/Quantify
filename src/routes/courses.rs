@@ -351,15 +351,15 @@ pub(super) async fn add_course_staff(
             "solo se agregan docentes al personal",
         ));
     }
-    if user.role != "admin" {
-        let current = db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await?;
-        if input.manager || current == Some(true) {
-            return Err(AppError::forbidden(
-                "solo un admin define quien administra el curso",
-            ));
-        }
+    if user.role == "admin" {
+        db::add_course_staff(&state.pool, &course_id, &input.user_id, input.manager).await?;
+    } else if input.manager {
+        return Err(AppError::forbidden(
+            "solo un admin define quien administra el curso",
+        ));
+    } else {
+        db::add_plain_course_staff(&state.pool, &course_id, &input.user_id).await?;
     }
-    db::add_course_staff(&state.pool, &course_id, &input.user_id, input.manager).await?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -370,17 +370,18 @@ pub(super) async fn remove_course_staff(
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
-    let current = found(
-        db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await?,
-        "el docente no es del personal del curso",
-    )?;
-    if user.role != "admin" && current {
-        return Err(AppError::forbidden(
-            "solo un admin quita a quien administra el curso",
-        ));
+    let only_plain = user.role != "admin";
+    if db::remove_course_staff(&state.pool, &course_id, &input.user_id, only_plain).await? {
+        return Ok(Json(Health { status: "ok" }));
     }
-    db::remove_course_staff(&state.pool, &course_id, &input.user_id).await?;
-    Ok(Json(Health { status: "ok" }))
+    match db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await? {
+        Some(true) => Err(AppError::forbidden(
+            "solo un admin quita a quien administra el curso",
+        )),
+        _ => Err(AppError::not_found(
+            "el docente no es del personal del curso",
+        )),
+    }
 }
 
 #[cfg(test)]
