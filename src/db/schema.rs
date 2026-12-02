@@ -780,17 +780,29 @@ async fn rename_tables_to_subgroups(pool: &SqlitePool) -> anyhow::Result<()> {
         }
         sqlx::query(
             r#"
-            UPDATE group_members SET subgroup_number = COALESCE((
+            UPDATE group_members SET subgroup_number = COALESCE(subgroup_number, (
                 SELECT udt.table_number FROM user_default_tables udt
                 WHERE udt.user_id = group_members.user_id AND udt.group_id = group_members.group_id
-            ), subgroup_number)
+            ))
             "#,
         )
         .execute(&mut *tx)
         .await?;
-        sqlx::query("DROP TABLE user_default_tables")
+        for sql in [
+            "DROP TABLE user_default_tables",
+            "UPDATE group_members SET subgroup_number = NULL WHERE subgroup_number > \
+             (SELECT subgroup_count FROM lab_groups g WHERE g.id = group_members.group_id)",
+        ] {
+            sqlx::query(sql).execute(&mut *tx).await?;
+        }
+        if has_column(&mut tx, "practice_subgroup_assignments", "subgroup_number").await? {
+            sqlx::query(
+                "DELETE FROM practice_subgroup_assignments WHERE subgroup_number > \
+                 (SELECT subgroup_count FROM lab_groups g WHERE g.id = practice_subgroup_assignments.group_id)",
+            )
             .execute(&mut *tx)
             .await?;
+        }
     }
     for table in ["practice_subgroup_members", "practice_subgroups"] {
         let drop = format!("DROP TABLE IF EXISTS {table}");

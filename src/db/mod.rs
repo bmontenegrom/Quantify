@@ -857,9 +857,22 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        sqlx::query(
+            "INSERT INTO practice_table_assignments VALUES (?1, 'p1-estadistica', ?2, ?3, 9, 'x', 'x')",
+        )
+        .bind(COURSE)
+        .bind(GROUP)
+        .bind(&student.id)
+        .execute(&pool)
+        .await
+        .unwrap();
 
         migrate(&pool).await.unwrap();
         migrate(&pool).await.unwrap();
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM practice_subgroup_assignments").await,
+            0
+        );
 
         let me = me_user(&pool, &student.id).await.unwrap().unwrap();
         assert_eq!(me.default_subgroup_number, None);

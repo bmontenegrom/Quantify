@@ -82,8 +82,7 @@ export function updateSubgroupSelector() {
   if (!subgroupSelect) return;
   const group = selectedCourse()?.groups.find((item) => item.id === groupSelect.value);
   const assignment = selectedSubgroupAssignment();
-  const isDefaultGroup = groupSelect.value === (state.user?.default_group_id ?? "");
-  const profileSubgroup = isDefaultGroup ? (state.user?.default_subgroup_number ?? null) : null;
+  const profileSubgroup = state.user?.subgroups?.[groupSelect.value] ?? null;
   const subgroupCount = group?.subgroup_count ?? 0;
   subgroupSelect.innerHTML = subgroupCount
     ? Array.from({ length: subgroupCount }, (_, index) => {

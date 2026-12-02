@@ -388,15 +388,8 @@ async fn the_default_group_must_be_one_of_the_student() {
     .await;
     let (_, me) = app.post("/auth/profile", &session, clear(json!(""))).await;
     assert_eq!(me["default_group_id"], Value::Null);
-    let (hidden,): (Option<i64>,) = sqlx::query_as(
-        "SELECT subgroup_number FROM group_members WHERE group_id = ?1 AND user_id = ?2",
-    )
-    .bind(&group_id)
-    .bind(me["id"].as_str().unwrap())
-    .fetch_one(&app.pool)
-    .await
-    .unwrap();
-    assert_eq!(hidden, None);
+    assert_eq!(me["default_subgroup_number"], Value::Null);
+    assert_eq!(me["subgroups"][&group_id], 2);
 
     app.post(
         "/auth/profile",
@@ -416,6 +409,7 @@ async fn the_default_group_must_be_one_of_the_student() {
     let (_, me) = app.get("/auth/me", Some(&session)).await;
     assert_eq!(me["user"]["default_group_id"], Value::Null);
     assert_eq!(me["user"]["default_subgroup_number"], Value::Null);
+    assert_eq!(me["user"]["subgroups"], json!({}));
 }
 
 #[tokio::test]

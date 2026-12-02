@@ -35,9 +35,15 @@ await withE2E({ port: PORT, dbName: "quantify-mi-cuenta.db" }, async ({ login })
   user = await me();
   assert(user.default_group_id === group && user.default_subgroup_number === null, `debía borrar el subgrupo: ${JSON.stringify(user)}`);
 
-  step("estudiante: '— sin grupo —' lo borra");
+  step("estudiante: '— sin grupo —' borra el grupo por defecto pero no su subgrupo en ese grupo");
+  await page.selectOption(SUBGROUP, "3");
+  await save();
   await page.selectOption(GROUP, "");
   await save();
   user = await me();
-  assert(user.default_group_id === null, `debía borrar el grupo: ${JSON.stringify(user)}`);
+  assert(user.default_group_id === null && user.subgroups[group] === 3, `debía borrar solo el grupo: ${JSON.stringify(user)}`);
+
+  step("estudiante: al volver a elegir el grupo aparece su subgrupo guardado");
+  await page.selectOption(GROUP, group);
+  assert((await page.locator(SUBGROUP).inputValue()) === "3", "el selector debía mostrar el subgrupo 3");
 });

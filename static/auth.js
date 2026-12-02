@@ -67,13 +67,13 @@ function renderDefaultSubgroupSelect(groups) {
 
   const selectedGroup = groups.find((g) => g.id === groupEl.value);
   const subgroupCount = selectedGroup?.subgroupCount ?? 0;
-  const currentSubgroup = state.user.default_subgroup_number;
+  const currentSubgroup = state.user.subgroups?.[groupEl.value] ?? null;
   subgroupEl.innerHTML =
     `<option value="">— sin subgrupo —</option>` +
     (subgroupCount
       ? Array.from({ length: subgroupCount }, (_, i) => {
           const n = i + 1;
-          return `<option value="${n}" ${n === currentSubgroup && groupEl.value === (state.user.default_group_id ?? "") ? "selected" : ""}>Subgrupo ${n}</option>`;
+          return `<option value="${n}" ${n === currentSubgroup ? "selected" : ""}>Subgrupo ${n}</option>`;
         }).join("")
       : "");
   subgroupEl.disabled = !subgroupCount;

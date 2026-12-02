@@ -73,6 +73,8 @@ pub struct MeUser {
     pub role: Role,
     pub default_group_id: Option<String>,
     pub default_subgroup_number: Option<i64>,
+    #[sqlx(skip)]
+    pub subgroups: std::collections::HashMap<String, i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -346,6 +348,21 @@ pub async fn change_password(
 }
 
 pub async fn me_user(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<MeUser>> {
+    let Some(mut me) = me_row(pool, user_id).await? else {
+        return Ok(None);
+    };
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT group_id, subgroup_number FROM group_members \
+         WHERE user_id = ?1 AND subgroup_number IS NOT NULL",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    me.subgroups = rows.into_iter().collect();
+    Ok(Some(me))
+}
+
+async fn me_row(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<MeUser>> {
     Ok(sqlx::query_as::<_, MeUser>(
         r#"
         SELECT u.id, u.username, u.email, u.display_name, u.role,
@@ -367,7 +384,6 @@ pub async fn set_user_default_group(
     user_id: &str,
     group_id: &str,
 ) -> anyhow::Result<Option<()>> {
-    forget_default_subgroup(conn, user_id, Some(group_id)).await?;
     let updated = sqlx::query(
         r#"
         UPDATE users SET default_group_id = ?1
@@ -387,31 +403,10 @@ pub async fn clear_user_default_group(
     conn: &mut SqliteConnection,
     user_id: &str,
 ) -> anyhow::Result<()> {
-    forget_default_subgroup(conn, user_id, None).await?;
     sqlx::query("UPDATE users SET default_group_id = NULL WHERE id = ?1")
         .bind(user_id)
         .execute(&mut *conn)
         .await?;
-    Ok(())
-}
-
-async fn forget_default_subgroup(
-    conn: &mut SqliteConnection,
-    user_id: &str,
-    keep_group: Option<&str>,
-) -> anyhow::Result<()> {
-    sqlx::query(
-        r#"
-        UPDATE group_members SET subgroup_number = NULL
-        WHERE user_id = ?1
-          AND group_id = (SELECT default_group_id FROM users WHERE id = ?1)
-          AND group_id IS NOT ?2
-        "#,
-    )
-    .bind(user_id)
-    .bind(keep_group)
-    .execute(&mut *conn)
-    .await?;
     Ok(())
 }
 
