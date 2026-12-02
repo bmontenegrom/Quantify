@@ -281,6 +281,7 @@ function renderCourseStaffPanel(course) {
         ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
         : `<p class="submission-meta">El curso no tiene docentes asignados.</p>`
     }
+    ${state.courseStaffStatus ? `<p class="submission-meta">${escapeHtml(state.courseStaffStatus)}</p>` : ""}
     <form id="course-staff-form" class="detail-form compact manager-only">
       <label>
         Agregar docente
@@ -302,12 +303,12 @@ function renderCourseStaffPanel(course) {
 
 async function changeCourseStaff(course, action, body, done) {
   try {
-    state.courseActionStatus = "";
+    state.courseStaffStatus = "";
     await postJson(`/api/academic/courses/${course.id}/${action}`, body);
-    state.courseActionStatus = done;
+    state.courseStaffStatus = done;
     await refreshAcademic(done);
   } catch (error) {
-    state.courseActionStatus = error.message;
+    state.courseStaffStatus = error.message;
     renderCoursesPage();
   }
 }
@@ -423,6 +424,7 @@ function renderCourseSubgroupsPanel(course) {
 export function openCourseWorkspace(courseId) {
   state.activeCourseId = courseId;
   state.courseActionStatus = "";
+  state.courseStaffStatus = "";
   renderCoursesPage();
   selectView("courses");
 }
@@ -430,6 +432,7 @@ export function openCourseWorkspace(courseId) {
 export function closeCourseWorkspace() {
   state.activeCourseId = null;
   state.courseActionStatus = "";
+  state.courseStaffStatus = "";
   renderCoursesPage();
 }
 

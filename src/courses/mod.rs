@@ -354,13 +354,7 @@ pub async fn course_of_submission(
     pool: &SqlitePool,
     submission_id: &str,
 ) -> anyhow::Result<Option<String>> {
-    course_id_of(
-        pool,
-        "SELECT COALESCE(s.course_id, g.course_id) FROM submissions s \
-         LEFT JOIN lab_groups g ON g.id = s.group_id WHERE s.id = ?1",
-        submission_id,
-    )
-    .await
+    Ok(submission_course_row(pool, submission_id).await?.flatten())
 }
 
 pub async fn submission_course_row(
@@ -368,7 +362,8 @@ pub async fn submission_course_row(
     submission_id: &str,
 ) -> anyhow::Result<Option<Option<String>>> {
     let row: Option<(Option<String>,)> = sqlx::query_as(
-        "SELECT COALESCE(s.course_id, g.course_id) FROM submissions s          LEFT JOIN lab_groups g ON g.id = s.group_id WHERE s.id = ?1",
+        "SELECT COALESCE(s.course_id, g.course_id) FROM submissions s \
+         LEFT JOIN lab_groups g ON g.id = s.group_id WHERE s.id = ?1",
     )
     .bind(submission_id)
     .fetch_optional(pool)
@@ -419,11 +414,11 @@ pub async fn add_course_staff(
     course_id: &str,
     user_id: &str,
     manager: bool,
-) -> anyhow::Result<()> {
-    sqlx::query(
+) -> anyhow::Result<bool> {
+    let result = sqlx::query(
         r#"
         INSERT INTO course_staff (course_id, user_id, manager, created_at)
-        VALUES (?1, ?2, ?3, ?4)
+        SELECT ?1, id, ?3, ?4 FROM users WHERE id = ?2 AND role = 'docente'
         ON CONFLICT(course_id, user_id) DO UPDATE SET manager = excluded.manager
         "#,
     )
@@ -433,19 +428,19 @@ pub async fn add_course_staff(
     .bind(Utc::now())
     .execute(pool)
     .await?;
-    Ok(())
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn add_plain_course_staff(
     pool: &SqlitePool,
     course_id: &str,
     user_id: &str,
-) -> anyhow::Result<()> {
-    sqlx::query(
+) -> anyhow::Result<bool> {
+    let result = sqlx::query(
         r#"
         INSERT INTO course_staff (course_id, user_id, manager, created_at)
-        VALUES (?1, ?2, 0, ?3)
-        ON CONFLICT(course_id, user_id) DO NOTHING
+        SELECT ?1, id, 0, ?3 FROM users WHERE id = ?2 AND role = 'docente'
+        ON CONFLICT(course_id, user_id) DO UPDATE SET manager = manager
         "#,
     )
     .bind(course_id)
@@ -453,7 +448,7 @@ pub async fn add_plain_course_staff(
     .bind(Utc::now())
     .execute(pool)
     .await?;
-    Ok(())
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn remove_course_staff(

@@ -1120,12 +1120,9 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
     let (status, _) = app.get(&format!("/submissions/{id}"), Some(&partner)).await;
     assert_eq!(status, StatusCode::OK);
 
-    let (status, _) = app.post(&members_uri, &teacher, invite(&third_id)).await;
-    assert_eq!(
-        status,
-        StatusCode::NOT_FOUND,
-        "no está inscripto en el curso"
-    );
+    let (status, body) = app.post(&members_uri, &teacher, invite(&third_id)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "el estudiante no esta inscripto en el curso");
     let (status, _) = app
         .post(
             &format!("/academic/courses/{course_id}/members"),
@@ -1837,14 +1834,28 @@ async fn staff_cannot_attach_students_of_other_courses() {
     let (course_id, group_id) = app.course_with_student(&teacher).await;
     let outsider = app.new_student(&admin, "ajeno@quantify.local").await;
 
-    let (status, _) = app
+    let (status, body) = app
         .post(
             &format!("/academic/groups/{group_id}/members"),
             &teacher,
             json!({ "user_id": outsider }),
         )
         .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "el estudiante no esta inscripto en el curso");
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{group_id}/members"),
+            &teacher,
+            json!({ "user_id": "no-existe" }),
+        )
+        .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        !crate::db::add_plain_course_staff(&app.pool, &course_id, &outsider)
+            .await
+            .unwrap()
+    );
     let (_, component) = app
         .post(
             "/grades/components",

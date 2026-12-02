@@ -836,9 +836,13 @@ mod tests {
             .await
             .unwrap();
         for sql in [
-            "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,              display_name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('estudiante', 'docente', 'admin')),              password_hash TEXT NOT NULL, created_at TEXT NOT NULL)",
-            "CREATE TABLE courses (id TEXT PRIMARY KEY, name TEXT NOT NULL, term TEXT NOT NULL,              active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)",
-            "INSERT INTO users VALUES ('d', 'docente', 'Docente', 'docente', 'x', '2026-01-01'),              ('e', 'estudiante', 'Estudiante', 'estudiante', 'x', '2026-01-01')",
+            "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, \
+             display_name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('estudiante', 'docente', 'admin')), \
+             password_hash TEXT NOT NULL, created_at TEXT NOT NULL)",
+            "CREATE TABLE courses (id TEXT PRIMARY KEY, name TEXT NOT NULL, term TEXT NOT NULL, \
+             active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)",
+            "INSERT INTO users VALUES ('d', 'docente', 'Docente', 'docente', 'x', '2026-01-01'), \
+             ('e', 'estudiante', 'Estudiante', 'estudiante', 'x', '2026-01-01')",
             "INSERT INTO courses VALUES ('c', 'Curso', '2026', 1, '2026-01-01')",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();

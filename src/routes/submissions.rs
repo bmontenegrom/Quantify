@@ -425,9 +425,7 @@ pub(super) async fn add_submission_member(
     require_submission_staff(&state, &headers, &id).await?;
     let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept).await?;
     if !added {
-        return Err(AppError::not_found(
-            "usuario no encontrado o no es estudiante",
-        ));
+        return Err(super::student_not_added(&state, &body.user_id).await);
     }
     Ok(Json(db::report_members_for(&state.pool, &id).await?))
 }

@@ -131,7 +131,7 @@ pub(super) async fn upsert_grade_score(
     }
     db::upsert_grade_score(&state.pool, input)
         .await
-        .map_err(|err| AppError::bad_request(err.to_string()))?;
+        .map_err(AppError::from_domain_or_db)?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -250,9 +250,13 @@ pub(super) async fn add_group_member(
         &group_course(&state, &headers, &group_id).await?,
     )
     .await?;
-    db::add_group_member(&state.pool, &group_id, input)
+    let user_id = input.user_id.clone();
+    if db::add_group_member(&state.pool, &group_id, input)
         .await?
-        .ok_or_else(|| AppError::not_found("estudiante no encontrado"))?;
+        .is_none()
+    {
+        return Err(super::student_not_added(&state, &user_id).await);
+    }
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -373,14 +377,19 @@ pub(super) async fn add_course_staff(
             "solo se agregan docentes al personal",
         ));
     }
-    if user.role == crate::users::Role::Admin {
-        db::add_course_staff(&state.pool, &course_id, &input.user_id, input.manager).await?;
+    let added = if user.role == crate::users::Role::Admin {
+        db::add_course_staff(&state.pool, &course_id, &input.user_id, input.manager).await?
     } else if input.manager {
         return Err(AppError::forbidden(
             "solo un admin define quien administra el curso",
         ));
     } else {
-        db::add_plain_course_staff(&state.pool, &course_id, &input.user_id).await?;
+        db::add_plain_course_staff(&state.pool, &course_id, &input.user_id).await?
+    };
+    if !added {
+        return Err(AppError::bad_request(
+            "solo se agregan docentes al personal",
+        ));
     }
     Ok(Json(Health { status: "ok" }))
 }

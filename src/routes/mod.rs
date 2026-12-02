@@ -423,6 +423,16 @@ fn found<T>(value: Option<T>, message: &str) -> Result<T, AppError> {
     value.ok_or_else(|| AppError::not_found(message))
 }
 
+async fn student_not_added(state: &SharedState, user_id: &str) -> AppError {
+    match db::user_role(&state.pool, user_id).await {
+        Ok(Some(db::Role::Estudiante)) => {
+            AppError::bad_request("el estudiante no esta inscripto en el curso")
+        }
+        Ok(_) => AppError::not_found("estudiante no encontrado"),
+        Err(err) => AppError::from(err),
+    }
+}
+
 async fn require_role(
     state: &SharedState,
     headers: &HeaderMap,
