@@ -601,6 +601,7 @@ pub async fn add_report_member(
         ON CONFLICT(submission_id, user_id) DO UPDATE SET
             status = excluded.status,
             accepted_at = excluded.accepted_at
+        WHERE report_members.role <> 'owner' AND report_members.status <> 'accepted'
         "#,
     )
     .bind(submission_id)

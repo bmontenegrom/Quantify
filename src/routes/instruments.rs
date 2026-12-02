@@ -27,7 +27,11 @@ pub(super) async fn list_instruments(
 ) -> Result<Json<Vec<instruments::InstrumentWithScales>>, AppError> {
     let user = current_user(&state, &headers).await?;
     if !crate::courses::user_sees_course(&state.pool, &user, &query.course_id).await? {
-        return Err(AppError::forbidden("No estás inscripto en ese curso."));
+        return Err(AppError::forbidden(if user.role.is_staff() {
+            "no sos docente de este curso"
+        } else {
+            "No estás inscripto en ese curso."
+        }));
     }
     Ok(Json(
         instruments::list_instruments(&state.pool, &query.course_id).await?,
@@ -39,9 +43,6 @@ pub(super) async fn create_instrument(
     headers: HeaderMap,
     Json(input): Json<CreateInstrument>,
 ) -> Result<Json<db::Instrument>, AppError> {
-    if input.course_id.trim().is_empty() {
-        return Err(AppError::bad_request("course_id requerido"));
-    }
     require_course_manager(&state, &headers, &input.course_id).await?;
     validate_instrument(&input.kind, &input.name, &input.quantity, &input.unit)?;
     Ok(Json(
@@ -130,9 +131,6 @@ pub(super) async fn import_instruments(
     headers: HeaderMap,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<Health>, AppError> {
-    if request.course_id.trim().is_empty() {
-        return Err(AppError::bad_request("course_id requerido"));
-    }
     require_course_manager(&state, &headers, &request.course_id).await?;
     validate_import(&request.instruments)?;
     instruments::import_course(

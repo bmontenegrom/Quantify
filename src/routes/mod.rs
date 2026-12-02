@@ -485,12 +485,11 @@ async fn require_course_staff(
     course_id: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = require_staff(state, headers).await?;
-    ensure_course_exists(state, course_id).await?;
-    if db::is_course_staff(&state.pool, &user, course_id).await? {
-        Ok(user)
-    } else {
-        Err(AppError::forbidden("no sos docente de este curso"))
+    if !db::is_course_staff(&state.pool, &user, course_id).await? {
+        return Err(AppError::forbidden("no sos docente de este curso"));
     }
+    ensure_course_exists(state, course_id).await?;
+    Ok(user)
 }
 
 async fn require_course_manager(
@@ -499,12 +498,11 @@ async fn require_course_manager(
     course_id: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = require_staff(state, headers).await?;
-    ensure_course_exists(state, course_id).await?;
-    if db::is_course_manager(&state.pool, &user, course_id).await? {
-        Ok(user)
-    } else {
-        Err(AppError::forbidden("no administras este curso"))
+    if !db::is_course_manager(&state.pool, &user, course_id).await? {
+        return Err(AppError::forbidden("no administras este curso"));
     }
+    ensure_course_exists(state, course_id).await?;
+    Ok(user)
 }
 
 async fn ensure_course_exists(state: &SharedState, course_id: &str) -> Result<(), AppError> {

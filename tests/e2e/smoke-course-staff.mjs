@@ -3,6 +3,7 @@ import { ADMIN, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
 const PORT = process.env.E2E_PORT ?? "8193";
 const SEEDED = '[data-course-open][data-course-id="fisica-experimental-i-2026"]';
 const visible = (page, selector) => page.locator(selector).first().isVisible();
+const staffChip = (page) => page.locator("#course-workspace tr:has([data-remove-staff]) .chip").textContent();
 
 async function openCourse(page, selector) {
   await page.click('.tab[data-view="courses"]:visible');
@@ -17,7 +18,7 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   await openCourse(page, SEEDED);
   const remove = "[data-remove-staff]";
   await page.waitForSelector(remove);
-  assert((await page.locator("#course-workspace").textContent()).includes("Administra el curso"), "el docente debía administrar el curso");
+  assert((await staffChip(page)) === "Administra el curso", "el docente debía administrar el curso");
 
   step("admin: lo quita y lo vuelve a agregar como administrador");
   await page.click(remove);
@@ -36,7 +37,7 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   assert(!(await page.locator(remove).count()), "el curso nuevo no debía tener personal");
   await page.click('#course-staff-form button[type="submit"]');
   await page.waitForSelector(remove);
-  assert((await page.locator("#course-workspace").textContent()).includes("Docente"), "debía quedar como docente común");
+  assert((await staffChip(page)) === "Docente", "debía quedar como docente común");
 
   step("admin: crea un docente común y lo suma al curso sembrado");
   const helper = { email: "ayudante@quantify.local", password: "clave-segura" };

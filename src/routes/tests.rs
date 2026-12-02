@@ -865,7 +865,7 @@ async fn a_teacher_manages_instruments_and_scales() {
             json!({ "course_id": " ", "instruments": [] }),
         )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     let (status, magnitudes) = app.get("/magnitudes", Some(&teacher)).await;
     assert_eq!(status, StatusCode::OK);
@@ -1098,6 +1098,13 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
     assert_eq!(report["can_accept"], true);
     let (_, report) = app.get(&existing, Some(&student)).await;
     assert_eq!(report["is_owner"], true);
+    let student_id = app.user_id(&app.login(ADMIN).await, STUDENT.0).await;
+    let (status, _) = app
+        .post(&members_uri, &teacher, json!({ "user_id": student_id }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(status, StatusCode::OK);
     let (status, none) = app
         .get(
             &format!(
@@ -1883,7 +1890,10 @@ async fn missing_courses_and_submissions_are_not_found() {
         .get("/submissions/no-existe/members", Some(&admin))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    for session in [&admin, &teacher] {
+    for (session, expected) in [
+        (&admin, StatusCode::NOT_FOUND),
+        (&teacher, StatusCode::FORBIDDEN),
+    ] {
         let (status, _) = app
             .post(
                 "/academic/courses/no-existe/groups",
@@ -1891,6 +1901,6 @@ async fn missing_courses_and_submissions_are_not_found() {
                 json!({ "name": "G" }),
             )
             .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(status, expected);
     }
 }
