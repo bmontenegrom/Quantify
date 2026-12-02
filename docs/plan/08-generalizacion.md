@@ -96,8 +96,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
    - Del review de #194: `is_last_admin` y `update_user` (`src/routes/courses.rs`) van en la misma
      transacción (`begin_write`). Hoy dos pedidos simultáneos que bajan de rol a dos admins
      distintos pueden dejar el sistema sin admin.
-4. **`feat(usuarios): pantallas por rol`** (front): pestañas según rol (`canReview` → por permiso),
-   "Personal del curso" en la edición de curso, selector de rol limitado.
+4. ~~**`feat(usuarios): pantallas por rol`**~~: se hizo dentro de la PR 3 (#195). Hay un panel
+   "Personal docente" en el curso, y los controles se ocultan por rol con las clases `manager-only` y
+   `admin-only`. Solo el admin edita cuentas y resetea claves.
 
 ### Fase 2 — Subgrupos
 

@@ -1,4 +1,4 @@
-import { ADMIN, TEACHER, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8193";
 
@@ -20,8 +20,36 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   await page.click('#course-staff-form button[type="submit"]');
   await page.waitForSelector(remove);
 
-  step("docente: ve el curso");
+  step("admin: crea un docente común y lo suma al personal");
+  const helper = { email: "ayudante@quantify.local", password: "clave-segura" };
+  const created = await apiPost(page, "/api/users", { ...helper, display_name: "Ayudante", role: "docente" });
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await page.click('.tab[data-view="courses"]:visible');
+  await page.click("[data-course-open]");
+  await page.selectOption('#course-staff-form select[name="user_id"]', created.id);
+  await page.click('#course-staff-form button[type="submit"]');
+  await page.waitForFunction(() => document.querySelectorAll("[data-remove-staff]").length === 2);
+
+  step("docente administrador: ve Usuarios sin reset de clave");
   const { page: teacherPage } = await login(TEACHER, "docente");
-  await teacherPage.click('.tab[data-view="courses"]:visible');
-  await teacherPage.waitForSelector("[data-course-open]");
+  const visible = (p, selector) => p.locator(selector).first().isVisible();
+  assert(await visible(teacherPage, '.tab[data-view="users"]'), "el docente administrador debía ver Usuarios");
+  await teacherPage.click('.tab[data-view="users"]');
+  await teacherPage.waitForSelector('[data-user-action="reset"]', { state: "attached" });
+  assert(!(await visible(teacherPage, '[data-user-action="reset"]')), "el reset de clave es solo del admin");
+
+  step("docente común: no ve la administración, sí el curso y sus grupos");
+  const { page: helperPage } = await login(helper, "ayudante");
+  for (const view of ["users", "practices", "instruments"]) {
+    assert(!(await visible(helperPage, `.tab[data-view="${view}"]`)), `el docente común no debía ver ${view}`);
+  }
+  await helperPage.click('.tab[data-view="courses"]:visible');
+  await helperPage.click("[data-course-open]");
+  await helperPage.waitForSelector("#course-profile-form", { state: "attached" });
+  assert(!(await visible(helperPage, "#course-profile-form")), "el docente común no edita el curso");
+  assert(!(await visible(helperPage, "#course-practice-form")), "el docente común no habilita prácticas");
+  assert(!(await visible(helperPage, "#course-staff-form")), "el docente común no asigna personal");
+  await helperPage.click('.tab[data-view="gradebook"]:visible');
+  assert(!(await visible(helperPage, "#grade-component-form")), "el docente común no crea componentes de nota");
 });

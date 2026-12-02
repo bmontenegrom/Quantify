@@ -29,7 +29,7 @@ export function renderUsers() {
           <div class="submission-meta">Puntos acumulados</div>
         </td>
         <td class="directory-actions">
-          <button type="button" data-user-action="reset" data-user-id="${escapeHtml(user.id)}">Reset password</button>
+          <button type="button" class="admin-only" data-user-action="reset" data-user-id="${escapeHtml(user.id)}">Reset password</button>
         </td>
       </tr>`;
     const detailRow =

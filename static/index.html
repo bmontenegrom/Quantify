@@ -48,9 +48,9 @@
         <button class="tab teacher-only" data-view="students">Estudiantes</button>
         <button class="tab teacher-only" data-view="groups">Grupos</button>
         <button class="tab teacher-only" data-view="courses">Cursos</button>
-        <button class="tab teacher-only" data-view="users">Usuarios</button>
-        <button class="tab teacher-only" data-view="practices">Prácticas</button>
-        <button class="tab teacher-only" data-view="instruments">Instrumentos</button>
+        <button class="tab teacher-only manager-only" data-view="users">Usuarios</button>
+        <button class="tab teacher-only manager-only" data-view="practices">Prácticas</button>
+        <button class="tab teacher-only manager-only" data-view="instruments">Instrumentos</button>
 
         <button class="tab" data-view="account">Datos</button>
       </nav>
@@ -140,7 +140,7 @@
           <p>Define componentes evaluables y carga puntajes por estudiante.</p>
         </div>
 
-        <section class="panel">
+        <section class="panel manager-only">
           <h3>Nuevo componente</h3>
           <form id="grade-component-form" class="grade-component-form">
             <label>
@@ -254,9 +254,9 @@
               Rol
               <select name="role" required>
                 <option value="estudiante">estudiante</option>
-                <option value="docente">docente</option>
-                <option value="docente_admin">docente_admin</option>
-                <option value="admin">admin</option>
+                <option value="docente" class="admin-only">docente</option>
+                <option value="docente_admin" class="admin-only">docente_admin</option>
+                <option value="admin" class="admin-only">admin</option>
               </select>
             </label>
             <label>

@@ -45,7 +45,7 @@ export function renderCoursesPage() {
       </div>
     </div>
 
-    <div class="workspace-grid">
+    <div class="workspace-grid manager-only">
       <section class="panel workspace-panel">
         <h3>Datos del curso</h3>
         ${renderCourseProfileForm(course)}
@@ -206,7 +206,7 @@ function renderCoursePracticesPanel(course) {
           ${practice.status === "archivada" ? '<span class="practice-state practice-state--archivada" title="No admite entregas ni la ven los estudiantes; se restaura desde Prácticas">Archivada</span>' : ""}
         </td>
         <td class="directory-actions">
-          <button type="button" class="btn-danger" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
+          <button type="button" class="btn-danger manager-only" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
         </td>
       </tr>
     `,
@@ -217,7 +217,7 @@ function renderCoursePracticesPanel(course) {
         ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
         : `<p class="submission-meta">No hay practicas habilitadas.</p>`
     }
-    <form id="course-practice-form" class="detail-form compact">
+    <form id="course-practice-form" class="detail-form compact manager-only">
       <input name="course_id" type="hidden" value="${escapeHtml(course.id)}" />
       <label>
         Habilitar practica
@@ -357,7 +357,7 @@ function renderCourseSubgroupsPanel(course) {
   );
 
   return `
-    <form id="course-subgroup-form" class="detail-form detail-form-grid">
+    <form id="course-subgroup-form" class="detail-form detail-form-grid manager-only">
       <input name="course_id" type="hidden" value="${escapeHtml(course.id)}" />
       <label>
         Practica

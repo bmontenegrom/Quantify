@@ -2141,3 +2141,8 @@ button.back-link {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+
+:root:not([data-can-manage]) .manager-only,
+:root:not([data-is-admin]) .admin-only {
+  display: none !important;
+}

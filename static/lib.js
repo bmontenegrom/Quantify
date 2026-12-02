@@ -137,6 +137,10 @@ export function scalePayload(raw) {
   };
 }
 
+export function canManage(user) {
+  return !!(user && ["docente_admin", "admin"].includes(user.role));
+}
+
 export function canReview(user) {
   return !!(user && ["docente", "docente_admin", "admin"].includes(user.role));
 }

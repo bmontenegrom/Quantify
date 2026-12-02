@@ -101,7 +101,7 @@ export function renderGroupsPage() {
       </div>
     </div>
 
-    <section class="panel workspace-panel group-profile-panel">
+    <section class="panel workspace-panel group-profile-panel manager-only">
       <h3>Datos del grupo</h3>
       ${renderGroupProfileForm(group)}
     </section>
