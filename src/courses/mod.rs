@@ -816,6 +816,48 @@ mod tests {
         assert_eq!(updated.name, "Grupo Uno");
         assert_eq!(updated.subgroup_count, 6);
 
+        let student = find_user(&pool, STUDENT).await;
+        sqlx::query(
+            "UPDATE group_members SET subgroup_number = 5 WHERE group_id = ?1 AND user_id = ?2",
+        )
+        .bind(GROUP)
+        .bind(&student.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        set_practice_subgroup_assignment(
+            &pool,
+            GROUP,
+            &student.id,
+            SetPracticeSubgroup {
+                practice_id: "p1-estadistica".into(),
+                subgroup_number: 5,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        update_group(
+            &pool,
+            GROUP,
+            UpdateGroup {
+                name: "Grupo Uno".into(),
+                subgroup_count: 4,
+                group_type: "regular".into(),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let (left,): (i64,) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM group_members WHERE subgroup_number > 4) \
+             + (SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number > 4)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
+
         assert!(update_group(
             &pool,
             "x",

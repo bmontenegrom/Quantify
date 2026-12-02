@@ -109,6 +109,8 @@ pub async fn update_group(
         return Ok(None);
     };
 
+    let subgroup_count = input.subgroup_count.clamp(1, 24);
+    let mut tx = crate::db::begin_write(pool).await?;
     let result = sqlx::query(
         r#"
         UPDATE lab_groups
@@ -120,14 +122,25 @@ pub async fn update_group(
     )
     .bind(group_id)
     .bind(input.name.trim())
-    .bind(input.subgroup_count.clamp(1, 24))
+    .bind(subgroup_count)
     .bind(normalize_group_type(Some(&input.group_type)))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
     if result.rows_affected() == 0 {
         return Ok(None);
     }
+    for sql in [
+        "UPDATE group_members SET subgroup_number = NULL WHERE group_id = ?1 AND subgroup_number > ?2",
+        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND subgroup_number > ?2",
+    ] {
+        sqlx::query(sql)
+            .bind(group_id)
+            .bind(subgroup_count)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
 
     Ok(Some(
         sqlx::query_as::<_, LabGroup>(

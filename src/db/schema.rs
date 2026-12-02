@@ -719,6 +719,26 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
 async fn rename_tables_to_subgroups(pool: &SqlitePool) -> anyhow::Result<()> {
     let mut tx = super::begin_write(pool).await?;
     rename_column(&mut tx, "lab_groups", "table_count", "subgroup_count").await?;
+    if has_column(&mut tx, "submissions", "subgroup_number").await?
+        && has_column(&mut tx, "submissions", "table_number").await?
+    {
+        sqlx::query(
+            r#"
+            UPDATE submissions SET table_number = NULL
+            WHERE subgroup_number IS NULL AND table_number IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM submissions o
+                WHERE o.id != submissions.id
+                  AND o.practice_id = submissions.practice_id
+                  AND o.group_id = submissions.group_id
+                  AND COALESCE(o.subgroup_number, o.table_number) = submissions.table_number
+                  AND (o.subgroup_number IS NOT NULL OR o.rowid < submissions.rowid)
+              )
+            "#,
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
     rename_column(&mut tx, "submissions", "table_number", "subgroup_number").await?;
     if has_column(&mut tx, "practice_table_assignments", "table_number").await? {
         if has_column(&mut tx, "practice_subgroup_assignments", "subgroup_number").await? {

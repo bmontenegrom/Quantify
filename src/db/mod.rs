@@ -942,9 +942,43 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        for (id, subgroup, table) in [
+            ("nueva", Some(2), None),
+            ("vieja", None, Some(2)),
+            ("otra", None, Some(3)),
+        ] {
+            sqlx::query(
+                "INSERT INTO submissions (id, student_name, group_name, course, practice_id, file_name, \
+                 csv_path, analysis_json, submitted_at, group_id, subgroup_number, table_number) \
+                 VALUES (?1, 'x', 'x', 'x', 'p1-estadistica', 'x', 'x', '{}', 'x', ?2, ?3, ?4)",
+            )
+            .bind(id)
+            .bind(GROUP)
+            .bind(subgroup)
+            .bind(table)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
 
         migrate(&pool).await.unwrap();
 
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM submissions WHERE id = 'vieja' AND subgroup_number IS NULL"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM submissions WHERE id = 'otra' AND subgroup_number = 3"
+            )
+            .await,
+            1
+        );
         assert_eq!(
             count(
                 &pool,
