@@ -1370,7 +1370,7 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
 }
 
 #[tokio::test]
-async fn cancel_submission_deletes_and_frees_table() {
+async fn cancel_submission_deletes_and_frees_subgroup() {
     let (pool, _dir) = setup().await;
     p1_partes(&pool).await;
     let course = db::create_course(
@@ -1621,7 +1621,7 @@ async fn create_form_submission_rejects_unknown_course_and_rolls_back() {
 }
 
 #[tokio::test]
-async fn a_student_submits_only_at_their_assigned_table() {
+async fn a_student_submits_only_at_their_assigned_subgroup() {
     let (pool, _dir) = setup().await;
     p1_partes(&pool).await;
     let course = db::create_course(

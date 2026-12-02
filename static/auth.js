@@ -50,7 +50,14 @@ function renderDefaultGroupSelect() {
 
   renderDefaultSubgroupSelect(groups);
 
-  groupEl.onchange = () => renderDefaultSubgroupSelect(groups);
+  groupEl.dataset.touched = "";
+  groupEl.onchange = () => {
+    groupEl.dataset.touched = "1";
+    renderDefaultSubgroupSelect(groups);
+  };
+  subgroupEl.onchange = () => {
+    groupEl.dataset.touched = "1";
+  };
 }
 
 function renderDefaultSubgroupSelect(groups) {
@@ -128,7 +135,7 @@ export function setupAuth(onLogin) {
         email: raw.email,
         role: state.user.role,
       };
-      if (!canReview(state.user)) {
+      if (!canReview(state.user) && accountDefaultGroup()?.dataset.touched) {
         payload.default_group_id = raw.default_group_id ?? "";
         payload.default_subgroup_number = Number(raw.default_subgroup_number) || null;
       }

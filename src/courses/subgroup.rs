@@ -2,8 +2,6 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
 
-use super::group::LabGroup;
-
 #[derive(Debug, Serialize, FromRow)]
 pub struct PracticeSubgroupAssignment {
     pub course_id: String,
@@ -25,60 +23,33 @@ pub async fn set_practice_subgroup_assignment(
     user_id: &str,
     input: SetPracticeSubgroup,
 ) -> anyhow::Result<Option<PracticeSubgroupAssignment>> {
-    let group = sqlx::query_as::<_, LabGroup>(
-        "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE id = ?1",
-    )
-    .bind(group_id)
-    .fetch_optional(pool)
-    .await?;
-
-    let Some(group) = group else {
-        return Ok(None);
-    };
-
-    if input.subgroup_number < 1 || input.subgroup_number > group.subgroup_count {
-        return Ok(None);
-    }
-
-    let allowed: Option<(i64,)> = sqlx::query_as(
-        r#"
-        SELECT 1
-        FROM group_members gm
-        JOIN course_practices cp ON cp.course_id = ?3 AND cp.practice_id = ?4 AND cp.enabled = TRUE
-        WHERE gm.group_id = ?1 AND gm.user_id = ?2
-        "#,
-    )
-    .bind(group_id)
-    .bind(user_id)
-    .bind(&group.course_id)
-    .bind(&input.practice_id)
-    .fetch_optional(pool)
-    .await?;
-
-    if allowed.is_none() {
-        return Ok(None);
-    }
-
-    let now = Utc::now();
-    sqlx::query(
+    let inserted = sqlx::query(
         r#"
         INSERT INTO practice_subgroup_assignments (
             course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+        SELECT g.course_id, cp.practice_id, g.id, gm.user_id, ?4, ?5, ?5
+        FROM lab_groups g
+        JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ?2
+        JOIN course_practices cp
+            ON cp.course_id = g.course_id AND cp.practice_id = ?3 AND cp.enabled = TRUE
+        WHERE g.id = ?1 AND ?4 BETWEEN 1 AND g.subgroup_count
         ON CONFLICT(practice_id, group_id, user_id) DO UPDATE SET
             subgroup_number = excluded.subgroup_number,
             updated_at = excluded.updated_at
         "#,
     )
-    .bind(&group.course_id)
-    .bind(&input.practice_id)
     .bind(group_id)
     .bind(user_id)
+    .bind(&input.practice_id)
     .bind(input.subgroup_number)
-    .bind(now)
+    .bind(Utc::now())
     .execute(pool)
-    .await?;
+    .await?
+    .rows_affected();
+    if inserted == 0 {
+        return Ok(None);
+    }
 
     Ok(Some(
         sqlx::query_as::<_, PracticeSubgroupAssignment>(

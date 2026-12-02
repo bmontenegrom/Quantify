@@ -718,22 +718,26 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
 
 async fn rename_tables_to_subgroups(pool: &SqlitePool) -> anyhow::Result<()> {
     let mut tx = super::begin_write(pool).await?;
-    if has_column(&mut tx, "lab_groups", "table_count").await? {
-        sqlx::query("ALTER TABLE lab_groups RENAME COLUMN table_count TO subgroup_count")
-            .execute(&mut *tx)
-            .await?;
-    }
-    if has_column(&mut tx, "submissions", "table_number").await? {
-        sqlx::query("ALTER TABLE submissions RENAME COLUMN table_number TO subgroup_number")
-            .execute(&mut *tx)
-            .await?;
-    }
+    rename_column(&mut tx, "lab_groups", "table_count", "subgroup_count").await?;
+    rename_column(&mut tx, "submissions", "table_number", "subgroup_number").await?;
     if has_column(&mut tx, "practice_table_assignments", "table_number").await? {
-        for sql in [
-            "ALTER TABLE practice_table_assignments RENAME COLUMN table_number TO subgroup_number",
-            "ALTER TABLE practice_table_assignments RENAME TO practice_subgroup_assignments",
-        ] {
-            sqlx::query(sql).execute(&mut *tx).await?;
+        if has_column(&mut tx, "practice_subgroup_assignments", "subgroup_number").await? {
+            for sql in [
+                "INSERT OR IGNORE INTO practice_subgroup_assignments \
+                 (course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at) \
+                 SELECT course_id, practice_id, group_id, user_id, table_number, created_at, updated_at \
+                 FROM practice_table_assignments",
+                "DROP TABLE practice_table_assignments",
+            ] {
+                sqlx::query(sql).execute(&mut *tx).await?;
+            }
+        } else {
+            for sql in [
+                "ALTER TABLE practice_table_assignments RENAME COLUMN table_number TO subgroup_number",
+                "ALTER TABLE practice_table_assignments RENAME TO practice_subgroup_assignments",
+            ] {
+                sqlx::query(sql).execute(&mut *tx).await?;
+            }
         }
     }
     if has_column(&mut tx, "user_default_tables", "table_number").await? {
@@ -744,10 +748,10 @@ async fn rename_tables_to_subgroups(pool: &SqlitePool) -> anyhow::Result<()> {
         }
         sqlx::query(
             r#"
-            UPDATE group_members SET subgroup_number = (
+            UPDATE group_members SET subgroup_number = COALESCE((
                 SELECT udt.table_number FROM user_default_tables udt
                 WHERE udt.user_id = group_members.user_id AND udt.group_id = group_members.group_id
-            )
+            ), subgroup_number)
             "#,
         )
         .execute(&mut *tx)
@@ -763,6 +767,31 @@ async fn rename_tables_to_subgroups(pool: &SqlitePool) -> anyhow::Result<()> {
             .await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+async fn rename_column(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    old: &str,
+    new: &str,
+) -> anyhow::Result<()> {
+    if !has_column(conn, table, old).await? {
+        return Ok(());
+    }
+    let sql = if has_column(conn, table, new).await? {
+        vec![
+            format!("UPDATE {table} SET {new} = COALESCE({new}, {old})"),
+            format!("ALTER TABLE {table} DROP COLUMN {old}"),
+        ]
+    } else {
+        vec![format!("ALTER TABLE {table} RENAME COLUMN {old} TO {new}")]
+    };
+    for statement in sql {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&mut *conn)
+            .await?;
+    }
     Ok(())
 }
 

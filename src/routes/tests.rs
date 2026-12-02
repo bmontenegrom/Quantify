@@ -1174,7 +1174,7 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
 }
 
 #[tokio::test]
-async fn a_teacher_moves_a_report_to_another_table() {
+async fn a_teacher_moves_a_report_to_another_subgroup() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
     let (course_id, group_id) = app.course_with_student(&teacher).await;
@@ -1192,6 +1192,16 @@ async fn a_teacher_moves_a_report_to_another_table() {
         .await;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["subgroup_number"], 3);
+    for invalid in [0, 99] {
+        let (status, body) = app
+            .post(
+                &format!("/submissions/{id}/report"),
+                &teacher,
+                json!({ "subgroup_number": invalid }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
     let (status, _) = app
         .post(
             &format!("/submissions/{id}/report"),

@@ -660,11 +660,12 @@ pub async fn update_report_meta(
     group_id: Option<&str>,
     subgroup_number: Option<i64>,
 ) -> anyhow::Result<Option<SubmissionDetail>> {
+    let mut tx = crate::db::begin_write(pool).await?;
     let current: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
         "SELECT practice_id, group_id, subgroup_number FROM submissions WHERE id = ?1",
     )
     .bind(submission_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some((practice_id, current_group, current_subgroup)) = current else {
@@ -675,6 +676,16 @@ pub async fn update_report_meta(
     let new_subgroup = subgroup_number.or(current_subgroup);
 
     if let Some(t) = new_subgroup {
+        let count: Option<(i64,)> =
+            sqlx::query_as("SELECT subgroup_count FROM lab_groups WHERE id = ?1")
+                .bind(new_group)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some((count,)) = count {
+            if !(1..=count).contains(&t) {
+                anyhow::bail!("El subgrupo {t} no existe en ese grupo (1..={count})");
+            }
+        }
         let collision: Option<(String,)> = sqlx::query_as(
             "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND subgroup_number = ?3 AND id != ?4",
         )
@@ -682,7 +693,7 @@ pub async fn update_report_meta(
         .bind(new_group)
         .bind(t)
         .bind(submission_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
 
         if collision.is_some() {
@@ -701,8 +712,9 @@ pub async fn update_report_meta(
     .bind(submission_id)
     .bind(group_id)
     .bind(new_subgroup)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     submission_detail(pool, submission_id).await
 }

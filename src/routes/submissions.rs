@@ -477,7 +477,7 @@ pub(super) async fn update_report_meta(
         body.subgroup_number,
     )
     .await
-    .map_err(|e| AppError::bad_request(e.to_string()))?
+    .map_err(AppError::from_domain_or_db)?
     .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     Ok(Json(updated))
 }

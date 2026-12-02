@@ -919,6 +919,54 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn migrate_merges_old_names_recreated_by_older_code() {
+        let (pool, _dir) = seeded().await;
+        for sql in [
+            "ALTER TABLE lab_groups ADD COLUMN table_count INTEGER NOT NULL DEFAULT 4",
+            "ALTER TABLE submissions ADD COLUMN table_number INTEGER",
+            "CREATE TABLE practice_table_assignments (course_id TEXT NOT NULL, practice_id TEXT NOT NULL, \
+             group_id TEXT NOT NULL, user_id TEXT NOT NULL, table_number INTEGER NOT NULL, \
+             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(practice_id, group_id, user_id))",
+            "CREATE TABLE user_default_tables (user_id TEXT NOT NULL, group_id TEXT NOT NULL, \
+             table_number INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(user_id, group_id))",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO practice_table_assignments VALUES (?1, 'p1-estadistica', ?2, \
+             (SELECT id FROM users WHERE role = 'estudiante' LIMIT 1), 2, 'x', 'x')",
+        )
+        .bind(COURSE)
+        .bind(GROUP)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        migrate(&pool).await.unwrap();
+
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number = 2"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM pragma_table_info('lab_groups') WHERE name = 'table_count'"
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('practice_table_assignments', 'user_default_tables')").await,
+            0
+        );
+    }
+
     async fn count(pool: &SqlitePool, sql: &str) -> i64 {
         let (n,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .fetch_one(pool)

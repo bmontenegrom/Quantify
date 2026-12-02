@@ -246,7 +246,7 @@ async fn write_submission(
     check_subgroup(&mut tx, row).await?;
     insert_submission(&mut tx, row, prepared).await?;
     insert_owner(&mut tx, row.id, row.user_id, row.now).await?;
-    invite_table(&mut tx, row).await?;
+    invite_subgroup(&mut tx, row).await?;
     insert_measurements(&mut tx, row.id, &prepared.measurements, &prepared.series).await?;
     if !row.student_results.is_empty() {
         db::save_student_results_in(&mut tx, row.id, row.student_results).await?;
@@ -255,7 +255,7 @@ async fn write_submission(
     Ok(())
 }
 
-async fn invite_table(
+async fn invite_subgroup(
     conn: &mut sqlx::SqliteConnection,
     row: &NewSubmission<'_>,
 ) -> anyhow::Result<()> {
