@@ -1,6 +1,6 @@
 import { state } from "./state.js";
 import {
-  courseSelect, groupSelect, practiceSelect, tableSelect,
+  courseSelect, groupSelect, practiceSelect, subgroupSelect,
   measurementFields, latestResult, submitStatus, submitButton,
   practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
 } from "./dom.js";
@@ -59,7 +59,7 @@ export function renderStudentSelectors() {
 
   if (defaultGroupId && groupSelect.querySelector(`option[value="${CSS.escape(defaultGroupId)}"]`)) {
     groupSelect.value = defaultGroupId;
-    updateTableSelector();
+    updateSubgroupSelector();
   }
 }
 
@@ -74,36 +74,36 @@ export function updateStudentSelectors({ autoLoad = true } = {}) {
         .join("")
     : `<option value="">Sin practicas habilitadas</option>`;
   if (state.draftPreviewPracticeId) selectDraftPreviewPractice();
-  updateTableSelector();
+  updateSubgroupSelector();
   if (autoLoad) loadSubmissionForm().catch(showError);
 }
 
-export function updateTableSelector() {
-  if (!tableSelect) return;
+export function updateSubgroupSelector() {
+  if (!subgroupSelect) return;
   const group = selectedCourse()?.groups.find((item) => item.id === groupSelect.value);
-  const assignment = selectedTableAssignment();
+  const assignment = selectedSubgroupAssignment();
   const isDefaultGroup = groupSelect.value === (state.user?.default_group_id ?? "");
-  const profileTable = isDefaultGroup ? (state.user?.default_table_number ?? null) : null;
-  const tableCount = group?.table_count ?? 0;
-  tableSelect.innerHTML = tableCount
-    ? Array.from({ length: tableCount }, (_, index) => {
-        const tableNumber = index + 1;
+  const profileSubgroup = isDefaultGroup ? (state.user?.default_subgroup_number ?? null) : null;
+  const subgroupCount = group?.subgroup_count ?? 0;
+  subgroupSelect.innerHTML = subgroupCount
+    ? Array.from({ length: subgroupCount }, (_, index) => {
+        const subgroupNumber = index + 1;
         const selected =
-          assignment?.table_number === tableNumber ||
-          (!assignment && tableNumber === profileTable);
-        return `<option value="${tableNumber}" ${selected ? "selected" : ""}>Mesa ${tableNumber}</option>`;
+          assignment?.subgroup_number === subgroupNumber ||
+          (!assignment && subgroupNumber === profileSubgroup);
+        return `<option value="${subgroupNumber}" ${selected ? "selected" : ""}>Subgrupo ${subgroupNumber}</option>`;
       }).join("")
-    : `<option value="">Sin mesas</option>`;
-  tableSelect.disabled = !tableCount;
+    : `<option value="">Sin subgrupos</option>`;
+  subgroupSelect.disabled = !subgroupCount;
 }
 
 export function selectedCourse() {
   return state.academic?.courses.find((course) => course.id === courseSelect.value);
 }
 
-export function selectedTableAssignment() {
+export function selectedSubgroupAssignment() {
   const course = selectedCourse();
-  return course?.table_assignments?.find(
+  return course?.subgroup_assignments?.find(
     (assignment) =>
       assignment.user_id === state.user?.id &&
       assignment.group_id === groupSelect.value &&
@@ -201,11 +201,11 @@ export async function loadSubmissionForm() {
 
 async function checkExistingReport(practiceId) {
   const groupId = groupSelect.value;
-  const tableNum = Number(tableSelect.value);
-  if (!groupId || !tableNum) return false;
+  const subgroupNum = Number(subgroupSelect.value);
+  if (!groupId || !subgroupNum) return false;
   try {
     const existing = await fetchJson(
-      `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}&table_number=${tableNum}`,
+      `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}&subgroup_number=${subgroupNum}`,
     );
     if (!existing) return false;
     const { submission_id, is_member, can_accept } = existing;
@@ -213,7 +213,7 @@ async function checkExistingReport(practiceId) {
       state.practiceForm = null;
       measurementFields.innerHTML = `
         <div class="edit-banner">
-          <div>Ya sos miembro del informe de esta mesa.</div>
+          <div>Ya sos miembro del informe de este subgrupo.</div>
           <button type="button" class="view-existing-btn" data-id="${escapeHtml(submission_id)}">Ver informe</button>
         </div>`;
       measurementFields.querySelector(".view-existing-btn")?.addEventListener("click", (e) => {
@@ -226,7 +226,7 @@ async function checkExistingReport(practiceId) {
       state.practiceForm = null;
       measurementFields.innerHTML = `
         <div class="edit-banner">
-          <div>Hay un informe para esta mesa. Podés aceptar la invitación para ver las medidas.</div>
+          <div>Hay un informe para este subgrupo. Podés aceptar la invitación para ver las medidas.</div>
           <button type="button" class="accept-existing-btn" data-id="${escapeHtml(submission_id)}">Aceptar invitación</button>
         </div>`;
       measurementFields.querySelector(".accept-existing-btn")?.addEventListener("click", async (e) => {
@@ -240,7 +240,7 @@ async function checkExistingReport(practiceId) {
     state.practiceForm = null;
     measurementFields.innerHTML = `
       <div class="edit-banner">
-        <div>Esta mesa ya tiene un informe. Si corresponde, pedile al docente que te agregue.</div>
+        <div>Este subgrupo ya tiene un informe. Si corresponde, pedile al docente que te agregue.</div>
       </div>`;
     return true;
   } catch {
@@ -905,10 +905,10 @@ export async function submitFormSubmission() {
     }
     saveDraft();
     const groupId = groupSelect.value;
-    if (tableSelect.value) {
-      await postJson(`/api/academic/groups/${groupId}/practice-table`, {
+    if (subgroupSelect.value) {
+      await postJson(`/api/academic/groups/${groupId}/practice-subgroup`, {
         practice_id: practiceSelect.value,
-        table_number: Number(tableSelect.value),
+        subgroup_number: Number(subgroupSelect.value),
       });
     }
     const submission = await postJson("/api/submissions/form", {
@@ -1022,7 +1022,7 @@ function selectDraftPreviewPractice() {
 }
 
 function showDraftPreviewChrome(active) {
-  for (const field of [groupSelect, tableSelect, studentComment]) {
+  for (const field of [groupSelect, subgroupSelect, studentComment]) {
     field?.closest("label")?.classList.toggle("hidden", active);
   }
   document.querySelector("#submission-form").noValidate = active;
@@ -1107,8 +1107,8 @@ export async function cancelSubmission(submission, banner) {
   updateStudentSelectors({ autoLoad: false });
   groupSelect.value = submission.group_id ?? groupSelect.value;
   practiceSelect.value = submission.practice_id;
-  updateTableSelector();
-  if (submission.table_number != null) tableSelect.value = String(submission.table_number);
+  updateSubgroupSelector();
+  if (submission.subgroup_number != null) subgroupSelect.value = String(submission.subgroup_number);
   await loadSubmissionForm();
 
   state.restoringCancelledSubmission = false;
@@ -1333,8 +1333,8 @@ measurementFields.addEventListener("input", scheduleDraftSave);
 measurementFields.addEventListener("change", scheduleDraftSave);
 studentComment?.addEventListener("input", scheduleDraftSave);
 courseSelect.addEventListener("change", updateStudentSelectors);
-groupSelect.addEventListener("change", updateTableSelector);
+groupSelect.addEventListener("change", updateSubgroupSelector);
 practiceSelect.addEventListener("change", () => {
-  updateTableSelector();
+  updateSubgroupSelector();
   loadSubmissionForm().catch(showError);
 });

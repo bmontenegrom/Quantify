@@ -10,7 +10,7 @@ await withE2E({ port: PORT, dbName: "quantify-p3.db" }, async ({ login }) => {
   assert(p3Items === 1, `P3 debía aparecer una sola vez en el menú (aparece ${p3Items})`);
   await sPage.click('#practice-nav-children .nav-child:has-text("Relajacion Exponencial")');
   await sPage.waitForSelector(".series-table", { state: "attached" });
-  await sPage.selectOption("#table-select", "1");
+  await sPage.selectOption("#subgroup-select", "1");
 
   const tabs = sPage.locator("#practice-part-tabs .part-tab");
   await tabs.nth(1).waitFor();

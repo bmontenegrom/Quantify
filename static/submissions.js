@@ -8,7 +8,7 @@ import { escapeHtml, canReview, formatDate, groupBy } from "./lib.js";
 import { showToast } from "./toast.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
-const filterTableEl = () => document.querySelector("#submission-filter-table");
+const filterSubgroupEl = () => document.querySelector("#submission-filter-subgroup");
 
 export async function loadSubmissions() {
   state.submissions = await fetchJson("/api/submissions");
@@ -28,8 +28,8 @@ export function renderSubmissionsPage() {
 
 function renderSubmissionFilters() {
   const groupEl = filterGroupEl();
-  const tableEl = filterTableEl();
-  if (!groupEl || !tableEl) return;
+  const subgroupEl = filterSubgroupEl();
+  if (!groupEl || !subgroupEl) return;
 
   const groups = (state.academic?.courses ?? []).flatMap((c) =>
     c.groups.map((g) => ({ id: g.id, label: `${g.name} (${c.name})` })),
@@ -41,33 +41,33 @@ function renderSubmissionFilters() {
       .map((g) => `<option value="${escapeHtml(g.id)}" ${g.id === currentGroup ? "selected" : ""}>${escapeHtml(g.label)}</option>`)
       .join("");
 
-  const tableNumbers = [
+  const subgroupNumbers = [
     ...new Set(
       state.submissions
         .filter((s) => !currentGroup || s.group_id === currentGroup)
-        .map((s) => s.table_number)
+        .map((s) => s.subgroup_number)
         .filter((n) => n != null),
     ),
   ].sort((a, b) => a - b);
-  const currentTable = state.submissionFilters.tableNumber;
-  tableEl.innerHTML =
+  const currentSubgroup = state.submissionFilters.subgroupNumber;
+  subgroupEl.innerHTML =
     `<option value="">Todas</option>` +
-    tableNumbers
-      .map((n) => `<option value="${n}" ${String(n) === String(currentTable) ? "selected" : ""}>Mesa ${n}</option>`)
+    subgroupNumbers
+      .map((n) => `<option value="${n}" ${String(n) === String(currentSubgroup) ? "selected" : ""}>Subgrupo ${n}</option>`)
       .join("");
 
   if (!groupEl.dataset.wired) {
     groupEl.dataset.wired = "1";
     groupEl.addEventListener("change", () => {
       state.submissionFilters.groupId = groupEl.value;
-      state.submissionFilters.tableNumber = "";
+      state.submissionFilters.subgroupNumber = "";
       renderSubmissionsPage();
     });
   }
-  if (!tableEl.dataset.wired) {
-    tableEl.dataset.wired = "1";
-    tableEl.addEventListener("change", () => {
-      state.submissionFilters.tableNumber = tableEl.value;
+  if (!subgroupEl.dataset.wired) {
+    subgroupEl.dataset.wired = "1";
+    subgroupEl.addEventListener("change", () => {
+      state.submissionFilters.subgroupNumber = subgroupEl.value;
       renderSubmissionList();
     });
   }
@@ -101,10 +101,10 @@ export function renderSubmissionList() {
 }
 
 function filteredSubmissions() {
-  const { groupId, tableNumber } = state.submissionFilters;
+  const { groupId, subgroupNumber } = state.submissionFilters;
   let items = state.submissions;
   if (groupId) items = items.filter((s) => s.group_id === groupId);
-  if (tableNumber !== "") items = items.filter((s) => String(s.table_number) === String(tableNumber));
+  if (subgroupNumber !== "") items = items.filter((s) => String(s.subgroup_number) === String(subgroupNumber));
   return items;
 }
 
@@ -114,7 +114,7 @@ function renderStudentSubmissionRows() {
       (item) => `
         <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
           <strong>${escapeHtml(item.practice_name)}</strong>
-          <div class="submission-meta">${escapeHtml(item.course)} - Grupo ${escapeHtml(item.group_name)}${item.table_number != null ? ` · Mesa ${item.table_number}` : ""}</div>
+          <div class="submission-meta">${escapeHtml(item.course)} - Grupo ${escapeHtml(item.group_name)}${item.subgroup_number != null ? ` · Subgrupo ${item.subgroup_number}` : ""}</div>
           ${item.member_count > 1 ? `<div class="submission-meta">${item.member_count} integrantes</div>` : ""}
           <div class="submission-meta">${formatDate(item.submitted_at)}</div>
           <span class="status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
@@ -139,9 +139,9 @@ function renderTeacherSubmissionGroups() {
           <h4>${escapeHtml(course)}</h4>
           ${Object.entries(byGroup)
             .map(([group, groupItems]) => {
-              const hasTables = groupItems.some((s) => s.table_number != null);
-              const body = hasTables
-                ? renderTableGroups(groupItems)
+              const hasSubgroups = groupItems.some((s) => s.subgroup_number != null);
+              const body = hasSubgroups
+                ? renderSubgroupGroups(groupItems)
                 : groupItems.map(submissionItemHtml).join("");
               return `
                 <div class="submission-course-group">
@@ -160,30 +160,30 @@ function renderTeacherSubmissionGroups() {
     .join("");
 }
 
-function renderTableGroups(items) {
-  const withTable = items.filter((s) => s.table_number != null);
-  const withoutTable = items.filter((s) => s.table_number == null);
-  const byTable = groupBy(withTable, (s) => String(s.table_number));
-  const tableBlocks = Object.entries(byTable)
+function renderSubgroupGroups(items) {
+  const withSubgroup = items.filter((s) => s.subgroup_number != null);
+  const withoutSubgroup = items.filter((s) => s.subgroup_number == null);
+  const bySubgroup = groupBy(withSubgroup, (s) => String(s.subgroup_number));
+  const subgroupBlocks = Object.entries(bySubgroup)
     .sort(([a], [b]) => Number(a) - Number(b))
-    .map(([tableNum, tableItems]) => `
-      <div class="submission-table-group">
+    .map(([subgroupNum, subgroupItems]) => `
+      <div class="submission-subgroup-group">
         <div class="list-head compact-list-head">
-          <span class="submission-meta">Mesa ${escapeHtml(tableNum)} · ${tableItems[0]?.member_count ?? tableItems.length} integrante${(tableItems[0]?.member_count ?? tableItems.length) !== 1 ? "s" : ""}</span>
+          <span class="submission-meta">Subgrupo ${escapeHtml(subgroupNum)} · ${subgroupItems[0]?.member_count ?? subgroupItems.length} integrante${(subgroupItems[0]?.member_count ?? subgroupItems.length) !== 1 ? "s" : ""}</span>
         </div>
-        ${tableItems.map(submissionItemHtml).join("")}
+        ${subgroupItems.map(submissionItemHtml).join("")}
       </div>
     `)
     .join("");
-  return tableBlocks + withoutTable.map(submissionItemHtml).join("");
+  return subgroupBlocks + withoutSubgroup.map(submissionItemHtml).join("");
 }
 
 function submissionItemHtml(item) {
-  const label = item.table_number != null
+  const label = item.subgroup_number != null
     ? escapeHtml(item.practice_name)
     : `${escapeHtml(item.student_name)} — ${escapeHtml(item.practice_name)}`;
-  const meta = item.table_number != null
-    ? `Mesa ${item.table_number} · ${formatDate(item.submitted_at)}`
+  const meta = item.subgroup_number != null
+    ? `Subgrupo ${item.subgroup_number} · ${formatDate(item.submitted_at)}`
     : formatDate(item.submitted_at);
   return `
     <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
@@ -293,7 +293,7 @@ export function closeSubmissionWorkspace() {
 
 export function submissionHeader(submission) {
   const members = submission.members ?? [];
-  const tableLabel = submission.table_number != null ? ` · Mesa ${submission.table_number}` : "";
+  const subgroupLabel = submission.subgroup_number != null ? ` · Subgrupo ${submission.subgroup_number}` : "";
   const memberList = members.length
     ? members
         .map(
@@ -306,7 +306,7 @@ export function submissionHeader(submission) {
     <div>
       <h3>${escapeHtml(submission.practice_name)}</h3>
       <p class="submission-meta">
-        ${memberList} — Grupo ${escapeHtml(submission.group_name)}${tableLabel} — ${escapeHtml(submission.course)}
+        ${memberList} — Grupo ${escapeHtml(submission.group_name)}${subgroupLabel} — ${escapeHtml(submission.course)}
       </p>
       <span class="status ${escapeHtml(submission.status)}">${escapeHtml(submission.status)}</span>
     </div>`;
