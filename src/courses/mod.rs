@@ -262,8 +262,20 @@ pub async fn user_can_submit(
     practice_id: &str,
 ) -> anyhow::Result<bool> {
     if user.role.is_staff() {
-        return Ok(is_course_staff(pool, user, course_id).await?
-            && course_of_group(pool, group_id).await?.as_deref() == Some(course_id));
+        let offered: Option<(i64,)> = sqlx::query_as(
+            r#"
+            SELECT 1
+            FROM lab_groups g
+            JOIN course_practices cp ON cp.course_id = g.course_id
+            WHERE g.id = ?1 AND g.course_id = ?2 AND cp.practice_id = ?3 AND cp.enabled = TRUE
+            "#,
+        )
+        .bind(group_id)
+        .bind(course_id)
+        .bind(practice_id)
+        .fetch_optional(pool)
+        .await?;
+        return Ok(offered.is_some() && is_course_staff(pool, user, course_id).await?);
     }
 
     let allowed: Option<(i64,)> = sqlx::query_as(

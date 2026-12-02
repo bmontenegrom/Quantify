@@ -1666,6 +1666,17 @@ async fn staff_cannot_submit_with_a_group_of_another_course() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = app.submit_form(&teacher, &course_id, &group_id, 1).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/practices/remove"),
+            &teacher,
+            json!({ "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app.submit_form(&teacher, &course_id, &group_id, 2).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
 #[tokio::test]
