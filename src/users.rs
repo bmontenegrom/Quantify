@@ -5,13 +5,63 @@ use uuid::Uuid;
 
 use crate::db::{hash_password, verify_password, VerifyResult};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "TEXT", rename_all = "lowercase")]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Estudiante,
+    Docente,
+    Admin,
+}
+
+impl Role {
+    /// Si el rol es personal docente (docente o admin).
+    ///
+    /// ```
+    /// use quantify::users::Role;
+    /// assert!(Role::Docente.is_staff());
+    /// assert!(!Role::Estudiante.is_staff());
+    /// ```
+    pub fn is_staff(self) -> bool {
+        matches!(self, Role::Docente | Role::Admin)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Estudiante => "estudiante",
+            Role::Docente => "docente",
+            Role::Admin => "admin",
+        }
+    }
+}
+
+impl std::str::FromStr for Role {
+    type Err = ();
+
+    /// Interpreta el rol tal como se guarda en la base.
+    ///
+    /// ```
+    /// use quantify::users::Role;
+    /// assert_eq!("docente".parse(), Ok(Role::Docente));
+    /// assert!("rey".parse::<Role>().is_err());
+    /// ```
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "estudiante" => Ok(Role::Estudiante),
+            "docente" => Ok(Role::Docente),
+            "admin" => Ok(Role::Admin),
+            _ => Err(()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct AuthUser {
     pub id: String,
     pub username: String,
     pub email: String,
     pub display_name: String,
-    pub role: String,
+    pub role: Role,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -20,7 +70,7 @@ pub struct MeUser {
     pub username: String,
     pub email: String,
     pub display_name: String,
-    pub role: String,
+    pub role: Role,
     pub default_group_id: Option<String>,
     pub default_table_number: Option<i64>,
 }
@@ -61,23 +111,11 @@ pub struct ChangePassword {
     pub new_password: String,
 }
 
-pub const ROLES: [&str; 3] = ["estudiante", "docente", "admin"];
-
-/// Si el rol es personal docente (docente o admin).
-///
-/// ```
-/// assert!(quantify::users::is_staff("docente"));
-/// assert!(!quantify::users::is_staff("estudiante"));
-/// ```
-pub fn is_staff(role: &str) -> bool {
-    matches!(role, "docente" | "admin")
-}
-
 pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::Result<bool> {
-    if user.role == "admin" {
+    if user.role == crate::users::Role::Admin {
         return Ok(true);
     }
-    if user.role != "docente" {
+    if user.role != crate::users::Role::Docente {
         return Ok(false);
     }
     let (manages,): (bool,) = sqlx::query_as(
@@ -114,8 +152,9 @@ pub async fn assignable_teachers(
 pub async fn students_for_staff(
     pool: &SqlitePool,
     staff: &AuthUser,
+    include_unenrolled: bool,
 ) -> anyhow::Result<Vec<AuthUser>> {
-    if staff.role == "admin" {
+    if staff.role == crate::users::Role::Admin {
         return students(pool).await;
     }
     Ok(sqlx::query_as::<_, AuthUser>(
@@ -124,7 +163,7 @@ pub async fn students_for_staff(
         FROM users u
         WHERE u.role = 'estudiante'
           AND (
-            NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id)
+            (?2 AND NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id))
             OR EXISTS (
                 SELECT 1 FROM course_members cm
                 JOIN course_staff cs ON cs.course_id = cm.course_id
@@ -135,6 +174,7 @@ pub async fn students_for_staff(
         "#,
     )
     .bind(&staff.id)
+    .bind(include_unenrolled)
     .fetch_all(pool)
     .await?)
 }
@@ -216,7 +256,7 @@ pub async fn update_user(
     if result.rows_affected() == 0 {
         return Ok(None);
     }
-    if role != "docente" {
+    if role != Role::Docente.as_str() {
         sqlx::query("DELETE FROM course_staff WHERE user_id = ?1")
             .bind(user_id)
             .execute(&mut *conn)
@@ -244,8 +284,8 @@ pub async fn is_last_admin(conn: &mut SqliteConnection, user_id: &str) -> anyhow
     Ok(last)
 }
 
-pub async fn user_role(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<String>> {
-    let role: Option<(String,)> = sqlx::query_as("SELECT role FROM users WHERE id = ?1")
+pub async fn user_role(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<Role>> {
+    let role: Option<(Role,)> = sqlx::query_as("SELECT role FROM users WHERE id = ?1")
         .bind(user_id)
         .fetch_optional(pool)
         .await?;
@@ -497,7 +537,7 @@ mod tests {
         .unwrap();
         assert_eq!(updated.email, "nuevo@test.local");
         assert_eq!(updated.display_name, "Nuevo Nombre");
-        assert_eq!(updated.role, "estudiante");
+        assert_eq!(updated.role, Role::Estudiante);
 
         let not_found = update_user(
             &mut pool.acquire().await.unwrap(),
@@ -596,7 +636,7 @@ mod tests {
         let studs = students(&pool).await.unwrap();
         let expected: Vec<_> = all
             .iter()
-            .filter(|u| u.role == "estudiante")
+            .filter(|u| u.role == crate::users::Role::Estudiante)
             .map(|u| u.id.clone())
             .collect();
         let got: Vec<_> = studs.iter().map(|u| u.id.clone()).collect();
@@ -604,7 +644,9 @@ mod tests {
             got, expected,
             "students() debe devolver exactamente los usuarios con rol 'estudiante'"
         );
-        assert!(studs.iter().all(|u| u.role == "estudiante"));
+        assert!(studs
+            .iter()
+            .all(|u| u.role == crate::users::Role::Estudiante));
         assert!(
             all.len() > studs.len(),
             "debe haber al menos un usuario no-estudiante en el seed"

@@ -4,7 +4,7 @@ use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::db::Practice;
-use crate::users::{is_staff, AuthUser};
+use crate::users::{AuthUser, Role};
 
 mod group;
 mod subgroup;
@@ -80,10 +80,10 @@ pub async fn academic_context(
     pool: &SqlitePool,
     user: &AuthUser,
 ) -> anyhow::Result<AcademicContext> {
-    let courses = match user.role.as_str() {
-        "admin" => all_course_summaries(pool).await?,
-        role if is_staff(role) => staff_course_summaries(pool, &user.id).await?,
-        _ => student_course_summaries(pool, &user.id).await?,
+    let courses = match user.role {
+        Role::Admin => all_course_summaries(pool).await?,
+        Role::Docente => staff_course_summaries(pool, &user.id).await?,
+        Role::Estudiante => student_course_summaries(pool, &user.id).await?,
     };
 
     let mut courses = courses;
@@ -95,18 +95,18 @@ pub async fn academic_context(
     Ok(AcademicContext {
         can_manage,
         courses,
-        practices: crate::db::practices_for_role(pool, &user.role).await?,
+        practices: crate::db::practices_for_role(pool, user.role).await?,
         students: if can_manage {
             crate::users::students(pool).await?
-        } else if is_staff(&user.role) {
-            crate::users::students_for_staff(pool, user).await?
+        } else if user.role.is_staff() {
+            crate::users::students_for_staff(pool, user, false).await?
         } else {
             Vec::new()
         },
-        users: if user.role == "admin" {
+        users: if user.role == crate::users::Role::Admin {
             crate::users::users(pool).await?
         } else if can_manage {
-            crate::users::students_for_staff(pool, user).await?
+            crate::users::students_for_staff(pool, user, true).await?
         } else {
             Vec::new()
         },
@@ -242,7 +242,7 @@ pub async fn user_sees_course(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if is_staff(&user.role) {
+    if user.role.is_staff() {
         return is_course_staff(pool, user, course_id).await;
     }
     let member: Option<(i64,)> =
@@ -261,7 +261,7 @@ pub async fn user_can_submit(
     group_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<bool> {
-    if is_staff(&user.role) {
+    if user.role.is_staff() {
         return Ok(is_course_staff(pool, user, course_id).await?
             && course_of_group(pool, group_id).await?.as_deref() == Some(course_id));
     }
@@ -297,10 +297,10 @@ pub async fn is_course_staff(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role == "admin" {
+    if user.role == crate::users::Role::Admin {
         return Ok(true);
     }
-    if !is_staff(&user.role) {
+    if !user.role.is_staff() {
         return Ok(false);
     }
     let row: Option<(i64,)> =
@@ -317,13 +317,11 @@ pub async fn is_course_manager(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role == "admin" {
+    if user.role == crate::users::Role::Admin {
         return Ok(true);
     }
-    Ok(
-        user.role == "docente"
-            && staff_manager_flag(pool, course_id, &user.id).await? == Some(true),
-    )
+    Ok(user.role == crate::users::Role::Docente
+        && staff_manager_flag(pool, course_id, &user.id).await? == Some(true))
 }
 
 async fn course_id_of(
@@ -333,6 +331,14 @@ async fn course_id_of(
 ) -> anyhow::Result<Option<String>> {
     let row: Option<(Option<String>,)> = sqlx::query_as(sql).bind(id).fetch_optional(pool).await?;
     Ok(row.and_then(|(course,)| course))
+}
+
+pub async fn course_exists(pool: &SqlitePool, course_id: &str) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM courses WHERE id = ?1")
+        .bind(course_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.is_some())
 }
 
 pub async fn course_of_group(pool: &SqlitePool, group_id: &str) -> anyhow::Result<Option<String>> {
@@ -514,7 +520,10 @@ async fn student_course_summaries(
     .fetch_all(pool)
     .await?;
     let mut summaries = course_summaries(pool, courses).await?;
-    summaries.iter_mut().for_each(hide_unpublished);
+    summaries.iter_mut().for_each(|summary| {
+        hide_unpublished(summary);
+        summary.staff.clear();
+    });
     Ok(summaries)
 }
 
@@ -650,7 +659,7 @@ mod tests {
         assert!(!teacher_ctx.courses.is_empty());
         assert!(!teacher_ctx.students.is_empty());
         assert_eq!(teacher_ctx.users.len(), 1);
-        assert_eq!(teacher_ctx.users[0].role, "estudiante");
+        assert_eq!(teacher_ctx.users[0].role, Role::Estudiante);
         assert!(teacher_ctx.can_manage);
         assert!(teacher_ctx.courses.iter().all(|c| c.can_manage));
         assert_eq!(teacher_ctx.teachers.len(), 1);
@@ -659,7 +668,7 @@ mod tests {
         let admin_ctx = academic_context(&pool, &admin).await.unwrap();
         assert_eq!(admin_ctx.users.len(), 3);
         assert_eq!(admin_ctx.teachers.len(), 1);
-        assert_eq!(admin_ctx.teachers[0].role, "docente");
+        assert_eq!(admin_ctx.teachers[0].role, Role::Docente);
         assert!(student_ctx_has_no_teachers(&pool, &student).await);
 
         let student_ctx = academic_context(&pool, &student).await.unwrap();

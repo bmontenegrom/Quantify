@@ -15,10 +15,10 @@ pub(super) async fn users(
     headers: HeaderMap,
 ) -> Result<Json<Vec<db::AuthUser>>, AppError> {
     let user = require_manager(&state, &headers).await?;
-    Ok(Json(if user.role == "admin" {
+    Ok(Json(if user.role == crate::users::Role::Admin {
         db::users(&state.pool).await?
     } else {
-        db::students_for_staff(&state.pool, &user).await?
+        db::students_for_staff(&state.pool, &user, true).await?
     }))
 }
 
@@ -28,8 +28,8 @@ pub(super) async fn create_user(
     Json(input): Json<db::CreateUser>,
 ) -> Result<Json<db::AuthUser>, AppError> {
     let user = require_manager(&state, &headers).await?;
-    valid_user_input(&input.email, &input.display_name, &input.role)?;
-    only_students_unless_admin(&user, &input.role)?;
+    let role = valid_user_input(&input.email, &input.display_name, &input.role)?;
+    only_students_unless_admin(&user, role)?;
     validate_password(&input.password)?;
     Ok(Json(
         db::create_user(&state.pool, input)
@@ -59,9 +59,9 @@ pub(super) async fn update_user(
     Json(input): Json<db::UpdateUser>,
 ) -> Result<Json<db::AuthUser>, AppError> {
     super::require_admin(&state, &headers).await?;
-    valid_user_input(&input.email, &input.display_name, &input.role)?;
+    let role = valid_user_input(&input.email, &input.display_name, &input.role)?;
     let mut tx = db::begin_write(&state.pool).await?;
-    if input.role != "admin" && db::is_last_admin(&mut tx, &id).await? {
+    if role != db::Role::Admin && db::is_last_admin(&mut tx, &id).await? {
         return Err(AppError::bad_request(
             "no se puede quitar el rol al unico administrador",
         ));
@@ -74,15 +74,16 @@ pub(super) async fn update_user(
     Ok(Json(updated))
 }
 
-fn valid_user_input(email: &str, display_name: &str, role: &str) -> Result<(), AppError> {
-    if !is_valid_email(email) || display_name.trim().is_empty() || !db::ROLES.contains(&role) {
-        return Err(AppError::bad_request("datos de usuario invalidos"));
+fn valid_user_input(email: &str, display_name: &str, role: &str) -> Result<db::Role, AppError> {
+    let invalid = || AppError::bad_request("datos de usuario invalidos");
+    if !is_valid_email(email) || display_name.trim().is_empty() {
+        return Err(invalid());
     }
-    Ok(())
+    role.parse().map_err(|()| invalid())
 }
 
-fn only_students_unless_admin(user: &db::AuthUser, role: &str) -> Result<(), AppError> {
-    if user.role == "admin" || role == "estudiante" {
+fn only_students_unless_admin(user: &db::AuthUser, role: db::Role) -> Result<(), AppError> {
+    if user.role == db::Role::Admin || role == db::Role::Estudiante {
         return Ok(());
     }
     Err(AppError::forbidden(
@@ -119,6 +120,7 @@ pub(super) async fn upsert_grade_score(
     headers: HeaderMap,
     Json(input): Json<db::UpsertGradeScore>,
 ) -> Result<Json<Health>, AppError> {
+    super::require_staff(&state, &headers).await?;
     let course = found(
         db::course_of_grade_component(&state.pool, &input.component_id).await?,
         "el componente de nota no existe",
@@ -189,7 +191,12 @@ pub(super) async fn update_group(
     Path(group_id): Path<String>,
     Json(input): Json<db::UpdateGroup>,
 ) -> Result<Json<db::LabGroup>, AppError> {
-    require_course_manager(&state, &headers, &group_course(&state, &group_id).await?).await?;
+    require_course_manager(
+        &state,
+        &headers,
+        &group_course(&state, &headers, &group_id).await?,
+    )
+    .await?;
     not_blank(&input.name, "nombre de grupo es requerido")?;
     if !valid_group_table_count(input.table_count) {
         return Err(AppError::bad_request("cantidad de mesas invalida"));
@@ -237,7 +244,12 @@ pub(super) async fn add_group_member(
     Path(group_id): Path<String>,
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
-    require_course_staff(&state, &headers, &group_course(&state, &group_id).await?).await?;
+    require_course_staff(
+        &state,
+        &headers,
+        &group_course(&state, &headers, &group_id).await?,
+    )
+    .await?;
     db::add_group_member(&state.pool, &group_id, input)
         .await?
         .ok_or_else(|| AppError::not_found("estudiante no encontrado"))?;
@@ -263,7 +275,12 @@ pub(super) async fn remove_group_member(
     Path(group_id): Path<String>,
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
-    require_course_staff(&state, &headers, &group_course(&state, &group_id).await?).await?;
+    require_course_staff(
+        &state,
+        &headers,
+        &group_course(&state, &headers, &group_id).await?,
+    )
+    .await?;
     let removed = db::remove_group_member(&state.pool, &group_id, &input.user_id).await?;
     if !removed {
         return Err(AppError::not_found("miembro de grupo no encontrado"));
@@ -276,7 +293,12 @@ pub(super) async fn remove_group_member_path(
     headers: HeaderMap,
     Path((group_id, user_id)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_course_staff(&state, &headers, &group_course(&state, &group_id).await?).await?;
+    require_course_staff(
+        &state,
+        &headers,
+        &group_course(&state, &headers, &group_id).await?,
+    )
+    .await?;
     let removed = db::remove_group_member(&state.pool, &group_id, &user_id).await?;
     if !removed {
         return Err(AppError::not_found("miembro de grupo no encontrado"));
@@ -346,12 +368,12 @@ pub(super) async fn add_course_staff(
         db::user_role(&state.pool, &input.user_id).await?,
         "usuario no encontrado",
     )?;
-    if role != "docente" {
+    if role != db::Role::Docente {
         return Err(AppError::bad_request(
             "solo se agregan docentes al personal",
         ));
     }
-    if user.role == "admin" {
+    if user.role == crate::users::Role::Admin {
         db::add_course_staff(&state.pool, &course_id, &input.user_id, input.manager).await?;
     } else if input.manager {
         return Err(AppError::forbidden(
@@ -370,7 +392,7 @@ pub(super) async fn remove_course_staff(
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
-    let only_plain = user.role != "admin";
+    let only_plain = user.role != crate::users::Role::Admin;
     if db::remove_course_staff(&state.pool, &course_id, &input.user_id, only_plain).await? {
         return Ok(Json(Health { status: "ok" }));
     }

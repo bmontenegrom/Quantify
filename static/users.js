@@ -5,6 +5,10 @@ import { escapeHtml, format, studentCourses, studentGroups, studentTotals } from
 import { refreshAcademic, withAdminError } from "./academic.js";
 
 export function renderUsers() {
+  const roles = state.user?.role === "admin" ? ["estudiante", "docente", "admin"] : ["estudiante"];
+  userForm.querySelector('select[name="role"]').innerHTML = roles
+    .map((role) => `<option value="${role}">${role}</option>`)
+    .join("");
   const rows = state.academic.users.flatMap((user) => {
     const courses = studentCourses(state.academic, user.id);
     const groups = studentGroups(state.academic, user.id);

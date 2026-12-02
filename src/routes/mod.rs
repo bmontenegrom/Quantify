@@ -329,7 +329,7 @@ async fn list_practices(
     headers: HeaderMap,
 ) -> Result<Json<Vec<db::Practice>>, AppError> {
     let user = current_user(&state, &headers).await?;
-    Ok(Json(db::practices_for_role(&state.pool, &user.role).await?))
+    Ok(Json(db::practices_for_role(&state.pool, user.role).await?))
 }
 
 async fn read_text(field: axum::extract::multipart::Field<'_>) -> Result<String, AppError> {
@@ -395,9 +395,9 @@ async fn ensure_submission_member(
     submission_id: &str,
     forbidden: &str,
 ) -> Result<(), AppError> {
-    let allowed = if user.role == "admin" {
+    let allowed = if user.role == crate::users::Role::Admin {
         true
-    } else if db::is_staff(&user.role) {
+    } else if user.role.is_staff() {
         let course = found(
             db::course_of_submission(&state.pool, submission_id).await?,
             "entrega no encontrada",
@@ -426,11 +426,11 @@ fn found<T>(value: Option<T>, message: &str) -> Result<T, AppError> {
 async fn require_role(
     state: &SharedState,
     headers: &HeaderMap,
-    allowed: fn(&str) -> bool,
+    allowed: fn(db::Role) -> bool,
     message: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = current_user(state, headers).await?;
-    if allowed(&user.role) {
+    if allowed(user.role) {
         Ok(user)
     } else {
         Err(AppError::forbidden(message))
@@ -441,7 +441,7 @@ async fn require_admin(state: &SharedState, headers: &HeaderMap) -> Result<db::A
     require_role(
         state,
         headers,
-        |role| role == "admin",
+        |role| role == db::Role::Admin,
         "se requiere rol admin",
     )
     .await
@@ -460,7 +460,13 @@ async fn require_manager(
 }
 
 async fn require_staff(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
-    require_role(state, headers, db::is_staff, "se requiere rol docente").await
+    require_role(
+        state,
+        headers,
+        db::Role::is_staff,
+        "se requiere rol docente",
+    )
+    .await
 }
 
 async fn require_course_staff(
@@ -469,6 +475,7 @@ async fn require_course_staff(
     course_id: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = require_staff(state, headers).await?;
+    ensure_course_exists(state, &user, course_id).await?;
     if db::is_course_staff(&state.pool, &user, course_id).await? {
         Ok(user)
     } else {
@@ -482,6 +489,7 @@ async fn require_course_manager(
     course_id: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = require_staff(state, headers).await?;
+    ensure_course_exists(state, &user, course_id).await?;
     if db::is_course_manager(&state.pool, &user, course_id).await? {
         Ok(user)
     } else {
@@ -489,7 +497,23 @@ async fn require_course_manager(
     }
 }
 
-async fn group_course(state: &SharedState, group_id: &str) -> Result<String, AppError> {
+async fn ensure_course_exists(
+    state: &SharedState,
+    user: &db::AuthUser,
+    course_id: &str,
+) -> Result<(), AppError> {
+    if user.role == db::Role::Admin && !db::course_exists(&state.pool, course_id).await? {
+        return Err(AppError::not_found("curso no encontrado"));
+    }
+    Ok(())
+}
+
+async fn group_course(
+    state: &SharedState,
+    headers: &HeaderMap,
+    group_id: &str,
+) -> Result<String, AppError> {
+    require_staff(state, headers).await?;
     found(
         db::course_of_group(&state.pool, group_id).await?,
         "grupo no encontrado",
@@ -503,7 +527,7 @@ async fn require_submission_staff(
 ) -> Result<Option<String>, AppError> {
     let user = require_staff(state, headers).await?;
     let course = db::course_of_submission(&state.pool, submission_id).await?;
-    if user.role == "admin" {
+    if user.role == crate::users::Role::Admin {
         return Ok(course);
     }
     let course = found(course, "entrega no encontrada")?;

@@ -302,7 +302,7 @@ async fn seed_initial_accounts(
     Ok(())
 }
 
-type SeedAccount = (&'static str, &'static str, &'static str, String);
+type SeedAccount = (&'static str, &'static str, crate::users::Role, String);
 
 pub fn env_password(variable: &str) -> Option<String> {
     env::var(variable)
@@ -332,7 +332,7 @@ fn admin_account(demo_data: bool, password: Option<String>) -> anyhow::Result<Se
     Ok((
         "admin@quantify.local",
         "Administrador",
-        "admin",
+        crate::users::Role::Admin,
         hash_password(&password),
     ))
 }
@@ -340,7 +340,7 @@ fn admin_account(demo_data: bool, password: Option<String>) -> anyhow::Result<Se
 fn demo_account(
     email: &'static str,
     display_name: &'static str,
-    role: &'static str,
+    role: crate::users::Role,
     variable: &str,
     development_default: &str,
 ) -> SeedAccount {
@@ -354,14 +354,14 @@ fn demo_accounts() -> [SeedAccount; 2] {
         demo_account(
             "docente@quantify.local",
             "Docente de prueba",
-            "docente",
+            crate::users::Role::Docente,
             "SEED_TEACHER_PASSWORD",
             "docente123",
         ),
         demo_account(
             "estudiante@quantify.local",
             "Estudiante de prueba",
-            "estudiante",
+            crate::users::Role::Estudiante,
             "SEED_STUDENT_PASSWORD",
             "estudiante123",
         ),
@@ -646,9 +646,12 @@ pub async fn practices(pool: &SqlitePool) -> anyhow::Result<Vec<Practice>> {
     Ok(rows)
 }
 
-pub async fn practices_for_role(pool: &SqlitePool, role: &str) -> anyhow::Result<Vec<Practice>> {
+pub async fn practices_for_role(
+    pool: &SqlitePool,
+    role: crate::users::Role,
+) -> anyhow::Result<Vec<Practice>> {
     let mut all = practices(pool).await?;
-    if !crate::users::is_staff(role) {
+    if !role.is_staff() {
         all.retain(|p| p.status == "publicada");
     }
     Ok(all)

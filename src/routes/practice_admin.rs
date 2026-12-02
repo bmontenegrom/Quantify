@@ -889,7 +889,7 @@ pub(super) async fn practice_definition(
 ) -> Result<Json<DefinitionView>, AppError> {
     let user = current_user(&state, &headers).await?;
     ensure_student_can_see(&state, &user, &id, &["publicada", "archivada"]).await?;
-    if db::is_staff(&user.role) && !query.published {
+    if user.role.is_staff() && !query.published {
         let definition = load_definition(&state, &id).await?;
         return Ok(Json(DefinitionView {
             compare_options: Some(definition.compare_options()),
@@ -981,7 +981,7 @@ async fn ensure_student_can_see(
     practice_id: &str,
     allowed: &[&str],
 ) -> Result<(), AppError> {
-    if db::is_staff(&user.role) {
+    if user.role.is_staff() {
         return Ok(());
     }
     match practices::practice(&state.pool, practice_id).await? {

@@ -1121,6 +1121,20 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
     assert_eq!(status, StatusCode::OK);
 
     let (status, _) = app.post(&members_uri, &teacher, invite(&third_id)).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "no está inscripto en el curso"
+    );
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/members"),
+            &teacher,
+            json!({ "user_id": third_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.post(&members_uri, &teacher, invite(&third_id)).await;
     assert_eq!(status, StatusCode::OK);
     let (_, invitations) = app.get("/submissions/invitations", Some(&third)).await;
     assert!(invitations.to_string().contains(&id));
@@ -1813,4 +1827,37 @@ async fn a_former_teacher_loses_its_courses_and_managers_find_all_students() {
     let (_, context) = app.get("/academic/context", Some(&teacher)).await;
     assert_eq!(context["can_manage"], json!(false));
     assert!(!context.to_string().contains(&course_id));
+}
+
+#[tokio::test]
+async fn staff_cannot_attach_students_of_other_courses() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let outsider = app.new_student(&admin, "ajeno@quantify.local").await;
+
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{group_id}/members"),
+            &teacher,
+            json!({ "user_id": outsider }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informe 1", "max_points": 10.0, "weight_points": 10.0 }),
+        )
+        .await;
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": component["id"], "student_id": outsider, "raw_points": 5.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

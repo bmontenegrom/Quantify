@@ -12,7 +12,7 @@ struct UserWithPassword {
     pub username: String,
     pub email: String,
     pub display_name: String,
-    pub role: String,
+    pub role: crate::users::Role,
     pub password_hash: String,
 }
 

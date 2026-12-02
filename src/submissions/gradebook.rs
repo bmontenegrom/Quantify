@@ -133,6 +133,22 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
             "el puntaje supera el maximo del componente"
         ));
     }
+    let enrolled: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT 1 FROM grade_components gc
+        JOIN course_members cm ON cm.course_id = gc.course_id
+        WHERE gc.id = ?1 AND cm.user_id = ?2
+        "#,
+    )
+    .bind(&input.component_id)
+    .bind(&input.student_id)
+    .fetch_optional(pool)
+    .await?;
+    if enrolled.is_none() {
+        return Err(anyhow::anyhow!(
+            "el estudiante no esta inscripto en el curso"
+        ));
+    }
 
     sqlx::query(
         r#"
@@ -158,7 +174,7 @@ pub async fn gradebook_for_user(
     pool: &SqlitePool,
     user: &AuthUser,
 ) -> anyhow::Result<Vec<CourseGradebook>> {
-    let courses = if crate::users::is_staff(&user.role) {
+    let courses = if user.role.is_staff() {
         sqlx::query_as::<_, Course>(
             r#"
             SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours
@@ -168,7 +184,7 @@ pub async fn gradebook_for_user(
             ORDER BY term DESC, name
             "#,
         )
-        .bind(&user.role)
+        .bind(user.role)
         .bind(&user.id)
         .fetch_all(pool)
         .await?
@@ -191,7 +207,7 @@ pub async fn gradebook_for_user(
     let mut gradebooks = Vec::with_capacity(courses.len());
     for course in courses {
         let components = grade_components(pool, &course.id).await?;
-        let students = if crate::users::is_staff(&user.role) {
+        let students = if user.role.is_staff() {
             students_for_course(pool, &course.id).await?
         } else {
             vec![user.clone()]

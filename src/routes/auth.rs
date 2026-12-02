@@ -147,7 +147,7 @@ pub(super) async fn update_profile(
         db::UpdateUser {
             email: input.email,
             display_name: input.display_name,
-            role: user.role,
+            role: user.role.as_str().to_string(),
         },
     )
     .await

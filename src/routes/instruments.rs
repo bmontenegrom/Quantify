@@ -151,6 +151,7 @@ async fn manage_instrument(
     headers: &HeaderMap,
     instrument_id: &str,
 ) -> Result<(), AppError> {
+    require_staff(state, headers).await?;
     let course = found(
         crate::courses::course_of_instrument(&state.pool, instrument_id).await?,
         "instrumento no encontrado",

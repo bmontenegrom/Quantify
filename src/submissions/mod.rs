@@ -238,7 +238,7 @@ pub async fn submission_list_for_user(
     let member_count_sq = "(SELECT COUNT(*) FROM report_members rm \
                             WHERE rm.submission_id = s.id AND rm.status = 'accepted')";
 
-    let is_teacher = crate::users::is_staff(&user.role);
+    let is_teacher = user.role.is_staff();
 
     let query = if is_teacher {
         format!(
@@ -283,7 +283,7 @@ pub async fn submission_list_for_user(
 
     let rows = if is_teacher {
         sqlx::query_as::<_, SubmissionListItem>(sqlx::AssertSqlSafe(query))
-            .bind(&user.role)
+            .bind(user.role)
             .bind(&user.id)
             .fetch_all(pool)
             .await?
@@ -565,11 +565,27 @@ pub async fn add_report_member(
     user_id: &str,
     force_accept: bool,
 ) -> anyhow::Result<bool> {
-    let exists: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM users WHERE id = ?1 AND role = 'estudiante'")
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await?;
+    let exists: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT 1
+        FROM users u
+        JOIN submissions s ON s.id = ?2
+        LEFT JOIN lab_groups g ON g.id = s.group_id
+        WHERE u.id = ?1
+          AND u.role = 'estudiante'
+          AND (
+            COALESCE(s.course_id, g.course_id) IS NULL
+            OR EXISTS (
+                SELECT 1 FROM course_members cm
+                WHERE cm.user_id = u.id AND cm.course_id = COALESCE(s.course_id, g.course_id)
+            )
+          )
+        "#,
+    )
+    .bind(user_id)
+    .bind(submission_id)
+    .fetch_optional(pool)
+    .await?;
     if exists.is_none() {
         return Ok(false);
     }

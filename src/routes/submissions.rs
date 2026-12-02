@@ -52,15 +52,15 @@ pub(super) async fn submission_definition(
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))
 }
 
-fn analysis_hidden_for(role: &str, results_visible: bool) -> bool {
-    !db::is_staff(role) && !results_visible
+fn analysis_hidden_for(role: db::Role, results_visible: bool) -> bool {
+    !role.is_staff() && !results_visible
 }
 
 fn gate_analysis(
     mut submission: db::SubmissionDetail,
     user: &db::AuthUser,
 ) -> db::SubmissionDetail {
-    if analysis_hidden_for(&user.role, submission.results_visible_to_student) {
+    if analysis_hidden_for(user.role, submission.results_visible_to_student) {
         submission.analysis = serde_json::Value::Null;
         submission.result_tolerances.clear();
     }
@@ -292,7 +292,7 @@ pub(super) async fn set_student_results(
     let submission = db::submission_detail(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    let is_teacher = db::is_staff(&user.role);
+    let is_teacher = user.role.is_staff();
     if submission.results_visible_to_student && !is_teacher {
         return Err(AppError::bad_request(
             "no podes modificar tus calculos una vez que el docente habilito los resultados",
@@ -489,10 +489,10 @@ mod tests {
 
     #[test]
     fn analysis_hidden_only_for_students_without_visibility() {
-        assert!(!analysis_hidden_for("docente", false));
-        assert!(!analysis_hidden_for("admin", false));
-        assert!(!analysis_hidden_for("docente", true));
-        assert!(analysis_hidden_for("estudiante", false));
-        assert!(!analysis_hidden_for("estudiante", true));
+        assert!(!analysis_hidden_for(db::Role::Docente, false));
+        assert!(!analysis_hidden_for(db::Role::Admin, false));
+        assert!(!analysis_hidden_for(db::Role::Docente, true));
+        assert!(analysis_hidden_for(db::Role::Estudiante, false));
+        assert!(!analysis_hidden_for(db::Role::Estudiante, true));
     }
 }
