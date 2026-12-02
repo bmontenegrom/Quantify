@@ -99,7 +99,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 ### Fase 2 — Subgrupos
 
-5. **`refactor(grupos)!: de mesas a subgrupos`**: sin cambiar comportamiento.
+5. **`refactor(grupos)!: de mesas a subgrupos`** (#196): sin cambiar comportamiento.
    - `table_count` → `subgroup_count`, `table_number` → `subgroup_number`
      (`submissions`, `practice_table_assignments` → `practice_subgroup_assignments`);
      `user_default_tables` pasa a `group_members.subgroup_number`. Se borran `practice_subgroups` y
