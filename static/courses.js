@@ -1,10 +1,25 @@
 import { state } from "./state.js";
-import { courseCatalog, courseWorkspace } from "./dom.js";
+import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { escapeHtml } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { openGroupWorkspace } from "./groups.js";
+
+document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    const course = await postJson("/api/academic/courses", Object.fromEntries(new FormData(form).entries()));
+    form.reset();
+    form.closest("details")?.removeAttribute("open");
+    state.activeCourseId = course.id;
+    state.courseActionStatus = "Curso creado";
+    await refreshAcademic("Curso creado");
+  } catch (error) {
+    adminStatus.textContent = error.message;
+  }
+});
 
 export function renderCoursesPage() {
   renderCourseDirectory(state.academic?.courses ?? []);

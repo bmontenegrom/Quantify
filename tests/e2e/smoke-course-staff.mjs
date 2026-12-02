@@ -1,6 +1,7 @@
 import { ADMIN, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8193";
+const SEEDED = '[data-course-open][data-course-id="fisica-experimental-i-2026"]';
 
 await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login }) => {
   step("admin: abre el curso y ve al docente en el personal");
@@ -20,13 +21,23 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   await page.click('#course-staff-form button[type="submit"]');
   await page.waitForSelector(remove);
 
+  step("admin: crea un curso nuevo desde la UI");
+  await page.click("#course-workspace-back");
+  await page.click(".add-panel summary:visible");
+  await page.fill('#course-create-form input[name="name"]', "Curso nuevo");
+  await page.fill('#course-create-form input[name="term"]', "2027");
+  await page.click('#course-create-form button[type="submit"]');
+  await page.waitForSelector("#course-staff-form");
+  assert((await page.locator("#course-workspace").textContent()).includes("Curso nuevo"), "debía abrirse la ficha del curso nuevo");
+  assert(!(await page.locator("[data-remove-staff]").count()), "el curso nuevo no debía tener personal");
+
   step("admin: crea un docente común y lo suma al personal");
   const helper = { email: "ayudante@quantify.local", password: "clave-segura" };
   const created = await apiPost(page, "/api/users", { ...helper, display_name: "Ayudante", role: "docente" });
   await page.reload();
   await page.waitForSelector("#app-shell:not(.hidden)");
   await page.click('.tab[data-view="courses"]:visible');
-  await page.click("[data-course-open]");
+  await page.click(SEEDED);
   await page.selectOption('#course-staff-form select[name="user_id"]', created.id);
   await page.click('#course-staff-form button[type="submit"]');
   await page.waitForFunction(() => document.querySelectorAll("[data-remove-staff]").length === 2);

@@ -229,6 +229,23 @@
             <h3>Directorio de cursos</h3>
             <span id="admin-status" class="submission-meta"></span>
           </div>
+          <details class="add-panel admin-only">
+            <summary>Nuevo curso</summary>
+            <p class="submission-meta">Después de crearlo, asignale el personal docente desde la ficha del curso.</p>
+            <form id="course-create-form" class="detail-form detail-form-grid">
+              <label>
+                Nombre
+                <input name="name" required placeholder="Física 103" />
+              </label>
+              <label>
+                Período
+                <input name="term" required placeholder="2027" />
+              </label>
+              <div class="detail-actions">
+                <button type="submit">Crear curso</button>
+              </div>
+            </form>
+          </details>
           <div id="course-catalog" class="course-catalog"></div>
         </section>
       </section>
