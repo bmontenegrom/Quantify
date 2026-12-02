@@ -1335,6 +1335,12 @@ measurementFields.addEventListener("change", scheduleDraftSave);
 studentComment?.addEventListener("input", scheduleDraftSave);
 courseSelect.addEventListener("change", updateStudentSelectors);
 groupSelect.addEventListener("change", updateSubgroupSelector);
+subgroupSelect?.addEventListener("change", () => {
+  if (state.editingSubmissionId || !practiceSelect.value) return;
+  if (!state.practiceForm) return void loadSubmissionForm().catch(showError);
+  saveDraft();
+  checkExistingReport(practiceSelect.value).catch(showError);
+});
 practiceSelect.addEventListener("change", () => {
   updateSubgroupSelector();
   loadSubmissionForm().catch(showError);
