@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Row, SqlitePool};
+use sqlx::{FromRow, SqlitePool};
 use std::{collections::HashMap, env, path::PathBuf, sync::Mutex};
 use uuid::Uuid;
 
@@ -399,30 +399,6 @@ pub async fn seed_users(pool: &SqlitePool) -> anyhow::Result<()> {
     accounts.extend(demo_accounts());
     let mut conn = pool.acquire().await?;
     insert_accounts(&mut conn, &accounts).await
-}
-
-async fn ensure_lab_group_columns(pool: &SqlitePool) -> anyhow::Result<()> {
-    let rows = sqlx::query("PRAGMA table_info(lab_groups)")
-        .fetch_all(pool)
-        .await?;
-    let columns: Vec<String> = rows
-        .iter()
-        .map(|row| row.get::<String, _>("name"))
-        .collect();
-
-    if !columns.iter().any(|column| column == "subgroup_count") {
-        sqlx::query("ALTER TABLE lab_groups ADD COLUMN subgroup_count INTEGER NOT NULL DEFAULT 4")
-            .execute(pool)
-            .await?;
-    }
-
-    if !columns.iter().any(|column| column == "group_type") {
-        sqlx::query("ALTER TABLE lab_groups ADD COLUMN group_type TEXT NOT NULL DEFAULT 'regular'")
-            .execute(pool)
-            .await?;
-    }
-
-    Ok(())
 }
 
 const TEST_COURSE_ID: &str = "fisica-experimental-i-2026";

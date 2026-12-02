@@ -542,6 +542,10 @@ async fn student_course_summaries(
     summaries.iter_mut().for_each(|summary| {
         hide_unpublished(summary);
         summary.staff.clear();
+        let published: Vec<String> = summary.practices.iter().map(|p| p.id.clone()).collect();
+        summary
+            .subgroup_assignments
+            .retain(|a| a.user_id == user_id && published.contains(&a.practice_id));
     });
     Ok(summaries)
 }
@@ -951,6 +955,23 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(ok.subgroup_number, 2);
+        sqlx::query(
+            "INSERT INTO practice_subgroup_assignments \
+             SELECT ?1, 'p1-estadistica', ?2, id, 3, 'x', 'x' FROM users WHERE id != ?3 LIMIT 1",
+        )
+        .bind(COURSE)
+        .bind(GROUP)
+        .bind(&student.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let view = student_course_summaries(&pool, &student.id).await.unwrap();
+        let course = view.iter().find(|c| c.id == COURSE).unwrap();
+        assert!(course
+            .subgroup_assignments
+            .iter()
+            .all(|a| a.user_id == student.id));
+        assert_eq!(course.subgroup_assignments.len(), 1);
 
         assert!(set_practice_subgroup_assignment(
             &pool,

@@ -380,8 +380,23 @@ async fn the_default_group_must_be_one_of_the_student() {
         .await;
     assert_eq!(status, StatusCode::OK, "{me}");
     assert_eq!(me["default_subgroup_number"], Value::Null);
+    app.post(
+        "/auth/profile",
+        &session,
+        profile("Ana", &json!(group_id), 2),
+    )
+    .await;
     let (_, me) = app.post("/auth/profile", &session, clear(json!(""))).await;
     assert_eq!(me["default_group_id"], Value::Null);
+    let (hidden,): (Option<i64>,) = sqlx::query_as(
+        "SELECT subgroup_number FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+    )
+    .bind(&group_id)
+    .bind(me["id"].as_str().unwrap())
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(hidden, None);
 
     app.post(
         "/auth/profile",
@@ -1232,6 +1247,22 @@ async fn a_teacher_moves_a_report_to_another_subgroup() {
         error.to_string().contains("Ya existe un informe"),
         "{error}"
     );
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{group_id}"),
+            &teacher,
+            json!({ "name": "Grupo 1", "subgroup_count": 1, "group_type": "regular" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/report"),
+            &teacher,
+            json!({ "group_id": group_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, _) = app
         .post(
             "/submissions/no-existe/report",

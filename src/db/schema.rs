@@ -1,4 +1,3 @@
-use super::ensure_lab_group_columns;
 use sqlx::SqlitePool;
 
 pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
@@ -72,7 +71,20 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .execute(pool)
     .await?;
-    ensure_lab_group_columns(pool).await?;
+    add_column_if_missing(
+        pool,
+        "lab_groups",
+        "subgroup_count",
+        "INTEGER NOT NULL DEFAULT 4",
+    )
+    .await?;
+    add_column_if_missing(
+        pool,
+        "lab_groups",
+        "group_type",
+        "TEXT NOT NULL DEFAULT 'regular'",
+    )
+    .await?;
 
     sqlx::query(
         r#"
@@ -879,12 +891,7 @@ async fn add_column_if_missing(
     column: &str,
     definition: &str,
 ) -> anyhow::Result<()> {
-    let pragma = format!("PRAGMA table_info({table})");
-    let rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(pragma))
-            .fetch_all(pool)
-            .await?;
-    if rows.iter().any(|(_, name, _, _, _, _)| name == column) {
+    if has_column(&mut *pool.acquire().await?, table, column).await? {
         return Ok(());
     }
 

@@ -681,11 +681,15 @@ pub async fn update_report_meta(
                 .bind(new_group)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let Some((count,)) = count else {
-            anyhow::bail!("La entrega no tiene grupo: no se le puede asignar un subgrupo");
-        };
-        if !(1..=count).contains(&t) {
-            anyhow::bail!("El subgrupo {t} no existe en ese grupo (1..={count})");
+        let changed = subgroup_number.is_some()
+            || group_id.is_some_and(|g| Some(g) != current_group.as_deref());
+        if changed {
+            let Some((count,)) = count else {
+                anyhow::bail!("La entrega no tiene grupo: no se le puede asignar un subgrupo");
+            };
+            if !(1..=count).contains(&t) {
+                anyhow::bail!("El subgrupo {t} no existe en ese grupo (1..={count})");
+            }
         }
         let collision: Option<(String,)> = sqlx::query_as(
             "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND subgroup_number = ?3 AND id != ?4",

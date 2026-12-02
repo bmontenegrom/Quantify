@@ -367,6 +367,7 @@ pub async fn set_user_default_group(
     user_id: &str,
     group_id: &str,
 ) -> anyhow::Result<Option<()>> {
+    forget_default_subgroup(conn, user_id, Some(group_id)).await?;
     let updated = sqlx::query(
         r#"
         UPDATE users SET default_group_id = ?1
@@ -386,10 +387,31 @@ pub async fn clear_user_default_group(
     conn: &mut SqliteConnection,
     user_id: &str,
 ) -> anyhow::Result<()> {
+    forget_default_subgroup(conn, user_id, None).await?;
     sqlx::query("UPDATE users SET default_group_id = NULL WHERE id = ?1")
         .bind(user_id)
         .execute(&mut *conn)
         .await?;
+    Ok(())
+}
+
+async fn forget_default_subgroup(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    keep_group: Option<&str>,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        r#"
+        UPDATE group_members SET subgroup_number = NULL
+        WHERE user_id = ?1
+          AND group_id = (SELECT default_group_id FROM users WHERE id = ?1)
+          AND group_id IS NOT ?2
+        "#,
+    )
+    .bind(user_id)
+    .bind(keep_group)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 

@@ -51,7 +51,7 @@ function renderSubmissionFilters() {
   ].sort((a, b) => a - b);
   const currentSubgroup = state.submissionFilters.subgroupNumber;
   subgroupEl.innerHTML =
-    `<option value="">Todas</option>` +
+    `<option value="">Todos</option>` +
     subgroupNumbers
       .map((n) => `<option value="${n}" ${String(n) === String(currentSubgroup) ? "selected" : ""}>Subgrupo ${n}</option>`)
       .join("");
