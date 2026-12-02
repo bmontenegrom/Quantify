@@ -96,7 +96,9 @@ pub async fn academic_context(
         can_manage,
         courses,
         practices: crate::db::practices_for_role(pool, &user.role).await?,
-        students: if is_staff(&user.role) {
+        students: if can_manage {
+            crate::users::students(pool).await?
+        } else if is_staff(&user.role) {
             crate::users::students_for_staff(pool, user).await?
         } else {
             Vec::new()
@@ -318,7 +320,10 @@ pub async fn is_course_manager(
     if user.role == "admin" {
         return Ok(true);
     }
-    Ok(staff_manager_flag(pool, course_id, &user.id).await? == Some(true))
+    Ok(
+        user.role == "docente"
+            && staff_manager_flag(pool, course_id, &user.id).await? == Some(true),
+    )
 }
 
 async fn course_id_of(

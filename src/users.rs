@@ -77,6 +77,9 @@ pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::R
     if user.role == "admin" {
         return Ok(true);
     }
+    if user.role != "docente" {
+        return Ok(false);
+    }
     let (manages,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM course_staff WHERE user_id = ?1 AND manager = 1)",
     )
@@ -212,6 +215,12 @@ pub async fn update_user(
 
     if result.rows_affected() == 0 {
         return Ok(None);
+    }
+    if role != "docente" {
+        sqlx::query("DELETE FROM course_staff WHERE user_id = ?1")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
     }
 
     Ok(Some(

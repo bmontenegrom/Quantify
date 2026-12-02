@@ -1552,7 +1552,7 @@ async fn cross_course_references_are_rejected() {
 }
 
 #[tokio::test]
-async fn only_the_admin_edits_accounts_and_teachers_see_their_students() {
+async fn only_the_admin_edits_accounts_and_the_directory_shows_own_students() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
     let teacher = app.login(TEACHER).await;
@@ -1577,7 +1577,7 @@ async fn only_the_admin_edits_accounts_and_teachers_see_their_students() {
     assert!(listed.contains(&own) && listed.contains(&unenrolled));
     assert!(!listed.contains(&foreign));
     let (_, context) = app.get("/academic/context", Some(&teacher)).await;
-    assert!(!context["students"].to_string().contains(&foreign));
+    assert!(context["students"].to_string().contains(&foreign));
 
     let reset = json!({ "password": "otra-clave-segura" });
     let profile =
@@ -1743,4 +1743,57 @@ async fn a_teacher_manages_one_course_and_is_plain_staff_in_another() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_former_teacher_loses_its_courses_and_managers_find_all_students() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+
+    let outsider = app.new_student(&admin, "otro-curso@quantify.local").await;
+    app.new_user(&admin, "otro@quantify.local", "docente").await;
+    let other_course = app.new_course("otro@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{other_course}/members"),
+            &admin,
+            json!({ "user_id": outsider }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert!(context["students"].to_string().contains(&outsider));
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/members"),
+            &teacher,
+            json!({ "user_id": outsider }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let teacher_id = app.user_id(&admin, TEACHER.0).await;
+    let profile =
+        |role: &str| json!({ "email": TEACHER.0, "display_name": "Docente", "role": role });
+    let (status, _) = app
+        .post(
+            &format!("/users/{teacher_id}"),
+            &admin,
+            profile("estudiante"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert_eq!(context["can_manage"], json!(false));
+    assert!(context["teachers"].as_array().unwrap().is_empty());
+
+    let (status, _) = app
+        .post(&format!("/users/{teacher_id}"), &admin, profile("docente"))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert_eq!(context["can_manage"], json!(false));
+    assert!(!context.to_string().contains(&course_id));
 }
