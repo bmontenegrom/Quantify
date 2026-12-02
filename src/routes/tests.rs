@@ -470,9 +470,10 @@ async fn a_repeated_email_is_a_conflict() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"], "ya existe un usuario con ese email");
 
-    let student = app.user_id(&teacher, STUDENT.0).await;
+    let admin = app.login(ADMIN).await;
+    let student = app.user_id(&admin, STUDENT.0).await;
     let (status, _) = app
-        .post(&format!("/users/{student}"), &teacher, user(TEACHER.0))
+        .post(&format!("/users/{student}"), &admin, user(TEACHER.0))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
@@ -1550,7 +1551,7 @@ async fn cross_course_references_are_rejected() {
 }
 
 #[tokio::test]
-async fn a_teacher_admin_only_touches_students_of_its_courses() {
+async fn only_the_admin_edits_accounts_and_teachers_see_their_students() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
     let teacher = app.login(TEACHER).await;
@@ -1579,24 +1580,22 @@ async fn a_teacher_admin_only_touches_students_of_its_courses() {
     assert!(!context["students"].to_string().contains(&foreign));
 
     let reset = json!({ "password": "otra-clave-segura" });
-    for (id, expected) in [
-        (&own, StatusCode::OK),
-        (&unenrolled, StatusCode::OK),
-        (&foreign, StatusCode::FORBIDDEN),
-    ] {
+    let profile =
+        json!({ "email": "mio@quantify.local", "display_name": "Mío", "role": "estudiante" });
+    for id in [&own, &unenrolled, &foreign] {
         let (status, _) = app
             .post(&format!("/users/{id}/password"), &teacher, reset.clone())
             .await;
-        assert_eq!(status, expected, "{id}");
+        assert_eq!(status, StatusCode::FORBIDDEN, "{id}");
+        let (status, _) = app
+            .post(&format!("/users/{id}"), &teacher, profile.clone())
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{id}");
     }
     let (status, _) = app
-        .post(
-            &format!("/users/{foreign}"),
-            &teacher,
-            json!({ "email": "mio@quantify.local", "display_name": "Mío", "role": "estudiante" }),
-        )
+        .post(&format!("/users/{foreign}/password"), &admin, reset)
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

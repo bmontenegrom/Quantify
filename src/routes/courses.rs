@@ -44,8 +44,7 @@ pub(super) async fn reset_password(
     Path(id): Path<String>,
     Json(input): Json<db::ResetPassword>,
 ) -> Result<Json<Health>, AppError> {
-    let user = require_manager(&state, &headers).await?;
-    target_editable(&state, &user, &id).await?;
+    super::require_admin(&state, &headers).await?;
     validate_password(&input.password)?;
     if !db::reset_password(&state.pool, &id, input).await? {
         return Err(AppError::not_found("usuario no encontrado"));
@@ -59,10 +58,8 @@ pub(super) async fn update_user(
     Path(id): Path<String>,
     Json(input): Json<db::UpdateUser>,
 ) -> Result<Json<db::AuthUser>, AppError> {
-    let user = require_manager(&state, &headers).await?;
+    super::require_admin(&state, &headers).await?;
     valid_user_input(&input.email, &input.display_name, &input.role)?;
-    target_editable(&state, &user, &id).await?;
-    only_students_unless_admin(&user, &input.role)?;
     let mut tx = db::begin_write(&state.pool).await?;
     if input.role != "admin" && db::is_last_admin(&mut tx, &id).await? {
         return Err(AppError::bad_request(
@@ -91,25 +88,6 @@ fn only_students_unless_admin(user: &db::AuthUser, role: &str) -> Result<(), App
     Err(AppError::forbidden(
         "solo un admin gestiona docentes y admins",
     ))
-}
-
-async fn target_editable(
-    state: &SharedState,
-    user: &db::AuthUser,
-    target_id: &str,
-) -> Result<(), AppError> {
-    if user.role == "admin" {
-        return Ok(());
-    }
-    let role = found(
-        db::user_role(&state.pool, target_id).await?,
-        "usuario no encontrado",
-    )?;
-    only_students_unless_admin(user, &role)?;
-    if !db::student_manageable(&state.pool, user, target_id).await? {
-        return Err(AppError::forbidden("el estudiante no es de tus cursos"));
-    }
-    Ok(())
 }
 
 pub(super) async fn grades(
