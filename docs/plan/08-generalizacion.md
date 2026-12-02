@@ -55,7 +55,7 @@ cuerpo con la plantilla, README "Funcionalidades" actualizado en cada `feat`.
 
 | Tema | Decisión |
 |---|---|
-| Roles | Tres niveles + estudiante: **admin** (usuarios de cualquier rol, cursos, asigna personal a cursos), **docente administrador** (`docente_admin`: estructura de *sus* cursos, prácticas, instrumentos, alta e inscripción de estudiantes, asigna docentes comunes a sus cursos), **docente** (en sus cursos: revisar, notas, asignar subgrupos). Tabla `course_staff(course_id, user_id)`. |
+| Roles | Globales **admin**, **docente** y **estudiante**. El personal de cada curso va en `course_staff(course_id, user_id, manager)`: quien tiene `manager` administra ese curso (estructura, instrumentos, inscripciones, componentes de nota, y puede editar las prácticas, que son globales) y los demás son docentes comunes (revisar, notas, grupos). Una persona puede administrar un curso y ser docente común en otro. Solo el admin crea cursos, edita cuentas, resetea claves y decide quién administra. |
 | Subgrupos | Reemplazan a las mesas. **Fijo dentro del grupo** con **excepción por práctica**. Número + **nombre opcional** que ponen los alumnos (o el docente). Los asigna el docente; el alumno puede elegir solo si no tiene uno. |
 | Incertidumbre expandida | Modo por práctica: **k fijo** (1, 2, 3) o **t de Student** con `ν_eff` (Welch–Satterthwaite) y nivel de confianza (68,27 / 90 / 95 / 95,45 / 99 %). Default: k = 2 (golden sin cambios). |
 | Compatibilidad | Prueba t de **una o dos colas** con nivel de significación, en medido vs teórico y contra el valor de referencia. Autocomparación: veredicto también para la U. |
@@ -84,20 +84,18 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 ### Fase 1 — Roles
 
-3. **`feat(usuarios): tres niveles de docente y personal por curso`** (backend).
-   - Reconstruir `users` una vez con el CHECK nuevo (`docente_admin`); `course_staff` y backfill:
-     cada `docente` existente queda en todos los cursos actuales.
-   - Reemplazar `require_teacher` por `require_admin`, `require_course_manager(course_id)` y
-     `require_course_staff(course_id)` en `src/routes/mod.rs`; los `matches!` sueltos pasan por un
-     `fn is_staff(role)`. Listados (`all_course_summaries`, gradebook, entregas, instrumentos) filtran
-     por `course_staff` para docentes. Prácticas (globales) las edita `docente_admin` y admin.
-   - Usuarios: solo admin crea/edita docentes y admins; `docente_admin` crea estudiantes.
-   - Tests de rutas (`src/routes/tests.rs`) por rol: qué puede y qué no.
-   - Del review de #194: `is_last_admin` y `update_user` (`src/routes/courses.rs`) van en la misma
-     transacción (`begin_write`). Hoy dos pedidos simultáneos que bajan de rol a dos admins
-     distintos pueden dejar el sistema sin admin.
-4. **`feat(usuarios): pantallas por rol`** (front): pestañas según rol (`canReview` → por permiso),
-   "Personal del curso" en la edición de curso, selector de rol limitado.
+3. **`feat(usuarios): personal por curso con administración por curso`** (#195).
+   - `course_staff(course_id, user_id, manager)`. Al crearla, cada docente que ya existe queda como
+     administrador de todos los cursos actuales, para que no pierda lo que hace hoy. El rol global
+     no cambia (`admin`, `docente`, `estudiante`), así que no se reconstruye `users`.
+   - `require_teacher` se reemplaza por `require_admin`, `require_staff`, `require_manager`
+     (administra algún curso: prácticas, alta de estudiantes) y `require_course_staff` /
+     `require_course_manager` (por curso). Los listados se filtran por los cursos del docente.
+   - Del review de #194: `is_last_admin` y `update_user` en la misma transacción.
+   - Front: "Nuevo curso" (admin), panel "Personal docente" (agregar, quitar y marcar quién
+     administra) y controles ocultos por rol y por curso (`manager-only` con `data-course-scope`,
+     `admin-only`).
+4. ~~**`feat(usuarios): pantallas por rol`**~~: se hizo dentro de la PR 3 (#195).
 
 ### Fase 2 — Subgrupos
 
@@ -131,6 +129,17 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      confirmar crea usuarios, inscribe al curso y al grupo en una transacción. Reimportar no duplica.
    - `users.must_change_password`; login acepta email o usuario (cédula); primer ingreso pide clave
      nueva y email. Nombre: se guarda tal cual (mayúsculas) y se muestra en formato título.
+   - **Alumnos que ya tienen cuenta:** se buscan por cédula y, si no la tienen cargada, por email.
+     Si la cuenta existe (por ejemplo, porque cursó otra materia o ya estaba en otro curso), no se
+     crea otra ni se le cambia la clave, el nombre ni el email: solo se la inscribe al curso y al
+     grupo que faltan. Una cuenta encontrada por email sin cédula se completa con la cédula del
+     ODS. Casos que van a la vista previa como aviso, sin tocar nada:
+     - la cédula ya es de un usuario que no es estudiante;
+     - el email coincide con una cuenta, pero la cédula es otra;
+     - la misma cédula aparece dos veces en el archivo;
+     - el alumno ya está en otro grupo de ese curso. Se informa y el docente decide si lo mueve.
+   - Tests con un ODS sintético que cubra alumnos nuevos, existentes en otro curso, ya inscriptos
+     (reimportar) y los conflictos de arriba.
 
 ### Fase 4 — Expresión del resultado
 
@@ -231,6 +240,30 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     - La vista se puede filtrar por fecha de cierre (PR 21): solo cuentan como faltas las prácticas
       ya cerradas para su grupo. Ausencia justificada o un mínimo de asistencia en el estado del
       curso: solo si aparece el caso.
+
+### Fase 9b — Institutos o cátedras
+
+30. **`feat(institutos): cursos agrupados por instituto o cátedra`** (después de la PR 3 #195;
+    conviene antes de la importación, la PR 8, porque decide quién crea los cursos).
+    - Tabla `institutes(id, name)`, y `courses.institute_id`. La migración crea un instituto por
+      defecto con todos los cursos que ya existen.
+    - Personal por instituto: `institute_staff(institute_id, user_id, manager)`. El admin asigna uno
+      o más administradores por instituto. Quien administra un instituto crea cursos dentro de él,
+      asigna docentes (comunes o administradores) a esos cursos y ve todos los cursos del instituto.
+      El personal de cada curso sigue en `course_staff(course_id, user_id, manager)`.
+    - Una persona puede tener roles distintos en distintos institutos y cursos: administrar un
+      instituto, administrar un curso de otro y ser docente común en un tercero. Los permisos se
+      resuelven por recurso:
+      - es admin global;
+      - administra el instituto del curso;
+      - administra el curso;
+      - es personal del curso.
+    - Los docentes y los administradores quedan compartimentados: cada uno ve el personal, los
+      cursos y los estudiantes de sus institutos.
+    - El catálogo de prácticas podría pasar a ser por instituto, con plantillas compartidas. Se
+      decide al planificar la PR.
+    - UI: pestaña o selector de instituto; "Nuevo curso" pasa a quien administra el instituto;
+      panel "Personal del instituto".
 
 ### Fase 10 — Cierre
 

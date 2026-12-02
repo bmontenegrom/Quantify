@@ -163,7 +163,7 @@ async fn resolve_table(
     user: &AuthUser,
     input: &FormSubmissionInput,
 ) -> anyhow::Result<Option<i64>> {
-    if matches!(user.role.as_str(), "docente" | "admin") {
+    if user.role.is_staff() {
         return Ok(input.table_number);
     }
     let assigned = db::resolve_user_table(pool, &user.id, &input.group_id, &input.practice_id)

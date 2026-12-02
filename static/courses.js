@@ -1,10 +1,25 @@
 import { state } from "./state.js";
-import { courseCatalog, courseWorkspace } from "./dom.js";
+import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { escapeHtml } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { openGroupWorkspace } from "./groups.js";
+
+document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    const course = await postJson("/api/academic/courses", Object.fromEntries(new FormData(form).entries()));
+    form.reset();
+    form.closest("details")?.removeAttribute("open");
+    state.activeCourseId = course.id;
+    state.courseActionStatus = "Curso creado";
+    await refreshAcademic("Curso creado");
+  } catch (error) {
+    adminStatus.textContent = error.message;
+  }
+});
 
 export function renderCoursesPage() {
   renderCourseDirectory(state.academic?.courses ?? []);
@@ -18,6 +33,7 @@ export function renderCoursesPage() {
     return;
   }
 
+  courseWorkspace.toggleAttribute("data-can-manage", Boolean(course.can_manage));
   courseWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>
@@ -45,7 +61,7 @@ export function renderCoursesPage() {
       </div>
     </div>
 
-    <div class="workspace-grid">
+    <div class="workspace-grid manager-only">
       <section class="panel workspace-panel">
         <h3>Datos del curso</h3>
         ${renderCourseProfileForm(course)}
@@ -55,6 +71,11 @@ export function renderCoursesPage() {
         ${renderCourseGroupForm(course)}
       </section>
     </div>
+
+    <section class="panel workspace-panel">
+      <h3>Personal docente</h3>
+      ${renderCourseStaffPanel(course)}
+    </section>
 
     <section class="panel workspace-panel group-profile-panel">
       <h3>Practicas habilitadas</h3>
@@ -79,6 +100,20 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector("#course-subgroup-form")?.addEventListener("submit", saveCourseSubgroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
+  courseWorkspace.querySelector("#course-staff-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    changeCourseStaff(course, "staff", { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado");
+  });
+  courseWorkspace.querySelectorAll("[data-remove-staff]").forEach((button) => {
+    button.addEventListener("click", () => changeCourseStaff(course, "staff/remove", { user_id: button.dataset.userId }, "Docente quitado"));
+  });
+  courseWorkspace.querySelectorAll("[data-toggle-manager]").forEach((button) => {
+    const manager = button.dataset.manager !== "true";
+    button.addEventListener("click", () =>
+      changeCourseStaff(course, "staff", { user_id: button.dataset.userId, manager }, manager ? "Ahora administra el curso" : "Ya no administra el curso"),
+    );
+  });
   courseWorkspace.querySelectorAll("[data-disable-practice]").forEach((button) => {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
   });
@@ -193,7 +228,7 @@ function renderCoursePracticesPanel(course) {
           ${practice.status === "archivada" ? '<span class="practice-state practice-state--archivada" title="No admite entregas ni la ven los estudiantes; se restaura desde Prácticas">Archivada</span>' : ""}
         </td>
         <td class="directory-actions">
-          <button type="button" class="btn-danger" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
+          <button type="button" class="btn-danger manager-only" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
         </td>
       </tr>
     `,
@@ -204,7 +239,7 @@ function renderCoursePracticesPanel(course) {
         ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
         : `<p class="submission-meta">No hay practicas habilitadas.</p>`
     }
-    <form id="course-practice-form" class="detail-form compact">
+    <form id="course-practice-form" class="detail-form compact manager-only">
       <input name="course_id" type="hidden" value="${escapeHtml(course.id)}" />
       <label>
         Habilitar practica
@@ -221,6 +256,61 @@ function renderCoursePracticesPanel(course) {
       </div>
     </form>
   `;
+}
+
+function renderCourseStaffPanel(course) {
+  const isAdmin = state.user?.role === "admin";
+  const teachers = state.academic?.teachers ?? [];
+  const inCourse = new Set(course.staff.map((member) => member.id));
+  const available = teachers.filter((teacher) => !inCourse.has(teacher.id));
+  const rows = course.staff.map(
+    (member) => `
+      <tr>
+        <td class="directory-primary"><strong>${escapeHtml(member.display_name)}</strong> <span class="submission-meta">${escapeHtml(member.email)}</span></td>
+        <td><span class="chip">${member.manager ? "Administra el curso" : "Docente"}</span></td>
+        <td class="directory-actions">
+          ${isAdmin ? `<button type="button" data-toggle-manager data-manager="${member.manager}" data-user-id="${escapeHtml(member.id)}">${member.manager ? "Quitar administración" : "Hacer administrador"}</button>` : ""}
+          ${isAdmin || !member.manager ? `<button type="button" class="btn-danger manager-only" data-remove-staff data-user-id="${escapeHtml(member.id)}">Quitar</button>` : ""}
+        </td>
+      </tr>
+    `,
+  );
+  return `
+    ${
+      rows.length
+        ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
+        : `<p class="submission-meta">El curso no tiene docentes asignados.</p>`
+    }
+    ${state.courseStaffStatus ? `<p class="submission-meta">${escapeHtml(state.courseStaffStatus)}</p>` : ""}
+    <form id="course-staff-form" class="detail-form compact manager-only">
+      <label>
+        Agregar docente
+        <select name="user_id" ${available.length ? "" : "disabled"}>
+          ${
+            available.length
+              ? available.map((teacher) => `<option value="${escapeHtml(teacher.id)}">${escapeHtml(teacher.display_name)}</option>`).join("")
+              : `<option value="">Sin docentes disponibles</option>`
+          }
+        </select>
+      </label>
+      ${isAdmin ? `<label class="checkbox-field"><input type="checkbox" name="manager" /> Administra el curso</label>` : ""}
+      <div class="detail-actions">
+        <button type="submit" ${available.length ? "" : "disabled"}>Agregar</button>
+      </div>
+    </form>
+  `;
+}
+
+async function changeCourseStaff(course, action, body, done) {
+  try {
+    state.courseStaffStatus = "";
+    await postJson(`/api/academic/courses/${course.id}/${action}`, body);
+    state.courseStaffStatus = done;
+    await refreshAcademic(done);
+  } catch (error) {
+    state.courseStaffStatus = error.message;
+    renderCoursesPage();
+  }
 }
 
 function renderCourseGroupsTable(course) {
@@ -286,7 +376,7 @@ function renderCourseSubgroupsPanel(course) {
   );
 
   return `
-    <form id="course-subgroup-form" class="detail-form detail-form-grid">
+    <form id="course-subgroup-form" class="detail-form detail-form-grid manager-only">
       <input name="course_id" type="hidden" value="${escapeHtml(course.id)}" />
       <label>
         Practica
@@ -334,6 +424,7 @@ function renderCourseSubgroupsPanel(course) {
 export function openCourseWorkspace(courseId) {
   state.activeCourseId = courseId;
   state.courseActionStatus = "";
+  state.courseStaffStatus = "";
   renderCoursesPage();
   selectView("courses");
 }
@@ -341,6 +432,7 @@ export function openCourseWorkspace(courseId) {
 export function closeCourseWorkspace() {
   state.activeCourseId = null;
   state.courseActionStatus = "";
+  state.courseStaffStatus = "";
   renderCoursesPage();
 }
 

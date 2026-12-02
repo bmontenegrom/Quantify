@@ -231,9 +231,16 @@ pub async fn add_group_member(
     input: AddGroupMember,
 ) -> anyhow::Result<Option<()>> {
     let user = sqlx::query_as::<_, (String,)>(
-        "SELECT id FROM users WHERE id = ?1 AND role = 'estudiante'",
+        r#"
+        SELECT u.id
+        FROM users u
+        JOIN lab_groups g ON g.id = ?2
+        JOIN course_members cm ON cm.course_id = g.course_id AND cm.user_id = u.id
+        WHERE u.id = ?1 AND u.role = 'estudiante'
+        "#,
     )
     .bind(input.user_id)
+    .bind(group_id)
     .fetch_optional(pool)
     .await?;
 

@@ -5,13 +5,63 @@ use uuid::Uuid;
 
 use crate::db::{hash_password, verify_password, VerifyResult};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "TEXT", rename_all = "lowercase")]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Estudiante,
+    Docente,
+    Admin,
+}
+
+impl Role {
+    /// Si el rol es personal docente (docente o admin).
+    ///
+    /// ```
+    /// use quantify::users::Role;
+    /// assert!(Role::Docente.is_staff());
+    /// assert!(!Role::Estudiante.is_staff());
+    /// ```
+    pub fn is_staff(self) -> bool {
+        matches!(self, Role::Docente | Role::Admin)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Estudiante => "estudiante",
+            Role::Docente => "docente",
+            Role::Admin => "admin",
+        }
+    }
+}
+
+impl std::str::FromStr for Role {
+    type Err = ();
+
+    /// Interpreta el rol tal como se guarda en la base.
+    ///
+    /// ```
+    /// use quantify::users::Role;
+    /// assert_eq!("docente".parse(), Ok(Role::Docente));
+    /// assert!("rey".parse::<Role>().is_err());
+    /// ```
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "estudiante" => Ok(Role::Estudiante),
+            "docente" => Ok(Role::Docente),
+            "admin" => Ok(Role::Admin),
+            _ => Err(()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct AuthUser {
     pub id: String,
     pub username: String,
     pub email: String,
     pub display_name: String,
-    pub role: String,
+    pub role: Role,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -20,7 +70,7 @@ pub struct MeUser {
     pub username: String,
     pub email: String,
     pub display_name: String,
-    pub role: String,
+    pub role: Role,
     pub default_group_id: Option<String>,
     pub default_table_number: Option<i64>,
 }
@@ -61,10 +111,70 @@ pub struct ChangePassword {
     pub new_password: String,
 }
 
+pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::Result<bool> {
+    if user.role == crate::users::Role::Admin {
+        return Ok(true);
+    }
+    if user.role != crate::users::Role::Docente {
+        return Ok(false);
+    }
+    let (manages,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM course_staff WHERE user_id = ?1 AND manager = 1)",
+    )
+    .bind(&user.id)
+    .fetch_one(pool)
+    .await?;
+    Ok(manages)
+}
+
 pub async fn users(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(
         "SELECT id, username, email, display_name, role FROM users ORDER BY role, display_name",
     )
+    .fetch_all(pool)
+    .await?)
+}
+
+pub async fn assignable_teachers(
+    pool: &SqlitePool,
+    user: &AuthUser,
+) -> anyhow::Result<Vec<AuthUser>> {
+    if !manages_any_course(pool, user).await? {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_as::<_, AuthUser>(
+        "SELECT id, username, email, display_name, role FROM users WHERE role = 'docente' ORDER BY display_name",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+pub async fn students_for_staff(
+    pool: &SqlitePool,
+    staff: &AuthUser,
+    include_unenrolled: bool,
+) -> anyhow::Result<Vec<AuthUser>> {
+    if staff.role == crate::users::Role::Admin {
+        return students(pool).await;
+    }
+    Ok(sqlx::query_as::<_, AuthUser>(
+        r#"
+        SELECT u.id, u.username, u.email, u.display_name, u.role
+        FROM users u
+        WHERE u.role = 'estudiante'
+          AND (
+            (?2 AND NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id))
+            OR EXISTS (
+                SELECT 1 FROM course_members cm
+                JOIN course_staff cs ON cs.course_id = cm.course_id
+                WHERE cm.user_id = u.id AND cs.user_id = ?1
+            )
+          )
+        ORDER BY u.display_name
+        "#,
+    )
+    .bind(&staff.id)
+    .bind(include_unenrolled)
     .fetch_all(pool)
     .await?)
 }
@@ -117,6 +227,23 @@ pub async fn reset_password(
     Ok(result.rows_affected() > 0)
 }
 
+pub async fn update_own_profile(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    email: &str,
+    display_name: &str,
+) -> anyhow::Result<bool> {
+    let email = email.trim().to_lowercase();
+    let result =
+        sqlx::query("UPDATE users SET username = ?2, email = ?2, display_name = ?3 WHERE id = ?1")
+            .bind(user_id)
+            .bind(&email)
+            .bind(display_name.trim())
+            .execute(&mut *conn)
+            .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 pub async fn update_user(
     conn: &mut SqliteConnection,
     user_id: &str,
@@ -146,6 +273,12 @@ pub async fn update_user(
     if result.rows_affected() == 0 {
         return Ok(None);
     }
+    if role != Role::Docente.as_str() {
+        sqlx::query("DELETE FROM course_staff WHERE user_id = ?1")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+    }
 
     Ok(Some(
         sqlx::query_as::<_, AuthUser>(
@@ -157,15 +290,23 @@ pub async fn update_user(
     ))
 }
 
-pub async fn is_last_admin(pool: &SqlitePool, user_id: &str) -> anyhow::Result<bool> {
+pub async fn is_last_admin(conn: &mut SqliteConnection, user_id: &str) -> anyhow::Result<bool> {
     let (last,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND role = 'admin') \
          AND (SELECT COUNT(*) FROM users WHERE role = 'admin') = 1",
     )
     .bind(user_id)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?;
     Ok(last)
+}
+
+pub async fn user_role(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<Role>> {
+    let role: Option<(Role,)> = sqlx::query_as("SELECT role FROM users WHERE id = ?1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(role.map(|(role,)| role))
 }
 
 pub async fn change_password(
@@ -413,7 +554,7 @@ mod tests {
         .unwrap();
         assert_eq!(updated.email, "nuevo@test.local");
         assert_eq!(updated.display_name, "Nuevo Nombre");
-        assert_eq!(updated.role, "estudiante");
+        assert_eq!(updated.role, Role::Estudiante);
 
         let not_found = update_user(
             &mut pool.acquire().await.unwrap(),
@@ -434,15 +575,25 @@ mod tests {
         let (pool, _dir) = seeded().await;
         let admin = find_user(&pool, "admin@quantify.local").await;
         let teacher = find_user(&pool, TEACHER).await;
-        assert!(is_last_admin(&pool, &admin.id).await.unwrap());
-        assert!(!is_last_admin(&pool, &teacher.id).await.unwrap());
+        assert!(is_last_admin(&mut pool.acquire().await.unwrap(), &admin.id)
+            .await
+            .unwrap());
+        assert!(
+            !is_last_admin(&mut pool.acquire().await.unwrap(), &teacher.id)
+                .await
+                .unwrap()
+        );
 
         sqlx::query("UPDATE users SET role = 'admin' WHERE id = ?1")
             .bind(&teacher.id)
             .execute(&pool)
             .await
             .unwrap();
-        assert!(!is_last_admin(&pool, &admin.id).await.unwrap());
+        assert!(
+            !is_last_admin(&mut pool.acquire().await.unwrap(), &admin.id)
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -502,7 +653,7 @@ mod tests {
         let studs = students(&pool).await.unwrap();
         let expected: Vec<_> = all
             .iter()
-            .filter(|u| u.role == "estudiante")
+            .filter(|u| u.role == crate::users::Role::Estudiante)
             .map(|u| u.id.clone())
             .collect();
         let got: Vec<_> = studs.iter().map(|u| u.id.clone()).collect();
@@ -510,7 +661,9 @@ mod tests {
             got, expected,
             "students() debe devolver exactamente los usuarios con rol 'estudiante'"
         );
-        assert!(studs.iter().all(|u| u.role == "estudiante"));
+        assert!(studs
+            .iter()
+            .all(|u| u.role == crate::users::Role::Estudiante));
         assert!(
             all.len() > studs.len(),
             "debe haber al menos un usuario no-estudiante en el seed"

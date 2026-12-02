@@ -119,7 +119,7 @@ export function renderStudentEnrollmentPanel(student) {
         </div>
       </div>
 
-      <form id="student-course-form" class="detail-form compact">
+      <form id="student-course-form" class="detail-form compact manager-only">
         <input name="student_id" type="hidden" value="${escapeHtml(student.id)}" />
         <label>
           Inscribir en curso
@@ -267,7 +267,7 @@ export function renderStudentsPage() {
     </div>
 
     <div class="workspace-grid">
-      <section class="panel workspace-panel" id="student-profile-panel">
+      <section class="panel workspace-panel admin-only" id="student-profile-panel">
         <h3>Datos del estudiante</h3>
         ${renderStudentProfileForm(student)}
       </section>

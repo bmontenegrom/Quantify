@@ -699,6 +699,8 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .await?;
 
+    create_course_staff(pool).await?;
+
     add_column_if_missing(
         pool,
         "practice_aggregates",
@@ -751,6 +753,43 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .await?;
     add_column_if_missing(pool, "practice_quantities", "default_u", "REAL").await?;
+    Ok(())
+}
+
+async fn create_course_staff(pool: &SqlitePool) -> anyhow::Result<()> {
+    let mut tx = super::begin_write(pool).await?;
+    let exists: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'course_staff'",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if exists.is_some() {
+        return Ok(());
+    }
+    sqlx::query(
+        r#"
+        CREATE TABLE course_staff (
+            course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            manager INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(course_id, user_id)
+        )
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO course_staff (course_id, user_id, manager, created_at)
+        SELECT c.id, u.id, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        FROM courses c CROSS JOIN users u
+        WHERE u.role = 'docente'
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 

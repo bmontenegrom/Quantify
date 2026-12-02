@@ -6,7 +6,8 @@ import { openSubmissionWorkspace } from "./submissions.js";
 export function membersEditorMarkup(submission) {
   const members = submission.members ?? [];
   if (!members.length) return "";
-  const students = allStudents(state.academic);
+  const course = state.academic?.courses.find((c) => c.id === submission.course_id);
+  const students = course ? course.members : allStudents(state.academic);
   const memberIds = new Set(members.map((m) => m.user_id));
   const available = students.filter((s) => !memberIds.has(s.id));
   const rows = members

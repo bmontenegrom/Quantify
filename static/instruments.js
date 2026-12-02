@@ -6,19 +6,21 @@ import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
 import { escapeHtml, format, scalePayload, downloadJson, readJsonFile } from "./lib.js";
 import { selectView } from "./navigation.js";
 
+const managedCourses = () => state.academic.courses.filter((c) => c.can_manage);
+
 export function renderInstrumentCourseOptions() {
-  const options = state.academic.courses
+  const options = managedCourses()
     .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${escapeHtml(c.term)})</option>`)
     .join("");
   instrumentCourseFilter.innerHTML = options;
-  if (!state.instrumentCourseId && state.academic.courses.length > 0) {
-    state.instrumentCourseId = state.academic.courses[0].id;
+  if (!managedCourses().some((c) => c.id === state.instrumentCourseId)) {
+    state.instrumentCourseId = managedCourses()[0]?.id ?? null;
   }
   instrumentCourseFilter.value = state.instrumentCourseId ?? "";
 }
 
 async function loadInstruments() {
-  const courseId = state.instrumentCourseId || state.academic?.courses[0]?.id;
+  const courseId = state.instrumentCourseId || managedCourses()[0]?.id;
   if (!courseId) { state.instruments = []; return; }
   state.instrumentCourseId = courseId;
   state.instruments = await fetchJson(`/api/instruments?course_id=${encodeURIComponent(courseId)}`);

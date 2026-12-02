@@ -39,6 +39,7 @@ async function startApp() {
   renderSessionUser();
   renderAccount();
 
+  document.documentElement.toggleAttribute("data-is-admin", state.user?.role === "admin");
   document.querySelectorAll(".teacher-only").forEach((el) => {
     el.classList.toggle("hidden", !canReview(state.user));
   });

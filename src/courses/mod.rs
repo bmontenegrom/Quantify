@@ -4,7 +4,7 @@ use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::db::Practice;
-use crate::users::AuthUser;
+use crate::users::{AuthUser, Role};
 
 mod group;
 mod subgroup;
@@ -31,18 +31,30 @@ pub struct CourseSummary {
     pub submission_edit_hours: f64,
     pub acceptance_window_hours: f64,
     pub members: Vec<AuthUser>,
+    pub staff: Vec<StaffMember>,
+    pub can_manage: bool,
     pub groups: Vec<GroupSummary>,
     pub practices: Vec<Practice>,
     pub subgroups: Vec<SubgroupSummary>,
     pub table_assignments: Vec<PracticeTableAssignment>,
 }
 
+#[derive(Debug, Serialize, FromRow)]
+pub struct StaffMember {
+    pub id: String,
+    pub email: String,
+    pub display_name: String,
+    pub manager: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct AcademicContext {
+    pub can_manage: bool,
     pub courses: Vec<CourseSummary>,
     pub practices: Vec<Practice>,
     pub students: Vec<AuthUser>,
     pub users: Vec<AuthUser>,
+    pub teachers: Vec<AuthUser>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,25 +80,37 @@ pub async fn academic_context(
     pool: &SqlitePool,
     user: &AuthUser,
 ) -> anyhow::Result<AcademicContext> {
-    let courses = if matches!(user.role.as_str(), "docente" | "admin") {
-        all_course_summaries(pool).await?
-    } else {
-        student_course_summaries(pool, &user.id).await?
+    let courses = match user.role {
+        Role::Admin => all_course_summaries(pool).await?,
+        Role::Docente => staff_course_summaries(pool, &user.id).await?,
+        Role::Estudiante => student_course_summaries(pool, &user.id).await?,
     };
 
+    let mut courses = courses;
+    for course in &mut courses {
+        course.can_manage = is_course_manager(pool, user, &course.id).await?;
+    }
+    let can_manage = crate::users::manages_any_course(pool, user).await?;
+
     Ok(AcademicContext {
+        can_manage,
         courses,
-        practices: crate::db::practices_for_role(pool, &user.role).await?,
-        students: if matches!(user.role.as_str(), "docente" | "admin") {
+        practices: crate::db::practices_for_role(pool, user.role).await?,
+        students: if can_manage {
             crate::users::students(pool).await?
+        } else if user.role.is_staff() {
+            crate::users::students_for_staff(pool, user, false).await?
         } else {
             Vec::new()
         },
-        users: if matches!(user.role.as_str(), "docente" | "admin") {
+        users: if user.role == crate::users::Role::Admin {
             crate::users::users(pool).await?
+        } else if can_manage {
+            crate::users::students_for_staff(pool, user, true).await?
         } else {
             Vec::new()
         },
+        teachers: crate::users::assignable_teachers(pool, user).await?,
     })
 }
 
@@ -218,8 +242,8 @@ pub async fn user_sees_course(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if matches!(user.role.as_str(), "docente" | "admin") {
-        return Ok(true);
+    if user.role.is_staff() {
+        return is_course_staff(pool, user, course_id).await;
     }
     let member: Option<(i64,)> =
         sqlx::query_as("SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2")
@@ -237,8 +261,21 @@ pub async fn user_can_submit(
     group_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<bool> {
-    if matches!(user.role.as_str(), "docente" | "admin") {
-        return Ok(true);
+    if user.role.is_staff() {
+        let offered: Option<(i64,)> = sqlx::query_as(
+            r#"
+            SELECT 1
+            FROM lab_groups g
+            JOIN course_practices cp ON cp.course_id = g.course_id
+            WHERE g.id = ?1 AND g.course_id = ?2 AND cp.practice_id = ?3 AND cp.enabled = TRUE
+            "#,
+        )
+        .bind(group_id)
+        .bind(course_id)
+        .bind(practice_id)
+        .fetch_optional(pool)
+        .await?;
+        return Ok(offered.is_some() && is_course_staff(pool, user, course_id).await?);
     }
 
     let allowed: Option<(i64,)> = sqlx::query_as(
@@ -267,6 +304,216 @@ pub async fn user_can_submit(
     Ok(allowed.is_some())
 }
 
+pub async fn is_course_staff(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    course_id: &str,
+) -> anyhow::Result<bool> {
+    if user.role == crate::users::Role::Admin {
+        return Ok(true);
+    }
+    if !user.role.is_staff() {
+        return Ok(false);
+    }
+    let row: Option<(i64,)> =
+        sqlx::query_as("SELECT 1 FROM course_staff WHERE course_id = ?1 AND user_id = ?2")
+            .bind(course_id)
+            .bind(&user.id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.is_some())
+}
+
+pub async fn is_course_manager(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    course_id: &str,
+) -> anyhow::Result<bool> {
+    if user.role == crate::users::Role::Admin {
+        return Ok(true);
+    }
+    Ok(user.role == crate::users::Role::Docente
+        && staff_manager_flag(pool, course_id, &user.id).await? == Some(true))
+}
+
+async fn course_id_of(
+    pool: &SqlitePool,
+    sql: &'static str,
+    id: &str,
+) -> anyhow::Result<Option<String>> {
+    let row: Option<(Option<String>,)> = sqlx::query_as(sql).bind(id).fetch_optional(pool).await?;
+    Ok(row.and_then(|(course,)| course))
+}
+
+pub async fn course_exists(pool: &SqlitePool, course_id: &str) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM courses WHERE id = ?1")
+        .bind(course_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.is_some())
+}
+
+pub async fn course_of_group(pool: &SqlitePool, group_id: &str) -> anyhow::Result<Option<String>> {
+    course_id_of(
+        pool,
+        "SELECT course_id FROM lab_groups WHERE id = ?1",
+        group_id,
+    )
+    .await
+}
+
+pub async fn course_of_submission(
+    pool: &SqlitePool,
+    submission_id: &str,
+) -> anyhow::Result<Option<String>> {
+    Ok(submission_course_row(pool, submission_id).await?.flatten())
+}
+
+pub async fn submission_course_row(
+    pool: &SqlitePool,
+    submission_id: &str,
+) -> anyhow::Result<Option<Option<String>>> {
+    let row: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT COALESCE(s.course_id, g.course_id) FROM submissions s \
+         LEFT JOIN lab_groups g ON g.id = s.group_id WHERE s.id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(course,)| course))
+}
+
+pub async fn course_of_instrument(
+    pool: &SqlitePool,
+    instrument_id: &str,
+) -> anyhow::Result<Option<String>> {
+    course_id_of(
+        pool,
+        "SELECT course_id FROM instruments WHERE id = ?1",
+        instrument_id,
+    )
+    .await
+}
+
+pub async fn course_of_grade_component(
+    pool: &SqlitePool,
+    component_id: &str,
+) -> anyhow::Result<Option<String>> {
+    course_id_of(
+        pool,
+        "SELECT course_id FROM grade_components WHERE id = ?1",
+        component_id,
+    )
+    .await
+}
+
+pub async fn staff_manager_flag(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<Option<bool>> {
+    let row: Option<(bool,)> =
+        sqlx::query_as("SELECT manager FROM course_staff WHERE course_id = ?1 AND user_id = ?2")
+            .bind(course_id)
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.map(|(manager,)| manager))
+}
+
+pub async fn add_course_staff(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+    manager: bool,
+) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        r#"
+        INSERT INTO course_staff (course_id, user_id, manager, created_at)
+        SELECT ?1, id, ?3, ?4 FROM users WHERE id = ?2 AND role = 'docente'
+        ON CONFLICT(course_id, user_id) DO UPDATE SET manager = excluded.manager
+        "#,
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .bind(manager)
+    .bind(Utc::now())
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn add_plain_course_staff(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        r#"
+        INSERT INTO course_staff (course_id, user_id, manager, created_at)
+        SELECT ?1, id, 0, ?3 FROM users WHERE id = ?2 AND role = 'docente'
+        ON CONFLICT(course_id, user_id) DO UPDATE SET manager = manager
+        "#,
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .bind(Utc::now())
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn remove_course_staff(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+    only_plain: bool,
+) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "DELETE FROM course_staff WHERE course_id = ?1 AND user_id = ?2 AND (?3 = 0 OR manager = 0)",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .bind(only_plain)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+async fn staff_course_summaries(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> anyhow::Result<Vec<CourseSummary>> {
+    let courses = sqlx::query_as::<_, Course>(
+        r#"
+        SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours
+        FROM courses c
+        JOIN course_staff cs ON cs.course_id = c.id
+        WHERE cs.user_id = ?1
+        ORDER BY c.term DESC, c.name
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    course_summaries(pool, courses).await
+}
+
+async fn staff_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Result<Vec<StaffMember>> {
+    Ok(sqlx::query_as::<_, StaffMember>(
+        r#"
+        SELECT u.id, u.email, u.display_name, cs.manager
+        FROM users u
+        JOIN course_staff cs ON cs.user_id = u.id
+        WHERE cs.course_id = ?1
+        ORDER BY u.display_name
+        "#,
+    )
+    .bind(course_id)
+    .fetch_all(pool)
+    .await?)
+}
+
 async fn all_course_summaries(pool: &SqlitePool) -> anyhow::Result<Vec<CourseSummary>> {
     let courses = sqlx::query_as::<_, Course>(
         "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours FROM courses ORDER BY term DESC, name",
@@ -293,7 +540,10 @@ async fn student_course_summaries(
     .fetch_all(pool)
     .await?;
     let mut summaries = course_summaries(pool, courses).await?;
-    summaries.iter_mut().for_each(hide_unpublished);
+    summaries.iter_mut().for_each(|summary| {
+        hide_unpublished(summary);
+        summary.staff.clear();
+    });
     Ok(summaries)
 }
 
@@ -311,6 +561,7 @@ async fn course_summaries(
     let mut summaries = Vec::with_capacity(courses.len());
     for course in courses {
         let members = course_members_for_course(pool, &course.id).await?;
+        let staff = staff_for_course(pool, &course.id).await?;
         let groups = groups_for_course(pool, &course.id).await?;
         let practices = practices_for_course(pool, &course.id).await?;
         let subgroups = subgroups_for_course(pool, &course.id).await?;
@@ -323,6 +574,8 @@ async fn course_summaries(
             submission_edit_hours: course.submission_edit_hours,
             acceptance_window_hours: course.acceptance_window_hours,
             members,
+            staff,
+            can_manage: false,
             groups,
             practices,
             subgroups,
@@ -425,12 +678,31 @@ mod tests {
         let teacher_ctx = academic_context(&pool, &teacher).await.unwrap();
         assert!(!teacher_ctx.courses.is_empty());
         assert!(!teacher_ctx.students.is_empty());
-        assert_eq!(teacher_ctx.users.len(), 3);
+        assert_eq!(teacher_ctx.users.len(), 1);
+        assert_eq!(teacher_ctx.users[0].role, Role::Estudiante);
+        assert!(teacher_ctx.can_manage);
+        assert!(teacher_ctx.courses.iter().all(|c| c.can_manage));
+        assert_eq!(teacher_ctx.teachers.len(), 1);
+
+        let admin = find_user(&pool, "admin@quantify.local").await;
+        let admin_ctx = academic_context(&pool, &admin).await.unwrap();
+        assert_eq!(admin_ctx.users.len(), 3);
+        assert_eq!(admin_ctx.teachers.len(), 1);
+        assert_eq!(admin_ctx.teachers[0].role, Role::Docente);
+        assert!(student_ctx_has_no_teachers(&pool, &student).await);
 
         let student_ctx = academic_context(&pool, &student).await.unwrap();
         assert!(!student_ctx.courses.is_empty());
         assert!(student_ctx.students.is_empty());
         assert!(student_ctx.users.is_empty());
+    }
+
+    async fn student_ctx_has_no_teachers(pool: &SqlitePool, student: &AuthUser) -> bool {
+        academic_context(pool, student)
+            .await
+            .unwrap()
+            .teachers
+            .is_empty()
     }
 
     #[tokio::test]
@@ -441,7 +713,10 @@ mod tests {
         let enrolled = "fisica-experimental-i-2026";
         assert!(user_sees_course(&pool, &student, enrolled).await.unwrap());
         assert!(!user_sees_course(&pool, &student, "otro").await.unwrap());
-        assert!(user_sees_course(&pool, &teacher, "otro").await.unwrap());
+        assert!(user_sees_course(&pool, &teacher, enrolled).await.unwrap());
+        assert!(!user_sees_course(&pool, &teacher, "otro").await.unwrap());
+        let admin = find_user(&pool, "admin@quantify.local").await;
+        assert!(user_sees_course(&pool, &admin, "otro").await.unwrap());
     }
 
     #[tokio::test]

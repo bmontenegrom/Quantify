@@ -1811,6 +1811,8 @@ async fn only_published_practices_reach_courses_and_students() {
         submission_edit_hours: 0.0,
         acceptance_window_hours: 0.0,
         members: vec![],
+        staff: vec![],
+        can_manage: false,
         groups: vec![],
         practices: db::practices_for_course(&pool, course).await.unwrap(),
         subgroups: vec![],
@@ -1818,9 +1820,13 @@ async fn only_published_practices_reach_courses_and_students() {
     };
     crate::courses::hide_unpublished(&mut summary);
     assert!(summary.practices.iter().all(|p| p.id != "borrador"));
-    let student_catalog = db::practices_for_role(&pool, "estudiante").await.unwrap();
+    let student_catalog = db::practices_for_role(&pool, db::Role::Estudiante)
+        .await
+        .unwrap();
     assert!(student_catalog.iter().all(|p| p.id != "borrador"));
-    let teacher_catalog = db::practices_for_role(&pool, "docente").await.unwrap();
+    let teacher_catalog = db::practices_for_role(&pool, db::Role::Docente)
+        .await
+        .unwrap();
     assert!(teacher_catalog.iter().any(|p| p.id == "borrador"));
 }
 

@@ -1,6 +1,6 @@
 use super::{
-    current_user, ensure_submission_access, ensure_submission_member, read_text, require_teacher,
-    required, Health, SharedState,
+    current_user, ensure_submission_access, ensure_submission_member, read_text,
+    require_submission_staff, required, Health, SharedState,
 };
 use crate::{
     analysis,
@@ -52,15 +52,15 @@ pub(super) async fn submission_definition(
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))
 }
 
-fn analysis_hidden_for(role: &str, results_visible: bool) -> bool {
-    !matches!(role, "docente" | "admin") && !results_visible
+fn analysis_hidden_for(role: db::Role, results_visible: bool) -> bool {
+    !role.is_staff() && !results_visible
 }
 
 fn gate_analysis(
     mut submission: db::SubmissionDetail,
     user: &db::AuthUser,
 ) -> db::SubmissionDetail {
-    if analysis_hidden_for(&user.role, submission.results_visible_to_student) {
+    if analysis_hidden_for(user.role, submission.results_visible_to_student) {
         submission.analysis = serde_json::Value::Null;
         submission.result_tolerances.clear();
     }
@@ -260,7 +260,7 @@ pub(super) async fn review_submission(
     Path(id): Path<String>,
     Json(review): Json<ReviewSubmission>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     if !matches!(
         review.status.as_str(),
         "pendiente" | "observada" | "aprobada"
@@ -292,7 +292,7 @@ pub(super) async fn set_student_results(
     let submission = db::submission_detail(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    let is_teacher = matches!(user.role.as_str(), "docente" | "admin");
+    let is_teacher = user.role.is_staff();
     if submission.results_visible_to_student && !is_teacher {
         return Err(AppError::bad_request(
             "no podes modificar tus calculos una vez que el docente habilito los resultados",
@@ -404,7 +404,7 @@ pub(super) async fn submission_members(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     let members = db::report_members_for(&state.pool, &id).await?;
     Ok(Json(members))
 }
@@ -422,12 +422,10 @@ pub(super) async fn add_submission_member(
     Path(id): Path<String>,
     Json(body): Json<AddMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept).await?;
     if !added {
-        return Err(AppError::not_found(
-            "usuario no encontrado o no es estudiante",
-        ));
+        return Err(super::student_not_added(&state, &body.user_id).await);
     }
     Ok(Json(db::report_members_for(&state.pool, &id).await?))
 }
@@ -443,7 +441,7 @@ pub(super) async fn remove_submission_member(
     Path(id): Path<String>,
     Json(body): Json<RemoveMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     let removed = db::remove_report_member(&state.pool, &id, &body.user_id).await?;
     if !removed {
         return Err(AppError::not_found("miembro no encontrado en este informe"));
@@ -463,7 +461,14 @@ pub(super) async fn update_report_meta(
     Path(id): Path<String>,
     Json(body): Json<UpdateReportMeta>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    require_teacher(&state, &headers).await?;
+    let course = require_submission_staff(&state, &headers, &id).await?;
+    if let (Some(group_id), Some(course)) = (body.group_id.as_deref(), course) {
+        if db::course_of_group(&state.pool, group_id).await?.as_deref() != Some(&course) {
+            return Err(AppError::bad_request(
+                "el grupo no es del curso de la entrega",
+            ));
+        }
+    }
     let updated = db::update_report_meta(
         &state.pool,
         &id,
@@ -482,10 +487,10 @@ mod tests {
 
     #[test]
     fn analysis_hidden_only_for_students_without_visibility() {
-        assert!(!analysis_hidden_for("docente", false));
-        assert!(!analysis_hidden_for("admin", false));
-        assert!(!analysis_hidden_for("docente", true));
-        assert!(analysis_hidden_for("estudiante", false));
-        assert!(!analysis_hidden_for("estudiante", true));
+        assert!(!analysis_hidden_for(db::Role::Docente, false));
+        assert!(!analysis_hidden_for(db::Role::Admin, false));
+        assert!(!analysis_hidden_for(db::Role::Docente, true));
+        assert!(analysis_hidden_for(db::Role::Estudiante, false));
+        assert!(!analysis_hidden_for(db::Role::Estudiante, true));
     }
 }

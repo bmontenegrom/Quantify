@@ -78,6 +78,7 @@ export function renderGroupsPage() {
     return;
   }
 
+  groupWorkspace.toggleAttribute("data-can-manage", Boolean(group.courseCanManage));
   groupWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>
@@ -101,7 +102,7 @@ export function renderGroupsPage() {
       </div>
     </div>
 
-    <section class="panel workspace-panel group-profile-panel">
+    <section class="panel workspace-panel group-profile-panel manager-only">
       <h3>Datos del grupo</h3>
       ${renderGroupProfileForm(group)}
     </section>
