@@ -757,15 +757,15 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
 }
 
 async fn create_course_staff(pool: &SqlitePool) -> anyhow::Result<()> {
+    let mut tx = super::begin_write(pool).await?;
     let exists: Option<(i64,)> = sqlx::query_as(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'course_staff'",
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     if exists.is_some() {
         return Ok(());
     }
-    let mut tx = super::begin_write(pool).await?;
     sqlx::query(
         r#"
         CREATE TABLE course_staff (

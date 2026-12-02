@@ -475,7 +475,7 @@ async fn require_course_staff(
     course_id: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = require_staff(state, headers).await?;
-    ensure_course_exists(state, &user, course_id).await?;
+    ensure_course_exists(state, course_id).await?;
     if db::is_course_staff(&state.pool, &user, course_id).await? {
         Ok(user)
     } else {
@@ -489,7 +489,7 @@ async fn require_course_manager(
     course_id: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = require_staff(state, headers).await?;
-    ensure_course_exists(state, &user, course_id).await?;
+    ensure_course_exists(state, course_id).await?;
     if db::is_course_manager(&state.pool, &user, course_id).await? {
         Ok(user)
     } else {
@@ -497,12 +497,8 @@ async fn require_course_manager(
     }
 }
 
-async fn ensure_course_exists(
-    state: &SharedState,
-    user: &db::AuthUser,
-    course_id: &str,
-) -> Result<(), AppError> {
-    if user.role == db::Role::Admin && !db::course_exists(&state.pool, course_id).await? {
+async fn ensure_course_exists(state: &SharedState, course_id: &str) -> Result<(), AppError> {
+    if !db::course_exists(&state.pool, course_id).await? {
         return Err(AppError::not_found("curso no encontrado"));
     }
     Ok(())
@@ -526,7 +522,10 @@ async fn require_submission_staff(
     submission_id: &str,
 ) -> Result<Option<String>, AppError> {
     let user = require_staff(state, headers).await?;
-    let course = db::course_of_submission(&state.pool, submission_id).await?;
+    let course = found(
+        db::submission_course_row(&state.pool, submission_id).await?,
+        "entrega no encontrada",
+    )?;
     if user.role == crate::users::Role::Admin {
         return Ok(course);
     }

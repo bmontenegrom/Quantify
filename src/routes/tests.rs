@@ -1861,3 +1861,25 @@ async fn staff_cannot_attach_students_of_other_courses() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn missing_courses_and_submissions_are_not_found() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    app.new_course(TEACHER.0).await;
+    let (status, _) = app
+        .get("/submissions/no-existe/members", Some(&admin))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for session in [&admin, &teacher] {
+        let (status, _) = app
+            .post(
+                "/academic/courses/no-existe/groups",
+                session,
+                json!({ "name": "G" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+}

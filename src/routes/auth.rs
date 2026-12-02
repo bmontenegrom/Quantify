@@ -141,18 +141,12 @@ pub(super) async fn update_profile(
         }
     }
 
-    db::update_user(
-        &mut tx,
-        &user.id,
-        db::UpdateUser {
-            email: input.email,
-            display_name: input.display_name,
-            role: user.role.as_str().to_string(),
-        },
-    )
-    .await
-    .map_err(email_taken)?
-    .ok_or_else(|| AppError::not_found("usuario no encontrado"))?;
+    if !db::update_own_profile(&mut tx, &user.id, &input.email, &input.display_name)
+        .await
+        .map_err(email_taken)?
+    {
+        return Err(AppError::not_found("usuario no encontrado"));
+    }
     tx.commit().await?;
 
     let me = db::me_user(&state.pool, &user.id)

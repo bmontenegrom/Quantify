@@ -363,6 +363,19 @@ pub async fn course_of_submission(
     .await
 }
 
+pub async fn submission_course_row(
+    pool: &SqlitePool,
+    submission_id: &str,
+) -> anyhow::Result<Option<Option<String>>> {
+    let row: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT COALESCE(s.course_id, g.course_id) FROM submissions s          LEFT JOIN lab_groups g ON g.id = s.group_id WHERE s.id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(course,)| course))
+}
+
 pub async fn course_of_instrument(
     pool: &SqlitePool,
     instrument_id: &str,

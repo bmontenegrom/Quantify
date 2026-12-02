@@ -227,6 +227,23 @@ pub async fn reset_password(
     Ok(result.rows_affected() > 0)
 }
 
+pub async fn update_own_profile(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    email: &str,
+    display_name: &str,
+) -> anyhow::Result<bool> {
+    let email = email.trim().to_lowercase();
+    let result =
+        sqlx::query("UPDATE users SET username = ?2, email = ?2, display_name = ?3 WHERE id = ?1")
+            .bind(user_id)
+            .bind(&email)
+            .bind(display_name.trim())
+            .execute(&mut *conn)
+            .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 pub async fn update_user(
     conn: &mut SqliteConnection,
     user_id: &str,
