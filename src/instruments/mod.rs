@@ -279,6 +279,20 @@ pub async fn update_scale(
     Ok(Some(fetch_scale(pool, scale_id).await?))
 }
 
+pub async fn scale_belongs(
+    pool: &SqlitePool,
+    instrument_id: &str,
+    scale_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> =
+        sqlx::query_as("SELECT 1 FROM instrument_scales WHERE id = ?1 AND instrument_id = ?2")
+            .bind(scale_id)
+            .bind(instrument_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.is_some())
+}
+
 pub async fn delete_scale(pool: &SqlitePool, scale_id: &str) -> anyhow::Result<bool> {
     let result = sqlx::query("DELETE FROM instrument_scales WHERE id = ?1")
         .bind(scale_id)

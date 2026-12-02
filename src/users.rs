@@ -61,6 +61,28 @@ pub struct ChangePassword {
     pub new_password: String,
 }
 
+pub const ROLES: [&str; 4] = ["estudiante", "docente", "docente_admin", "admin"];
+
+/// Si el rol es personal docente (docente, docente administrador o admin).
+///
+/// ```
+/// assert!(quantify::users::is_staff("docente"));
+/// assert!(!quantify::users::is_staff("estudiante"));
+/// ```
+pub fn is_staff(role: &str) -> bool {
+    matches!(role, "docente" | "docente_admin" | "admin")
+}
+
+/// Si el rol administra cursos y prácticas (docente administrador o admin).
+///
+/// ```
+/// assert!(quantify::users::is_manager("docente_admin"));
+/// assert!(!quantify::users::is_manager("docente"));
+/// ```
+pub fn is_manager(role: &str) -> bool {
+    matches!(role, "docente_admin" | "admin")
+}
+
 pub async fn users(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(
         "SELECT id, username, email, display_name, role FROM users ORDER BY role, display_name",
@@ -157,15 +179,23 @@ pub async fn update_user(
     ))
 }
 
-pub async fn is_last_admin(pool: &SqlitePool, user_id: &str) -> anyhow::Result<bool> {
+pub async fn is_last_admin(conn: &mut SqliteConnection, user_id: &str) -> anyhow::Result<bool> {
     let (last,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND role = 'admin') \
          AND (SELECT COUNT(*) FROM users WHERE role = 'admin') = 1",
     )
     .bind(user_id)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?;
     Ok(last)
+}
+
+pub async fn user_role(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<String>> {
+    let role: Option<(String,)> = sqlx::query_as("SELECT role FROM users WHERE id = ?1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(role.map(|(role,)| role))
 }
 
 pub async fn change_password(
@@ -434,15 +464,25 @@ mod tests {
         let (pool, _dir) = seeded().await;
         let admin = find_user(&pool, "admin@quantify.local").await;
         let teacher = find_user(&pool, TEACHER).await;
-        assert!(is_last_admin(&pool, &admin.id).await.unwrap());
-        assert!(!is_last_admin(&pool, &teacher.id).await.unwrap());
+        assert!(is_last_admin(&mut pool.acquire().await.unwrap(), &admin.id)
+            .await
+            .unwrap());
+        assert!(
+            !is_last_admin(&mut pool.acquire().await.unwrap(), &teacher.id)
+                .await
+                .unwrap()
+        );
 
         sqlx::query("UPDATE users SET role = 'admin' WHERE id = ?1")
             .bind(&teacher.id)
             .execute(&pool)
             .await
             .unwrap();
-        assert!(!is_last_admin(&pool, &admin.id).await.unwrap());
+        assert!(
+            !is_last_admin(&mut pool.acquire().await.unwrap(), &admin.id)
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

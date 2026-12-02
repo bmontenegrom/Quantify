@@ -138,7 +138,7 @@ export function scalePayload(raw) {
 }
 
 export function canReview(user) {
-  return !!(user && ["docente", "admin"].includes(user.role));
+  return !!(user && ["docente", "docente_admin", "admin"].includes(user.role));
 }
 
 export function studentCourses(academic, studentId) {

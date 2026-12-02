@@ -238,7 +238,7 @@ pub async fn submission_list_for_user(
     let member_count_sq = "(SELECT COUNT(*) FROM report_members rm \
                             WHERE rm.submission_id = s.id AND rm.status = 'accepted')";
 
-    let is_teacher = matches!(user.role.as_str(), "docente" | "admin");
+    let is_teacher = crate::users::is_staff(&user.role);
 
     let query = if is_teacher {
         format!(
@@ -253,6 +253,11 @@ pub async fn submission_list_for_user(
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
+            LEFT JOIN lab_groups g ON g.id = s.group_id
+            WHERE ?1 = 'admin' OR EXISTS (
+                SELECT 1 FROM course_staff cs
+                WHERE cs.user_id = ?2 AND cs.course_id = COALESCE(s.course_id, g.course_id)
+            )
             ORDER BY s.course, s.group_name, s.submitted_at DESC
             "#
         )
@@ -278,6 +283,8 @@ pub async fn submission_list_for_user(
 
     let rows = if is_teacher {
         sqlx::query_as::<_, SubmissionListItem>(sqlx::AssertSqlSafe(query))
+            .bind(&user.role)
+            .bind(&user.id)
             .fetch_all(pool)
             .await?
     } else {

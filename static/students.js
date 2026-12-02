@@ -91,7 +91,7 @@ export function renderStudentProfileForm(student) {
       <label>
         Rol
         <select name="role" required>
-          ${["estudiante", "docente", "admin"]
+          ${["estudiante", "docente", "docente_admin", "admin"]
             .map((role) => `<option value="${role}" ${role === student.role ? "selected" : ""}>${role}</option>`)
             .join("")}
         </select>

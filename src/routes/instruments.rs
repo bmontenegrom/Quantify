@@ -1,4 +1,4 @@
-use super::{current_user, require_teacher, Health, SharedState};
+use super::{current_user, found, require_course_manager, require_staff, Health, SharedState};
 use crate::db;
 use crate::error::AppError;
 use crate::instruments::{self, CatalogExport, CreateInstrument, ScaleInput, UpdateInstrument};
@@ -39,10 +39,10 @@ pub(super) async fn create_instrument(
     headers: HeaderMap,
     Json(input): Json<CreateInstrument>,
 ) -> Result<Json<db::Instrument>, AppError> {
-    require_teacher(&state, &headers).await?;
     if input.course_id.trim().is_empty() {
         return Err(AppError::bad_request("course_id requerido"));
     }
+    require_course_manager(&state, &headers, &input.course_id).await?;
     validate_instrument(&input.kind, &input.name, &input.quantity, &input.unit)?;
     Ok(Json(
         instruments::create_instrument(&state.pool, input).await?,
@@ -55,7 +55,7 @@ pub(super) async fn update_instrument(
     Path(id): Path<String>,
     Json(input): Json<UpdateInstrument>,
 ) -> Result<Json<db::Instrument>, AppError> {
-    require_teacher(&state, &headers).await?;
+    manage_instrument(&state, &headers, &id).await?;
     validate_instrument(&input.kind, &input.name, &input.quantity, &input.unit)?;
     let updated = instruments::update_instrument(&state.pool, &id, input)
         .await?
@@ -68,7 +68,7 @@ pub(super) async fn delete_instrument(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    manage_instrument(&state, &headers, &id).await?;
     if !instruments::delete_instrument(&state.pool, &id).await? {
         return Err(AppError::not_found("instrumento no encontrado"));
     }
@@ -81,7 +81,7 @@ pub(super) async fn create_scale(
     Path(id): Path<String>,
     Json(input): Json<ScaleInput>,
 ) -> Result<Json<db::InstrumentScale>, AppError> {
-    require_teacher(&state, &headers).await?;
+    manage_instrument(&state, &headers, &id).await?;
     validate_scale(&input)?;
     Ok(Json(
         instruments::create_scale(&state.pool, &id, input).await?,
@@ -91,10 +91,10 @@ pub(super) async fn create_scale(
 pub(super) async fn update_scale(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    Path((_id, scale_id)): Path<(String, String)>,
+    Path((id, scale_id)): Path<(String, String)>,
     Json(input): Json<ScaleInput>,
 ) -> Result<Json<db::InstrumentScale>, AppError> {
-    require_teacher(&state, &headers).await?;
+    manage_scale(&state, &headers, &id, &scale_id).await?;
     validate_scale(&input)?;
     let updated = instruments::update_scale(&state.pool, &scale_id, input)
         .await?
@@ -105,9 +105,9 @@ pub(super) async fn update_scale(
 pub(super) async fn delete_scale(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    Path((_id, scale_id)): Path<(String, String)>,
+    Path((id, scale_id)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    manage_scale(&state, &headers, &id, &scale_id).await?;
     if !instruments::delete_scale(&state.pool, &scale_id).await? {
         return Err(AppError::not_found("escala no encontrada"));
     }
@@ -119,7 +119,7 @@ pub(super) async fn export_instruments(
     headers: HeaderMap,
     Query(query): Query<CourseQuery>,
 ) -> Result<Json<CatalogExport>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_course_manager(&state, &headers, &query.course_id).await?;
     Ok(Json(
         instruments::export_course(&state.pool, &query.course_id).await?,
     ))
@@ -130,10 +130,10 @@ pub(super) async fn import_instruments(
     headers: HeaderMap,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
     if request.course_id.trim().is_empty() {
         return Err(AppError::bad_request("course_id requerido"));
     }
+    require_course_manager(&state, &headers, &request.course_id).await?;
     validate_import(&request.instruments)?;
     instruments::import_course(
         &state.pool,
@@ -144,6 +144,32 @@ pub(super) async fn import_instruments(
     )
     .await?;
     Ok(Json(Health { status: "ok" }))
+}
+
+async fn manage_instrument(
+    state: &SharedState,
+    headers: &HeaderMap,
+    instrument_id: &str,
+) -> Result<(), AppError> {
+    let course = found(
+        crate::courses::course_of_instrument(&state.pool, instrument_id).await?,
+        "instrumento no encontrado",
+    )?;
+    require_course_manager(state, headers, &course).await?;
+    Ok(())
+}
+
+async fn manage_scale(
+    state: &SharedState,
+    headers: &HeaderMap,
+    instrument_id: &str,
+    scale_id: &str,
+) -> Result<(), AppError> {
+    manage_instrument(state, headers, instrument_id).await?;
+    if !instruments::scale_belongs(&state.pool, instrument_id, scale_id).await? {
+        return Err(AppError::not_found("escala no encontrada"));
+    }
+    Ok(())
 }
 
 fn validate_instrument(kind: &str, name: &str, quantity: &str, unit: &str) -> Result<(), AppError> {
@@ -200,7 +226,7 @@ pub(super) async fn list_magnitudes(
     State(state): State<SharedState>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<&'static str>>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_staff(&state, &headers).await?;
     Ok(Json(
         crate::magnitudes::MAGNITUDES
             .iter()
