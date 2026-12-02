@@ -26,7 +26,7 @@ pub struct PendingInvitation {
     pub practice_name: String,
     pub course: String,
     pub group_name: String,
-    pub table_number: Option<i64>,
+    pub subgroup_number: Option<i64>,
     pub owner_name: String,
     pub invited_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -54,7 +54,7 @@ pub struct SubmissionListItem {
     pub score: Option<f64>,
     pub submitted_at: DateTime<Utc>,
     pub entry_mode: String,
-    pub table_number: Option<i64>,
+    pub subgroup_number: Option<i64>,
     pub member_count: i64,
 }
 
@@ -80,7 +80,7 @@ pub struct SubmissionRecord {
     pub course_id: Option<String>,
     pub group_id: Option<String>,
     pub submission_edit_hours: f64,
-    pub table_number: Option<i64>,
+    pub subgroup_number: Option<i64>,
     pub student_comment: Option<String>,
 }
 
@@ -108,7 +108,7 @@ pub struct SubmissionDetail {
     pub editable_until: Option<DateTime<Utc>>,
     pub can_edit: bool,
     pub measurements: Vec<SubmissionMeasurement>,
-    pub table_number: Option<i64>,
+    pub subgroup_number: Option<i64>,
     pub members: Vec<ReportMember>,
     pub result_tolerances: HashMap<String, f64>,
     pub display_symbols: std::collections::BTreeMap<String, String>,
@@ -249,7 +249,7 @@ pub async fn submission_list_for_user(
                 s.practice_id, p.name AS practice_name,
                 s.status, s.score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
-                s.table_number,
+                s.subgroup_number,
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
@@ -270,7 +270,7 @@ pub async fn submission_list_for_user(
                 s.practice_id, p.name AS practice_name,
                 s.status, s.score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
-                s.table_number,
+                s.subgroup_number,
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
@@ -320,7 +320,7 @@ pub async fn is_accepted_member(
     Ok(row.is_some())
 }
 
-pub async fn resolve_user_table(
+pub async fn resolve_user_subgroup(
     pool: &SqlitePool,
     user_id: &str,
     group_id: &str,
@@ -328,13 +328,11 @@ pub async fn resolve_user_table(
 ) -> anyhow::Result<Option<i64>> {
     let row: Option<(Option<i64>,)> = sqlx::query_as(
         r#"
-        SELECT COALESCE(pta.table_number, udt.table_number)
+        SELECT COALESCE(pta.subgroup_number, gm.subgroup_number)
         FROM group_members gm
-        LEFT JOIN practice_table_assignments pta
+        LEFT JOIN practice_subgroup_assignments pta
             ON pta.group_id = gm.group_id AND pta.user_id = gm.user_id
             AND pta.practice_id = ?3
-        LEFT JOIN user_default_tables udt
-            ON udt.user_id = gm.user_id AND udt.group_id = gm.group_id
         WHERE gm.group_id = ?2 AND gm.user_id = ?1
         LIMIT 1
         "#,
@@ -351,14 +349,14 @@ pub async fn find_existing_report(
     conn: impl sqlx::SqliteExecutor<'_>,
     practice_id: &str,
     group_id: &str,
-    table_number: i64,
+    subgroup_number: i64,
 ) -> anyhow::Result<Option<String>> {
     let row: Option<(String,)> = sqlx::query_as(
-        "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND table_number = ?3",
+        "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND subgroup_number = ?3",
     )
     .bind(practice_id)
     .bind(group_id)
-    .bind(table_number)
+    .bind(subgroup_number)
     .fetch_optional(conn)
     .await?;
     Ok(row.map(|(id,)| id))
@@ -400,12 +398,12 @@ pub async fn report_members_for(
         .collect())
 }
 
-pub async fn invite_table_members(
+pub async fn invite_subgroup_members(
     conn: &mut sqlx::SqliteConnection,
     submission_id: &str,
     group_id: &str,
     practice_id: &str,
-    table_number: i64,
+    subgroup_number: i64,
     owner_user_id: &str,
     invited_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
@@ -415,21 +413,19 @@ pub async fn invite_table_members(
         SELECT ?5, gm.user_id, 'member', 'pending', ?6
         FROM group_members gm
         JOIN users u ON u.id = gm.user_id AND u.role = 'estudiante'
-        LEFT JOIN practice_table_assignments pta
+        LEFT JOIN practice_subgroup_assignments pta
             ON pta.group_id = gm.group_id AND pta.user_id = gm.user_id
             AND pta.practice_id = ?2
-        LEFT JOIN user_default_tables udt
-            ON udt.user_id = gm.user_id AND udt.group_id = gm.group_id
         WHERE gm.group_id = ?1
           AND gm.user_id != ?3
-          AND COALESCE(pta.table_number, udt.table_number) = ?4
+          AND COALESCE(pta.subgroup_number, gm.subgroup_number) = ?4
         ON CONFLICT(submission_id, user_id) DO NOTHING
         "#,
     )
     .bind(group_id)
     .bind(practice_id)
     .bind(owner_user_id)
-    .bind(table_number)
+    .bind(subgroup_number)
     .bind(submission_id)
     .bind(invited_at)
     .execute(conn)
@@ -447,7 +443,7 @@ pub async fn pending_invitations_for(
         practice_name: String,
         course: String,
         group_name: String,
-        table_number: Option<i64>,
+        subgroup_number: Option<i64>,
         owner_name: String,
         invited_at: DateTime<Utc>,
         submitted_at: DateTime<Utc>,
@@ -460,7 +456,7 @@ pub async fn pending_invitations_for(
             p.name AS practice_name,
             s.course,
             s.group_name,
-            s.table_number,
+            s.subgroup_number,
             owner_u.display_name AS owner_name,
             rm.invited_at,
             s.submitted_at,
@@ -493,7 +489,7 @@ pub async fn pending_invitations_for(
                 practice_name: r.practice_name,
                 course: r.course,
                 group_name: r.group_name,
-                table_number: r.table_number,
+                subgroup_number: r.subgroup_number,
                 owner_name: r.owner_name,
                 invited_at: r.invited_at,
                 expires_at,
@@ -662,24 +658,25 @@ pub async fn update_report_meta(
     pool: &SqlitePool,
     submission_id: &str,
     group_id: Option<&str>,
-    table_number: Option<i64>,
+    subgroup_number: Option<i64>,
 ) -> anyhow::Result<Option<SubmissionDetail>> {
-    let current: Option<(String, Option<String>, Option<i64>)> =
-        sqlx::query_as("SELECT practice_id, group_id, table_number FROM submissions WHERE id = ?1")
-            .bind(submission_id)
-            .fetch_optional(pool)
-            .await?;
+    let current: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT practice_id, group_id, subgroup_number FROM submissions WHERE id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(pool)
+    .await?;
 
-    let Some((practice_id, current_group, current_table)) = current else {
+    let Some((practice_id, current_group, current_subgroup)) = current else {
         return Ok(None);
     };
 
     let new_group = group_id.unwrap_or(current_group.as_deref().unwrap_or(""));
-    let new_table = table_number.or(current_table);
+    let new_subgroup = subgroup_number.or(current_subgroup);
 
-    if let Some(t) = new_table {
+    if let Some(t) = new_subgroup {
         let collision: Option<(String,)> = sqlx::query_as(
-            "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND table_number = ?3 AND id != ?4",
+            "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND subgroup_number = ?3 AND id != ?4",
         )
         .bind(&practice_id)
         .bind(new_group)
@@ -689,7 +686,7 @@ pub async fn update_report_meta(
         .await?;
 
         if collision.is_some() {
-            anyhow::bail!("Ya existe un informe para esa combinación de grupo y mesa");
+            anyhow::bail!("Ya existe un informe para esa combinación de grupo y subgrupo");
         }
     }
 
@@ -697,13 +694,13 @@ pub async fn update_report_meta(
         r#"
         UPDATE submissions
         SET group_id = COALESCE(?2, group_id),
-            table_number = ?3
+            subgroup_number = ?3
         WHERE id = ?1
         "#,
     )
     .bind(submission_id)
     .bind(group_id)
-    .bind(new_table)
+    .bind(new_subgroup)
     .execute(pool)
     .await?;
 
@@ -737,7 +734,7 @@ pub async fn submission_detail(
             s.course_id,
             s.group_id,
             COALESCE(c.submission_edit_hours, 4.0) AS submission_edit_hours,
-            s.table_number,
+            s.subgroup_number,
             s.student_comment
         FROM submissions s
         JOIN practices p ON p.id = s.practice_id
@@ -811,7 +808,7 @@ pub async fn submission_detail(
         editable_until: Some(editable_until),
         can_edit,
         measurements,
-        table_number: row.table_number,
+        subgroup_number: row.subgroup_number,
         members,
         result_tolerances,
         student_comment: row.student_comment,

@@ -177,8 +177,8 @@ pub(super) async fn create_group(
 ) -> Result<Json<db::LabGroup>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
     not_blank(&input.name, "nombre de grupo es requerido")?;
-    if !valid_group_table_count(input.table_count.unwrap_or(4)) {
-        return Err(AppError::bad_request("cantidad de mesas invalida"));
+    if !valid_subgroup_count(input.subgroup_count.unwrap_or(4)) {
+        return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
     Ok(Json(
         db::create_group(&state.pool, &course_id, input).await?,
@@ -198,8 +198,8 @@ pub(super) async fn update_group(
     )
     .await?;
     not_blank(&input.name, "nombre de grupo es requerido")?;
-    if !valid_group_table_count(input.table_count) {
-        return Err(AppError::bad_request("cantidad de mesas invalida"));
+    if !valid_subgroup_count(input.subgroup_count) {
+        return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
     let updated = db::update_group(&state.pool, &group_id, input)
         .await?
@@ -207,35 +207,8 @@ pub(super) async fn update_group(
     Ok(Json(updated))
 }
 
-fn valid_group_table_count(value: i64) -> bool {
+fn valid_subgroup_count(value: i64) -> bool {
     (1..=24).contains(&value)
-}
-
-pub(super) async fn create_subgroup(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
-    Path(course_id): Path<String>,
-    Json(input): Json<db::CreateSubgroup>,
-) -> Result<Json<db::PracticeSubgroup>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
-    not_blank(&input.name, "nombre de subgrupo es requerido")?;
-    not_blank(&input.practice_id, "practica es requerida")?;
-    not_blank(&input.group_id, "grupo es requerido")?;
-    if db::course_of_group(&state.pool, &input.group_id)
-        .await?
-        .as_deref()
-        != Some(&course_id)
-    {
-        return Err(AppError::bad_request("el grupo no es de este curso"));
-    }
-    db::create_subgroup(&state.pool, &course_id, input)
-        .await?
-        .map(Json)
-        .ok_or_else(|| {
-            AppError::bad_request(
-                "Solo se crean subgrupos de una practica publicada y habilitada en el curso.",
-            )
-        })
 }
 
 pub(super) async fn add_group_member(
@@ -310,19 +283,19 @@ pub(super) async fn remove_group_member_path(
     Ok(Json(Health { status: "ok" }))
 }
 
-pub(super) async fn set_practice_table(
+pub(super) async fn set_practice_subgroup(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(group_id): Path<String>,
-    Json(input): Json<db::SetPracticeTable>,
-) -> Result<Json<db::PracticeTableAssignment>, AppError> {
+    Json(input): Json<db::SetPracticeSubgroup>,
+) -> Result<Json<db::PracticeSubgroupAssignment>, AppError> {
     let user = current_user(&state, &headers).await?;
-    if input.practice_id.trim().is_empty() || !valid_group_table_count(input.table_number) {
-        return Err(AppError::bad_request("datos de mesa invalidos"));
+    if input.practice_id.trim().is_empty() || !valid_subgroup_count(input.subgroup_number) {
+        return Err(AppError::bad_request("datos de subgrupo invalidos"));
     }
-    let assignment = db::set_practice_table_assignment(&state.pool, &group_id, &user.id, input)
+    let assignment = db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input)
         .await?
-        .ok_or_else(|| AppError::bad_request("mesa no disponible para este grupo"))?;
+        .ok_or_else(|| AppError::bad_request("subgrupo no disponible para este grupo"))?;
     Ok(Json(assignment))
 }
 
@@ -420,10 +393,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn valid_group_table_count_range() {
-        assert!(valid_group_table_count(1));
-        assert!(valid_group_table_count(24));
-        assert!(!valid_group_table_count(0));
-        assert!(!valid_group_table_count(25));
+    fn valid_subgroup_count_range() {
+        assert!(valid_subgroup_count(1));
+        assert!(valid_subgroup_count(24));
+        assert!(!valid_subgroup_count(0));
+        assert!(!valid_subgroup_count(25));
     }
 }

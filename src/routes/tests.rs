@@ -215,7 +215,7 @@ impl TestApp {
             .post(
                 &format!("/academic/courses/{course_id}/groups"),
                 teacher,
-                json!({ "name": "Grupo 1", "table_count": 4 }),
+                json!({ "name": "Grupo 1", "subgroup_count": 4 }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{group}");
@@ -238,17 +238,17 @@ impl TestApp {
         student: &Session,
         course_id: &str,
         group_id: &str,
-        table_number: i64,
+        subgroup_number: i64,
     ) -> (StatusCode, Value) {
         let (status, table) = self
             .post(
-                &format!("/academic/groups/{group_id}/practice-table"),
+                &format!("/academic/groups/{group_id}/practice-subgroup"),
                 student,
-                json!({ "practice_id": "p1-partes", "table_number": table_number }),
+                json!({ "practice_id": "p1-partes", "subgroup_number": subgroup_number }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{table}");
-        self.submit_form(student, course_id, group_id, table_number)
+        self.submit_form(student, course_id, group_id, subgroup_number)
             .await
     }
 
@@ -257,7 +257,7 @@ impl TestApp {
         student: &Session,
         course_id: &str,
         group_id: &str,
-        table_number: i64,
+        subgroup_number: i64,
     ) -> (StatusCode, Value) {
         let (_, definition) = self
             .get("/practices/p1-partes/definition", Some(student))
@@ -277,7 +277,7 @@ impl TestApp {
                 "group_id": group_id,
                 "practice_id": "p1-partes",
                 "measurements": [{ "quantity_id": t1, "values": [5.0, 5.2, 4.9] }],
-                "table_number": table_number,
+                "subgroup_number": subgroup_number,
                 "student_results": [],
             }),
         )
@@ -332,12 +332,12 @@ async fn the_default_group_must_be_one_of_the_student() {
         .post(
             &format!("/academic/courses/{course_id}/groups"),
             &teacher,
-            json!({ "name": "Grupo 2", "table_count": 4 }),
+            json!({ "name": "Grupo 2", "subgroup_count": 4 }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{other}");
     let session = app.login(STUDENT).await;
-    let profile = |name: &str, group: &Value, table: i64| json!({ "display_name": name, "email": STUDENT.0, "default_group_id": group, "default_table_number": table });
+    let profile = |name: &str, group: &Value, table: i64| json!({ "display_name": name, "email": STUDENT.0, "default_group_id": group, "default_subgroup_number": table });
 
     let (status, _) = app
         .post("/auth/profile", &session, profile("Ana", &other["id"], 1))
@@ -365,14 +365,42 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(status, StatusCode::OK, "{me}");
     assert_eq!(me["display_name"], "Ana");
     assert_eq!(me["default_group_id"], json!(group_id));
-    assert_eq!(me["default_table_number"], 2);
+    assert_eq!(me["default_subgroup_number"], 2);
 
-    let taken = json!({ "display_name": "Otra", "email": TEACHER.0, "default_group_id": group_id, "default_table_number": 3 });
+    let taken = json!({ "display_name": "Otra", "email": TEACHER.0, "default_group_id": group_id, "default_subgroup_number": 3 });
     let (status, _) = app.post("/auth/profile", &session, taken).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (_, me) = app.get("/auth/me", Some(&session)).await;
     assert_eq!(me["user"]["display_name"], "Ana");
-    assert_eq!(me["user"]["default_table_number"], 2);
+    assert_eq!(me["user"]["default_subgroup_number"], 2);
+
+    let clear = |group: Value| json!({ "display_name": "Ana", "email": STUDENT.0, "default_group_id": group });
+    let (status, me) = app
+        .post("/auth/profile", &session, clear(json!(group_id)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["default_subgroup_number"], Value::Null);
+    let (_, me) = app.post("/auth/profile", &session, clear(json!(""))).await;
+    assert_eq!(me["default_group_id"], Value::Null);
+
+    app.post(
+        "/auth/profile",
+        &session,
+        profile("Ana", &json!(group_id), 2),
+    )
+    .await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{group_id}/members/{student_id}/remove"),
+            &teacher,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, me) = app.get("/auth/me", Some(&session)).await;
+    assert_eq!(me["user"]["default_group_id"], Value::Null);
+    assert_eq!(me["user"]["default_subgroup_number"], Value::Null);
 }
 
 #[tokio::test]
@@ -516,7 +544,7 @@ async fn a_teacher_manages_courses_groups_and_members() {
         .post(
             &format!("/academic/courses/{course_id}/groups"),
             &teacher,
-            json!({ "name": "Grupo 2", "table_count": 30 }),
+            json!({ "name": "Grupo 2", "subgroup_count": 30 }),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -524,7 +552,7 @@ async fn a_teacher_manages_courses_groups_and_members() {
         .post(
             &format!("/academic/groups/{group_id}"),
             &teacher,
-            json!({ "name": "Grupo A", "table_count": 6, "group_type": "practico" }),
+            json!({ "name": "Grupo A", "subgroup_count": 6, "group_type": "practico" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{group}");
@@ -533,7 +561,7 @@ async fn a_teacher_manages_courses_groups_and_members() {
         .post(
             &format!("/academic/groups/{group_id}"),
             &teacher,
-            json!({ "name": "Grupo A", "table_count": 0, "group_type": "practico" }),
+            json!({ "name": "Grupo A", "subgroup_count": 0, "group_type": "practico" }),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -548,34 +576,17 @@ async fn a_teacher_manages_courses_groups_and_members() {
 
     let (status, table) = app
         .post(
-            &format!("/academic/groups/{group_id}/practice-table"),
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
             &student,
-            json!({ "practice_id": "p1-partes", "table_number": 2 }),
+            json!({ "practice_id": "p1-partes", "subgroup_number": 2 }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{table}");
     let (status, _) = app
         .post(
-            &format!("/academic/groups/{group_id}/practice-table"),
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
             &student,
-            json!({ "practice_id": "p1-partes", "table_number": 99 }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    let (status, subgroup) = app
-        .post(
-            &format!("/academic/courses/{course_id}/subgroups"),
-            &teacher,
-            json!({ "practice_id": "p1-partes", "group_id": group_id, "name": "Mesa 1" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{subgroup}");
-    let (status, _) = app
-        .post(
-            &format!("/academic/courses/{course_id}/subgroups"),
-            &teacher,
-            json!({ "practice_id": "no-existe", "group_id": group_id, "name": "Mesa 1" }),
+            json!({ "practice_id": "p1-partes", "subgroup_number": 99 }),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -1090,8 +1101,9 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
 
     let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
     assert!(invitations.to_string().contains(&id));
-    let existing =
-        format!("/submissions/existing?practice_id=p1-partes&group_id={group_id}&table_number=2");
+    let existing = format!(
+        "/submissions/existing?practice_id=p1-partes&group_id={group_id}&subgroup_number=2"
+    );
     let (status, report) = app.get(&existing, Some(&partner)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(report["submission_id"], id.as_str());
@@ -1108,7 +1120,7 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
     let (status, none) = app
         .get(
             &format!(
-                "/submissions/existing?practice_id=p1-partes&group_id={group_id}&table_number=3"
+                "/submissions/existing?practice_id=p1-partes&group_id={group_id}&subgroup_number=3"
             ),
             Some(&student),
         )
@@ -1175,16 +1187,16 @@ async fn a_teacher_moves_a_report_to_another_table() {
         .post(
             &format!("/submissions/{id}/report"),
             &teacher,
-            json!({ "table_number": 3 }),
+            json!({ "subgroup_number": 3 }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{updated}");
-    assert_eq!(updated["table_number"], 3);
+    assert_eq!(updated["subgroup_number"], 3);
     let (status, _) = app
         .post(
             &format!("/submissions/{id}/report"),
             &student,
-            json!({ "table_number": 2 }),
+            json!({ "subgroup_number": 2 }),
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -1202,7 +1214,7 @@ async fn a_teacher_moves_a_report_to_another_table() {
         .post(
             &format!("/submissions/{id}/report"),
             &teacher,
-            json!({ "table_number": 2 }),
+            json!({ "subgroup_number": 2 }),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -1214,7 +1226,7 @@ async fn a_teacher_moves_a_report_to_another_table() {
         .post(
             "/submissions/no-existe/report",
             &teacher,
-            json!({ "table_number": 3 }),
+            json!({ "subgroup_number": 3 }),
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -1518,15 +1530,6 @@ async fn cross_course_references_are_rejected() {
         )
         .await;
     let other_group = other_group["id"].as_str().unwrap().to_string();
-
-    let (status, _) = app
-        .post(
-            &format!("/academic/courses/{course_id}/subgroups"),
-            &teacher,
-            json!({ "practice_id": "p1-partes", "group_id": other_group, "name": "Mesa 1" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let student = app.login(STUDENT).await;
     let (_, created) = app

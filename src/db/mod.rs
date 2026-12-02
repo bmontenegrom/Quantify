@@ -410,8 +410,8 @@ async fn ensure_lab_group_columns(pool: &SqlitePool) -> anyhow::Result<()> {
         .map(|row| row.get::<String, _>("name"))
         .collect();
 
-    if !columns.iter().any(|column| column == "table_count") {
-        sqlx::query("ALTER TABLE lab_groups ADD COLUMN table_count INTEGER NOT NULL DEFAULT 4")
+    if !columns.iter().any(|column| column == "subgroup_count") {
+        sqlx::query("ALTER TABLE lab_groups ADD COLUMN subgroup_count INTEGER NOT NULL DEFAULT 4")
             .execute(pool)
             .await?;
     }
@@ -443,7 +443,7 @@ async fn seed_course(pool: &SqlitePool, enable_library: bool) -> anyhow::Result<
 
     sqlx::query(
         r#"
-        INSERT INTO lab_groups (id, course_id, name, table_count, group_type, created_at)
+        INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at)
         VALUES (?1, ?2, 'Grupo 1', 4, 'regular', ?3)
         ON CONFLICT DO NOTHING
         "#,
@@ -856,6 +856,67 @@ mod tests {
             1
         );
         assert_eq!(count(&pool, "SELECT COUNT(*) FROM course_staff").await, 1);
+    }
+
+    #[tokio::test]
+    async fn migrate_renames_tables_to_subgroups() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        for sql in [
+            "ALTER TABLE lab_groups RENAME COLUMN subgroup_count TO table_count",
+            "ALTER TABLE submissions RENAME COLUMN subgroup_number TO table_number",
+            "ALTER TABLE practice_subgroup_assignments RENAME COLUMN subgroup_number TO table_number",
+            "ALTER TABLE practice_subgroup_assignments RENAME TO practice_table_assignments",
+            "ALTER TABLE group_members DROP COLUMN subgroup_number",
+            "CREATE TABLE user_default_tables (user_id TEXT NOT NULL, group_id TEXT NOT NULL, \
+             table_number INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(user_id, group_id))",
+            "CREATE TABLE practice_subgroups (id TEXT PRIMARY KEY)",
+            "CREATE TABLE practice_subgroup_members (subgroup_id TEXT NOT NULL)",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        sqlx::query("INSERT INTO user_default_tables VALUES (?1, ?2, 3, '2026-01-01')")
+            .bind(&student.id)
+            .bind(GROUP)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        migrate(&pool).await.unwrap();
+        migrate(&pool).await.unwrap();
+
+        let me = me_user(&pool, &student.id).await.unwrap().unwrap();
+        assert_eq!(me.default_subgroup_number, None);
+        sqlx::query("UPDATE users SET default_group_id = ?1 WHERE id = ?2")
+            .bind(GROUP)
+            .bind(&student.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let me = me_user(&pool, &student.id).await.unwrap().unwrap();
+        assert_eq!(me.default_subgroup_number, Some(3));
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM lab_groups WHERE subgroup_count = 4"
+            )
+            .await,
+            count(&pool, "SELECT COUNT(*) FROM lab_groups").await
+        );
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
+                ('user_default_tables', 'practice_table_assignments', 'practice_subgroups', 'practice_subgroup_members')")
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM submissions WHERE subgroup_number IS NULL"
+            )
+            .await,
+            count(&pool, "SELECT COUNT(*) FROM submissions").await
+        );
     }
 
     async fn count(pool: &SqlitePool, sql: &str) -> i64 {

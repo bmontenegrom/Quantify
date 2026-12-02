@@ -629,7 +629,7 @@ async fn create_form_submission_persists_and_reads_back() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -667,7 +667,7 @@ async fn create_form_submission_persists_and_reads_back() {
             operator_instruments: None,
         }],
         meta: Some(serde_json::json!({ "q1": { "bins": 8, "discarded": [9.9] } })),
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -698,7 +698,7 @@ async fn create_form_submission_trims_and_persists_student_comment() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -736,7 +736,7 @@ async fn create_form_submission_trims_and_persists_student_comment() {
             operator_instruments: None,
         }],
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: comment.map(String::from),
         practice_version: None,
@@ -779,7 +779,7 @@ async fn create_form_submission_persists_optional_student_result() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -817,7 +817,7 @@ async fn create_form_submission_persists_optional_student_result() {
             operator_instruments: None,
         }],
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![db::StudentResultInput {
             symbol: "g1".into(),
             value: 9.8,
@@ -850,7 +850,7 @@ async fn create_form_submission_rejects_unknown_student_result_symbol() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -888,7 +888,7 @@ async fn create_form_submission_rejects_unknown_student_result_symbol() {
             operator_instruments: None,
         }],
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![db::StudentResultInput {
             symbol: "no-existe".into(),
             value: 1.0,
@@ -920,7 +920,7 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -973,7 +973,7 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
             ]),
         }],
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -1038,7 +1038,7 @@ async fn point_based_submission_stores_point_index_per_point() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -1120,7 +1120,7 @@ async fn point_based_submission_stores_point_index_per_point() {
             },
         ],
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -1180,7 +1180,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -1245,7 +1245,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
             },
         ],
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -1296,7 +1296,7 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -1334,7 +1334,7 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
             operator_instruments: None,
         }],
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -1387,7 +1387,7 @@ async fn cancel_submission_deletes_and_frees_table() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -1425,7 +1425,7 @@ async fn cancel_submission_deletes_and_frees_table() {
             operator_instruments: None,
         }],
         meta: None,
-        table_number: Some(1),
+        subgroup_number: Some(1),
         student_results: vec![db::StudentResultInput {
             symbol: "g1".into(),
             value: 9.8,
@@ -1461,7 +1461,7 @@ async fn cancel_submission_deletes_and_frees_table() {
 
     let recreated = create_form_submission(&pool, &user, mk()).await.unwrap();
     assert_ne!(recreated.id, created.id);
-    assert_eq!(recreated.table_number, Some(1));
+    assert_eq!(recreated.subgroup_number, Some(1));
 }
 
 #[tokio::test]
@@ -1482,7 +1482,7 @@ async fn update_form_submission_replaces_student_comment() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -1521,7 +1521,7 @@ async fn update_form_submission_replaces_student_comment() {
         practice_id: "p1-partes".into(),
         measurements: measurements.clone(),
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -1604,7 +1604,7 @@ async fn create_form_submission_rejects_unknown_course_and_rolls_back() {
             operator_instruments: None,
         }],
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -1638,7 +1638,7 @@ async fn a_student_submits_only_at_their_assigned_table() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -1672,7 +1672,7 @@ async fn a_student_submits_only_at_their_assigned_table() {
         .unwrap()
         .id
         .clone();
-    let mk = |table_number| FormSubmissionInput {
+    let mk = |subgroup_number| FormSubmissionInput {
         course_id: course.id.clone(),
         group_id: group.id.clone(),
         practice_id: "p1-partes".into(),
@@ -1687,7 +1687,7 @@ async fn a_student_submits_only_at_their_assigned_table() {
             operator_instruments: None,
         }],
         meta: None,
-        table_number,
+        subgroup_number,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -1704,14 +1704,14 @@ async fn a_student_submits_only_at_their_assigned_table() {
             .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "No tenés una mesa asignada para esta práctica. Pedile al docente que te asigne una mesa."
+            "No tenés un subgrupo asignado para esta práctica. Pedile al docente que te asigne un subgrupo."
         );
     }
-    db::set_user_default_table(
+    db::set_user_default_subgroup(
         &mut pool.acquire().await.unwrap(),
         &student.id,
         &group.id,
-        4,
+        Some(4),
     )
     .await
     .unwrap()
@@ -1721,7 +1721,7 @@ async fn a_student_submits_only_at_their_assigned_table() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "Tu mesa asignada para esta práctica es la 4, no la 3. Elegí tu mesa en el formulario y volvé a entregar: lo que cargaste queda guardado como borrador."
+        "Tu subgrupo asignado para esta práctica es el 4, no el 3. Elegí tu subgrupo en el formulario y volvé a entregar: lo que cargaste queda guardado como borrador."
     );
     let partner = db::create_user(
         &pool,
@@ -1747,11 +1747,11 @@ async fn a_student_submits_only_at_their_assigned_table() {
     .await
     .unwrap()
     .unwrap();
-    db::set_user_default_table(
+    db::set_user_default_subgroup(
         &mut pool.acquire().await.unwrap(),
         &partner.id,
         &group.id,
-        4,
+        Some(4),
     )
     .await
     .unwrap()
@@ -1768,7 +1768,7 @@ async fn a_student_submits_only_at_their_assigned_table() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "No se pudo invitar a los integrantes de tu mesa, así que la entrega no se guardó. Lo que cargaste queda guardado como borrador: volvé a entregar en un momento."
+        "No se pudo invitar a los integrantes de tu subgrupo, así que la entrega no se guardó. Lo que cargaste queda guardado como borrador: volvé a entregar en un momento."
     );
     let subs: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
         .fetch_one(&pool)
@@ -1782,7 +1782,7 @@ async fn a_student_submits_only_at_their_assigned_table() {
     let detail = create_form_submission(&pool, &student, mk(Some(4)))
         .await
         .unwrap();
-    assert_eq!(detail.table_number, Some(4));
+    assert_eq!(detail.subgroup_number, Some(4));
     let invitations = db::pending_invitations_for(&pool, &partner.id)
         .await
         .unwrap();
@@ -1792,7 +1792,7 @@ async fn a_student_submits_only_at_their_assigned_table() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "Ya existe un informe para la mesa 4 en esta práctica. Si sos parte de esa mesa, aceptá la invitación desde tus notificaciones."
+        "Ya existe un informe para el subgrupo 4 en esta práctica. Si sos parte de ese subgrupo, aceptá la invitación desde tus notificaciones."
     );
 }
 
@@ -3537,7 +3537,7 @@ async fn editing_a_published_practice_does_not_change_old_submissions() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -3582,7 +3582,7 @@ async fn editing_a_published_practice_does_not_change_old_submissions() {
         practice_id: "p1-partes".into(),
         measurements: measurements.clone(),
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -3721,7 +3721,7 @@ async fn a_practice_without_a_published_version_rejects_submissions() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -3746,7 +3746,7 @@ async fn a_practice_without_a_published_version_rejects_submissions() {
             practice_id: "p1-estadistica".into(),
             measurements: vec![],
             meta: None,
-            table_number: None,
+            subgroup_number: None,
             student_results: vec![],
             student_comment: None,
             practice_version: None,
@@ -3775,7 +3775,7 @@ async fn a_retired_quantity_stays_in_the_submissions_that_used_it() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -3822,7 +3822,7 @@ async fn a_retired_quantity_stays_in_the_submissions_that_used_it() {
         practice_id: practice.into(),
         measurements,
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
@@ -4513,7 +4513,7 @@ async fn a_submission_stores_and_computes_the_fixed_value_not_the_sent_one() {
         &course.id,
         db::CreateGroup {
             name: "Grupo 1".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: None,
         },
     )
@@ -4547,7 +4547,7 @@ async fn a_submission_stores_and_computes_the_fixed_value_not_the_sent_one() {
             ..Default::default()
         }],
         meta: None,
-        table_number: None,
+        subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,

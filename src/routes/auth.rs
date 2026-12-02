@@ -130,15 +130,22 @@ pub(super) async fn update_profile(
         return Err(AppError::bad_request("datos de usuario invalidos"));
     }
     let mut tx = db::begin_write(&state.pool).await?;
-    if let Some(group_id) = input.default_group_id.as_deref().filter(|s| !s.is_empty()) {
-        db::set_user_default_group(&mut tx, &user.id, group_id)
-            .await?
-            .ok_or_else(|| AppError::bad_request("no perteneces a ese grupo"))?;
-        if let Some(table_number) = input.default_table_number {
-            db::set_user_default_table(&mut tx, &user.id, group_id, table_number)
+    match input.default_group_id.as_deref() {
+        Some("") => db::clear_user_default_group(&mut tx, &user.id).await?,
+        Some(group_id) => {
+            db::set_user_default_group(&mut tx, &user.id, group_id)
                 .await?
-                .ok_or_else(|| AppError::bad_request("mesa no disponible para este grupo"))?;
+                .ok_or_else(|| AppError::bad_request("no perteneces a ese grupo"))?;
+            db::set_user_default_subgroup(
+                &mut tx,
+                &user.id,
+                group_id,
+                input.default_subgroup_number,
+            )
+            .await?
+            .ok_or_else(|| AppError::bad_request("subgrupo no disponible para este grupo"))?;
         }
+        None => {}
     }
 
     if !db::update_own_profile(&mut tx, &user.id, &input.email, &input.display_name)

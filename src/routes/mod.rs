@@ -120,7 +120,6 @@ pub fn api_router(state: SharedState) -> Router {
         .route("/academic/courses/{id}", post(update_course))
         .route("/academic/groups/{id}", post(update_group))
         .route("/academic/courses/{id}/groups", post(create_group))
-        .route("/academic/courses/{id}/subgroups", post(create_subgroup))
         .route(
             "/academic/courses/{id}/practices",
             post(enable_course_practice),
@@ -141,8 +140,8 @@ pub fn api_router(state: SharedState) -> Router {
             post(remove_group_member),
         )
         .route(
-            "/academic/groups/{id}/practice-table",
-            post(set_practice_table),
+            "/academic/groups/{id}/practice-subgroup",
+            post(set_practice_subgroup),
         )
         .route(
             "/academic/groups/{group_id}/members/{user_id}/remove",

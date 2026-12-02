@@ -14,7 +14,7 @@ pub struct FormSubmissionInput {
     #[serde(default)]
     pub meta: Option<serde_json::Value>,
     #[serde(default)]
-    pub table_number: Option<i64>,
+    pub subgroup_number: Option<i64>,
     #[serde(default)]
     pub student_results: Vec<crate::db::StudentResultInput>,
     #[serde(default)]
@@ -122,7 +122,7 @@ pub async fn create_form_submission(
     user: &AuthUser,
     input: FormSubmissionInput,
 ) -> anyhow::Result<db::SubmissionDetail> {
-    let table_number = resolve_table(pool, user, &input).await?;
+    let subgroup_number = resolve_subgroup(pool, user, &input).await?;
     let crate::practices::PracticeVersion {
         id: version_id,
         definition,
@@ -147,7 +147,7 @@ pub async fn create_form_submission(
         student_results: &input.student_results,
         user_id: &user.id,
         version_id: &version_id,
-        table_number,
+        subgroup_number,
         student_comment,
         now,
     };
@@ -158,47 +158,47 @@ pub async fn create_form_submission(
         .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
 }
 
-async fn resolve_table(
+async fn resolve_subgroup(
     pool: &sqlx::SqlitePool,
     user: &AuthUser,
     input: &FormSubmissionInput,
 ) -> anyhow::Result<Option<i64>> {
     if user.role.is_staff() {
-        return Ok(input.table_number);
+        return Ok(input.subgroup_number);
     }
-    let assigned = db::resolve_user_table(pool, &user.id, &input.group_id, &input.practice_id)
+    let assigned = db::resolve_user_subgroup(pool, &user.id, &input.group_id, &input.practice_id)
         .await?
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "No tenés una mesa asignada para esta práctica. \
-                 Pedile al docente que te asigne una mesa."
+                "No tenés un subgrupo asignado para esta práctica. \
+                 Pedile al docente que te asigne un subgrupo."
             )
         })?;
-    match input.table_number {
+    match input.subgroup_number {
         Some(t) if t != assigned => anyhow::bail!(
-            "Tu mesa asignada para esta práctica es la {assigned}, no la {t}. \
-             Elegí tu mesa en el formulario y volvé a entregar: lo que cargaste queda \
+            "Tu subgrupo asignado para esta práctica es el {assigned}, no el {t}. \
+             Elegí tu subgrupo en el formulario y volvé a entregar: lo que cargaste queda \
              guardado como borrador."
         ),
         _ => Ok(Some(assigned)),
     }
 }
 
-async fn check_table(
+async fn check_subgroup(
     conn: &mut sqlx::SqliteConnection,
     row: &NewSubmission<'_>,
 ) -> anyhow::Result<()> {
-    let Some(t) = row.table_number else {
+    let Some(t) = row.subgroup_number else {
         return Ok(());
     };
-    let table_count: Option<(i64,)> =
-        sqlx::query_as("SELECT table_count FROM lab_groups WHERE id = ?1")
+    let subgroup_count: Option<(i64,)> =
+        sqlx::query_as("SELECT subgroup_count FROM lab_groups WHERE id = ?1")
             .bind(row.group_id)
             .fetch_optional(&mut *conn)
             .await?;
-    if let Some((count,)) = table_count {
+    if let Some((count,)) = subgroup_count {
         if t < 1 || t > count {
-            anyhow::bail!("El número de mesa {t} no es válido para este grupo (1..={count})");
+            anyhow::bail!("El número de subgrupo {t} no es válido para este grupo (1..={count})");
         }
     }
     if db::find_existing_report(&mut *conn, row.practice_id, row.group_id, t)
@@ -206,8 +206,8 @@ async fn check_table(
         .is_some()
     {
         anyhow::bail!(
-            "Ya existe un informe para la mesa {t} en esta práctica. \
-             Si sos parte de esa mesa, aceptá la invitación desde tus notificaciones."
+            "Ya existe un informe para el subgrupo {t} en esta práctica. \
+             Si sos parte de ese subgrupo, aceptá la invitación desde tus notificaciones."
         );
     }
     Ok(())
@@ -243,7 +243,7 @@ async fn write_submission(
     prepared: &Prepared,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
-    check_table(&mut tx, row).await?;
+    check_subgroup(&mut tx, row).await?;
     insert_submission(&mut tx, row, prepared).await?;
     insert_owner(&mut tx, row.id, row.user_id, row.now).await?;
     invite_table(&mut tx, row).await?;
@@ -259,10 +259,10 @@ async fn invite_table(
     conn: &mut sqlx::SqliteConnection,
     row: &NewSubmission<'_>,
 ) -> anyhow::Result<()> {
-    let Some(t) = row.table_number else {
+    let Some(t) = row.subgroup_number else {
         return Ok(());
     };
-    db::invite_table_members(
+    db::invite_subgroup_members(
         conn,
         row.id,
         row.group_id,
@@ -278,11 +278,11 @@ async fn invite_table(
             submission_id = row.id,
             group_id = row.group_id,
             practice_id = row.practice_id,
-            table_number = t,
-            "no se pudo invitar a la mesa"
+            subgroup_number = t,
+            "no se pudo invitar al subgrupo"
         );
         anyhow::anyhow!(
-            "No se pudo invitar a los integrantes de tu mesa, así que la entrega no se guardó. \
+            "No se pudo invitar a los integrantes de tu subgrupo, así que la entrega no se guardó. \
              Lo que cargaste queda guardado como borrador: volvé a entregar en un momento."
         )
     })
@@ -296,7 +296,7 @@ struct NewSubmission<'a> {
     student_results: &'a [db::StudentResultInput],
     user_id: &'a str,
     version_id: &'a str,
-    table_number: Option<i64>,
+    subgroup_number: Option<i64>,
     student_comment: Option<&'a str>,
     now: chrono::DateTime<Utc>,
 }
@@ -311,7 +311,7 @@ async fn insert_submission(
         INSERT INTO submissions (
             id, student_name, group_name, course, practice_id, file_name, csv_path,
             analysis_json, status, submitted_at, submitted_by_user_id, course_id, group_id,
-            entry_mode, measurement_meta_json, table_number, student_comment,
+            entry_mode, measurement_meta_json, subgroup_number, student_comment,
             practice_version_id
         )
         SELECT
@@ -346,7 +346,7 @@ async fn insert_submission(
     .bind(&prepared.analysis_json)
     .bind(row.now)
     .bind(&prepared.meta_json)
-    .bind(row.table_number)
+    .bind(row.subgroup_number)
     .bind(row.student_comment)
     .bind(row.version_id)
     .execute(&mut *conn)
@@ -354,7 +354,7 @@ async fn insert_submission(
     .map_err(|e| {
         if e.to_string().contains("UNIQUE constraint failed") {
             anyhow::anyhow!(
-                "Otro integrante ya creó el informe de esta mesa. \
+                "Otro integrante ya creó el informe de este subgrupo. \
                  Aceptá la invitación desde tus notificaciones."
             )
         } else {
