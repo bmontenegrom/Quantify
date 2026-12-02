@@ -129,6 +129,17 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      confirmar crea usuarios, inscribe al curso y al grupo en una transacción. Reimportar no duplica.
    - `users.must_change_password`; login acepta email o usuario (cédula); primer ingreso pide clave
      nueva y email. Nombre: se guarda tal cual (mayúsculas) y se muestra en formato título.
+   - **Alumnos que ya tienen cuenta:** se buscan por cédula y, si no la tienen cargada, por email.
+     Si la cuenta existe (por ejemplo, porque cursó otra materia o ya estaba en otro curso), no se
+     crea otra ni se le cambia la clave, el nombre ni el email: solo se la inscribe al curso y al
+     grupo que faltan. Una cuenta encontrada por email sin cédula se completa con la cédula del
+     ODS. Casos que van a la vista previa como aviso, sin tocar nada:
+     - la cédula ya es de un usuario que no es estudiante;
+     - el email coincide con una cuenta, pero la cédula es otra;
+     - la misma cédula aparece dos veces en el archivo;
+     - el alumno ya está en otro grupo de ese curso. Se informa y el docente decide si lo mueve.
+   - Tests con un ODS sintético que cubra alumnos nuevos, existentes en otro curso, ya inscriptos
+     (reimportar) y los conflictos de arriba.
 
 ### Fase 4 — Expresión del resultado
 
@@ -229,6 +240,30 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     - La vista se puede filtrar por fecha de cierre (PR 21): solo cuentan como faltas las prácticas
       ya cerradas para su grupo. Ausencia justificada o un mínimo de asistencia en el estado del
       curso: solo si aparece el caso.
+
+### Fase 9b — Institutos o cátedras
+
+30. **`feat(institutos): cursos agrupados por instituto o cátedra`** (después de la PR 3 #195;
+    conviene antes de la importación, la PR 8, porque decide quién crea los cursos).
+    - Tabla `institutes(id, name)`, y `courses.institute_id`. La migración crea un instituto por
+      defecto con todos los cursos que ya existen.
+    - Personal por instituto: `institute_staff(institute_id, user_id, manager)`. El admin asigna uno
+      o más administradores por instituto. Quien administra un instituto crea cursos dentro de él,
+      asigna docentes (comunes o administradores) a esos cursos y ve todos los cursos del instituto.
+      El personal de cada curso sigue en `course_staff(course_id, user_id, manager)`.
+    - Una persona puede tener roles distintos en distintos institutos y cursos: administrar un
+      instituto, administrar un curso de otro y ser docente común en un tercero. Los permisos se
+      resuelven por recurso:
+      - es admin global;
+      - administra el instituto del curso;
+      - administra el curso;
+      - es personal del curso.
+    - Los docentes y los administradores quedan compartimentados: cada uno ve el personal, los
+      cursos y los estudiantes de sus institutos.
+    - El catálogo de prácticas podría pasar a ser por instituto, con plantillas compartidas. Se
+      decide al planificar la PR.
+    - UI: pestaña o selector de instituto; "Nuevo curso" pasa a quien administra el instituto;
+      panel "Personal del instituto".
 
 ### Fase 10 — Cierre
 
