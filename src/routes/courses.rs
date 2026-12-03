@@ -300,6 +300,24 @@ pub(super) async fn set_practice_subgroup(
     Ok(Json(assignment))
 }
 
+pub(super) async fn assign_subgroups(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(group_id): Path<String>,
+    Json(input): Json<db::AssignSubgroups>,
+) -> Result<Json<Health>, AppError> {
+    require_course_staff(
+        &state,
+        &headers,
+        &group_course(&state, &headers, &group_id).await?,
+    )
+    .await?;
+    db::assign_subgroups(&state.pool, &group_id, input)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    Ok(Json(Health { status: "ok" }))
+}
+
 #[derive(serde::Deserialize)]
 pub(super) struct SubgroupNameInput {
     name: String,

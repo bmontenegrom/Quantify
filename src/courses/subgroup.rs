@@ -144,3 +144,109 @@ pub async fn set_subgroup_name(
     .rows_affected();
     Ok(written > 0)
 }
+
+#[derive(Debug, Deserialize)]
+pub struct SubgroupAssignment {
+    pub user_id: String,
+    pub subgroup_number: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AssignSubgroups {
+    #[serde(default)]
+    pub practice_id: Option<String>,
+    pub assignments: Vec<SubgroupAssignment>,
+}
+
+pub async fn assign_subgroups(
+    pool: &SqlitePool,
+    group_id: &str,
+    input: AssignSubgroups,
+) -> anyhow::Result<()> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let Some((course_id, count)): Option<(String, i64)> =
+        sqlx::query_as("SELECT course_id, subgroup_count FROM lab_groups WHERE id = ?1")
+            .bind(group_id)
+            .fetch_optional(&mut *tx)
+            .await?
+    else {
+        anyhow::bail!("El grupo no existe.");
+    };
+    if let Some(practice_id) = &input.practice_id {
+        let enabled: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM course_practices WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE",
+        )
+        .bind(&course_id)
+        .bind(practice_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if enabled.is_none() {
+            anyhow::bail!("La práctica no está habilitada en el curso.");
+        }
+    }
+    let now = Utc::now();
+    for assignment in &input.assignments {
+        let member: Option<(String,)> = sqlx::query_as(
+            "SELECT u.display_name FROM group_members gm JOIN users u ON u.id = gm.user_id \
+             WHERE gm.group_id = ?1 AND gm.user_id = ?2",
+        )
+        .bind(group_id)
+        .bind(&assignment.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((name,)) = member else {
+            anyhow::bail!("Hay un estudiante en la lista que no es integrante del grupo.");
+        };
+        if let Some(n) = assignment.subgroup_number {
+            if !(1..=count).contains(&n) {
+                anyhow::bail!("El subgrupo {n} de {name} no existe en este grupo (1..={count}).");
+            }
+        }
+        match (&input.practice_id, assignment.subgroup_number) {
+            (None, number) => {
+                sqlx::query(
+                    "UPDATE group_members SET subgroup_number = ?3 WHERE group_id = ?1 AND user_id = ?2",
+                )
+                .bind(group_id)
+                .bind(&assignment.user_id)
+                .bind(number)
+                .execute(&mut *tx)
+                .await?;
+            }
+            (Some(practice_id), Some(number)) => {
+                sqlx::query(
+                    r#"
+                    INSERT INTO practice_subgroup_assignments (
+                        course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at
+                    )
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+                    ON CONFLICT(practice_id, group_id, user_id) DO UPDATE SET
+                        subgroup_number = excluded.subgroup_number,
+                        updated_at = excluded.updated_at
+                    "#,
+                )
+                .bind(&course_id)
+                .bind(practice_id)
+                .bind(group_id)
+                .bind(&assignment.user_id)
+                .bind(number)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            }
+            (Some(practice_id), None) => {
+                sqlx::query(
+                    "DELETE FROM practice_subgroup_assignments \
+                     WHERE practice_id = ?1 AND group_id = ?2 AND user_id = ?3",
+                )
+                .bind(practice_id)
+                .bind(group_id)
+                .bind(&assignment.user_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}

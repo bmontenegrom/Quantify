@@ -147,6 +147,7 @@ pub fn api_router(state: SharedState) -> Router {
             "/academic/groups/{id}/subgroups/{number}/name",
             post(set_subgroup_name),
         )
+        .route("/academic/groups/{id}/subgroups", post(assign_subgroups))
         .route(
             "/academic/groups/{group_id}/members/{user_id}/remove",
             post(remove_group_member_path),

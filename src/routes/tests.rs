@@ -1240,6 +1240,112 @@ async fn subgroup_members_and_staff_name_a_subgroup() {
 }
 
 #[tokio::test]
+async fn staff_assign_usual_subgroups_and_practice_exceptions() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    let third_id = app.new_student(&teacher, "tercero@quantify.local").await;
+    for id in [&partner_id, &third_id] {
+        app.enroll(&teacher, &course_id, &group_id, id).await;
+    }
+    let student = app.login(STUDENT).await;
+    let profile = |n: i64| json!({ "display_name": "Ana", "email": STUDENT.0, "default_group_id": group_id, "default_subgroup_number": n });
+    app.post("/auth/profile", &student, profile(2)).await;
+    let uri = format!("/academic/groups/{group_id}/subgroups");
+    let member_subgroups = |context: &Value| {
+        context["courses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|c| c["groups"].as_array().unwrap().clone())
+            .find(|g| g["id"] == json!(group_id))
+            .unwrap()["member_subgroups"]
+            .clone()
+    };
+
+    let (status, body) = app
+        .post(
+            &uri,
+            &teacher,
+            json!({ "assignments": [
+                { "user_id": student_id, "subgroup_number": 3 },
+                { "user_id": partner_id, "subgroup_number": 1 },
+                { "user_id": third_id, "subgroup_number": null },
+            ] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert_eq!(
+        member_subgroups(&context),
+        json!({ student_id.clone(): 3, partner_id.clone(): 1 })
+    );
+    let (status, body) = app.post("/auth/profile", &student, profile(2)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "Ya tenés el subgrupo 3 en este grupo. Para cambiarlo, pedile al docente."
+    );
+
+    let partner = app
+        .login(("companero@quantify.local", "clave-segura"))
+        .await;
+    let exception = |n: Value| json!({ "practice_id": "p1-partes", "assignments": [{ "user_id": partner_id, "subgroup_number": n }] });
+    let (status, body) = app.post(&uri, &teacher, exception(json!(3))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert!(context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["subgroup_assignments"].as_array().unwrap().clone())
+        .any(|a| a["user_id"] == json!(partner_id) && a["subgroup_number"] == 3));
+    let (status, body) = app.submit_form(&partner, &course_id, &group_id, 1).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = app.submit_form(&partner, &course_id, &group_id, 3).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = app.post(&uri, &teacher, exception(Value::Null)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert!(context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["subgroup_assignments"].as_array().unwrap().clone())
+        .all(|a| a["user_id"] != json!(partner_id)));
+
+    let (status, _) = app.post(&uri, &student, json!({ "assignments": [] })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    app.new_user(&admin, "ajeno@quantify.local", "docente")
+        .await;
+    let outsider = app.login(("ajeno@quantify.local", "clave-segura")).await;
+    let (status, _) = app
+        .post(&uri, &outsider, json!({ "assignments": [] }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    for bad in [
+        json!({ "assignments": [
+            { "user_id": partner_id, "subgroup_number": 2 },
+            { "user_id": "no-existe", "subgroup_number": 1 },
+        ] }),
+        json!({ "assignments": [
+            { "user_id": partner_id, "subgroup_number": 2 },
+            { "user_id": third_id, "subgroup_number": 9 },
+        ] }),
+        json!({ "practice_id": "no-existe", "assignments": [{ "user_id": partner_id, "subgroup_number": 2 }] }),
+    ] {
+        let (status, body) = app.post(&uri, &teacher, bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert_eq!(member_subgroups(&context)[&partner_id], 1);
+}
+
+#[tokio::test]
 async fn leaving_the_group_drops_pending_invitations() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
