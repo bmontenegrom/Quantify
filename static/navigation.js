@@ -9,6 +9,7 @@ import { renderGroupsPage } from "./groups.js";
 import { renderCoursesPage } from "./courses.js";
 import { closeStudentWorkspace } from "./students.js";
 import { closeGroupWorkspace } from "./groups.js";
+import { canLeaveBoard } from "./group-board.js";
 import { closeCourseWorkspace } from "./courses.js";
 
 export function selectView(view) {
@@ -98,6 +99,7 @@ export function highlightPracticeNav() {
 
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => {
+    if (!canLeaveBoard(null)) return;
     closeSidebarOnMobile();
     import("./forms.js").then(({ exitEditMode }) => exitEditMode()).catch(showError);
     if (tab.dataset.view === "students" && state.activeStudentId) {

@@ -307,6 +307,7 @@ export function openGroupWorkspace(groupId) {
 }
 
 export function closeGroupWorkspace() {
+  if (!canLeaveBoard(null)) return;
   state.activeGroupId = null;
   state.groupActionStatus = "";
   state.subgroupNameStatus = "";

@@ -215,6 +215,15 @@ pub async fn assign_subgroups(
                 .bind(number)
                 .execute(&mut *tx)
                 .await?;
+                sqlx::query(
+                    "DELETE FROM practice_subgroup_assignments \
+                     WHERE group_id = ?1 AND user_id = ?2 AND subgroup_number = ?3",
+                )
+                .bind(group_id)
+                .bind(&assignment.user_id)
+                .bind(number)
+                .execute(&mut *tx)
+                .await?;
             }
             (Some(practice_id), Some(number)) => {
                 sqlx::query(

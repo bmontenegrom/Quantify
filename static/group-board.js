@@ -14,7 +14,11 @@ function boardFor(group) {
 const DISCARD = "Hay cambios sin guardar en el tablero de subgrupos. ¿Descartarlos?";
 
 export function canLeaveBoard(groupId) {
-  return board.groupId === groupId || !board.moves.size || window.confirm(DISCARD);
+  if (board.groupId === groupId || !board.moves.size) return true;
+  if (!window.confirm(DISCARD)) return false;
+  board.moves.clear();
+  board.selected.clear();
+  return true;
 }
 
 function courseOf(group) {
@@ -131,6 +135,9 @@ function rememberSaved(course, group, practiceId, assignments) {
     if (!practiceId) {
       if (subgroup_number == null) delete group.member_subgroups[user_id];
       else group.member_subgroups[user_id] = subgroup_number;
+      course.subgroup_assignments = (course.subgroup_assignments ?? []).filter(
+        (a) => !(a.group_id === group.id && a.user_id === user_id && a.subgroup_number === subgroup_number),
+      );
       continue;
     }
     const list = (course.subgroup_assignments ??= []);
@@ -154,6 +161,9 @@ export function wireGroupBoard(container, group, rerender) {
   const b = boardFor(group);
   const { course, stored } = sourceGroup(group);
   const usualOf = (id) => stored.member_subgroups?.[id] ?? null;
+  const isMember = (id) => stored.members.some((m) => m.id === id);
+  for (const id of [...b.moves.keys()]) if (!isMember(id)) b.moves.delete(id);
+  for (const id of [...b.selected]) if (!isMember(id)) b.selected.delete(id);
 
   container.querySelector("[data-board-practice]")?.addEventListener("change", (event) => {
     if (b.moves.size && !window.confirm(DISCARD)) {
@@ -212,7 +222,7 @@ export function wireGroupBoard(container, group, rerender) {
       } catch {
         return;
       }
-      if (!Array.isArray(ids) || !ids.every((id) => stored.members.some((m) => m.id === id))) return;
+      if (!Array.isArray(ids) || !ids.every(isMember)) return;
       moveTo(course, stored, ids, target(columnEl.dataset.boardColumn));
       b.status = "";
       rerender();

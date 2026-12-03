@@ -73,6 +73,9 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.selectOption("#group-board [data-board-practice]", "");
   assert((await page.inputValue("#group-board [data-board-practice]")) === practice, "al cancelar debía seguir en la práctica");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.click("#group-workspace-back");
+  assert(await page.locator("#group-board").isVisible(), "al cancelar, «Volver» debía dejar abierto el grupo");
   await save();
   assert(!(await page.locator(cardIn(2, "Bruno Prueba")).textContent()).includes("excepción"), "la excepción de Bruno debía borrarse");
 

@@ -1307,15 +1307,26 @@ async fn staff_assign_usual_subgroups_and_practice_exceptions() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, body) = app.submit_form(&partner, &course_id, &group_id, 3).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let no_exception = |context: &Value| {
+        context["courses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|c| c["subgroup_assignments"].as_array().unwrap().clone())
+            .all(|a| a["user_id"] != json!(partner_id))
+    };
     let (status, _) = app.post(&uri, &teacher, exception(json!(1))).await;
     assert_eq!(status, StatusCode::OK);
     let (_, context) = app.get("/academic/context", Some(&teacher)).await;
-    assert!(context["courses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|c| c["subgroup_assignments"].as_array().unwrap().clone())
-        .all(|a| a["user_id"] != json!(partner_id)));
+    assert!(no_exception(&context));
+    let usual =
+        |n: i64| json!({ "assignments": [{ "user_id": partner_id, "subgroup_number": n }] });
+    app.post(&uri, &teacher, exception(json!(3))).await;
+    let (status, _) = app.post(&uri, &teacher, usual(3)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert!(no_exception(&context));
+    app.post(&uri, &teacher, usual(1)).await;
 
     let (status, _) = app.post(&uri, &student, json!({ "assignments": [] })).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
