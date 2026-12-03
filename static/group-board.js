@@ -8,8 +8,15 @@ function boardFor(group) {
   if (board.groupId !== group.id) {
     board = { groupId: group.id, practiceId: "", moves: new Map(), selected: new Set(), status: "" };
   }
+  const isMember = (id) => group.members.some((m) => m.id === id);
+  for (const id of [...board.moves.keys()]) if (!isMember(id)) board.moves.delete(id);
+  for (const id of [...board.selected]) if (!isMember(id)) board.selected.delete(id);
   return board;
 }
+
+window.addEventListener("beforeunload", (event) => {
+  if (board.moves.size) event.preventDefault();
+});
 
 const DISCARD = "Hay cambios sin guardar en el tablero de subgrupos. ¿Descartarlos?";
 
@@ -94,7 +101,7 @@ export function renderGroupBoard(group) {
             .join("")}
         </select>
       </label>
-      <button type="button" data-board-distribute>Repartir</button>
+      <button type="button" data-board-distribute ${b.practiceId ? "disabled" : ""}>Repartir</button>
       <button type="button" data-board-save ${b.moves.size ? "" : "disabled"}>Guardar cambios</button>
       <button type="button" data-board-discard ${b.moves.size ? "" : "disabled"}>Descartar</button>
       <span class="submission-meta" data-board-status>${escapeHtml(b.status)}</span>
@@ -162,8 +169,6 @@ export function wireGroupBoard(container, group, rerender) {
   const { course, stored } = sourceGroup(group);
   const usualOf = (id) => stored.member_subgroups?.[id] ?? null;
   const isMember = (id) => stored.members.some((m) => m.id === id);
-  for (const id of [...b.moves.keys()]) if (!isMember(id)) b.moves.delete(id);
-  for (const id of [...b.selected]) if (!isMember(id)) b.selected.delete(id);
 
   container.querySelector("[data-board-practice]")?.addEventListener("change", (event) => {
     if (b.moves.size && !window.confirm(DISCARD)) {

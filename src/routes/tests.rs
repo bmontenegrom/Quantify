@@ -1354,6 +1354,29 @@ async fn staff_assign_usual_subgroups_and_practice_exceptions() {
     }
     let (_, context) = app.get("/academic/context", Some(&teacher)).await;
     assert_eq!(member_subgroups(&context)[&partner_id], 1);
+
+    let (status, created) = app
+        .form_submission(&student, &course_id, &group_id, 4)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let report = created["id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{report}/members"),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (n, kept) in [(4, true), (2, false)] {
+        app.post(&uri, &teacher, usual(n)).await;
+        let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
+        assert_eq!(
+            invitations.to_string().contains(&report),
+            kept,
+            "subgrupo {n}"
+        );
+    }
 }
 
 #[tokio::test]

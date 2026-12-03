@@ -9,7 +9,7 @@ const cardIn = (n, name) => `${column(n)} .board-card:has-text("${name}")`;
 await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }) => {
   step("docente: crea dos estudiantes y los inscribe en el curso");
   const { page } = await login(TEACHER, "docente");
-  for (const name of ["Bruno Prueba", "Carla Prueba"]) {
+  for (const name of ["Bruno Prueba", "Carla Prueba", "Diego Prueba"]) {
     const email = `${name.split(" ")[0].toLowerCase()}@quantify.local`;
     const user = await apiPost(page, "/api/users", { email, display_name: name, role: "estudiante", password: "clave-segura" });
     await apiPost(page, `/api/academic/courses/${COURSE}/members`, { user_id: user.id });
@@ -29,7 +29,7 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
 
   step("docente: agrega los dos al grupo desde el tablero");
   await openGroup();
-  await page.selectOption("#group-board [data-board-add-select]", [{ label: "Bruno Prueba" }, { label: "Carla Prueba" }]);
+  await page.selectOption("#group-board [data-board-add-select]", [{ label: "Bruno Prueba" }, { label: "Carla Prueba" }, { label: "Diego Prueba" }]);
   await page.click("#group-board [data-board-add]");
   await page.waitForSelector(cardIn("", "Carla Prueba"));
   assert(await page.locator(cardIn("", "Bruno Prueba")).count(), "Bruno debía quedar sin asignar");
@@ -42,11 +42,10 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
   await save();
 
   step("docente: 'Repartir' ubica al estudiante sin subgrupo");
-  if (await page.locator(`${column("")} .board-card`).count()) {
-    await page.click("#group-board [data-board-distribute]");
-    assert(!(await page.locator(`${column("")} .board-card`).count()), "después de repartir no debía quedar nadie sin asignar");
-    await save();
-  }
+  assert(await page.locator(cardIn("", "Diego Prueba")).count(), "Diego debía seguir sin asignar");
+  await page.click("#group-board [data-board-distribute]");
+  assert(!(await page.locator(`${column("")} .board-card`).count()), "después de repartir no debía quedar nadie sin asignar");
+  await save();
 
   step("docente: al volver a abrir el grupo, lo guardado sigue ahí");
   await page.reload();
@@ -58,6 +57,7 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
   step("docente: pone a Bruno en el subgrupo 4 solo para una práctica");
   const practice = await page.locator("#group-board [data-board-practice] option:not([value=''])").first().getAttribute("value");
   await page.selectOption("#group-board [data-board-practice]", practice);
+  assert(await page.isDisabled("#group-board [data-board-distribute]"), "en una práctica, Repartir debía estar deshabilitado");
   await page.dragAndDrop(cardIn(2, "Bruno Prueba"), column(4));
   await save();
   assert((await page.locator(cardIn(4, "Bruno Prueba")).textContent()).includes("excepción"), "Bruno debía figurar como excepción");
