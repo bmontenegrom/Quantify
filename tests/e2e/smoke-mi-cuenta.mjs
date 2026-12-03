@@ -54,8 +54,10 @@ await withE2E({ port: PORT, dbName: "quantify-mi-cuenta.db" }, async ({ login })
   assert(label === "3 · Los Ohmios", `el selector debía decir "3 · Los Ohmios" (vi: ${label})`);
   assert((await page.inputValue("#account-subgroup-name")) === "Los Ohmios", "el campo debía conservar el nombre");
 
-  step("estudiante: cambiar de subgrupo no borra el nombre que estaba escribiendo");
+  step("estudiante: cambiar de subgrupo muestra el nombre de ese subgrupo, no lo que estaba escribiendo");
   await page.fill("#account-subgroup-name", "Los Voltios");
   await page.selectOption(SUBGROUP, "2");
-  assert((await page.inputValue("#account-subgroup-name")) === "Los Voltios", "el nombre escrito debía conservarse");
+  assert((await page.inputValue("#account-subgroup-name")) === "", "el subgrupo 2 no tiene nombre: el campo debía quedar vacío");
+  await page.selectOption(SUBGROUP, "3");
+  assert((await page.inputValue("#account-subgroup-name")) === "Los Ohmios", "al volver al 3 debía verse su nombre");
 });

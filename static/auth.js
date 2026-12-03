@@ -22,6 +22,12 @@ export function renderAccount() {
   accountDisplayName.value = state.user.display_name;
   accountEmail.value = state.user.email;
   accountRole.value = state.user.role;
+  const nameEl = accountSubgroupName();
+  if (nameEl && nameEl.dataset.userId !== state.user.id) {
+    nameEl.value = "";
+    nameEl.dataset.original = "";
+    nameEl.dataset.userId = state.user.id;
+  }
 
   if (!canReview(state.user)) {
     renderDefaultGroupSelect();
@@ -82,10 +88,8 @@ function renderSubgroupNameInput(groups) {
   if (!nameEl) return;
   const group = groups.find((g) => g.id === accountDefaultGroup()?.value);
   const number = Number(accountDefaultSubgroup()?.value);
-  const typed = nameEl.value !== (nameEl.dataset.original ?? "") ? nameEl.value : null;
-  const stored = (group && number && group.names[number]) || "";
-  nameEl.value = typed ?? stored;
-  nameEl.dataset.original = stored;
+  nameEl.value = (group && number && group.names[number]) || "";
+  nameEl.dataset.original = nameEl.value;
   nameEl.disabled = !(group && number);
 }
 

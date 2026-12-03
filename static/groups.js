@@ -199,7 +199,7 @@ async function saveSubgroupNames(event) {
       pending.delete(number);
     }
     state.subgroupNameStatus = changedCount ? "Nombres guardados" : "Sin cambios";
-    await refreshAcademic("Nombres de subgrupos actualizados");
+    await loadAcademic();
     if (changedCount) {
       const { refreshSubmissionLabels } = await import("./submissions.js");
       await refreshSubmissionLabels();
