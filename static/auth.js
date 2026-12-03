@@ -184,8 +184,7 @@ export function setupAuth(onLogin) {
       };
       if (!canReview(state.user) && accountDefaultGroup()?.dataset.touched) {
         payload.default_group_id = raw.default_group_id ?? "";
-        payload.default_subgroup_number =
-          Number(raw.default_subgroup_number) || state.user.subgroups?.[raw.default_group_id] || null;
+        payload.default_subgroup_number = Number(raw.default_subgroup_number) || null;
       }
       const nameEl = accountSubgroupName();
       const pendingName =

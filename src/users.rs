@@ -425,7 +425,7 @@ pub async fn set_user_default_subgroup(
     .await?;
     match current {
         None => return Ok(SubgroupChoice::Unavailable),
-        Some((Some(chosen),)) if Some(chosen) != subgroup_number => {
+        Some((Some(chosen),)) if subgroup_number.is_some_and(|n| n != chosen) => {
             return Ok(SubgroupChoice::Locked(chosen))
         }
         Some((Some(_),)) => return Ok(SubgroupChoice::Saved),

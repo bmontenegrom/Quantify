@@ -375,14 +375,23 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(me["user"]["default_subgroup_number"], 2);
 
     let clear = |group: Value| json!({ "display_name": "Ana", "email": STUDENT.0, "default_group_id": group });
-    for change in [clear(json!(group_id)), profile("Ana", &json!(group_id), 3)] {
-        let (status, body) = app.post("/auth/profile", &session, change).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(
-            body["error"],
-            "Ya tenés el subgrupo 2 en este grupo. Para cambiarlo, pedile al docente."
-        );
-    }
+    let (status, body) = app
+        .post(
+            "/auth/profile",
+            &session,
+            profile("Ana", &json!(group_id), 3),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "Ya tenés el subgrupo 2 en este grupo. Para cambiarlo, pedile al docente."
+    );
+    let (status, me) = app
+        .post("/auth/profile", &session, clear(json!(group_id)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["default_subgroup_number"], 2);
     let (status, me) = app.post("/auth/profile", &session, clear(json!(""))).await;
     assert_eq!(status, StatusCode::OK, "{me}");
     assert_eq!(me["default_group_id"], Value::Null);
