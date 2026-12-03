@@ -1131,7 +1131,11 @@ async fn subgroup_members_and_staff_name_a_subgroup() {
         .post(&name_uri(3), &teacher, json!({ "name": "Equipo B" }))
         .await;
     assert_eq!(status, StatusCode::OK);
-    for (n, name) in [(99, "x".to_string()), (3, "x".repeat(41))] {
+    for (n, name) in [
+        (99, "x".to_string()),
+        (99, String::new()),
+        (3, "x".repeat(41)),
+    ] {
         let (status, _) = app
             .post(&name_uri(n), &teacher, json!({ "name": name }))
             .await;

@@ -109,6 +109,16 @@ pub async fn set_subgroup_name(
 ) -> anyhow::Result<bool> {
     let name = name.trim();
     if name.is_empty() {
+        let in_range: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM lab_groups WHERE id = ?1 AND ?2 BETWEEN 1 AND subgroup_count",
+        )
+        .bind(group_id)
+        .bind(number)
+        .fetch_optional(pool)
+        .await?;
+        if in_range.is_none() {
+            return Ok(false);
+        }
         sqlx::query("DELETE FROM subgroup_names WHERE group_id = ?1 AND number = ?2")
             .bind(group_id)
             .bind(number)

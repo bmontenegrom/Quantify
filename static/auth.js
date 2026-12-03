@@ -7,7 +7,6 @@ import {
 } from "./dom.js";
 import { send, readJson, postJson, setCsrfToken, errorText } from "./api.js";
 import { escapeHtml, canReview, subgroupLabel } from "./lib.js";
-import { loadAcademic } from "./academic.js";
 import { showToast, showError } from "./toast.js";
 
 const accountDefaultGroup = () => document.querySelector("#account-default-group");
@@ -158,19 +157,31 @@ export function setupAuth(onLogin) {
         payload.default_group_id = raw.default_group_id ?? "";
         payload.default_subgroup_number = Number(raw.default_subgroup_number) || null;
       }
-      const user = await postJson("/api/auth/profile", payload);
-      state.user = user;
       const nameEl = accountSubgroupName();
-      if (!canReview(state.user) && nameEl && !nameEl.disabled && nameEl.value.trim() !== nameEl.dataset.original) {
-        const groupId = accountDefaultGroup().value;
-        const number = accountDefaultSubgroup().value;
-        await postJson(`/api/academic/groups/${encodeURIComponent(groupId)}/subgroups/${number}/name`, {
-          name: nameEl.value,
-        });
-        await loadAcademic();
-      }
+      const pendingName =
+        !canReview(state.user) && nameEl && !nameEl.disabled && nameEl.value.trim() !== nameEl.dataset.original
+          ? { groupId: accountDefaultGroup().value, number: accountDefaultSubgroup().value, name: nameEl.value }
+          : null;
+      state.user = await postJson("/api/auth/profile", payload);
       renderSessionUser();
       renderAccount();
+      if (pendingName) {
+        try {
+          await postJson(
+            `/api/academic/groups/${encodeURIComponent(pendingName.groupId)}/subgroups/${pendingName.number}/name`,
+            { name: pendingName.name },
+          );
+          const { loadAcademic } = await import("./academic.js");
+          await loadAcademic();
+          renderAccount();
+        } catch (error) {
+          accountStatus.textContent = `Se guardó el perfil, pero no el nombre del subgrupo: ${error.message}`;
+          const el = accountSubgroupName();
+          if (el) el.value = pendingName.name;
+          showError(error);
+          return;
+        }
+      }
       accountStatus.textContent = "Cambios guardados";
       showToast("Cambios guardados", "success");
     } catch (error) {

@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { escapeHtml, allGroups, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
-import { refreshAcademic } from "./academic.js";
+import { loadAcademic, refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
@@ -187,12 +187,14 @@ async function saveSubgroupNames(event) {
   const changed = [...form.querySelectorAll("input")].filter((input) => input.value.trim() !== input.dataset.original);
   try {
     state.subgroupNameStatus = "";
+    state.groupActionStatus = "";
     for (const input of changed) {
       await postJson(`/api/academic/groups/${encodeURIComponent(groupId)}/subgroups/${input.name}/name`, { name: input.value });
     }
     state.subgroupNameStatus = changed.length ? "Nombres guardados" : "Sin cambios";
     await refreshAcademic("Nombres de subgrupos actualizados");
   } catch (error) {
+    await loadAcademic().catch(() => {});
     state.subgroupNameStatus = error.message;
     renderGroupsPage();
   }
@@ -271,6 +273,7 @@ export async function removeGroupMember(groupId, studentId, origin) {
   try {
     state.studentActionStatus = "";
     state.groupActionStatus = "";
+    state.subgroupNameStatus = "";
     await postJson(`/api/academic/groups/${groupId}/members/remove`, { user_id: studentId });
     if (origin === "student") {
       state.studentActionStatus = "Estudiante removido del grupo";
@@ -295,6 +298,7 @@ async function saveGroupEdit(event) {
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   try {
     state.groupActionStatus = "";
+    state.subgroupNameStatus = "";
     await postJson(`/api/academic/groups/${payload.id}`, {
       name: payload.name,
       subgroup_count: Number(payload.subgroup_count),
