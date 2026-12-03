@@ -367,7 +367,7 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(me["default_group_id"], json!(group_id));
     assert_eq!(me["default_subgroup_number"], 2);
 
-    let taken = json!({ "display_name": "Otra", "email": TEACHER.0, "default_group_id": group_id, "default_subgroup_number": 3 });
+    let taken = json!({ "display_name": "Otra", "email": TEACHER.0, "default_group_id": group_id, "default_subgroup_number": 2 });
     let (status, _) = app.post("/auth/profile", &session, taken).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (_, me) = app.get("/auth/me", Some(&session)).await;
@@ -375,18 +375,16 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(me["user"]["default_subgroup_number"], 2);
 
     let clear = |group: Value| json!({ "display_name": "Ana", "email": STUDENT.0, "default_group_id": group });
-    let (status, me) = app
-        .post("/auth/profile", &session, clear(json!(group_id)))
-        .await;
+    for change in [clear(json!(group_id)), profile("Ana", &json!(group_id), 3)] {
+        let (status, body) = app.post("/auth/profile", &session, change).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body["error"],
+            "Ya tenés el subgrupo 2 en este grupo. Para cambiarlo, pedile al docente."
+        );
+    }
+    let (status, me) = app.post("/auth/profile", &session, clear(json!(""))).await;
     assert_eq!(status, StatusCode::OK, "{me}");
-    assert_eq!(me["default_subgroup_number"], Value::Null);
-    app.post(
-        "/auth/profile",
-        &session,
-        profile("Ana", &json!(group_id), 2),
-    )
-    .await;
-    let (_, me) = app.post("/auth/profile", &session, clear(json!(""))).await;
     assert_eq!(me["default_group_id"], Value::Null);
     assert_eq!(me["default_subgroup_number"], Value::Null);
     assert_eq!(me["subgroups"][&group_id], 2);
@@ -410,6 +408,18 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(me["user"]["default_group_id"], Value::Null);
     assert_eq!(me["user"]["default_subgroup_number"], Value::Null);
     assert_eq!(me["user"]["subgroups"], json!({}));
+
+    app.enroll(&teacher, &course_id, &group_id, &student_id)
+        .await;
+    let (status, me) = app
+        .post(
+            "/auth/profile",
+            &session,
+            profile("Ana", &json!(group_id), 3),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["default_subgroup_number"], 3);
 }
 
 #[tokio::test]
@@ -1116,6 +1126,18 @@ async fn subgroup_members_and_staff_name_a_subgroup() {
         .post(&name_uri(2), student, json!({ "name": "  Los Ohmios " }))
         .await;
     assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(&name_uri(2), other, json!({ "name": "Intrusos" }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(
+            "/auth/profile",
+            other,
+            json!({ "display_name": "otro", "email": "otro@quantify.local", "default_group_id": group_id, "default_subgroup_number": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = app
         .post(&name_uri(2), other, json!({ "name": "Intrusos" }))
         .await;

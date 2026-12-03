@@ -29,36 +29,35 @@ await withE2E({ port: PORT, dbName: "quantify-mi-cuenta.db" }, async ({ login })
   user = await me();
   assert(user.default_group_id === group && user.default_subgroup_number === 2, `no debía tocar grupo ni subgrupo: ${JSON.stringify(user)}`);
 
-  step("estudiante: '— sin subgrupo —' lo borra");
-  await page.selectOption(SUBGROUP, "");
-  await save();
-  user = await me();
-  assert(user.default_group_id === group && user.default_subgroup_number === null, `debía borrar el subgrupo: ${JSON.stringify(user)}`);
+  step("estudiante: una vez elegido, su subgrupo queda fijo");
+  assert(await page.isDisabled(SUBGROUP), "el selector de subgrupo debía quedar bloqueado");
+  assert((await page.locator(SUBGROUP).inputValue()) === "2", "el selector debía mostrar el subgrupo 2");
 
   step("estudiante: '— sin grupo —' borra el grupo por defecto pero no su subgrupo en ese grupo");
-  await page.selectOption(SUBGROUP, "3");
-  await save();
   await page.selectOption(GROUP, "");
   await save();
   user = await me();
-  assert(user.default_group_id === null && user.subgroups[group] === 3, `debía borrar solo el grupo: ${JSON.stringify(user)}`);
+  assert(user.default_group_id === null && user.subgroups[group] === 2, `debía borrar solo el grupo: ${JSON.stringify(user)}`);
 
   step("estudiante: al volver a elegir el grupo aparece su subgrupo guardado");
   await page.selectOption(GROUP, group);
-  assert((await page.locator(SUBGROUP).inputValue()) === "3", "el selector debía mostrar el subgrupo 3");
+  assert((await page.locator(SUBGROUP).inputValue()) === "2", "el selector debía mostrar el subgrupo 2");
 
   step("estudiante: le pone nombre a su subgrupo y el selector lo muestra");
   await page.fill("#account-subgroup-name", "Los Ohmios");
   await save();
   const label = await page.locator(`${SUBGROUP} option:checked`).textContent();
-  assert(label === "3 · Los Ohmios", `el selector debía decir "3 · Los Ohmios" (vi: ${label})`);
+  assert(label === "2 · Los Ohmios", `el selector debía decir "2 · Los Ohmios" (vi: ${label})`);
   assert((await page.inputValue("#account-subgroup-name")) === "Los Ohmios", "el campo debía conservar el nombre");
 
-  step("estudiante: cambiar de subgrupo muestra el nombre de ese subgrupo, no lo que estaba escribiendo");
+  step("estudiante: en otro grupo sin subgrupo elegido, el campo muestra ese subgrupo y no lo que estaba escribiendo");
+  const otherGroup = await page.locator(`${GROUP} option:not([value=""]):not([value="${group}"])`).first().getAttribute("value");
   await page.fill("#account-subgroup-name", "Los Voltios");
-  await page.selectOption(SUBGROUP, "2");
-  assert((await page.inputValue("#account-subgroup-name")) === "", "el subgrupo 2 no tiene nombre: el campo debía quedar vacío");
-  assert(await page.isDisabled("#account-subgroup-name"), "el 2 no es su subgrupo: el nombre no se debía poder editar");
+  await page.selectOption(GROUP, otherGroup);
+  assert(!(await page.isDisabled(SUBGROUP)), "en un grupo sin subgrupo elegido, el selector debía estar habilitado");
   await page.selectOption(SUBGROUP, "3");
-  assert((await page.inputValue("#account-subgroup-name")) === "Los Ohmios", "al volver al 3 debía verse su nombre");
+  assert((await page.inputValue("#account-subgroup-name")) === "", "el campo debía quedar vacío");
+  assert(await page.isDisabled("#account-subgroup-name"), "sin guardar el subgrupo, el nombre no se debía poder editar");
+  await page.selectOption(GROUP, group);
+  assert((await page.inputValue("#account-subgroup-name")) === "Los Ohmios", "al volver al grupo debía verse el nombre de su subgrupo");
 });

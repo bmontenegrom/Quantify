@@ -415,12 +415,28 @@ pub async fn set_user_default_subgroup(
     user_id: &str,
     group_id: &str,
     subgroup_number: Option<i64>,
-) -> anyhow::Result<Option<()>> {
+) -> anyhow::Result<SubgroupChoice> {
+    let current: Option<(Option<i64>,)> = sqlx::query_as(
+        "SELECT subgroup_number FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+    )
+    .bind(group_id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match current {
+        None => return Ok(SubgroupChoice::Unavailable),
+        Some((Some(chosen),)) if Some(chosen) != subgroup_number => {
+            return Ok(SubgroupChoice::Locked(chosen))
+        }
+        Some((Some(_),)) => return Ok(SubgroupChoice::Saved),
+        Some((None,)) if subgroup_number.is_none() => return Ok(SubgroupChoice::Saved),
+        Some((None,)) => {}
+    }
     let updated = sqlx::query(
         r#"
         UPDATE group_members SET subgroup_number = ?3
-        WHERE group_id = ?1 AND user_id = ?2
-          AND (?3 IS NULL OR ?3 BETWEEN 1 AND (SELECT subgroup_count FROM lab_groups WHERE id = ?1))
+        WHERE group_id = ?1 AND user_id = ?2 AND subgroup_number IS NULL
+          AND ?3 BETWEEN 1 AND (SELECT subgroup_count FROM lab_groups WHERE id = ?1)
         "#,
     )
     .bind(group_id)
@@ -429,7 +445,18 @@ pub async fn set_user_default_subgroup(
     .execute(&mut *conn)
     .await?
     .rows_affected();
-    Ok((updated > 0).then_some(()))
+    Ok(if updated > 0 {
+        SubgroupChoice::Saved
+    } else {
+        SubgroupChoice::Unavailable
+    })
+}
+
+#[derive(Debug, PartialEq)]
+pub enum SubgroupChoice {
+    Saved,
+    Unavailable,
+    Locked(i64),
 }
 
 #[cfg(test)]

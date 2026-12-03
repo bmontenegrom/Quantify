@@ -1707,15 +1707,17 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
             "No tenés un subgrupo asignado para esta práctica. Pedile al docente que te asigne un subgrupo."
         );
     }
-    db::set_user_default_subgroup(
-        &mut pool.acquire().await.unwrap(),
-        &student.id,
-        &group.id,
-        Some(4),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    assert_eq!(
+        db::set_user_default_subgroup(
+            &mut pool.acquire().await.unwrap(),
+            &student.id,
+            &group.id,
+            Some(4),
+        )
+        .await
+        .unwrap(),
+        db::SubgroupChoice::Saved
+    );
     let err = create_form_submission(&pool, &student, mk(Some(3)))
         .await
         .unwrap_err();
@@ -1747,15 +1749,17 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
     .await
     .unwrap()
     .unwrap();
-    db::set_user_default_subgroup(
-        &mut pool.acquire().await.unwrap(),
-        &partner.id,
-        &group.id,
-        Some(4),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    assert_eq!(
+        db::set_user_default_subgroup(
+            &mut pool.acquire().await.unwrap(),
+            &partner.id,
+            &group.id,
+            Some(4),
+        )
+        .await
+        .unwrap(),
+        db::SubgroupChoice::Saved
+    );
     sqlx::query(
         "CREATE TRIGGER no_invites BEFORE INSERT ON report_members WHEN NEW.role = 'member' \
          BEGIN SELECT RAISE(ABORT, 'sin invitaciones'); END",

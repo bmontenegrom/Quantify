@@ -120,7 +120,9 @@ function renderDefaultSubgroupSelect(groups) {
           return `<option value="${n}" ${n === currentSubgroup ? "selected" : ""}>${subgroupLabel(n, selectedGroup.names[n])}</option>`;
         }).join("")
       : "");
-  subgroupEl.disabled = !subgroupCount;
+  const locked = currentSubgroup != null;
+  subgroupEl.disabled = !subgroupCount || locked;
+  subgroupEl.title = locked ? "Ya elegiste tu subgrupo en este grupo. Para cambiarlo, pedile al docente." : "";
   renderSubgroupNameInput(groups);
 }
 
@@ -182,7 +184,8 @@ export function setupAuth(onLogin) {
       };
       if (!canReview(state.user) && accountDefaultGroup()?.dataset.touched) {
         payload.default_group_id = raw.default_group_id ?? "";
-        payload.default_subgroup_number = Number(raw.default_subgroup_number) || null;
+        payload.default_subgroup_number =
+          Number(raw.default_subgroup_number) || state.user.subgroups?.[raw.default_group_id] || null;
       }
       const nameEl = accountSubgroupName();
       const pendingName =

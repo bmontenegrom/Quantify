@@ -136,14 +136,26 @@ pub(super) async fn update_profile(
             db::set_user_default_group(&mut tx, &user.id, group_id)
                 .await?
                 .ok_or_else(|| AppError::bad_request("no perteneces a ese grupo"))?;
-            db::set_user_default_subgroup(
+            match db::set_user_default_subgroup(
                 &mut tx,
                 &user.id,
                 group_id,
                 input.default_subgroup_number,
             )
             .await?
-            .ok_or_else(|| AppError::bad_request("subgrupo no disponible para este grupo"))?;
+            {
+                db::SubgroupChoice::Saved => {}
+                db::SubgroupChoice::Unavailable => {
+                    return Err(AppError::bad_request(
+                        "subgrupo no disponible para este grupo",
+                    ))
+                }
+                db::SubgroupChoice::Locked(chosen) => {
+                    return Err(AppError::bad_request(format!(
+                        "Ya tenés el subgrupo {chosen} en este grupo. Para cambiarlo, pedile al docente."
+                    )))
+                }
+            }
         }
         None => {}
     }
