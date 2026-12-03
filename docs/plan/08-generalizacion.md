@@ -119,7 +119,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      subgrupos de un grupo se rechaza mientras haya informes en los que quedarían afuera; los
      alumnos y las asignaciones en esos subgrupos quedan sin subgrupo. Mover un informe valida que
      el grupo destino sea del curso de la entrega y que el subgrupo exista en él.
-6. **`feat(grupos): nombre opcional del subgrupo`**: `subgroup_names(group_id, number, name)`; lo
+6. **`feat(grupos): nombre opcional del subgrupo`** (#198): `subgroup_names(group_id, number, name)`; lo
    editan los integrantes y el docente; se muestra como "2 · Los Ohmios" en entregas, invitaciones y
    filtros.
 7. **`feat(grupos): asignación de estudiantes a grupos y subgrupos`**.
