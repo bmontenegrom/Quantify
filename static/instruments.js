@@ -1,4 +1,5 @@
 import { showError } from "./toast.js";
+import { canLeaveBoard } from "./group-board.js";
 import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
@@ -309,6 +310,7 @@ function renderScalesList(item) {
 }
 
 export function openInstrumentWorkspace(instrumentId) {
+  if (!canLeaveBoard(null)) return;
   state.activeInstrumentId = instrumentId;
   state.instrumentActionStatus = "";
   state.editingScaleId = null;

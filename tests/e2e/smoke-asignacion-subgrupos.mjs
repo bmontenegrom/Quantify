@@ -29,13 +29,15 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
 
   step("docente: agrega los tres al grupo desde el tablero");
   await openGroup();
+  await page.fill('#group-subgroup-names-form input[name="1"]', "Borrador");
   await page.selectOption("#group-board [data-board-add-select]", [{ label: "Bruno Prueba" }, { label: "Carla Prueba" }, { label: "Diego Prueba" }]);
   await page.click("#group-board [data-board-add]");
   await page.waitForSelector(cardIn("", "Carla Prueba"));
   assert(await page.locator(cardIn("", "Bruno Prueba")).count(), "Bruno debía quedar sin asignar");
+  assert((await page.inputValue('#group-subgroup-names-form input[name="1"]')) === "Borrador", "agregar estudiantes no debía borrar lo escrito en otros formularios");
+  assert(await page.locator('#group-members tr:has-text("Diego Prueba")').count(), "Diego debía aparecer en la lista de estudiantes del grupo");
 
   step("docente: mueve a Bruno con clic y a Carla arrastrando, y guarda");
-  await page.fill('#group-subgroup-names-form input[name="1"]', "Borrador");
   await page.check(`${cardIn("", "Bruno Prueba")} input[type="checkbox"]`);
   await page.click(`${column(2)} [data-board-target]`);
   await page.check(`${cardIn("", "Diego Prueba")} input[type="checkbox"]`);

@@ -1,5 +1,6 @@
 import { state } from "./state.js";
 import { postJson } from "./api.js";
+import { showToast } from "./toast.js";
 import { escapeHtml, subgroupLabel, distribute } from "./lib.js";
 
 const freshBoard = (groupId) => ({ groupId, practiceId: "", moves: new Map(), selected: new Set(), status: "" });
@@ -166,7 +167,7 @@ function sourceGroup(group) {
   return { course: null, stored: group };
 }
 
-export function wireGroupBoard(container, group, rerender, rerenderPage) {
+export function wireGroupBoard(container, group, rerender, rerenderMembers) {
   const b = boardFor(group);
   const { course, stored } = sourceGroup(group);
   const usualOf = (id) => stored.member_subgroups?.[id] ?? null;
@@ -276,6 +277,12 @@ export function wireGroupBoard(container, group, rerender, rerenderPage) {
     for (const [id, n] of sent) if (b.moves.has(id) && b.moves.get(id) === n) b.moves.delete(id);
     b.status = "Cambios guardados";
     rerender();
+    try {
+      const { refreshSubmissionLabels } = await import("./submissions.js");
+      await refreshSubmissionLabels();
+    } catch {
+      showToast("Se guardó el tablero, pero no se pudo actualizar la lista de entregas. Recargá la página.", "error");
+    }
   });
   container.querySelector("[data-board-add]")?.addEventListener("click", async () => {
     const select = container.querySelector("[data-board-add-select]");
@@ -299,6 +306,6 @@ export function wireGroupBoard(container, group, rerender, rerenderPage) {
       if (member && !stored.members.some((m) => m.id === id)) stored.members.push(member);
     }
     stored.members.sort((x, y) => x.display_name.localeCompare(y.display_name, "es"));
-    rerenderPage();
+    rerenderMembers();
   });
 }
