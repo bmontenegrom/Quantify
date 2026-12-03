@@ -1,6 +1,7 @@
 import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
+import { showToast } from "./toast.js";
 import { escapeHtml, allGroups, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
 import { loadAcademic, refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -198,12 +199,6 @@ async function saveSubgroupNames(event) {
       await postJson(`/api/academic/groups/${encodeURIComponent(groupId)}/subgroups/${number}/name`, { name });
       pending.delete(number);
     }
-    state.subgroupNameStatus = changedCount ? "Nombres guardados" : "Sin cambios";
-    await loadAcademic();
-    if (changedCount) {
-      const { refreshSubmissionLabels } = await import("./submissions.js");
-      await refreshSubmissionLabels();
-    }
   } catch (error) {
     await loadAcademic().catch(() => {});
     state.subgroupNameStatus = error.message;
@@ -213,6 +208,18 @@ async function saveSubgroupNames(event) {
       const input = fresh?.querySelector(`input[name="${number}"]`);
       if (input) input.value = name;
     }
+    return;
+  }
+  state.subgroupNameStatus = changedCount ? "Nombres guardados" : "Sin cambios";
+  try {
+    await loadAcademic();
+    if (changedCount) {
+      const { refreshSubmissionLabels } = await import("./submissions.js");
+      await refreshSubmissionLabels();
+    }
+  } catch {
+    renderGroupsPage();
+    showToast("Se guardaron los nombres, pero no se pudo actualizar la pantalla. Recargá la página.", "error");
   }
 }
 

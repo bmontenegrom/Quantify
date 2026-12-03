@@ -135,6 +135,11 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      (copia del nombre que muestran listas e invitaciones). Mover informes desde la interfaz también
      va acá: hoy bajar la cantidad de subgrupos se rechaza si hay informes en los que quedarían
      afuera, y ninguna pantalla permite moverlos.
+   - Del review de #198: el nombre del subgrupo lo pueden poner sus integrantes, pero hoy el alumno
+     puede cambiarse solo a cualquier subgrupo desde "Mi cuenta", así que en la práctica puede
+     renombrar cualquier subgrupo de su grupo. Con esta PR (el alumno elige subgrupo solo si no
+     tiene uno), el permiso pasa a ser real. Revisar que `set_user_default_subgroup` y la ruta de
+     nombre lo respeten, y el test `subgroup_members_and_staff_name_a_subgroup`.
 
 ### Fase 3 — Importar inscriptos
 

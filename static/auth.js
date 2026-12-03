@@ -73,6 +73,15 @@ function renderDefaultGroupSelect() {
   };
 }
 
+async function refreshAfterSubgroupName() {
+  const { updateSubgroupSelector } = await import("./forms.js");
+  const chosen = subgroupSelect?.value;
+  updateSubgroupSelector();
+  if (chosen && subgroupSelect.querySelector(`option[value="${chosen}"]`)) subgroupSelect.value = chosen;
+  const { refreshSubmissionLabels } = await import("./submissions.js");
+  await refreshSubmissionLabels();
+}
+
 function rememberSubgroupName(groupId, number, name) {
   for (const course of state.academic?.courses ?? []) {
     const group = course.groups.find((g) => g.id === groupId);
@@ -90,7 +99,9 @@ function renderSubgroupNameInput(groups) {
   const number = Number(accountDefaultSubgroup()?.value);
   nameEl.value = (group && number && group.names[number]) || "";
   nameEl.dataset.original = nameEl.value;
-  nameEl.disabled = !(group && number);
+  const own = Boolean(group && number && state.user.subgroups?.[group.id] === number);
+  nameEl.disabled = !own;
+  nameEl.title = own ? "" : "Guardá primero este grupo y subgrupo como tuyos para ponerle nombre.";
 }
 
 function renderDefaultSubgroupSelect(groups) {
@@ -187,14 +198,6 @@ export function setupAuth(onLogin) {
             `/api/academic/groups/${encodeURIComponent(pendingName.groupId)}/subgroups/${pendingName.number}/name`,
             { name: pendingName.name },
           );
-          rememberSubgroupName(pendingName.groupId, pendingName.number, pendingName.name.trim());
-          renderAccount();
-          const { updateSubgroupSelector } = await import("./forms.js");
-          const chosen = subgroupSelect?.value;
-          updateSubgroupSelector();
-          if (chosen && subgroupSelect.querySelector(`option[value="${chosen}"]`)) subgroupSelect.value = chosen;
-          const { refreshSubmissionLabels } = await import("./submissions.js");
-          await refreshSubmissionLabels();
         } catch (error) {
           accountStatus.textContent = `Se guardó el perfil, pero no el nombre del subgrupo: ${error.message}`;
           const el = accountSubgroupName();
@@ -202,6 +205,11 @@ export function setupAuth(onLogin) {
           showError(error);
           return;
         }
+        rememberSubgroupName(pendingName.groupId, pendingName.number, pendingName.name.trim());
+        renderAccount();
+        refreshAfterSubgroupName().catch(() =>
+          showToast("Se guardó el nombre, pero no se pudo actualizar la lista de entregas. Recargá la página.", "error"),
+        );
       }
       accountStatus.textContent = "Cambios guardados";
       showToast("Cambios guardados", "success");

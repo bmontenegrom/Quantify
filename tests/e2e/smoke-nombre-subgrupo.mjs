@@ -24,11 +24,17 @@ await withE2E({ port: process.env.E2E_PORT ?? "8199", dbName: "quantify-nombre-s
   const other = groups.find((g) => g !== "fisica-exp-i-grupo-1");
   await sp.selectOption("#group-select", other);
   await sp.click('.tab[data-view="account"]:visible');
+  const saveAccount = async () => {
+    await sp.evaluate(() => { document.querySelector("#account-status").textContent = ""; });
+    await sp.click('#account-profile-form button[type="submit"]');
+    await sp.waitForFunction(() => document.querySelector("#account-status")?.textContent === "Cambios guardados");
+  };
   await sp.selectOption("#account-default-group", "fisica-exp-i-grupo-1");
   await sp.selectOption("#account-default-subgroup", "2");
+  assert(await sp.isDisabled("#account-subgroup-name"), "sin guardar el subgrupo como propio, el nombre no se debía poder editar");
+  await saveAccount();
   await sp.fill("#account-subgroup-name", "Los Amperes");
-  await sp.click('#account-profile-form button[type="submit"]');
-  await sp.waitForFunction(() => document.querySelector("#account-status")?.textContent === "Cambios guardados");
+  await saveAccount();
   assert((await sp.inputValue("#group-select")) === other, "el formulario de entrega debía conservar el grupo elegido");
   const label = await sp.locator("#account-default-subgroup option:checked").textContent();
   assert(label === "2 · Los Amperes", `Mi cuenta debía mostrar "2 · Los Amperes" (vi: ${label})`);

@@ -58,6 +58,7 @@ await withE2E({ port: PORT, dbName: "quantify-mi-cuenta.db" }, async ({ login })
   await page.fill("#account-subgroup-name", "Los Voltios");
   await page.selectOption(SUBGROUP, "2");
   assert((await page.inputValue("#account-subgroup-name")) === "", "el subgrupo 2 no tiene nombre: el campo debía quedar vacío");
+  assert(await page.isDisabled("#account-subgroup-name"), "el 2 no es su subgrupo: el nombre no se debía poder editar");
   await page.selectOption(SUBGROUP, "3");
   assert((await page.inputValue("#account-subgroup-name")) === "Los Ohmios", "al volver al 3 debía verse su nombre");
 });
