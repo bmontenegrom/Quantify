@@ -674,16 +674,20 @@ pub async fn update_report_meta(
 
     let new_group = group_id.unwrap_or(current_group.as_deref().unwrap_or(""));
     let new_subgroup = subgroup_number.or(current_subgroup);
+    let group_changed = group_id.is_some_and(|g| Some(g) != current_group.as_deref());
+    let count: Option<(i64,)> = sqlx::query_as(
+        "SELECT g.subgroup_count FROM lab_groups g JOIN submissions s ON s.id = ?2          WHERE g.id = ?1 AND (s.course_id IS NULL OR g.course_id = s.course_id)",
+    )
+    .bind(new_group)
+    .bind(submission_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if group_changed && count.is_none() {
+        anyhow::bail!("grupo no encontrado en el curso de la entrega");
+    }
 
     if let Some(t) = new_subgroup {
-        let count: Option<(i64,)> =
-            sqlx::query_as("SELECT subgroup_count FROM lab_groups WHERE id = ?1")
-                .bind(new_group)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let changed = subgroup_number.is_some()
-            || group_id.is_some_and(|g| Some(g) != current_group.as_deref());
-        if changed {
+        if subgroup_number.is_some() || group_changed {
             let Some((count,)) = count else {
                 anyhow::bail!("La entrega no tiene grupo: no se le puede asignar un subgrupo");
             };
@@ -1021,6 +1025,32 @@ mod tests {
         .unwrap()
         .unwrap()
         .id
+    }
+
+    #[tokio::test]
+    async fn moving_a_report_requires_a_group_of_its_course() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let id = make_submission(&pool, dir.path(), &student.id).await;
+        let error = update_report_meta(&pool, &id, Some("no-existe"), None)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("grupo no encontrado"), "{error}");
+        sqlx::query("INSERT INTO courses (id, name, term, created_at) VALUES ('otro', 'Otro', '2026', '2026-01-01')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO lab_groups (id, course_id, name, subgroup_count, created_at) VALUES ('ajeno', 'otro', 'G', 4, '2026-01-01')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(update_report_meta(&pool, &id, Some("ajeno"), None)
+            .await
+            .is_err());
+        assert!(update_report_meta(&pool, &id, Some(GROUP), Some(2))
+            .await
+            .unwrap()
+            .is_some());
     }
 
     #[tokio::test]

@@ -771,6 +771,12 @@ async fn rename_tables_to_subgroups(pool: &SqlitePool) -> anyhow::Result<()> {
                 sqlx::query(sql).execute(&mut *tx).await?;
             }
         }
+        sqlx::query(
+            "DELETE FROM practice_subgroup_assignments WHERE subgroup_number > \
+             (SELECT subgroup_count FROM lab_groups g WHERE g.id = practice_subgroup_assignments.group_id)",
+        )
+        .execute(&mut *tx)
+        .await?;
     }
     if has_column(&mut tx, "user_default_tables", "table_number").await? {
         if !has_column(&mut tx, "group_members", "subgroup_number").await? {
@@ -794,14 +800,6 @@ async fn rename_tables_to_subgroups(pool: &SqlitePool) -> anyhow::Result<()> {
              (SELECT subgroup_count FROM lab_groups g WHERE g.id = group_members.group_id)",
         ] {
             sqlx::query(sql).execute(&mut *tx).await?;
-        }
-        if has_column(&mut tx, "practice_subgroup_assignments", "subgroup_number").await? {
-            sqlx::query(
-                "DELETE FROM practice_subgroup_assignments WHERE subgroup_number > \
-                 (SELECT subgroup_count FROM lab_groups g WHERE g.id = practice_subgroup_assignments.group_id)",
-            )
-            .execute(&mut *tx)
-            .await?;
         }
     }
     for table in ["practice_subgroup_members", "practice_subgroups"] {

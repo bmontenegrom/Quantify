@@ -917,20 +917,22 @@ mod tests {
             "CREATE TABLE practice_table_assignments (course_id TEXT NOT NULL, practice_id TEXT NOT NULL, \
              group_id TEXT NOT NULL, user_id TEXT NOT NULL, table_number INTEGER NOT NULL, \
              created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(practice_id, group_id, user_id))",
-            "CREATE TABLE user_default_tables (user_id TEXT NOT NULL, group_id TEXT NOT NULL, \
-             table_number INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(user_id, group_id))",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
-        sqlx::query(
-            "INSERT INTO practice_table_assignments VALUES (?1, 'p1-estadistica', ?2, \
-             (SELECT id FROM users WHERE role = 'estudiante' LIMIT 1), 2, 'x', 'x')",
-        )
-        .bind(COURSE)
-        .bind(GROUP)
-        .execute(&pool)
-        .await
-        .unwrap();
+        for (role, subgroup) in [("estudiante", 2), ("docente", 9)] {
+            sqlx::query(
+                "INSERT INTO practice_table_assignments VALUES (?1, 'p1-estadistica', ?2, \
+                 (SELECT id FROM users WHERE role = ?3 LIMIT 1), ?4, 'x', 'x')",
+            )
+            .bind(COURSE)
+            .bind(GROUP)
+            .bind(role)
+            .bind(subgroup)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
         for (id, subgroup, table) in [
             ("nueva", Some(2), None),
             ("vieja", None, Some(2)),
@@ -975,6 +977,14 @@ mod tests {
             )
             .await,
             1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number > 4"
+            )
+            .await,
+            0
         );
         assert_eq!(
             count(

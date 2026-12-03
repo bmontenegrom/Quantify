@@ -116,8 +116,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      formulario. En `/auth/profile`, `default_group_id: ""` borra el grupo por defecto, y mandar un
      grupo sin `default_subgroup_number` deja ese subgrupo vacío. El formulario de entrega pide
      elegir subgrupo si el alumno no tiene uno (antes preseleccionaba el 1). Bajar la cantidad de
-     subgrupos de un grupo se rechaza mientras haya alumnos, asignaciones o informes en los que
-     quedarían afuera. Mover un informe valida que el subgrupo exista en el grupo.
+     subgrupos de un grupo se rechaza mientras haya informes en los que quedarían afuera; los
+     alumnos y las asignaciones en esos subgrupos quedan sin subgrupo. Mover un informe valida que
+     el grupo destino sea del curso de la entrega y que el subgrupo exista en él.
 6. **`feat(grupos): nombre opcional del subgrupo`**: `subgroup_names(group_id, number, name)`; lo
    editan los integrantes y el docente; se muestra como "2 · Los Ohmios" en entregas, invitaciones y
    filtros.
