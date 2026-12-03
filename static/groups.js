@@ -3,7 +3,7 @@ import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
 import { escapeHtml, allGroups, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
-import { loadAcademic, refreshAcademic } from "./academic.js";
+import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
@@ -191,16 +191,18 @@ async function saveSubgroupNames(event) {
       .map((input) => [input.name, input.value]),
   );
   const changedCount = pending.size;
+  const saved = new Map();
   form.querySelector('button[type="submit"]').disabled = true;
   try {
     state.subgroupNameStatus = "";
     state.groupActionStatus = "";
     for (const [number, name] of [...pending]) {
       await postJson(`/api/academic/groups/${encodeURIComponent(groupId)}/subgroups/${number}/name`, { name });
+      saved.set(number, name.trim());
       pending.delete(number);
     }
   } catch (error) {
-    await loadAcademic().catch(() => {});
+    rememberSubgroupNames(groupId, saved);
     state.subgroupNameStatus = error.message;
     renderGroupsPage();
     const fresh = document.querySelector("#group-subgroup-names-form");
@@ -210,16 +212,27 @@ async function saveSubgroupNames(event) {
     }
     return;
   }
+  rememberSubgroupNames(groupId, saved);
   state.subgroupNameStatus = changedCount ? "Nombres guardados" : "Sin cambios";
+  renderGroupsPage();
+  if (!changedCount) return;
   try {
-    await loadAcademic();
-    if (changedCount) {
-      const { refreshSubmissionLabels } = await import("./submissions.js");
-      await refreshSubmissionLabels();
-    }
+    const { refreshSubmissionLabels } = await import("./submissions.js");
+    await refreshSubmissionLabels();
   } catch {
-    renderGroupsPage();
-    showToast("Se guardaron los nombres, pero no se pudo actualizar la pantalla. Recargá la página.", "error");
+    showToast("Se guardaron los nombres, pero no se pudo actualizar la lista de entregas. Recargá la página.", "error");
+  }
+}
+
+function rememberSubgroupNames(groupId, saved) {
+  for (const course of state.academic?.courses ?? []) {
+    const group = course.groups.find((g) => g.id === groupId);
+    if (!group) continue;
+    group.subgroup_names ??= {};
+    for (const [number, name] of saved) {
+      if (name) group.subgroup_names[number] = name;
+      else delete group.subgroup_names[number];
+    }
   }
 }
 

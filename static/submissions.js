@@ -140,12 +140,13 @@ function renderTeacherSubmissionGroups() {
   const byCourse = groupBy(items, (item) => item.course);
   return Object.entries(byCourse)
     .map(([course, courseItems]) => {
-      const byGroup = groupBy(courseItems, (item) => item.group_name);
+      const byGroup = groupBy(courseItems, (item) => item.group_id ?? item.group_name);
       return `
         <section class="submission-group">
           <h4>${escapeHtml(course)}</h4>
-          ${Object.entries(byGroup)
-            .map(([group, groupItems]) => {
+          ${Object.values(byGroup)
+            .map((groupItems) => {
+              const group = groupItems[0].group_name || "-";
               const hasSubgroups = groupItems.some((s) => s.subgroup_number != null);
               const body = hasSubgroups
                 ? renderSubgroupGroups(groupItems)
