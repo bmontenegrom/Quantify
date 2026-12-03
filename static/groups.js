@@ -4,7 +4,7 @@ import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
 import { escapeHtml, allGroups, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
-import { renderGroupBoard, wireGroupBoard } from "./group-board.js";
+import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
@@ -298,6 +298,7 @@ function renderGroupMembersPanel(group) {
 }
 
 export function openGroupWorkspace(groupId) {
+  if (!canLeaveBoard(groupId)) return;
   state.activeGroupId = groupId;
   state.groupActionStatus = "";
   state.subgroupNameStatus = "";

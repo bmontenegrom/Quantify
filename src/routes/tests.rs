@@ -1307,7 +1307,7 @@ async fn staff_assign_usual_subgroups_and_practice_exceptions() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, body) = app.submit_form(&partner, &course_id, &group_id, 3).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, _) = app.post(&uri, &teacher, exception(Value::Null)).await;
+    let (status, _) = app.post(&uri, &teacher, exception(json!(1))).await;
     assert_eq!(status, StatusCode::OK);
     let (_, context) = app.get("/academic/context", Some(&teacher)).await;
     assert!(context["courses"]

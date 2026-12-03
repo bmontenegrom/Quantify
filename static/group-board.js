@@ -11,6 +11,12 @@ function boardFor(group) {
   return board;
 }
 
+const DISCARD = "Hay cambios sin guardar en el tablero de subgrupos. ¿Descartarlos?";
+
+export function canLeaveBoard(groupId) {
+  return board.groupId === groupId || !board.moves.size || window.confirm(DISCARD);
+}
+
 function courseOf(group) {
   return (state.academic?.courses ?? []).find((course) => course.id === group.courseId);
 }
@@ -90,7 +96,7 @@ export function renderGroupBoard(group) {
       <span class="submission-meta" data-board-status>${escapeHtml(b.status)}</span>
     </div>
     <p class="submission-meta">Marcá estudiantes y apretá "Mover acá" en el subgrupo de destino, o arrastralos.${
-      b.practiceId ? " En esta práctica, llevar a alguien a su subgrupo habitual quita la excepción." : ""
+      b.practiceId ? " En esta práctica, llevar a alguien a su subgrupo habitual o a «Sin asignar» quita la excepción." : ""
     }</p>
     <div class="board-columns">${columns.map(column).join("")}</div>
     ${
@@ -112,8 +118,9 @@ export function renderGroupBoard(group) {
 function moveTo(course, group, userIds, target) {
   const b = boardFor(group);
   for (const id of userIds) {
-    if (target === savedSubgroup(course, group, b.practiceId, id)) b.moves.delete(id);
-    else b.moves.set(id, target);
+    const to = b.practiceId && target == null ? (group.member_subgroups?.[id] ?? null) : target;
+    if (to === savedSubgroup(course, group, b.practiceId, id)) b.moves.delete(id);
+    else b.moves.set(id, to);
   }
   b.selected.clear();
 }
@@ -149,6 +156,10 @@ export function wireGroupBoard(container, group, rerender) {
   const usualOf = (id) => stored.member_subgroups?.[id] ?? null;
 
   container.querySelector("[data-board-practice]")?.addEventListener("change", (event) => {
+    if (b.moves.size && !window.confirm(DISCARD)) {
+      event.target.value = b.practiceId;
+      return;
+    }
     b.practiceId = event.target.value;
     b.moves.clear();
     b.selected.clear();
@@ -161,6 +172,8 @@ export function wireGroupBoard(container, group, rerender) {
       else b.selected.delete(input.dataset.boardSelect);
     });
   });
+  const clearDropTargets = () =>
+    container.querySelectorAll(".drop-target").forEach((el) => el.classList.remove("drop-target"));
   const target = (value) => (value === "" ? null : Number(value));
   container.querySelectorAll("[data-board-target]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -180,21 +193,26 @@ export function wireGroupBoard(container, group, rerender) {
       event.dataTransfer.setData("text/plain", JSON.stringify(ids));
       event.dataTransfer.effectAllowed = "move";
     });
+    cardEl.addEventListener("dragend", clearDropTargets);
   });
   container.querySelectorAll("[data-board-column]").forEach((columnEl) => {
     columnEl.addEventListener("dragover", (event) => {
       event.preventDefault();
       columnEl.classList.add("drop-target");
     });
-    columnEl.addEventListener("dragleave", () => columnEl.classList.remove("drop-target"));
+    columnEl.addEventListener("dragleave", (event) => {
+      if (!columnEl.contains(event.relatedTarget)) columnEl.classList.remove("drop-target");
+    });
     columnEl.addEventListener("drop", (event) => {
       event.preventDefault();
+      clearDropTargets();
       let ids = [];
       try {
         ids = JSON.parse(event.dataTransfer.getData("text/plain"));
       } catch {
         return;
       }
+      if (!Array.isArray(ids) || !ids.every((id) => stored.members.some((m) => m.id === id))) return;
       moveTo(course, stored, ids, target(columnEl.dataset.boardColumn));
       b.status = "";
       rerender();
@@ -219,7 +237,8 @@ export function wireGroupBoard(container, group, rerender) {
   container.querySelector("[data-board-save]")?.addEventListener("click", async (event) => {
     event.currentTarget.disabled = true;
     const practiceId = b.practiceId;
-    const assignments = [...b.moves].map(([user_id, n]) => ({
+    const sent = new Map(b.moves);
+    const assignments = [...sent].map(([user_id, n]) => ({
       user_id,
       subgroup_number: practiceId && (n == null || n === usualOf(user_id)) ? null : n,
     }));
@@ -233,7 +252,7 @@ export function wireGroupBoard(container, group, rerender) {
       return rerender();
     }
     rememberSaved(course, stored, practiceId, assignments);
-    b.moves.clear();
+    for (const [id, n] of sent) if (b.moves.has(id) && b.moves.get(id) === n) b.moves.delete(id);
     b.status = "Cambios guardados";
     rerender();
   });

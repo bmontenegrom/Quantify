@@ -186,15 +186,15 @@ pub async fn assign_subgroups(
     }
     let now = Utc::now();
     for assignment in &input.assignments {
-        let member: Option<(String,)> = sqlx::query_as(
-            "SELECT u.display_name FROM group_members gm JOIN users u ON u.id = gm.user_id \
+        let member: Option<(String, Option<i64>)> = sqlx::query_as(
+            "SELECT u.display_name, gm.subgroup_number FROM group_members gm JOIN users u ON u.id = gm.user_id \
              WHERE gm.group_id = ?1 AND gm.user_id = ?2",
         )
         .bind(group_id)
         .bind(&assignment.user_id)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((name,)) = member else {
+        let Some((name, usual)) = member else {
             anyhow::bail!("Hay un estudiante en la lista que no es integrante del grupo.");
         };
         if let Some(n) = assignment.subgroup_number {
@@ -202,7 +202,10 @@ pub async fn assign_subgroups(
                 anyhow::bail!("El subgrupo {n} de {name} no existe en este grupo (1..={count}).");
             }
         }
-        match (&input.practice_id, assignment.subgroup_number) {
+        let number = assignment
+            .subgroup_number
+            .filter(|n| input.practice_id.is_none() || Some(*n) != usual);
+        match (&input.practice_id, number) {
             (None, number) => {
                 sqlx::query(
                     "UPDATE group_members SET subgroup_number = ?3 WHERE group_id = ?1 AND user_id = ?2",

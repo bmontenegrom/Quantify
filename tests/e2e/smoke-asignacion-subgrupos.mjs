@@ -61,6 +61,21 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
   await page.dragAndDrop(cardIn(2, "Bruno Prueba"), column(4));
   await save();
   assert((await page.locator(cardIn(4, "Bruno Prueba")).textContent()).includes("excepción"), "Bruno debía figurar como excepción");
+
+  step("docente: en la práctica, «Sin asignar» devuelve al subgrupo habitual");
+  await page.dragAndDrop(cardIn(3, "Carla Prueba"), column(""));
+  assert(await page.locator(cardIn(3, "Carla Prueba")).count(), "Carla sin excepción debía quedar en su subgrupo habitual");
+  assert(await page.isDisabled("#group-board [data-board-save]"), "mover a Carla a su habitual no era un cambio");
+  await page.dragAndDrop(cardIn(4, "Bruno Prueba"), column(""));
+  await page.waitForSelector(cardIn(2, "Bruno Prueba"));
+
+  step("docente: con cambios sin guardar, cambiar de vista pide confirmación");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.selectOption("#group-board [data-board-practice]", "");
+  assert((await page.inputValue("#group-board [data-board-practice]")) === practice, "al cancelar debía seguir en la práctica");
+  await save();
+  assert(!(await page.locator(cardIn(2, "Bruno Prueba")).textContent()).includes("excepción"), "la excepción de Bruno debía borrarse");
+
   await page.selectOption("#group-board [data-board-practice]", "");
   assert(await page.locator(cardIn(2, "Bruno Prueba")).count(), "su subgrupo habitual seguía siendo el 2");
 
