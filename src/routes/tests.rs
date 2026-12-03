@@ -1131,6 +1131,23 @@ async fn subgroup_members_and_staff_name_a_subgroup() {
         .post(&name_uri(3), &teacher, json!({ "name": "Equipo B" }))
         .await;
     assert_eq!(status, StatusCode::OK);
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{group_id}/subgroups/abc/name"),
+            &teacher,
+            json!({ "name": "x" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "subgrupo no disponible para este grupo");
+    let (status, _) = app
+        .post(
+            "/academic/groups/no-existe/subgroups/1/name",
+            &teacher,
+            json!({ "name": "x" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     for (n, name) in [
         (99, "x".to_string()),
         (99, String::new()),

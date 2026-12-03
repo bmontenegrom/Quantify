@@ -308,19 +308,21 @@ pub(super) struct SubgroupNameInput {
 pub(super) async fn set_subgroup_name(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    Path((group_id, number)): Path<(String, i64)>,
+    Path((group_id, number)): Path<(String, String)>,
     Json(input): Json<SubgroupNameInput>,
 ) -> Result<Json<Health>, AppError> {
+    let number: i64 = number
+        .parse()
+        .map_err(|_| AppError::bad_request("subgrupo no disponible para este grupo"))?;
     let user = current_user(&state, &headers).await?;
-    let allowed = if user.role.is_staff() {
-        match db::course_of_group(&state.pool, &group_id).await? {
-            Some(course) => db::is_course_staff(&state.pool, &user, &course).await?,
-            None => false,
-        }
-    } else {
-        db::is_usual_subgroup_member(&state.pool, &group_id, &user.id, number).await?
-    };
-    if !allowed {
+    if user.role.is_staff() {
+        require_course_staff(
+            &state,
+            &headers,
+            &group_course(&state, &headers, &group_id).await?,
+        )
+        .await?;
+    } else if !db::is_usual_subgroup_member(&state.pool, &group_id, &user.id, number).await? {
         return Err(AppError::forbidden(
             "solo los integrantes del subgrupo o el docente pueden ponerle nombre",
         ));

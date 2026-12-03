@@ -18,4 +18,18 @@ await withE2E({ port: process.env.E2E_PORT ?? "8199", dbName: "quantify-nombre-s
   await sp.selectOption("#group-select", "fisica-exp-i-grupo-1");
   const options = await sp.locator("#subgroup-select option").allTextContents();
   assert(options.includes("2 · Los Ohmios"), `el selector debía tener "2 · Los Ohmios" (vi: ${options})`);
+
+  step("estudiante: nombrar su subgrupo en Mi cuenta no reinicia el formulario de entrega");
+  const groups = await sp.locator("#group-select option").evaluateAll((os) => os.map((o) => o.value).filter(Boolean));
+  const other = groups.find((g) => g !== "fisica-exp-i-grupo-1");
+  await sp.selectOption("#group-select", other);
+  await sp.click('.tab[data-view="account"]:visible');
+  await sp.selectOption("#account-default-group", "fisica-exp-i-grupo-1");
+  await sp.selectOption("#account-default-subgroup", "2");
+  await sp.fill("#account-subgroup-name", "Los Amperes");
+  await sp.click('#account-profile-form button[type="submit"]');
+  await sp.waitForFunction(() => document.querySelector("#account-status")?.textContent === "Cambios guardados");
+  assert((await sp.inputValue("#group-select")) === other, "el formulario de entrega debía conservar el grupo elegido");
+  const label = await sp.locator("#account-default-subgroup option:checked").textContent();
+  assert(label === "2 · Los Amperes", `Mi cuenta debía mostrar "2 · Los Amperes" (vi: ${label})`);
 });

@@ -3,7 +3,7 @@ import {
   loginScreen, appShell, loginForm, loginStatus,
   sessionUser, accountProfileForm, accountDisplayName,
   accountEmail, accountRole, accountStatus,
-  passwordForm, passwordStatus, logoutButton,
+  passwordForm, passwordStatus, logoutButton, subgroupSelect,
 } from "./dom.js";
 import { send, readJson, postJson, setCsrfToken, errorText } from "./api.js";
 import { escapeHtml, canReview, subgroupLabel } from "./lib.js";
@@ -65,6 +65,16 @@ function renderDefaultGroupSelect() {
     groupEl.dataset.touched = "1";
     renderSubgroupNameInput(groups);
   };
+}
+
+function rememberSubgroupName(groupId, number, name) {
+  for (const course of state.academic?.courses ?? []) {
+    const group = course.groups.find((g) => g.id === groupId);
+    if (!group) continue;
+    group.subgroup_names ??= {};
+    if (name) group.subgroup_names[number] = name;
+    else delete group.subgroup_names[number];
+  }
 }
 
 function renderSubgroupNameInput(groups) {
@@ -171,9 +181,12 @@ export function setupAuth(onLogin) {
             `/api/academic/groups/${encodeURIComponent(pendingName.groupId)}/subgroups/${pendingName.number}/name`,
             { name: pendingName.name },
           );
-          const { loadAcademic } = await import("./academic.js");
-          await loadAcademic();
+          rememberSubgroupName(pendingName.groupId, pendingName.number, pendingName.name.trim());
           renderAccount();
+          const { updateSubgroupSelector } = await import("./forms.js");
+          const chosen = subgroupSelect?.value;
+          updateSubgroupSelector();
+          if (chosen && subgroupSelect.querySelector(`option[value="${chosen}"]`)) subgroupSelect.value = chosen;
         } catch (error) {
           accountStatus.textContent = `Se guardó el perfil, pero no el nombre del subgrupo: ${error.message}`;
           const el = accountSubgroupName();

@@ -184,19 +184,31 @@ async function saveSubgroupNames(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const groupId = form.dataset.groupId;
-  const changed = [...form.querySelectorAll("input")].filter((input) => input.value.trim() !== input.dataset.original);
+  const pending = new Map(
+    [...form.querySelectorAll("input")]
+      .filter((input) => input.value.trim() !== input.dataset.original)
+      .map((input) => [input.name, input.value]),
+  );
+  const changedCount = pending.size;
+  form.querySelector('button[type="submit"]').disabled = true;
   try {
     state.subgroupNameStatus = "";
     state.groupActionStatus = "";
-    for (const input of changed) {
-      await postJson(`/api/academic/groups/${encodeURIComponent(groupId)}/subgroups/${input.name}/name`, { name: input.value });
+    for (const [number, name] of [...pending]) {
+      await postJson(`/api/academic/groups/${encodeURIComponent(groupId)}/subgroups/${number}/name`, { name });
+      pending.delete(number);
     }
-    state.subgroupNameStatus = changed.length ? "Nombres guardados" : "Sin cambios";
+    state.subgroupNameStatus = changedCount ? "Nombres guardados" : "Sin cambios";
     await refreshAcademic("Nombres de subgrupos actualizados");
   } catch (error) {
     await loadAcademic().catch(() => {});
     state.subgroupNameStatus = error.message;
     renderGroupsPage();
+    const fresh = document.querySelector("#group-subgroup-names-form");
+    for (const [number, name] of pending) {
+      const input = fresh?.querySelector(`input[name="${number}"]`);
+      if (input) input.value = name;
+    }
   }
 }
 
