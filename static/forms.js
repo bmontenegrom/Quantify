@@ -119,6 +119,7 @@ export async function loadSubmissionForm() {
   if (!measurementFields) return;
   const request = ++latestFormRequest;
   delete measurementFields.dataset.practiceId;
+  delete measurementFields.dataset.groupId;
   const previewing = Boolean(state.draftPreviewPracticeId);
   if (canReview(state.user) && !previewing) {
     if (practicaSubtitle) practicaSubtitle.textContent = DEFAULT_SUBTITLE;
@@ -192,6 +193,7 @@ export async function loadSubmissionForm() {
     if (carried) applyMeasurementPrefill(draftMeasurementsByQuantity(carried.measurements), carried.finalResults, "");
     applyPartVisibility();
     measurementFields.dataset.practiceId = practiceId;
+    measurementFields.dataset.groupId = groupSelect.value;
     if (fillButton && previewing) fillButton.disabled = false;
   } catch (error) {
     if (request !== latestFormRequest) return;
@@ -1350,7 +1352,9 @@ function recheckExistingReport() {
 }
 groupSelect.addEventListener("change", () => {
   updateSubgroupSelector();
-  recheckExistingReport();
+  if (state.editingSubmissionId || !practiceSelect.value) return;
+  saveDraft();
+  loadSubmissionForm().catch(showError);
 });
 subgroupSelect?.addEventListener("change", recheckExistingReport);
 practiceSelect.addEventListener("change", () => {

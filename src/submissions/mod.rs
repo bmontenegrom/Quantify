@@ -676,7 +676,8 @@ pub async fn update_report_meta(
     let new_subgroup = subgroup_number.or(current_subgroup);
     let group_changed = group_id.is_some_and(|g| Some(g) != current_group.as_deref());
     let count: Option<(i64,)> = sqlx::query_as(
-        "SELECT g.subgroup_count FROM lab_groups g JOIN submissions s ON s.id = ?2          WHERE g.id = ?1 AND (s.course_id IS NULL OR g.course_id = s.course_id)",
+        "SELECT g.subgroup_count FROM lab_groups g JOIN submissions s ON s.id = ?2 \
+         WHERE g.id = ?1 AND (s.course_id IS NULL OR g.course_id = s.course_id)",
     )
     .bind(new_group)
     .bind(submission_id)

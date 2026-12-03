@@ -855,7 +855,8 @@ mod tests {
         .unwrap();
         assert_eq!(lowered.subgroup_count, 4);
         let (left,): (i64,) = sqlx::query_as(
-            "SELECT (SELECT COUNT(*) FROM group_members WHERE subgroup_number > 4)              + (SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number > 4)",
+            "SELECT (SELECT COUNT(*) FROM group_members WHERE subgroup_number > 4) \
+             + (SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number > 4)",
         )
         .fetch_one(&pool)
         .await
