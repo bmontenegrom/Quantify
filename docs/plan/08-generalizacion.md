@@ -122,7 +122,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 6. **`feat(grupos): nombre opcional del subgrupo`** (#198): `subgroup_names(group_id, number, name)`; lo
    editan los integrantes y el docente; se muestra como "2 · Los Ohmios" en entregas, invitaciones y
    filtros.
-7. **`feat(grupos): asignación de estudiantes a grupos y subgrupos`**. Dividida en 7a (tablero de asignación) y 7b (mover informes, el último punto de abajo).
+7. **`feat(grupos): asignación de estudiantes a grupos y subgrupos`**. Dividida en 7a (tablero de asignación, #199) y 7b (mover informes, el último punto de abajo).
    - En la página del grupo: columnas por subgrupo + "Sin asignar"; mover con clic (elegir alumnos,
      elegir destino) y arrastrar (HTML5 DnD nativo); "Repartir" automático (parejo, alfabético);
      agregar al grupo estudiantes del curso desde ahí (selección múltiple).
