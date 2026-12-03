@@ -8,7 +8,8 @@ let board = freshBoard(null);
 function boardFor(group) {
   if (board.groupId !== group.id) board = freshBoard(group.id);
   const isMember = (id) => group.members.some((m) => m.id === id);
-  for (const id of [...board.moves.keys()]) if (!isMember(id)) board.moves.delete(id);
+  const count = group.subgroup_count ?? 0;
+  for (const [id, n] of [...board.moves]) if (!isMember(id) || n > count) board.moves.delete(id);
   for (const id of [...board.selected]) if (!isMember(id)) board.selected.delete(id);
   return board;
 }
@@ -95,7 +96,7 @@ export function renderGroupBoard(group) {
     <div class="board-toolbar">
       <label>
         Ver
-        <select data-board-practice>
+        <select data-board-practice ${b.saving ? "disabled" : ""}>
           <option value="">Subgrupo habitual</option>
           ${practices
             .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === b.practiceId ? "selected" : ""}>Excepciones: ${escapeHtml(p.name)}</option>`)
@@ -103,7 +104,7 @@ export function renderGroupBoard(group) {
         </select>
       </label>
       <button type="button" data-board-distribute ${b.practiceId ? "disabled" : ""}>Repartir</button>
-      <button type="button" data-board-save ${b.moves.size ? "" : "disabled"}>Guardar cambios</button>
+      <button type="button" data-board-save ${b.moves.size && !b.saving ? "" : "disabled"}>Guardar cambios</button>
       <button type="button" data-board-discard ${b.moves.size ? "" : "disabled"}>Descartar</button>
       <span class="submission-meta" data-board-status>${escapeHtml(b.status)}</span>
     </div>
@@ -133,8 +134,8 @@ function moveTo(course, group, userIds, target) {
     const to = b.practiceId && target == null ? (group.member_subgroups?.[id] ?? null) : target;
     if (to === savedSubgroup(course, group, b.practiceId, id)) b.moves.delete(id);
     else b.moves.set(id, to);
+    b.selected.delete(id);
   }
-  b.selected.clear();
 }
 
 function rememberSaved(course, group, practiceId, assignments) {
@@ -250,8 +251,10 @@ export function wireGroupBoard(container, group, rerender, rerenderPage) {
     b.status = "";
     rerender();
   });
-  container.querySelector("[data-board-save]")?.addEventListener("click", async (event) => {
-    event.currentTarget.disabled = true;
+  container.querySelector("[data-board-save]")?.addEventListener("click", async () => {
+    if (b.saving) return;
+    b.saving = true;
+    rerender();
     const practiceId = b.practiceId;
     const sent = new Map(b.moves);
     const assignments = [...sent].map(([user_id, n]) => ({
@@ -264,9 +267,11 @@ export function wireGroupBoard(container, group, rerender, rerenderPage) {
         assignments,
       });
     } catch (error) {
+      b.saving = false;
       b.status = error.message;
       return rerender();
     }
+    b.saving = false;
     rememberSaved(course, stored, practiceId, assignments);
     for (const [id, n] of sent) if (b.moves.has(id) && b.moves.get(id) === n) b.moves.delete(id);
     b.status = "Cambios guardados";

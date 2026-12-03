@@ -38,8 +38,11 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
   await page.fill('#group-subgroup-names-form input[name="1"]', "Borrador");
   await page.check(`${cardIn("", "Bruno Prueba")} input[type="checkbox"]`);
   await page.click(`${column(2)} [data-board-target]`);
+  await page.check(`${cardIn("", "Diego Prueba")} input[type="checkbox"]`);
   await page.dragAndDrop(cardIn("", "Carla Prueba"), column(3));
   await page.waitForSelector(cardIn(3, "Carla Prueba"));
+  assert(await page.isChecked(`${cardIn("", "Diego Prueba")} input[type="checkbox"]`), "arrastrar a Carla no debía desmarcar a Diego");
+  await page.uncheck(`${cardIn("", "Diego Prueba")} input[type="checkbox"]`);
   assert((await page.inputValue('#group-subgroup-names-form input[name="1"]')) === "Borrador", "mover en el tablero no debía borrar lo escrito en otros formularios");
   await save();
 
