@@ -263,7 +263,8 @@ pub async fn assign_subgroups(
             DELETE FROM report_members
             WHERE user_id = ?2 AND status = 'pending' AND submission_id IN (
                 SELECT s.id FROM submissions s
-                WHERE s.group_id = ?1 AND s.subgroup_number != COALESCE(
+                WHERE s.group_id = ?1 AND s.subgroup_number IS NOT NULL
+                  AND s.subgroup_number IS NOT COALESCE(
                     (SELECT a.subgroup_number FROM practice_subgroup_assignments a
                      WHERE a.group_id = ?1 AND a.user_id = ?2 AND a.practice_id = s.practice_id),
                     (SELECT gm.subgroup_number FROM group_members gm

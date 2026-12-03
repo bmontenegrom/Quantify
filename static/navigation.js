@@ -13,6 +13,7 @@ import { canLeaveBoard } from "./group-board.js";
 import { closeCourseWorkspace } from "./courses.js";
 
 export function selectView(view) {
+  if (view !== "groups" && !canLeaveBoard(null)) return;
   document.querySelectorAll(".tab").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
   document.querySelectorAll(".view").forEach((item) => item.classList.remove("active"));
   document.querySelector(`#${view}-view`).classList.add("active");

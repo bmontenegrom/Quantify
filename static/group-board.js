@@ -2,12 +2,11 @@ import { state } from "./state.js";
 import { postJson } from "./api.js";
 import { escapeHtml, subgroupLabel, distribute } from "./lib.js";
 
-let board = { groupId: null, practiceId: "", moves: new Map(), selected: new Set(), status: "" };
+const freshBoard = (groupId) => ({ groupId, practiceId: "", moves: new Map(), selected: new Set(), status: "" });
+let board = freshBoard(null);
 
 function boardFor(group) {
-  if (board.groupId !== group.id) {
-    board = { groupId: group.id, practiceId: "", moves: new Map(), selected: new Set(), status: "" };
-  }
+  if (board.groupId !== group.id) board = freshBoard(group.id);
   const isMember = (id) => group.members.some((m) => m.id === id);
   for (const id of [...board.moves.keys()]) if (!isMember(id)) board.moves.delete(id);
   for (const id of [...board.selected]) if (!isMember(id)) board.selected.delete(id);
@@ -15,16 +14,17 @@ function boardFor(group) {
 }
 
 window.addEventListener("beforeunload", (event) => {
-  if (board.moves.size) event.preventDefault();
+  if (!board.moves.size) return;
+  event.preventDefault();
+  event.returnValue = "";
 });
 
 const DISCARD = "Hay cambios sin guardar en el tablero de subgrupos. ¿Descartarlos?";
 
 export function canLeaveBoard(groupId) {
-  if (board.groupId === groupId || !board.moves.size) return true;
-  if (!window.confirm(DISCARD)) return false;
-  board.moves.clear();
-  board.selected.clear();
+  if (board.groupId === groupId) return true;
+  if (board.moves.size && !window.confirm(DISCARD)) return false;
+  board = freshBoard(null);
   return true;
 }
 
@@ -91,6 +91,7 @@ export function renderGroupBoard(group) {
   };
 
   return `
+    <h3>Asignación a subgrupos</h3>
     <div class="board-toolbar">
       <label>
         Ver
@@ -164,7 +165,7 @@ function sourceGroup(group) {
   return { course: null, stored: group };
 }
 
-export function wireGroupBoard(container, group, rerender) {
+export function wireGroupBoard(container, group, rerender, rerenderPage) {
   const b = boardFor(group);
   const { course, stored } = sourceGroup(group);
   const usualOf = (id) => stored.member_subgroups?.[id] ?? null;
@@ -293,6 +294,6 @@ export function wireGroupBoard(container, group, rerender) {
       if (member && !stored.members.some((m) => m.id === id)) stored.members.push(member);
     }
     stored.members.sort((x, y) => x.display_name.localeCompare(y.display_name, "es"));
-    rerender();
+    rerenderPage();
   });
 }

@@ -7,7 +7,7 @@ const column = (n) => `#group-board [data-board-column="${n}"]`;
 const cardIn = (n, name) => `${column(n)} .board-card:has-text("${name}")`;
 
 await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }) => {
-  step("docente: crea dos estudiantes y los inscribe en el curso");
+  step("docente: crea tres estudiantes y los inscribe en el curso");
   const { page } = await login(TEACHER, "docente");
   for (const name of ["Bruno Prueba", "Carla Prueba", "Diego Prueba"]) {
     const email = `${name.split(" ")[0].toLowerCase()}@quantify.local`;
@@ -27,7 +27,7 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
     await page.waitForFunction(() => document.querySelector("#group-board [data-board-status]")?.textContent === "Cambios guardados");
   };
 
-  step("docente: agrega los dos al grupo desde el tablero");
+  step("docente: agrega los tres al grupo desde el tablero");
   await openGroup();
   await page.selectOption("#group-board [data-board-add-select]", [{ label: "Bruno Prueba" }, { label: "Carla Prueba" }, { label: "Diego Prueba" }]);
   await page.click("#group-board [data-board-add]");
@@ -35,10 +35,12 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
   assert(await page.locator(cardIn("", "Bruno Prueba")).count(), "Bruno debía quedar sin asignar");
 
   step("docente: mueve a Bruno con clic y a Carla arrastrando, y guarda");
+  await page.fill('#group-subgroup-names-form input[name="1"]', "Borrador");
   await page.check(`${cardIn("", "Bruno Prueba")} input[type="checkbox"]`);
   await page.click(`${column(2)} [data-board-target]`);
   await page.dragAndDrop(cardIn("", "Carla Prueba"), column(3));
   await page.waitForSelector(cardIn(3, "Carla Prueba"));
+  assert((await page.inputValue('#group-subgroup-names-form input[name="1"]')) === "Borrador", "mover en el tablero no debía borrar lo escrito en otros formularios");
   await save();
 
   step("docente: 'Repartir' ubica al estudiante sin subgrupo");
@@ -79,7 +81,9 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
   await save();
   assert(!(await page.locator(cardIn(2, "Bruno Prueba")).textContent()).includes("excepción"), "la excepción de Bruno debía borrarse");
 
-  await page.selectOption("#group-board [data-board-practice]", "");
+  await page.click("#group-workspace-back");
+  await openGroup();
+  assert((await page.inputValue("#group-board [data-board-practice]")) === "", "al reabrir el grupo, el tablero debía volver al subgrupo habitual");
   assert(await page.locator(cardIn(2, "Bruno Prueba")).count(), "su subgrupo habitual seguía siendo el 2");
 
   step("estudiante: ve el subgrupo que le asignó el docente, bloqueado");

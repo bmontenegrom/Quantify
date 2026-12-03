@@ -1320,13 +1320,13 @@ async fn staff_assign_usual_subgroups_and_practice_exceptions() {
     let (_, context) = app.get("/academic/context", Some(&teacher)).await;
     assert!(no_exception(&context));
     let usual =
-        |n: i64| json!({ "assignments": [{ "user_id": partner_id, "subgroup_number": n }] });
+        |n: Value| json!({ "assignments": [{ "user_id": partner_id, "subgroup_number": n }] });
     app.post(&uri, &teacher, exception(json!(3))).await;
-    let (status, _) = app.post(&uri, &teacher, usual(3)).await;
+    let (status, _) = app.post(&uri, &teacher, usual(json!(3))).await;
     assert_eq!(status, StatusCode::OK);
     let (_, context) = app.get("/academic/context", Some(&teacher)).await;
     assert!(no_exception(&context));
-    app.post(&uri, &teacher, usual(1)).await;
+    app.post(&uri, &teacher, usual(json!(1))).await;
 
     let (status, _) = app.post(&uri, &student, json!({ "assignments": [] })).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -1368,8 +1368,8 @@ async fn staff_assign_usual_subgroups_and_practice_exceptions() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    for (n, kept) in [(4, true), (2, false)] {
-        app.post(&uri, &teacher, usual(n)).await;
+    for (n, kept) in [(json!(4), true), (json!(null), false)] {
+        app.post(&uri, &teacher, usual(n.clone())).await;
         let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
         assert_eq!(
             invitations.to_string().contains(&report),

@@ -115,7 +115,6 @@ export function renderGroupsPage() {
     </section>
 
     <section class="panel workspace-panel" id="group-board">
-      <h3>Asignación a subgrupos</h3>
       ${renderGroupBoard(group)}
     </section>
 
@@ -130,7 +129,7 @@ export function renderGroupsPage() {
   groupWorkspace.querySelector("#group-workspace-back")?.addEventListener("click", closeGroupWorkspace);
   groupWorkspace.querySelector("#group-profile-form")?.addEventListener("submit", saveGroupEdit);
   groupWorkspace.querySelector("#group-subgroup-names-form")?.addEventListener("submit", saveSubgroupNames);
-  wireGroupBoard(groupWorkspace.querySelector("#group-board"), group, renderGroupsPage);
+  wireGroupBoard(groupWorkspace.querySelector("#group-board"), group, renderBoard, renderGroupsPage);
   groupWorkspace.querySelectorAll("[data-student-open]").forEach((button) => {
     button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
   });
@@ -295,6 +294,14 @@ function renderGroupMembersPanel(group) {
       </table>
     </div>
   `;
+}
+
+function renderBoard() {
+  const group = allGroups(state.academic).find((item) => item.id === state.activeGroupId);
+  const container = groupWorkspace?.querySelector("#group-board");
+  if (!group || !container) return renderGroupsPage();
+  container.innerHTML = renderGroupBoard(group);
+  wireGroupBoard(container, group, renderBoard, renderGroupsPage);
 }
 
 export function openGroupWorkspace(groupId) {
