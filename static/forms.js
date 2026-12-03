@@ -1340,15 +1340,19 @@ measurementFields.addEventListener("input", scheduleDraftSave);
 measurementFields.addEventListener("change", scheduleDraftSave);
 studentComment?.addEventListener("input", scheduleDraftSave);
 courseSelect.addEventListener("change", updateStudentSelectors);
-groupSelect.addEventListener("change", updateSubgroupSelector);
-subgroupSelect?.addEventListener("change", () => {
+function recheckExistingReport() {
   if (state.editingSubmissionId || !practiceSelect.value) return;
   if (!state.practiceForm || measurementFields.dataset.practiceId !== practiceSelect.value) {
     return void loadSubmissionForm().catch(showError);
   }
   saveDraft();
   checkExistingReport(practiceSelect.value, ++latestFormRequest).catch(showError);
+}
+groupSelect.addEventListener("change", () => {
+  updateSubgroupSelector();
+  recheckExistingReport();
 });
+subgroupSelect?.addEventListener("change", recheckExistingReport);
 practiceSelect.addEventListener("change", () => {
   updateSubgroupSelector();
   loadSubmissionForm().catch(showError);

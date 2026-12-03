@@ -99,18 +99,18 @@ pub async fn update_group(
     group_id: &str,
     input: UpdateGroup,
 ) -> anyhow::Result<Option<LabGroup>> {
+    let subgroup_count = input.subgroup_count.clamp(1, 24);
+    let mut tx = crate::db::begin_write(pool).await?;
     let course: Option<(String, i64)> =
         sqlx::query_as("SELECT course_id, subgroup_count FROM lab_groups WHERE id = ?1")
             .bind(group_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
 
     let Some((course_id, previous_count)) = course else {
         return Ok(None);
     };
 
-    let subgroup_count = input.subgroup_count.clamp(1, 24);
-    let mut tx = crate::db::begin_write(pool).await?;
     let result = sqlx::query(
         r#"
         UPDATE lab_groups
@@ -306,6 +306,8 @@ pub async fn remove_group_member(
     for sql in [
         "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND user_id = ?2",
         "UPDATE users SET default_group_id = NULL WHERE default_group_id = ?1 AND id = ?2",
+        "DELETE FROM report_members WHERE user_id = ?2 AND status = 'pending' \
+         AND submission_id IN (SELECT id FROM submissions WHERE group_id = ?1)",
     ] {
         sqlx::query(sql)
             .bind(group_id)

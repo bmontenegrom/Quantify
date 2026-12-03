@@ -1081,6 +1081,45 @@ async fn a_reviewed_submission_is_locked_for_the_student() {
 }
 
 #[tokio::test]
+async fn leaving_the_group_drops_pending_invitations() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{id}/members"),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let partner = app
+        .login(("companero@quantify.local", "clave-segura"))
+        .await;
+    let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
+    assert!(invitations.to_string().contains(&id));
+
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{group_id}/members/{partner_id}/remove"),
+            &teacher,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
+    assert!(!invitations.to_string().contains(&id), "{invitations}");
+}
+
+#[tokio::test]
 async fn report_members_are_invited_accepted_declined_and_removed() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
