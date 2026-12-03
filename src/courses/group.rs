@@ -99,13 +99,13 @@ pub async fn update_group(
     group_id: &str,
     input: UpdateGroup,
 ) -> anyhow::Result<Option<LabGroup>> {
-    let course: Option<(String,)> =
-        sqlx::query_as("SELECT course_id FROM lab_groups WHERE id = ?1")
+    let course: Option<(String, i64)> =
+        sqlx::query_as("SELECT course_id, subgroup_count FROM lab_groups WHERE id = ?1")
             .bind(group_id)
             .fetch_optional(pool)
             .await?;
 
-    let Some((course_id,)) = course else {
+    let Some((course_id, previous_count)) = course else {
         return Ok(None);
     };
 
@@ -130,21 +130,28 @@ pub async fn update_group(
     if result.rows_affected() == 0 {
         return Ok(None);
     }
-    let (in_use,): (i64,) = sqlx::query_as(
-        r#"
-        SELECT (SELECT COUNT(*) FROM group_members WHERE group_id = ?1 AND subgroup_number > ?2)
-             + (SELECT COUNT(*) FROM practice_subgroup_assignments WHERE group_id = ?1 AND subgroup_number > ?2)
-             + (SELECT COUNT(*) FROM submissions WHERE group_id = ?1 AND subgroup_number > ?2)
-        "#,
+    let (reports,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM submissions WHERE group_id = ?1 AND subgroup_number > ?2 AND subgroup_number <= ?3",
     )
     .bind(group_id)
     .bind(subgroup_count)
+    .bind(previous_count)
     .fetch_one(&mut *tx)
     .await?;
-    if in_use > 0 {
+    if reports > 0 {
         anyhow::bail!(
-            "No se puede bajar a {subgroup_count} subgrupos: hay estudiantes o informes en subgrupos mayores. Cambialos de subgrupo primero."
+            "No se puede bajar a {subgroup_count} subgrupos: hay informes en subgrupos mayores. Cambialos de subgrupo primero."
         );
+    }
+    for sql in [
+        "UPDATE group_members SET subgroup_number = NULL WHERE group_id = ?1 AND subgroup_number > ?2",
+        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND subgroup_number > ?2",
+    ] {
+        sqlx::query(sql)
+            .bind(group_id)
+            .bind(subgroup_count)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
 

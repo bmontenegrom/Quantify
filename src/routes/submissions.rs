@@ -332,6 +332,14 @@ pub(super) async fn existing_report(
     Query(q): Query<ExistingReportQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let user = current_user(&state, &headers).await?;
+    let course_id = db::course_of_group(&state.pool, &q.group_id)
+        .await?
+        .unwrap_or_default();
+    if !db::user_can_submit(&state.pool, &user, &course_id, &q.group_id, &q.practice_id).await? {
+        return Err(AppError::forbidden(
+            "no tenes acceso a ese curso, grupo o practica",
+        ));
+    }
     let submission_id =
         db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, q.subgroup_number)
             .await?;

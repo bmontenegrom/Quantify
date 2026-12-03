@@ -1119,6 +1119,8 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
     assert_eq!(report["can_accept"], true);
     let (_, report) = app.get(&existing, Some(&student)).await;
     assert_eq!(report["is_owner"], true);
+    let (status, _) = app.get(&existing, Some(&third)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let student_id = app.user_id(&app.login(ADMIN).await, STUDENT.0).await;
     let (status, _) = app
         .post(&members_uri, &teacher, json!({ "user_id": student_id }))
@@ -1256,6 +1258,19 @@ async fn a_teacher_moves_a_report_to_another_subgroup() {
             .starts_with("No se puede bajar a 1 subgrupos"),
         "{body}"
     );
+    sqlx::query("UPDATE submissions SET subgroup_number = 30 WHERE id = ?1")
+        .bind(other["id"].as_str().unwrap())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{group_id}"),
+            &teacher,
+            json!({ "name": "Grupo renombrado", "subgroup_count": 4, "group_type": "regular" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app
         .post(
             &format!("/submissions/{id}/report"),

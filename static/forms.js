@@ -154,7 +154,7 @@ export async function loadSubmissionForm() {
   }
 
   if (!state.editingSubmissionId && !previewing) {
-    const blocked = await checkExistingReport(practiceId);
+    const blocked = await checkExistingReport(practiceId, request);
     if (blocked || request !== latestFormRequest) return;
   }
 
@@ -200,7 +200,7 @@ export async function loadSubmissionForm() {
   }
 }
 
-async function checkExistingReport(practiceId) {
+async function checkExistingReport(practiceId, request) {
   const groupId = groupSelect.value;
   const subgroupNum = Number(subgroupSelect.value);
   if (!groupId || !subgroupNum) return false;
@@ -208,6 +208,7 @@ async function checkExistingReport(practiceId) {
     const existing = await fetchJson(
       `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}&subgroup_number=${subgroupNum}`,
     );
+    if (request !== latestFormRequest) return true;
     if (!existing) return false;
     const { submission_id, is_member, can_accept } = existing;
     if (is_member) {
@@ -907,10 +908,15 @@ export async function submitFormSubmission() {
     saveDraft();
     const groupId = groupSelect.value;
     if (subgroupSelect.value) {
-      await postJson(`/api/academic/groups/${groupId}/practice-subgroup`, {
+      const assignment = await postJson(`/api/academic/groups/${groupId}/practice-subgroup`, {
         practice_id: practiceSelect.value,
         subgroup_number: Number(subgroupSelect.value),
       });
+      const course = selectedCourse();
+      if (course) {
+        const previous = selectedSubgroupAssignment();
+        course.subgroup_assignments = (course.subgroup_assignments ?? []).filter((a) => a !== previous).concat(assignment);
+      }
     }
     const submission = await postJson("/api/submissions/form", {
       course_id: courseSelect.value,
@@ -1337,9 +1343,11 @@ courseSelect.addEventListener("change", updateStudentSelectors);
 groupSelect.addEventListener("change", updateSubgroupSelector);
 subgroupSelect?.addEventListener("change", () => {
   if (state.editingSubmissionId || !practiceSelect.value) return;
-  if (!state.practiceForm) return void loadSubmissionForm().catch(showError);
+  if (!state.practiceForm || measurementFields.dataset.practiceId !== practiceSelect.value) {
+    return void loadSubmissionForm().catch(showError);
+  }
   saveDraft();
-  checkExistingReport(practiceSelect.value).catch(showError);
+  checkExistingReport(practiceSelect.value, ++latestFormRequest).catch(showError);
 });
 practiceSelect.addEventListener("change", () => {
   updateSubgroupSelector();
