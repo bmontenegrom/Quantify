@@ -21,6 +21,7 @@ pub struct GroupSummary {
     pub subgroup_count: i64,
     pub group_type: String,
     pub members: Vec<AuthUser>,
+    pub subgroup_names: std::collections::HashMap<i64, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -153,6 +154,7 @@ pub async fn update_group(
     for sql in [
         "UPDATE group_members SET subgroup_number = NULL WHERE group_id = ?1 AND subgroup_number > ?2",
         "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND subgroup_number > ?2",
+        "DELETE FROM subgroup_names WHERE group_id = ?1 AND number > ?2",
     ] {
         sqlx::query(sql)
             .bind(group_id)
@@ -351,6 +353,11 @@ pub async fn groups_for_course(
         .bind(&group.id)
         .fetch_all(pool)
         .await?;
+        let names: Vec<(i64, String)> =
+            sqlx::query_as("SELECT number, name FROM subgroup_names WHERE group_id = ?1")
+                .bind(&group.id)
+                .fetch_all(pool)
+                .await?;
 
         summaries.push(GroupSummary {
             id: group.id,
@@ -358,6 +365,7 @@ pub async fn groups_for_course(
             subgroup_count: group.subgroup_count,
             group_type: group.group_type,
             members,
+            subgroup_names: names.into_iter().collect(),
         });
     }
 

@@ -83,3 +83,54 @@ pub(super) async fn subgroup_assignments_for_course(
     .fetch_all(pool)
     .await?)
 }
+
+pub async fn is_usual_subgroup_member(
+    pool: &SqlitePool,
+    group_id: &str,
+    user_id: &str,
+    number: i64,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM group_members WHERE group_id = ?1 AND user_id = ?2 AND subgroup_number = ?3",
+    )
+    .bind(group_id)
+    .bind(user_id)
+    .bind(number)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
+pub async fn set_subgroup_name(
+    pool: &SqlitePool,
+    group_id: &str,
+    number: i64,
+    name: &str,
+) -> anyhow::Result<bool> {
+    let name = name.trim();
+    if name.is_empty() {
+        sqlx::query("DELETE FROM subgroup_names WHERE group_id = ?1 AND number = ?2")
+            .bind(group_id)
+            .bind(number)
+            .execute(pool)
+            .await?;
+        return Ok(true);
+    }
+    let written = sqlx::query(
+        r#"
+        INSERT INTO subgroup_names (group_id, number, name, updated_at)
+        SELECT id, ?2, ?3, ?4 FROM lab_groups WHERE id = ?1 AND ?2 BETWEEN 1 AND subgroup_count
+        ON CONFLICT(group_id, number) DO UPDATE SET
+            name = excluded.name,
+            updated_at = excluded.updated_at
+        "#,
+    )
+    .bind(group_id)
+    .bind(number)
+    .bind(name)
+    .bind(Utc::now())
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(written > 0)
+}

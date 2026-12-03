@@ -27,6 +27,7 @@ pub struct PendingInvitation {
     pub course: String,
     pub group_name: String,
     pub subgroup_number: Option<i64>,
+    pub subgroup_name: Option<String>,
     pub owner_name: String,
     pub invited_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -55,6 +56,7 @@ pub struct SubmissionListItem {
     pub submitted_at: DateTime<Utc>,
     pub entry_mode: String,
     pub subgroup_number: Option<i64>,
+    pub subgroup_name: Option<String>,
     pub member_count: i64,
 }
 
@@ -81,6 +83,7 @@ pub struct SubmissionRecord {
     pub group_id: Option<String>,
     pub submission_edit_hours: f64,
     pub subgroup_number: Option<i64>,
+    pub subgroup_name: Option<String>,
     pub student_comment: Option<String>,
 }
 
@@ -109,6 +112,7 @@ pub struct SubmissionDetail {
     pub can_edit: bool,
     pub measurements: Vec<SubmissionMeasurement>,
     pub subgroup_number: Option<i64>,
+    pub subgroup_name: Option<String>,
     pub members: Vec<ReportMember>,
     pub result_tolerances: HashMap<String, f64>,
     pub display_symbols: std::collections::BTreeMap<String, String>,
@@ -250,6 +254,7 @@ pub async fn submission_list_for_user(
                 s.status, s.score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
                 s.subgroup_number,
+                (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
@@ -271,6 +276,7 @@ pub async fn submission_list_for_user(
                 s.status, s.score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
                 s.subgroup_number,
+                (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
@@ -444,6 +450,7 @@ pub async fn pending_invitations_for(
         course: String,
         group_name: String,
         subgroup_number: Option<i64>,
+        subgroup_name: Option<String>,
         owner_name: String,
         invited_at: DateTime<Utc>,
         submitted_at: DateTime<Utc>,
@@ -457,6 +464,7 @@ pub async fn pending_invitations_for(
             s.course,
             s.group_name,
             s.subgroup_number,
+            (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             owner_u.display_name AS owner_name,
             rm.invited_at,
             s.submitted_at,
@@ -490,6 +498,7 @@ pub async fn pending_invitations_for(
                 course: r.course,
                 group_name: r.group_name,
                 subgroup_number: r.subgroup_number,
+                subgroup_name: r.subgroup_name,
                 owner_name: r.owner_name,
                 invited_at: r.invited_at,
                 expires_at,
@@ -757,6 +766,7 @@ pub async fn submission_detail(
             s.group_id,
             COALESCE(c.submission_edit_hours, 4.0) AS submission_edit_hours,
             s.subgroup_number,
+            (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             s.student_comment
         FROM submissions s
         JOIN practices p ON p.id = s.practice_id
@@ -831,6 +841,7 @@ pub async fn submission_detail(
         can_edit,
         measurements,
         subgroup_number: row.subgroup_number,
+        subgroup_name: row.subgroup_name,
         members,
         result_tolerances,
         student_comment: row.student_comment,
