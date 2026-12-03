@@ -61,6 +61,7 @@ export function renderPracticeNav() {
 
   practiceNavChildren.querySelectorAll(".nav-child").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!canLeaveBoard(null)) return;
       closeSidebarOnMobile();
       import("./forms.js")
         .then(({ exitEditMode }) => {
@@ -73,6 +74,7 @@ export function renderPracticeNav() {
 }
 
 export async function selectPracticeFromNav(practiceId, courseId = null) {
+  if (!canLeaveBoard(null)) return;
   const withPractice = (state.academic?.courses ?? []).filter((c) =>
     (c.practices ?? []).some((p) => p.id === practiceId)
   );

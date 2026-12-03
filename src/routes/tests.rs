@@ -1368,14 +1368,15 @@ async fn staff_assign_usual_subgroups_and_practice_exceptions() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    for (n, kept) in [(json!(4), true), (json!(null), false)] {
-        app.post(&uri, &teacher, usual(n.clone())).await;
+    for (payload, kept) in [
+        (usual(json!(1)), true),
+        (usual(json!(4)), true),
+        (exception(json!(2)), false),
+    ] {
+        let (status, body) = app.post(&uri, &teacher, payload.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
         let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
-        assert_eq!(
-            invitations.to_string().contains(&report),
-            kept,
-            "subgrupo {n}"
-        );
+        assert_eq!(invitations.to_string().contains(&report), kept, "{payload}");
     }
 }
 

@@ -273,7 +273,9 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
       return rerender();
     }
     b.saving = false;
-    rememberSaved(course, stored, practiceId, assignments);
+    const current = sourceGroup(group);
+    if (current.course) rememberSaved(current.course, current.stored, practiceId, assignments);
+    else rememberSaved(course, stored, practiceId, assignments);
     for (const [id, n] of sent) if (b.moves.has(id) && b.moves.get(id) === n) b.moves.delete(id);
     b.status = "Cambios guardados";
     rerender();

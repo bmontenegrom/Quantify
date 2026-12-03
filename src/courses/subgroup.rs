@@ -1,6 +1,6 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct PracticeSubgroupAssignment {
@@ -202,6 +202,7 @@ pub async fn assign_subgroups(
                 anyhow::bail!("El subgrupo {n} de {name} no existe en este grupo (1..={count}).");
             }
         }
+        let before = invites_in_own_subgroup(&mut tx, group_id, &assignment.user_id).await?;
         let number = assignment
             .subgroup_number
             .filter(|n| input.practice_id.is_none() || Some(*n) != usual);
@@ -258,26 +259,41 @@ pub async fn assign_subgroups(
                 .await?;
             }
         }
-        sqlx::query(
-            r#"
-            DELETE FROM report_members
-            WHERE user_id = ?2 AND status = 'pending' AND submission_id IN (
-                SELECT s.id FROM submissions s
-                WHERE s.group_id = ?1 AND s.subgroup_number IS NOT NULL
-                  AND s.subgroup_number IS NOT COALESCE(
-                    (SELECT a.subgroup_number FROM practice_subgroup_assignments a
-                     WHERE a.group_id = ?1 AND a.user_id = ?2 AND a.practice_id = s.practice_id),
-                    (SELECT gm.subgroup_number FROM group_members gm
-                     WHERE gm.group_id = ?1 AND gm.user_id = ?2)
-                )
+        let after = invites_in_own_subgroup(&mut tx, group_id, &assignment.user_id).await?;
+        for submission_id in before.iter().filter(|id| !after.contains(id)) {
+            sqlx::query(
+                "DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending'",
             )
-            "#,
-        )
-        .bind(group_id)
-        .bind(&assignment.user_id)
-        .execute(&mut *tx)
-        .await?;
+            .bind(submission_id)
+            .bind(&assignment.user_id)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
     tx.commit().await?;
     Ok(())
+}
+
+async fn invites_in_own_subgroup(
+    conn: &mut SqliteConnection,
+    group_id: &str,
+    user_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        r#"
+        SELECT rm.submission_id FROM report_members rm
+        JOIN submissions s ON s.id = rm.submission_id
+        WHERE rm.user_id = ?2 AND rm.status = 'pending' AND s.group_id = ?1
+          AND s.subgroup_number = COALESCE(
+            (SELECT a.subgroup_number FROM practice_subgroup_assignments a
+             WHERE a.group_id = ?1 AND a.user_id = ?2 AND a.practice_id = s.practice_id),
+            (SELECT gm.subgroup_number FROM group_members gm
+             WHERE gm.group_id = ?1 AND gm.user_id = ?2)
+          )
+        "#,
+    )
+    .bind(group_id)
+    .bind(user_id)
+    .fetch_all(conn)
+    .await?)
 }

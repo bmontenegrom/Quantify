@@ -1,4 +1,5 @@
 import { state } from "./state.js";
+import { canLeaveBoard } from "./group-board.js";
 import { practiceCatalog, practiceWorkspace, practiceStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
@@ -1572,6 +1573,7 @@ function renderResultsList(def, practiceId) {
 }
 
 export async function openPracticeWorkspace(practiceId, { guided = false } = {}) {
+  if (!canLeaveBoard(null)) return false;
   state.activePracticeId = practiceId;
   state.practiceGuide = guided ? { practiceId, step: "datos" } : null;
   state.practiceGuideLastStep = null;
