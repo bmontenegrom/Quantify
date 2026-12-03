@@ -8,6 +8,10 @@ export function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+export function subgroupLabel(number, name) {
+  return name ? `${escapeHtml(number)} · ${escapeHtml(name)}` : `Subgrupo ${escapeHtml(number)}`;
+}
+
 const GREEK_NAMES = { rho: "ρ", gamma: "γ", mu: "μ", phi: "φ", tau: "τ", omega: "ω" };
 const GREEK_PREFIX = new RegExp(`^(${Object.keys(GREEK_NAMES).join("|")})(?=_|\\d|$)`);
 

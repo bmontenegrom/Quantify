@@ -4,7 +4,7 @@ import {
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
 import { fetchJson, postJson, errorText } from "./api.js";
-import { escapeHtml, canReview, formatDate, groupBy } from "./lib.js";
+import { escapeHtml, canReview, formatDate, groupBy, subgroupLabel } from "./lib.js";
 import { showToast } from "./toast.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
@@ -50,10 +50,12 @@ function renderSubmissionFilters() {
     ),
   ].sort((a, b) => a - b);
   const currentSubgroup = state.submissionFilters.subgroupNumber;
+  const nameOf = (n) =>
+    currentGroup ? state.submissions.find((s) => s.group_id === currentGroup && s.subgroup_number === n)?.subgroup_name : null;
   subgroupEl.innerHTML =
     `<option value="">Todos</option>` +
     subgroupNumbers
-      .map((n) => `<option value="${n}" ${String(n) === String(currentSubgroup) ? "selected" : ""}>Subgrupo ${n}</option>`)
+      .map((n) => `<option value="${n}" ${String(n) === String(currentSubgroup) ? "selected" : ""}>${subgroupLabel(n, nameOf(n))}</option>`)
       .join("");
 
   if (!groupEl.dataset.wired) {
@@ -114,7 +116,7 @@ function renderStudentSubmissionRows() {
       (item) => `
         <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
           <strong>${escapeHtml(item.practice_name)}</strong>
-          <div class="submission-meta">${escapeHtml(item.course)} - Grupo ${escapeHtml(item.group_name)}${item.subgroup_number != null ? ` · Subgrupo ${item.subgroup_number}` : ""}</div>
+          <div class="submission-meta">${escapeHtml(item.course)} - Grupo ${escapeHtml(item.group_name)}${item.subgroup_number != null ? ` · ${subgroupLabel(item.subgroup_number, item.subgroup_name)}` : ""}</div>
           ${item.member_count > 1 ? `<div class="submission-meta">${item.member_count} integrantes</div>` : ""}
           <div class="submission-meta">${formatDate(item.submitted_at)}</div>
           <span class="status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
@@ -169,7 +171,7 @@ function renderSubgroupGroups(items) {
     .map(([subgroupNum, subgroupItems]) => `
       <div class="submission-subgroup-group">
         <div class="list-head compact-list-head">
-          <span class="submission-meta">Subgrupo ${escapeHtml(subgroupNum)} · ${subgroupItems[0]?.member_count ?? subgroupItems.length} integrante${(subgroupItems[0]?.member_count ?? subgroupItems.length) !== 1 ? "s" : ""}</span>
+          <span class="submission-meta">${subgroupLabel(subgroupNum, subgroupItems[0]?.subgroup_name)} · ${subgroupItems[0]?.member_count ?? subgroupItems.length} integrante${(subgroupItems[0]?.member_count ?? subgroupItems.length) !== 1 ? "s" : ""}</span>
         </div>
         ${subgroupItems.map(submissionItemHtml).join("")}
       </div>
@@ -183,7 +185,7 @@ function submissionItemHtml(item) {
     ? escapeHtml(item.practice_name)
     : `${escapeHtml(item.student_name)} — ${escapeHtml(item.practice_name)}`;
   const meta = item.subgroup_number != null
-    ? `Subgrupo ${item.subgroup_number} · ${formatDate(item.submitted_at)}`
+    ? `${subgroupLabel(item.subgroup_number, item.subgroup_name)} · ${formatDate(item.submitted_at)}`
     : formatDate(item.submitted_at);
   return `
     <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
@@ -293,7 +295,7 @@ export function closeSubmissionWorkspace() {
 
 export function submissionHeader(submission) {
   const members = submission.members ?? [];
-  const subgroupLabel = submission.subgroup_number != null ? ` · Subgrupo ${submission.subgroup_number}` : "";
+  const subgroup = submission.subgroup_number != null ? ` · ${subgroupLabel(submission.subgroup_number, submission.subgroup_name)}` : "";
   const memberList = members.length
     ? members
         .map(
@@ -306,7 +308,7 @@ export function submissionHeader(submission) {
     <div>
       <h3>${escapeHtml(submission.practice_name)}</h3>
       <p class="submission-meta">
-        ${memberList} — Grupo ${escapeHtml(submission.group_name)}${subgroupLabel} — ${escapeHtml(submission.course)}
+        ${memberList} — Grupo ${escapeHtml(submission.group_name)}${subgroup} — ${escapeHtml(submission.course)}
       </p>
       <span class="status ${escapeHtml(submission.status)}">${escapeHtml(submission.status)}</span>
     </div>`;

@@ -11,7 +11,7 @@ import {
   escapeHtml, symbolHtml, setDisplaySymbols, inlineMathHtml, unitHtml, canReview,
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
-  determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError,
+  determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -92,7 +92,7 @@ export function updateSubgroupSelector() {
         const selected =
           assignment?.subgroup_number === subgroupNumber ||
           (!assignment && subgroupNumber === profileSubgroup);
-        return `<option value="${subgroupNumber}" ${selected ? "selected" : ""}>Subgrupo ${subgroupNumber}</option>`;
+        return `<option value="${subgroupNumber}" ${selected ? "selected" : ""}>${subgroupLabel(subgroupNumber, group.subgroup_names?.[subgroupNumber])}</option>`;
       }).join("")
     : `<option value="">Sin subgrupos</option>`;
   subgroupSelect.disabled = !subgroupCount;

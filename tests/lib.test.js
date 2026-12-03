@@ -10,6 +10,7 @@ import {
   practiceGuideSteps,
   guideStepOrNext,
   escapeHtml,
+  subgroupLabel,
   symbolHtml,
   setDisplaySymbols,
   inlineMathHtml,
@@ -97,6 +98,13 @@ function gradebooksFixture() {
     },
   ];
 }
+
+test("subgroupLabel muestra el nombre si lo hay, escapado", () => {
+  assert.equal(subgroupLabel(2, null), "Subgrupo 2");
+  assert.equal(subgroupLabel(2, ""), "Subgrupo 2");
+  assert.equal(subgroupLabel(2, "Los Ohmios"), "2 · Los Ohmios");
+  assert.equal(subgroupLabel(3, "<b>A&B</b>"), "3 · &lt;b&gt;A&amp;B&lt;/b&gt;");
+});
 
 test("escapeHtml escapa todos los caracteres especiales", () => {
   assert.equal(escapeHtml("&"), "&amp;");

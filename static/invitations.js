@@ -1,6 +1,6 @@
 import { state } from "./state.js";
 import { fetchJson, postJson } from "./api.js";
-import { escapeHtml } from "./lib.js";
+import { escapeHtml, subgroupLabel } from "./lib.js";
 import { invitationBanner } from "./dom.js";
 import { loadSubmissions } from "./submissions.js";
 
@@ -47,12 +47,12 @@ function cardHtml(inv) {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   const left = h > 0 ? `${h} h ${m} min` : `${m} min`;
-  const subgroupLabel = inv.subgroup_number != null ? ` · Subgrupo ${inv.subgroup_number}` : "";
+  const subgroup = inv.subgroup_number != null ? ` · ${subgroupLabel(inv.subgroup_number, inv.subgroup_name)}` : "";
   return `
     <div class="edit-banner">
       <div>
         <strong>${escapeHtml(inv.practice_name)}</strong> —
-        ${escapeHtml(inv.course)} · ${escapeHtml(inv.group_name)}${subgroupLabel}<br />
+        ${escapeHtml(inv.course)} · ${escapeHtml(inv.group_name)}${subgroup}<br />
         <span class="submission-meta">Invitado por ${escapeHtml(inv.owner_name)} · vence en ${left}</span>
       </div>
       <div class="invitation-actions">

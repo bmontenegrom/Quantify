@@ -46,4 +46,11 @@ await withE2E({ port: PORT, dbName: "quantify-mi-cuenta.db" }, async ({ login })
   step("estudiante: al volver a elegir el grupo aparece su subgrupo guardado");
   await page.selectOption(GROUP, group);
   assert((await page.locator(SUBGROUP).inputValue()) === "3", "el selector debía mostrar el subgrupo 3");
+
+  step("estudiante: le pone nombre a su subgrupo y el selector lo muestra");
+  await page.fill("#account-subgroup-name", "Los Ohmios");
+  await save();
+  const label = await page.locator(`${SUBGROUP} option:checked`).textContent();
+  assert(label === "3 · Los Ohmios", `el selector debía decir "3 · Los Ohmios" (vi: ${label})`);
+  assert((await page.inputValue("#account-subgroup-name")) === "Los Ohmios", "el campo debía conservar el nombre");
 });

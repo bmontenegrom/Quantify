@@ -6,11 +6,13 @@ import {
   passwordForm, passwordStatus, logoutButton,
 } from "./dom.js";
 import { send, readJson, postJson, setCsrfToken, errorText } from "./api.js";
-import { escapeHtml, canReview } from "./lib.js";
+import { escapeHtml, canReview, subgroupLabel } from "./lib.js";
+import { loadAcademic } from "./academic.js";
 import { showToast, showError } from "./toast.js";
 
 const accountDefaultGroup = () => document.querySelector("#account-default-group");
 const accountDefaultSubgroup = () => document.querySelector("#account-default-subgroup");
+const accountSubgroupName = () => document.querySelector("#account-subgroup-name");
 
 export function renderSessionUser() {
   sessionUser.textContent = `${state.user.display_name} (${state.user.role})`;
@@ -35,7 +37,12 @@ function renderDefaultGroupSelect() {
   const groups = (state.academic?.courses ?? []).flatMap((c) =>
     c.groups
       .filter((g) => g.members?.some((m) => m.id === state.user.id))
-      .map((g) => ({ id: g.id, label: `${g.name} (${c.name})`, subgroupCount: g.subgroup_count ?? 0 })),
+      .map((g) => ({
+        id: g.id,
+        label: `${g.name} (${c.name})`,
+        subgroupCount: g.subgroup_count ?? 0,
+        names: g.subgroup_names ?? {},
+      })),
   );
 
   const currentGroupId = state.user.default_group_id ?? "";
@@ -57,7 +64,18 @@ function renderDefaultGroupSelect() {
   };
   subgroupEl.onchange = () => {
     groupEl.dataset.touched = "1";
+    renderSubgroupNameInput(groups);
   };
+}
+
+function renderSubgroupNameInput(groups) {
+  const nameEl = accountSubgroupName();
+  if (!nameEl) return;
+  const group = groups.find((g) => g.id === accountDefaultGroup()?.value);
+  const number = Number(accountDefaultSubgroup()?.value);
+  nameEl.value = (group && number && group.names[number]) || "";
+  nameEl.dataset.original = nameEl.value;
+  nameEl.disabled = !(group && number);
 }
 
 function renderDefaultSubgroupSelect(groups) {
@@ -73,10 +91,11 @@ function renderDefaultSubgroupSelect(groups) {
     (subgroupCount
       ? Array.from({ length: subgroupCount }, (_, i) => {
           const n = i + 1;
-          return `<option value="${n}" ${n === currentSubgroup ? "selected" : ""}>Subgrupo ${n}</option>`;
+          return `<option value="${n}" ${n === currentSubgroup ? "selected" : ""}>${subgroupLabel(n, selectedGroup.names[n])}</option>`;
         }).join("")
       : "");
   subgroupEl.disabled = !subgroupCount;
+  renderSubgroupNameInput(groups);
 }
 
 export function setupAuth(onLogin) {
@@ -141,6 +160,15 @@ export function setupAuth(onLogin) {
       }
       const user = await postJson("/api/auth/profile", payload);
       state.user = user;
+      const nameEl = accountSubgroupName();
+      if (!canReview(state.user) && nameEl && !nameEl.disabled && nameEl.value.trim() !== nameEl.dataset.original) {
+        const groupId = accountDefaultGroup().value;
+        const number = accountDefaultSubgroup().value;
+        await postJson(`/api/academic/groups/${encodeURIComponent(groupId)}/subgroups/${number}/name`, {
+          name: nameEl.value,
+        });
+        await loadAcademic();
+      }
       renderSessionUser();
       renderAccount();
       accountStatus.textContent = "Cambios guardados";
