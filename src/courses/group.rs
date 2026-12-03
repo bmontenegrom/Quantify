@@ -130,17 +130,24 @@ pub async fn update_group(
     if result.rows_affected() == 0 {
         return Ok(None);
     }
-    let (reports,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM submissions WHERE group_id = ?1 AND subgroup_number > ?2 AND subgroup_number <= ?3",
+    let blocking: Vec<(i64,)> = sqlx::query_as(
+        "SELECT DISTINCT subgroup_number FROM submissions \
+         WHERE group_id = ?1 AND subgroup_number > ?2 AND subgroup_number <= ?3 \
+         ORDER BY subgroup_number",
     )
     .bind(group_id)
     .bind(subgroup_count)
     .bind(previous_count)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
-    if reports > 0 {
+    if !blocking.is_empty() {
+        let list = blocking
+            .iter()
+            .map(|(n,)| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
         anyhow::bail!(
-            "No se puede bajar a {subgroup_count} subgrupos: hay informes en subgrupos mayores. Cambialos de subgrupo primero."
+            "No se puede bajar a {subgroup_count} subgrupos: hay informes en los subgrupos {list}."
         );
     }
     for sql in [

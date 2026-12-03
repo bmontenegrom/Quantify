@@ -1290,12 +1290,9 @@ async fn a_teacher_moves_a_report_to_another_subgroup() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(
-        body["error"]
-            .as_str()
-            .unwrap()
-            .starts_with("No se puede bajar a 1 subgrupos"),
-        "{body}"
+    assert_eq!(
+        body["error"],
+        "No se puede bajar a 1 subgrupos: hay informes en los subgrupos 2, 3."
     );
     sqlx::query("UPDATE submissions SET subgroup_number = 30 WHERE id = ?1")
         .bind(other["id"].as_str().unwrap())
