@@ -367,7 +367,7 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(me["default_group_id"], json!(group_id));
     assert_eq!(me["default_subgroup_number"], 2);
 
-    let taken = json!({ "display_name": "Otra", "email": TEACHER.0, "default_group_id": group_id, "default_subgroup_number": 3 });
+    let taken = json!({ "display_name": "Otra", "email": TEACHER.0, "default_group_id": group_id, "default_subgroup_number": 2 });
     let (status, _) = app.post("/auth/profile", &session, taken).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (_, me) = app.get("/auth/me", Some(&session)).await;
@@ -375,18 +375,25 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(me["user"]["default_subgroup_number"], 2);
 
     let clear = |group: Value| json!({ "display_name": "Ana", "email": STUDENT.0, "default_group_id": group });
+    let (status, body) = app
+        .post(
+            "/auth/profile",
+            &session,
+            profile("Ana", &json!(group_id), 3),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "Ya tenés el subgrupo 2 en este grupo. Para cambiarlo, pedile al docente."
+    );
     let (status, me) = app
         .post("/auth/profile", &session, clear(json!(group_id)))
         .await;
     assert_eq!(status, StatusCode::OK, "{me}");
-    assert_eq!(me["default_subgroup_number"], Value::Null);
-    app.post(
-        "/auth/profile",
-        &session,
-        profile("Ana", &json!(group_id), 2),
-    )
-    .await;
-    let (_, me) = app.post("/auth/profile", &session, clear(json!(""))).await;
+    assert_eq!(me["default_subgroup_number"], 2);
+    let (status, me) = app.post("/auth/profile", &session, clear(json!(""))).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
     assert_eq!(me["default_group_id"], Value::Null);
     assert_eq!(me["default_subgroup_number"], Value::Null);
     assert_eq!(me["subgroups"][&group_id], 2);
@@ -410,6 +417,18 @@ async fn the_default_group_must_be_one_of_the_student() {
     assert_eq!(me["user"]["default_group_id"], Value::Null);
     assert_eq!(me["user"]["default_subgroup_number"], Value::Null);
     assert_eq!(me["user"]["subgroups"], json!({}));
+
+    app.enroll(&teacher, &course_id, &group_id, &student_id)
+        .await;
+    let (status, me) = app
+        .post(
+            "/auth/profile",
+            &session,
+            profile("Ana", &json!(group_id), 3),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["default_subgroup_number"], 3);
 }
 
 #[tokio::test]
@@ -1078,6 +1097,146 @@ async fn a_reviewed_submission_is_locked_for_the_student() {
         app.delete(&format!("/submissions/{id}"), &student).await.0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn subgroup_members_and_staff_name_a_subgroup() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let mut sessions = vec![];
+    for (email, subgroup) in [
+        (STUDENT.0, 2),
+        ("companero@quantify.local", 2),
+        ("otro@quantify.local", 3),
+    ] {
+        let session = if email == STUDENT.0 {
+            app.login(STUDENT).await
+        } else {
+            let id = app.new_student(&teacher, email).await;
+            app.enroll(&teacher, &course_id, &group_id, &id).await;
+            app.login((email, "clave-segura")).await
+        };
+        let (status, me) = app
+            .post(
+                "/auth/profile",
+                &session,
+                json!({ "display_name": email, "email": email, "default_group_id": group_id, "default_subgroup_number": subgroup }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{me}");
+        sessions.push(session);
+    }
+    let (student, partner, other) = (&sessions[0], &sessions[1], &sessions[2]);
+    let name_uri = |n: i64| format!("/academic/groups/{group_id}/subgroups/{n}/name");
+
+    let (status, _) = app
+        .post(&name_uri(2), student, json!({ "name": "  Los Ohmios " }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(&name_uri(2), other, json!({ "name": "Intrusos" }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(
+            "/auth/profile",
+            other,
+            json!({ "display_name": "otro", "email": "otro@quantify.local", "default_group_id": group_id, "default_subgroup_number": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post(&name_uri(2), other, json!({ "name": "Intrusos" }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    app.new_user(&admin, "ajeno@quantify.local", "docente")
+        .await;
+    let outsider = app.login(("ajeno@quantify.local", "clave-segura")).await;
+    let (status, _) = app
+        .post(&name_uri(3), &outsider, json!({ "name": "Intrusos" }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(&name_uri(3), &teacher, json!({ "name": "Equipo B" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{group_id}/subgroups/abc/name"),
+            &teacher,
+            json!({ "name": "x" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "subgrupo no disponible para este grupo");
+    let (status, _) = app
+        .post(
+            "/academic/groups/no-existe/subgroups/1/name",
+            &teacher,
+            json!({ "name": "x" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for (n, name) in [
+        (99, "x".to_string()),
+        (99, String::new()),
+        (3, "x".repeat(41)),
+    ] {
+        let (status, _) = app
+            .post(&name_uri(n), &teacher, json!({ "name": name }))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    let names = |context: &Value| {
+        context["courses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|c| c["groups"].as_array().unwrap().clone())
+            .find(|g| g["id"] == json!(group_id))
+            .unwrap()["subgroup_names"]
+            .clone()
+    };
+    let (_, context) = app.get("/academic/context", Some(student)).await;
+    assert_eq!(
+        names(&context),
+        json!({ "2": "Los Ohmios", "3": "Equipo B" })
+    );
+
+    let (status, created) = app.form_submission(student, &course_id, &group_id, 2).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(student)).await;
+    assert_eq!(detail["subgroup_name"], "Los Ohmios");
+    let (_, list) = app.get("/submissions", Some(&teacher)).await;
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["id"] == json!(id) && s["subgroup_name"] == "Los Ohmios"));
+    let (_, invitations) = app.get("/submissions/invitations", Some(partner)).await;
+    assert_eq!(invitations[0]["subgroup_name"], "Los Ohmios");
+
+    let (status, _) = app.post(&name_uri(3), other, json!({ "name": "" })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(student)).await;
+    assert_eq!(names(&context), json!({ "2": "Los Ohmios" }));
+
+    app.post(&name_uri(3), &teacher, json!({ "name": "Equipo B" }))
+        .await;
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{group_id}"),
+            &teacher,
+            json!({ "name": "Grupo 1", "subgroup_count": 2, "group_type": "regular" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, context) = app.get("/academic/context", Some(student)).await;
+    assert_eq!(names(&context), json!({ "2": "Los Ohmios" }));
 }
 
 #[tokio::test]

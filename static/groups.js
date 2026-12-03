@@ -1,7 +1,8 @@
 import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
-import { escapeHtml, allGroups, studentCourses, studentGroups, studentTotals, renderGroupType } from "./lib.js";
+import { showToast } from "./toast.js";
+import { escapeHtml, allGroups, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
@@ -122,6 +123,7 @@ export function renderGroupsPage() {
   groupDirectory.closest(".panel")?.classList.add("hidden");
   groupWorkspace.querySelector("#group-workspace-back")?.addEventListener("click", closeGroupWorkspace);
   groupWorkspace.querySelector("#group-profile-form")?.addEventListener("submit", saveGroupEdit);
+  groupWorkspace.querySelector("#group-subgroup-names-form")?.addEventListener("submit", saveSubgroupNames);
   groupWorkspace.querySelectorAll("[data-student-open]").forEach((button) => {
     button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
   });
@@ -158,12 +160,80 @@ function renderGroupProfileForm(group) {
 }
 
 function renderGroupSubgroupsPanel(group) {
+  const names = group.subgroup_names ?? {};
   const subgroups = Array.from({ length: group.subgroup_count ?? 4 }, (_, index) => index + 1);
   return `
-    <div class="directory-listing">
-      ${subgroups.map((subgroupNumber) => `<span class="inline-pill">Subgrupo ${subgroupNumber}</span>`).join("")}
-    </div>
+    <form id="group-subgroup-names-form" class="detail-form detail-form-grid" data-group-id="${escapeHtml(group.id)}">
+      ${subgroups
+        .map(
+          (n) => `
+            <label>
+              ${subgroupLabel(n, null)}
+              <input name="${n}" maxlength="40" placeholder="Sin nombre" value="${escapeHtml(names[n] ?? "")}" data-original="${escapeHtml(names[n] ?? "")}" />
+            </label>`,
+        )
+        .join("")}
+      <div class="detail-actions">
+        <button type="submit">Guardar nombres</button>
+        <span class="submission-meta">${escapeHtml(state.subgroupNameStatus)}</span>
+      </div>
+    </form>
   `;
+}
+
+async function saveSubgroupNames(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const groupId = form.dataset.groupId;
+  const pending = new Map(
+    [...form.querySelectorAll("input")]
+      .filter((input) => input.value.trim() !== input.dataset.original)
+      .map((input) => [input.name, input.value]),
+  );
+  const changedCount = pending.size;
+  const saved = new Map();
+  form.querySelector('button[type="submit"]').disabled = true;
+  try {
+    state.subgroupNameStatus = "";
+    state.groupActionStatus = "";
+    for (const [number, name] of [...pending]) {
+      await postJson(`/api/academic/groups/${encodeURIComponent(groupId)}/subgroups/${number}/name`, { name });
+      saved.set(number, name.trim());
+      pending.delete(number);
+    }
+  } catch (error) {
+    rememberSubgroupNames(groupId, saved);
+    state.subgroupNameStatus = error.message;
+    renderGroupsPage();
+    const fresh = document.querySelector("#group-subgroup-names-form");
+    for (const [number, name] of pending) {
+      const input = fresh?.querySelector(`input[name="${number}"]`);
+      if (input) input.value = name;
+    }
+    return;
+  }
+  rememberSubgroupNames(groupId, saved);
+  state.subgroupNameStatus = changedCount ? "Nombres guardados" : "Sin cambios";
+  renderGroupsPage();
+  if (!changedCount) return;
+  try {
+    const { refreshSubmissionLabels } = await import("./submissions.js");
+    await refreshSubmissionLabels();
+  } catch {
+    showToast("Se guardaron los nombres, pero no se pudo actualizar la lista de entregas. Recargá la página.", "error");
+  }
+}
+
+function rememberSubgroupNames(groupId, saved) {
+  for (const course of state.academic?.courses ?? []) {
+    const group = course.groups.find((g) => g.id === groupId);
+    if (!group) continue;
+    group.subgroup_names ??= {};
+    for (const [number, name] of saved) {
+      if (name) group.subgroup_names[number] = name;
+      else delete group.subgroup_names[number];
+    }
+  }
 }
 
 function renderGroupMembersPanel(group) {
@@ -223,6 +293,7 @@ function renderGroupMembersPanel(group) {
 export function openGroupWorkspace(groupId) {
   state.activeGroupId = groupId;
   state.groupActionStatus = "";
+  state.subgroupNameStatus = "";
   renderGroupsPage();
   selectView("groups");
 }
@@ -230,6 +301,7 @@ export function openGroupWorkspace(groupId) {
 export function closeGroupWorkspace() {
   state.activeGroupId = null;
   state.groupActionStatus = "";
+  state.subgroupNameStatus = "";
   renderGroupsPage();
 }
 
@@ -237,6 +309,7 @@ export async function removeGroupMember(groupId, studentId, origin) {
   try {
     state.studentActionStatus = "";
     state.groupActionStatus = "";
+    state.subgroupNameStatus = "";
     await postJson(`/api/academic/groups/${groupId}/members/remove`, { user_id: studentId });
     if (origin === "student") {
       state.studentActionStatus = "Estudiante removido del grupo";
@@ -261,6 +334,7 @@ async function saveGroupEdit(event) {
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   try {
     state.groupActionStatus = "";
+    state.subgroupNameStatus = "";
     await postJson(`/api/academic/groups/${payload.id}`, {
       name: payload.name,
       subgroup_count: Number(payload.subgroup_count),

@@ -13,6 +13,7 @@ export const state = {
   userActionStatus: "",
   activeGroupId: null,
   groupActionStatus: "",
+  subgroupNameStatus: "",
   activeCourseId: null,
   courseActionStatus: "",
   courseStaffStatus: "",

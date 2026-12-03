@@ -300,6 +300,46 @@ pub(super) async fn set_practice_subgroup(
     Ok(Json(assignment))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct SubgroupNameInput {
+    name: String,
+}
+
+pub(super) async fn set_subgroup_name(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((group_id, number)): Path<(String, String)>,
+    Json(input): Json<SubgroupNameInput>,
+) -> Result<Json<Health>, AppError> {
+    let user = current_user(&state, &headers).await?;
+    let number: i64 = number
+        .parse()
+        .map_err(|_| AppError::bad_request("subgrupo no disponible para este grupo"))?;
+    if user.role.is_staff() {
+        require_course_staff(
+            &state,
+            &headers,
+            &group_course(&state, &headers, &group_id).await?,
+        )
+        .await?;
+    } else if !db::is_usual_subgroup_member(&state.pool, &group_id, &user.id, number).await? {
+        return Err(AppError::forbidden(
+            "solo los integrantes del subgrupo o el docente pueden ponerle nombre",
+        ));
+    }
+    if input.name.trim().chars().count() > 40 {
+        return Err(AppError::bad_request(
+            "el nombre del subgrupo puede tener hasta 40 caracteres",
+        ));
+    }
+    if !db::set_subgroup_name(&state.pool, &group_id, number, &input.name).await? {
+        return Err(AppError::bad_request(
+            "subgrupo no disponible para este grupo",
+        ));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
 pub(super) async fn enable_course_practice(
     State(state): State<SharedState>,
     headers: HeaderMap,

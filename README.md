@@ -54,7 +54,7 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - Avisos cuando una U no se puede calcular o cae en un quiebre de la fórmula.
 
 **Curso y revisión**
-- Cursos, grupos, subgrupos, estudiantes y prácticas habilitadas por curso.
+- Cursos, grupos, subgrupos (con nombre opcional, que ponen sus integrantes o el docente), estudiantes y prácticas habilitadas por curso.
 - Roles admin, docente y estudiante.
 - Personal docente por curso: cada curso tiene sus docentes, y en cada uno el admin marca quién lo
   administra (estructura del curso y prácticas) y quién es docente común (revisión, notas y
