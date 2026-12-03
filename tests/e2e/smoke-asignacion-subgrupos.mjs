@@ -1,0 +1,74 @@
+import { TEACHER, STUDENT, apiPost, assert, step, withE2E } from "./lib.mjs";
+
+const PORT = process.env.E2E_PORT ?? "8201";
+const COURSE = "fisica-experimental-i-2026";
+const GROUP = "fisica-exp-i-grupo-1";
+const column = (n) => `#group-board [data-board-column="${n}"]`;
+const cardIn = (n, name) => `${column(n)} .board-card:has-text("${name}")`;
+
+await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }) => {
+  step("docente: crea dos estudiantes y los inscribe en el curso");
+  const { page } = await login(TEACHER, "docente");
+  for (const name of ["Bruno Prueba", "Carla Prueba"]) {
+    const email = `${name.split(" ")[0].toLowerCase()}@quantify.local`;
+    const user = await apiPost(page, "/api/users", { email, display_name: name, role: "estudiante", password: "clave-segura" });
+    await apiPost(page, `/api/academic/courses/${COURSE}/members`, { user_id: user.id });
+  }
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+
+  const openGroup = async () => {
+    await page.click('.tab[data-view="groups"]:visible');
+    await page.click(`[data-group-open][data-group-id="${GROUP}"]`);
+    await page.waitForSelector("#group-board");
+  };
+  const save = async () => {
+    await page.click("#group-board [data-board-save]");
+    await page.waitForFunction(() => document.querySelector("#group-board [data-board-status]")?.textContent === "Cambios guardados");
+  };
+
+  step("docente: agrega los dos al grupo desde el tablero");
+  await openGroup();
+  await page.selectOption("#group-board [data-board-add-select]", [{ label: "Bruno Prueba" }, { label: "Carla Prueba" }]);
+  await page.click("#group-board [data-board-add]");
+  await page.waitForSelector(cardIn("", "Carla Prueba"));
+  assert(await page.locator(cardIn("", "Bruno Prueba")).count(), "Bruno debía quedar sin asignar");
+
+  step("docente: mueve a Bruno con clic y a Carla arrastrando, y guarda");
+  await page.check(`${cardIn("", "Bruno Prueba")} input[type="checkbox"]`);
+  await page.click(`${column(2)} [data-board-target]`);
+  await page.dragAndDrop(cardIn("", "Carla Prueba"), column(3));
+  await page.waitForSelector(cardIn(3, "Carla Prueba"));
+  await save();
+
+  step("docente: 'Repartir' ubica al estudiante sin subgrupo");
+  if (await page.locator(`${column("")} .board-card`).count()) {
+    await page.click("#group-board [data-board-distribute]");
+    assert(!(await page.locator(`${column("")} .board-card`).count()), "después de repartir no debía quedar nadie sin asignar");
+    await save();
+  }
+
+  step("docente: al volver a abrir el grupo, lo guardado sigue ahí");
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await openGroup();
+  assert(await page.locator(cardIn(2, "Bruno Prueba")).count(), "Bruno debía estar en el subgrupo 2");
+  assert(await page.locator(cardIn(3, "Carla Prueba")).count(), "Carla debía estar en el subgrupo 3");
+
+  step("docente: pone a Bruno en el subgrupo 4 solo para una práctica");
+  const practice = await page.locator("#group-board [data-board-practice] option:not([value=''])").first().getAttribute("value");
+  await page.selectOption("#group-board [data-board-practice]", practice);
+  await page.dragAndDrop(cardIn(2, "Bruno Prueba"), column(4));
+  await save();
+  assert((await page.locator(cardIn(4, "Bruno Prueba")).textContent()).includes("excepción"), "Bruno debía figurar como excepción");
+  await page.selectOption("#group-board [data-board-practice]", "");
+  assert(await page.locator(cardIn(2, "Bruno Prueba")).count(), "su subgrupo habitual seguía siendo el 2");
+
+  step("estudiante: ve el subgrupo que le asignó el docente, bloqueado");
+  const { page: sp } = await login(STUDENT, "estudiante");
+  await sp.click('.tab[data-view="account"]:visible');
+  await sp.selectOption("#account-default-group", GROUP);
+  const value = await sp.inputValue("#account-default-subgroup");
+  assert(value !== "", "el estudiante debía tener un subgrupo asignado");
+  assert(await sp.isDisabled("#account-default-subgroup"), "el selector debía estar bloqueado");
+});

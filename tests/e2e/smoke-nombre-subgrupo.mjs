@@ -4,7 +4,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8199", dbName: "quantify-nombre-s
   step("docente: nombra el subgrupo 2 del grupo sembrado");
   const { page } = await login(TEACHER, "docente");
   await page.click('.tab[data-view="groups"]:visible');
-  await page.click('[data-group-id="fisica-exp-i-grupo-1"]');
+  await page.click('[data-group-open][data-group-id="fisica-exp-i-grupo-1"]');
   await page.waitForSelector("#group-subgroup-names-form");
   await page.fill('#group-subgroup-names-form input[name="2"]', "Los Ohmios");
   await page.click('#group-subgroup-names-form button[type="submit"]');

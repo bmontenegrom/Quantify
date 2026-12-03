@@ -12,6 +12,25 @@ export function subgroupLabel(number, name) {
   return name ? `${escapeHtml(number)} · ${escapeHtml(name)}` : `Subgrupo ${escapeHtml(number)}`;
 }
 
+export function distribute(members, subgroupCount, current) {
+  const counts = new Map(Array.from({ length: subgroupCount }, (_, i) => [i + 1, 0]));
+  for (const member of members) {
+    const n = current(member.id);
+    if (n != null && counts.has(n)) counts.set(n, counts.get(n) + 1);
+  }
+  const moves = new Map();
+  const unassigned = members
+    .filter((member) => current(member.id) == null)
+    .sort((a, b) => a.display_name.localeCompare(b.display_name, "es"));
+  for (const member of unassigned) {
+    const [target] = [...counts.entries()].sort(([na, ca], [nb, cb]) => ca - cb || na - nb)[0] ?? [];
+    if (target == null) break;
+    moves.set(member.id, target);
+    counts.set(target, counts.get(target) + 1);
+  }
+  return moves;
+}
+
 const GREEK_NAMES = { rho: "ρ", gamma: "γ", mu: "μ", phi: "φ", tau: "τ", omega: "ω" };
 const GREEK_PREFIX = new RegExp(`^(${Object.keys(GREEK_NAMES).join("|")})(?=_|\\d|$)`);
 

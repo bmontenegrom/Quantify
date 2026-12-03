@@ -11,6 +11,7 @@ import {
   guideStepOrNext,
   escapeHtml,
   subgroupLabel,
+  distribute,
   symbolHtml,
   setDisplaySymbols,
   inlineMathHtml,
@@ -98,6 +99,19 @@ function gradebooksFixture() {
     },
   ];
 }
+
+test("distribute reparte a los sin subgrupo, en orden alfabético, al subgrupo con menos integrantes", () => {
+  const members = ["Zoe", "Ana", "Beto", "Carla", "Dani"].map((name) => ({ id: name, display_name: name }));
+  const current = { Zoe: 1, Ana: null, Beto: null, Carla: null, Dani: 2 };
+  const moves = distribute(members, 3, (id) => current[id]);
+  assert.deepEqual([...moves], [
+    ["Ana", 3],
+    ["Beto", 1],
+    ["Carla", 2],
+  ]);
+  assert.equal(distribute(members, 0, (id) => current[id]).size, 0);
+  assert.equal(distribute(members, 3, () => 1).size, 0);
+});
 
 test("subgroupLabel muestra el nombre si lo hay, escapado", () => {
   assert.equal(subgroupLabel(2, null), "Subgrupo 2");

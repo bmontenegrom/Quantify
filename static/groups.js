@@ -4,6 +4,7 @@ import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
 import { escapeHtml, allGroups, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
+import { renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
@@ -113,6 +114,11 @@ export function renderGroupsPage() {
       ${renderGroupSubgroupsPanel(group)}
     </section>
 
+    <section class="panel workspace-panel" id="group-board">
+      <h3>Asignación a subgrupos</h3>
+      ${renderGroupBoard(group)}
+    </section>
+
     <section class="panel workspace-panel">
       <h3>Estudiantes del grupo</h3>
       ${renderGroupMembersPanel(group)}
@@ -124,6 +130,7 @@ export function renderGroupsPage() {
   groupWorkspace.querySelector("#group-workspace-back")?.addEventListener("click", closeGroupWorkspace);
   groupWorkspace.querySelector("#group-profile-form")?.addEventListener("submit", saveGroupEdit);
   groupWorkspace.querySelector("#group-subgroup-names-form")?.addEventListener("submit", saveSubgroupNames);
+  wireGroupBoard(groupWorkspace.querySelector("#group-board"), group, renderGroupsPage);
   groupWorkspace.querySelectorAll("[data-student-open]").forEach((button) => {
     button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
   });
