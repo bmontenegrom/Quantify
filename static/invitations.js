@@ -47,12 +47,12 @@ function cardHtml(inv) {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   const left = h > 0 ? `${h} h ${m} min` : `${m} min`;
-  const tableLabel = inv.table_number != null ? ` · Mesa ${inv.table_number}` : "";
+  const subgroupLabel = inv.subgroup_number != null ? ` · Subgrupo ${inv.subgroup_number}` : "";
   return `
     <div class="edit-banner">
       <div>
         <strong>${escapeHtml(inv.practice_name)}</strong> —
-        ${escapeHtml(inv.course)} · ${escapeHtml(inv.group_name)}${tableLabel}<br />
+        ${escapeHtml(inv.course)} · ${escapeHtml(inv.group_name)}${subgroupLabel}<br />
         <span class="submission-meta">Invitado por ${escapeHtml(inv.owner_name)} · vence en ${left}</span>
       </div>
       <div class="invitation-actions">

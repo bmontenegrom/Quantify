@@ -51,10 +51,6 @@ export function renderCoursesPage() {
           <div class="metric-value">${course.groups.length}</div>
         </div>
         <div class="metric">
-          <div class="metric-label">Subgrupos</div>
-          <div class="metric-value">${course.subgroups?.length ?? 0}</div>
-        </div>
-        <div class="metric">
           <div class="metric-label">Practicas</div>
           <div class="metric-value">${course.practices.length}</div>
         </div>
@@ -86,11 +82,6 @@ export function renderCoursesPage() {
       <h3>Grupos del curso</h3>
       ${renderCourseGroupsTable(course)}
     </section>
-
-    <section class="panel workspace-panel">
-      <h3>Subgrupos por practica</h3>
-      ${renderCourseSubgroupsPanel(course)}
-    </section>
   `;
 
   courseWorkspace.classList.remove("hidden");
@@ -98,7 +89,6 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
-  courseWorkspace.querySelector("#course-subgroup-form")?.addEventListener("submit", saveCourseSubgroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
   courseWorkspace.querySelector("#course-staff-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -133,7 +123,6 @@ export function renderCourseDirectory(courses) {
         </td>
         <td><strong>${course.members.length}</strong></td>
         <td><strong>${course.groups.length}</strong></td>
-        <td><strong>${course.subgroups?.length ?? 0}</strong></td>
         <td><strong>${course.practices.length}</strong></td>
         <td class="directory-actions">
           <button type="button" data-course-open data-course-id="${escapeHtml(course.id)}">Editar</button>
@@ -151,7 +140,6 @@ export function renderCourseDirectory(courses) {
               <th>Curso</th>
               <th>Estudiantes</th>
               <th>Grupos</th>
-              <th>Subgrupos</th>
               <th>Practicas</th>
               <th>Acciones</th>
             </tr>
@@ -200,8 +188,8 @@ function renderCourseGroupForm(course) {
         <input name="name" required placeholder="Grupo 2" />
       </label>
       <label>
-        Mesas
-        <input name="table_count" type="number" min="1" max="24" step="1" value="4" required />
+        Subgrupos
+        <input name="subgroup_count" type="number" min="1" max="24" step="1" value="4" required />
       </label>
       <label>
         Tipo
@@ -321,7 +309,7 @@ function renderCourseGroupsTable(course) {
         <td class="directory-primary"><strong>${escapeHtml(group.name)}</strong></td>
         <td><strong>${group.members.length}</strong></td>
         <td>
-          <strong>${group.table_count ?? 4}</strong>
+          <strong>${group.subgroup_count ?? 4}</strong>
           <div class="submission-meta">${group.group_type === "recuperacion" ? "Recuperación" : "Regular"}</div>
         </td>
         <td>
@@ -342,7 +330,7 @@ function renderCourseGroupsTable(course) {
           <tr>
             <th>Grupo</th>
             <th>Estudiantes</th>
-            <th>Mesas</th>
+            <th>Subgrupos</th>
             <th>Integrantes</th>
             <th>Acciones</th>
           </tr>
@@ -350,74 +338,6 @@ function renderCourseGroupsTable(course) {
         <tbody>${rows.join("")}</tbody>
       </table>
     </div>
-  `;
-}
-
-function renderCourseSubgroupsPanel(course) {
-  const subgroups = course.subgroups ?? [];
-  const published = course.practices.filter((practice) => practice.status === "publicada");
-  const canCreate = course.groups.length > 0 && published.length > 0;
-  const rows = subgroups.map(
-    (subgroup) => `
-      <tr>
-        <td class="directory-primary">
-          <strong>${escapeHtml(subgroup.name)}</strong>
-        </td>
-        <td>${escapeHtml(subgroup.practice.name)}</td>
-        <td>${escapeHtml(subgroup.group.name)}</td>
-        <td><strong>${subgroup.members.length}</strong></td>
-        <td>
-          <div class="directory-listing">
-            ${subgroup.members.map((member) => `<span class="inline-pill">${escapeHtml(member.display_name)}</span>`).join("") || `<span class="submission-meta">Sin estudiantes</span>`}
-          </div>
-        </td>
-      </tr>
-    `,
-  );
-
-  return `
-    <form id="course-subgroup-form" class="detail-form detail-form-grid manager-only">
-      <input name="course_id" type="hidden" value="${escapeHtml(course.id)}" />
-      <label>
-        Practica
-        <select name="practice_id" ${canCreate ? "" : "disabled"}>
-          ${published.map((practice) => `<option value="${escapeHtml(practice.id)}">${escapeHtml(practice.name)}</option>`).join("") || `<option value="">Sin practicas</option>`}
-        </select>
-      </label>
-      <label>
-        Grupo
-        <select name="group_id" ${canCreate ? "" : "disabled"}>
-          ${course.groups.map((group) => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join("") || `<option value="">Sin grupos</option>`}
-        </select>
-      </label>
-      <label>
-        Nombre del subgrupo
-        <input name="name" required ${canCreate ? "" : "disabled"} placeholder="Subgrupo A" />
-      </label>
-      <div class="detail-actions">
-        <button type="submit" ${canCreate ? "" : "disabled"}>Crear subgrupo</button>
-      </div>
-    </form>
-    ${
-      rows.length
-        ? `
-          <div class="data-table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Subgrupo</th>
-                  <th>Practica</th>
-                  <th>Grupo</th>
-                  <th>Estudiantes</th>
-                  <th>Integrantes</th>
-                </tr>
-              </thead>
-              <tbody>${rows.join("")}</tbody>
-            </table>
-          </div>
-        `
-        : `<p class="submission-meta">No hay subgrupos creados.</p>`
-    }
   `;
 }
 
@@ -462,29 +382,11 @@ async function saveCourseGroup(event) {
     state.courseActionStatus = "";
     await postJson(`/api/academic/courses/${payload.course_id}/groups`, {
       name: payload.name,
-      table_count: Number(payload.table_count),
+      subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
     });
     state.courseActionStatus = "Grupo creado";
     await refreshAcademic("Grupo creado");
-  } catch (error) {
-    state.courseActionStatus = error.message;
-    renderCoursesPage();
-  }
-}
-
-async function saveCourseSubgroup(event) {
-  event.preventDefault();
-  const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
-  try {
-    state.courseActionStatus = "";
-    await postJson(`/api/academic/courses/${payload.course_id}/subgroups`, {
-      practice_id: payload.practice_id,
-      group_id: payload.group_id,
-      name: payload.name,
-    });
-    state.courseActionStatus = "Subgrupo creado";
-    await refreshAcademic("Subgrupo creado");
   } catch (error) {
     state.courseActionStatus = error.message;
     renderCoursesPage();

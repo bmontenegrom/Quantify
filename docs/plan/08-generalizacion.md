@@ -99,7 +99,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 ### Fase 2 — Subgrupos
 
-5. **`refactor(grupos)!: de mesas a subgrupos`**: sin cambiar comportamiento.
+5. **`refactor(grupos)!: de mesas a subgrupos`** (#196): sin cambiar comportamiento.
    - `table_count` → `subgroup_count`, `table_number` → `subgroup_number`
      (`submissions`, `practice_table_assignments` → `practice_subgroup_assignments`);
      `user_default_tables` pasa a `group_members.subgroup_number`. Se borran `practice_subgroups` y
@@ -110,6 +110,15 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      elegir "— sin grupo —" en "Mi cuenta" lo borra (hoy `/auth/profile` ignora el valor vacío y
      el grupo anterior queda). Lo mismo con "— sin mesa —": hoy queda la fila vieja de
      `user_default_tables` y el formulario sigue exigiendo esa mesa.
+   - **Cambios de comportamiento que sí trajo (#196):** el subgrupo pertenece a cada grupo del
+     alumno, no al grupo por defecto: cambiar o vaciar el grupo por defecto no borra subgrupos, y
+     `/auth/me` devuelve `subgroups` (grupo → subgrupo) para precargarlo en "Mi cuenta" y en el
+     formulario. En `/auth/profile`, `default_group_id: ""` borra el grupo por defecto, y mandar un
+     grupo sin `default_subgroup_number` deja ese subgrupo vacío. El formulario de entrega pide
+     elegir subgrupo si el alumno no tiene uno (antes preseleccionaba el 1). Bajar la cantidad de
+     subgrupos de un grupo se rechaza mientras haya informes en los que quedarían afuera; los
+     alumnos y las asignaciones en esos subgrupos quedan sin subgrupo. Mover un informe valida que
+     el grupo destino sea del curso de la entrega y que el subgrupo exista en él.
 6. **`feat(grupos): nombre opcional del subgrupo`**: `subgroup_names(group_id, number, name)`; lo
    editan los integrantes y el docente; se muestra como "2 · Los Ohmios" en entregas, invitaciones y
    filtros.
@@ -120,6 +129,12 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
    - Excepción por práctica en la misma vista (selector de práctica).
    - Endpoint en lote `PUT /academic/groups/{id}/subgroups` (mapa usuario → subgrupo), solo personal
      del curso. El mensaje "pedile al docente" pasa a ser cierto.
+   - Del review de #196: mover un informe a otro grupo o subgrupo (`update_report_meta`) solo
+     cambia `group_id` y `subgroup_number`. Hay que invitar al subgrupo de destino, decidir qué pasa
+     con las invitaciones pendientes del subgrupo de origen y actualizar `submissions.group_name`
+     (copia del nombre que muestran listas e invitaciones). Mover informes desde la interfaz también
+     va acá: hoy bajar la cantidad de subgrupos se rechaza si hay informes en los que quedarían
+     afuera, y ninguna pantalla permite moverlos.
 
 ### Fase 3 — Importar inscriptos
 

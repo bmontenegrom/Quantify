@@ -54,7 +54,7 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - Avisos cuando una U no se puede calcular o cae en un quiebre de la fórmula.
 
 **Curso y revisión**
-- Cursos, grupos, mesas, estudiantes y prácticas habilitadas por curso.
+- Cursos, grupos, subgrupos, estudiantes y prácticas habilitadas por curso.
 - Roles admin, docente y estudiante.
 - Personal docente por curso: cada curso tiene sus docentes, y en cada uno el admin marca quién lo
   administra (estructura del curso y prácticas) y quién es docente común (revisión, notas y
@@ -140,7 +140,7 @@ El script borra la base (`data\quantify.db*`) y los uploads (`data\uploads`), re
 
 La carga es **por formulario**, no por archivo. En la pestaña **Entregas** el estudiante:
 
-1. Elige **Curso → Grupo → Práctica → Mesa**.
+1. Elige **Curso → Grupo → Práctica → Subgrupo**.
 2. Aparecen los campos de la práctica según su tipo de análisis:
 
    **Prácticas estadísticas** — un bloque por magnitud. Cada bloque tiene una o más filas de
@@ -346,12 +346,12 @@ El sistema guarda las entregas contra entidades reales: **cursos**, **grupos de 
 Para desarrollo se siembra automáticamente:
 
 - Curso: `Física Experimental I` (2026)
-- Grupo: `Grupo 1` (4 mesas)
+- Grupo: `Grupo 1` (4 subgrupos)
 - Estudiante: `estudiante@quantify.local`, inscripto en el curso y el grupo
 - Prácticas habilitadas: las de la tabla anterior
 
 El docente o admin administra todo esto desde las pestañas **Cursos**, **Grupos**, **Estudiantes** y
-**Usuarios**: crear usuarios, asignar estudiantes a grupos, asignar mesas por práctica y resetear
+**Usuarios**: crear usuarios, asignar estudiantes a grupos, asignar subgrupos por práctica y resetear
 contraseñas. El login es el email (único en la base, pensado para sumar notificaciones por correo
 más adelante). Cada usuario puede cambiar su propia contraseña desde la pestaña **Cuenta**.
 
@@ -417,8 +417,8 @@ Los datos persistentes quedan en `./data`. Ver `deploy/ubuntu.md` para más deta
 - **Auth**: `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/profile`,
   `POST /auth/password`
 - **Usuarios**: `GET/POST /users`, `POST /users/{id}`, `POST /users/{id}/password`
-- **Académico**: `GET /academic/context`; CRUD de cursos, grupos, subgrupos, miembros, prácticas
-  habilitadas y mesas (`/academic/courses…`, `/academic/groups…`)
+- **Académico**: `GET /academic/context`; CRUD de cursos, grupos, miembros, prácticas
+  habilitadas y subgrupos (`/academic/courses…`, `/academic/groups…`)
 - **Notas**: `GET /grades`, `POST /grades/components`, `POST /grades/scores`
 - **Prácticas**: `GET /practices`, `GET /practices/{id}/definition`, y edición de
   `analysis-kind`, `regression-formulas`, `quantities` y `results`

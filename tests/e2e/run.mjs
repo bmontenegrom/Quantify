@@ -9,7 +9,7 @@ async function studentSubmitsP1(page) {
   step("estudiante: abre la práctica P1 (péndulo, tratamiento estadístico)");
   await page.click('#practice-nav-children .nav-child:has-text("Tratamiento estad")');
   await page.waitForSelector(".measurement-row--chrono");
-  await page.selectOption("#table-select", "1");
+  await page.selectOption("#subgroup-select", "1");
 
   step("estudiante: registra períodos del Operador 1 con el cronómetro");
   const chronoRow = page.locator('.measurement-row--chrono[data-operator-index="0"]');
@@ -36,7 +36,7 @@ async function studentSubmitsP1(page) {
   await page.reload();
   await page.click('#practice-nav-children .nav-child:has-text("Tratamiento estad")');
   await page.waitForSelector(".measurement-row--chrono");
-  await page.selectOption("#table-select", "1");
+  await page.selectOption("#subgroup-select", "1");
   await lRow.locator(".measure-given-value").waitFor();
   const restored = await lRow.evaluate((row) => [...row.querySelectorAll(".replica-input-wrap")].map((w) =>
     `${w.querySelector("input").value} ${w.querySelector(".unit-select").selectedOptions[0].textContent}`));
@@ -70,7 +70,7 @@ async function studentSubmitsP1(page) {
 async function studentSavesOwnResults(page) {
   step("estudiante: abre la entrega y carga sus cálculos");
   await page.click('.tab.student-only[data-view="submissions"]');
-  await page.click('.submission-item:has-text("Mesa 1")');
+  await page.click('.submission-item:has-text("Subgrupo 1")');
   await page.waitForSelector(".student-results-form");
   await page.fill('.student-value[data-symbol="g#1"]', "9.78");
   await page.fill('.student-u[data-symbol="g#1"]', "0.08");
@@ -80,9 +80,9 @@ async function studentSavesOwnResults(page) {
 }
 
 async function teacherReviews(page) {
-  step("docente: abre la entrega de Mesa 1");
+  step("docente: abre la entrega de Subgrupo 1");
   await page.click('.tab.teacher-only[data-view="submissions"]');
-  const opened = page.locator(".submission-table-group .submission-item").first();
+  const opened = page.locator(".submission-subgroup-group .submission-item").first();
   const submissionId = await opened.getAttribute("data-id");
   await opened.click();
   await page.waitForSelector(".review-form");
@@ -119,7 +119,7 @@ async function teacherReviews(page) {
 async function studentSeesResults(page) {
   step("estudiante: ahora ve análisis, comparación y comentario");
   await page.click('.tab.student-only[data-view="submissions"]');
-  await page.click('.submission-item:has-text("Mesa 1")');
+  await page.click('.submission-item:has-text("Subgrupo 1")');
   await page.waitForSelector(".compare-table");
   const detail = await page.locator("#submission-detail-body").textContent();
   assert((detail ?? "").includes("u_A"), "el estudiante debía ver la tabla de incertidumbres");

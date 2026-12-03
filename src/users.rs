@@ -72,7 +72,9 @@ pub struct MeUser {
     pub display_name: String,
     pub role: Role,
     pub default_group_id: Option<String>,
-    pub default_table_number: Option<i64>,
+    pub default_subgroup_number: Option<i64>,
+    #[sqlx(skip)]
+    pub subgroups: std::collections::HashMap<String, i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,7 +84,7 @@ pub struct UpdateProfileInput {
     #[serde(default)]
     pub default_group_id: Option<String>,
     #[serde(default)]
-    pub default_table_number: Option<i64>,
+    pub default_subgroup_number: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -346,14 +348,29 @@ pub async fn change_password(
 }
 
 pub async fn me_user(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<MeUser>> {
+    let Some(mut me) = me_row(pool, user_id).await? else {
+        return Ok(None);
+    };
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT group_id, subgroup_number FROM group_members \
+         WHERE user_id = ?1 AND subgroup_number IS NOT NULL",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    me.subgroups = rows.into_iter().collect();
+    Ok(Some(me))
+}
+
+async fn me_row(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<MeUser>> {
     Ok(sqlx::query_as::<_, MeUser>(
         r#"
         SELECT u.id, u.username, u.email, u.display_name, u.role,
                u.default_group_id,
-               udt.table_number AS default_table_number
+               gm.subgroup_number AS default_subgroup_number
         FROM users u
-        LEFT JOIN user_default_tables udt
-            ON udt.user_id = u.id AND udt.group_id = u.default_group_id
+        LEFT JOIN group_members gm
+            ON gm.user_id = u.id AND gm.group_id = u.default_group_id
         WHERE u.id = ?1
         "#,
     )
@@ -382,53 +399,37 @@ pub async fn set_user_default_group(
     Ok((updated > 0).then_some(()))
 }
 
-pub async fn set_user_default_table(
+pub async fn clear_user_default_group(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    sqlx::query("UPDATE users SET default_group_id = NULL WHERE id = ?1")
+        .bind(user_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_user_default_subgroup(
     conn: &mut SqliteConnection,
     user_id: &str,
     group_id: &str,
-    table_number: i64,
+    subgroup_number: Option<i64>,
 ) -> anyhow::Result<Option<()>> {
-    let group: Option<(i64,)> = sqlx::query_as("SELECT table_count FROM lab_groups WHERE id = ?1")
-        .bind(group_id)
-        .fetch_optional(&mut *conn)
-        .await?;
-
-    let Some((table_count,)) = group else {
-        return Ok(None);
-    };
-
-    if table_number < 1 || table_number > table_count {
-        return Ok(None);
-    }
-
-    let is_member: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM group_members WHERE group_id = ?1 AND user_id = ?2")
-            .bind(group_id)
-            .bind(user_id)
-            .fetch_optional(&mut *conn)
-            .await?;
-
-    if is_member.is_none() {
-        return Ok(None);
-    }
-
-    sqlx::query(
+    let updated = sqlx::query(
         r#"
-        INSERT INTO user_default_tables (user_id, group_id, table_number, updated_at)
-        VALUES (?1, ?2, ?3, ?4)
-        ON CONFLICT(user_id, group_id) DO UPDATE SET
-            table_number = excluded.table_number,
-            updated_at   = excluded.updated_at
+        UPDATE group_members SET subgroup_number = ?3
+        WHERE group_id = ?1 AND user_id = ?2
+          AND (?3 IS NULL OR ?3 BETWEEN 1 AND (SELECT subgroup_count FROM lab_groups WHERE id = ?1))
         "#,
     )
-    .bind(user_id)
     .bind(group_id)
-    .bind(table_number)
-    .bind(Utc::now())
+    .bind(user_id)
+    .bind(subgroup_number)
     .execute(&mut *conn)
-    .await?;
-
-    Ok(Some(()))
+    .await?
+    .rows_affected();
+    Ok((updated > 0).then_some(()))
 }
 
 #[cfg(test)]

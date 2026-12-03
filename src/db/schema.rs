@@ -1,7 +1,7 @@
-use super::ensure_lab_group_columns;
 use sqlx::SqlitePool;
 
 pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
+    rename_tables_to_subgroups(pool).await?;
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS users (
@@ -62,7 +62,7 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
             id TEXT PRIMARY KEY,
             course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
             name TEXT NOT NULL,
-            table_count INTEGER NOT NULL DEFAULT 4,
+            subgroup_count INTEGER NOT NULL DEFAULT 4,
             group_type TEXT NOT NULL DEFAULT 'regular',
             created_at TEXT NOT NULL,
             UNIQUE(course_id, name)
@@ -71,7 +71,20 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .execute(pool)
     .await?;
-    ensure_lab_group_columns(pool).await?;
+    add_column_if_missing(
+        pool,
+        "lab_groups",
+        "subgroup_count",
+        "INTEGER NOT NULL DEFAULT 4",
+    )
+    .await?;
+    add_column_if_missing(
+        pool,
+        "lab_groups",
+        "group_type",
+        "TEXT NOT NULL DEFAULT 'regular'",
+    )
+    .await?;
 
     sqlx::query(
         r#"
@@ -79,12 +92,14 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
             group_id TEXT NOT NULL REFERENCES lab_groups(id) ON DELETE CASCADE,
             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             created_at TEXT NOT NULL,
+            subgroup_number INTEGER,
             PRIMARY KEY(group_id, user_id)
         )
         "#,
     )
     .execute(pool)
     .await?;
+    add_column_if_missing(pool, "group_members", "subgroup_number", "INTEGER").await?;
 
     sqlx::query(
         r#"
@@ -114,41 +129,12 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
 
     sqlx::query(
         r#"
-        CREATE TABLE IF NOT EXISTS practice_subgroups (
-            id TEXT PRIMARY KEY,
-            course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-            practice_id TEXT NOT NULL REFERENCES practices(id) ON DELETE CASCADE,
-            group_id TEXT NOT NULL REFERENCES lab_groups(id) ON DELETE CASCADE,
-            name TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            UNIQUE(course_id, practice_id, group_id, name)
-        )
-        "#,
-    )
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS practice_subgroup_members (
-            subgroup_id TEXT NOT NULL REFERENCES practice_subgroups(id) ON DELETE CASCADE,
-            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            created_at TEXT NOT NULL,
-            PRIMARY KEY(subgroup_id, user_id)
-        )
-        "#,
-    )
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS practice_table_assignments (
+        CREATE TABLE IF NOT EXISTS practice_subgroup_assignments (
             course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
             practice_id TEXT NOT NULL REFERENCES practices(id) ON DELETE CASCADE,
             group_id TEXT NOT NULL REFERENCES lab_groups(id) ON DELETE CASCADE,
             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            table_number INTEGER NOT NULL,
+            subgroup_number INTEGER NOT NULL,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             PRIMARY KEY(practice_id, group_id, user_id)
@@ -600,7 +586,7 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .await?;
 
-    add_column_if_missing(pool, "submissions", "table_number", "INTEGER").await?;
+    add_column_if_missing(pool, "submissions", "subgroup_number", "INTEGER").await?;
     add_column_if_missing(
         pool,
         "courses",
@@ -633,23 +619,9 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
 
     sqlx::query(
         r#"
-        CREATE TABLE IF NOT EXISTS user_default_tables (
-            user_id      TEXT    NOT NULL REFERENCES users(id)      ON DELETE CASCADE,
-            group_id     TEXT    NOT NULL REFERENCES lab_groups(id) ON DELETE CASCADE,
-            table_number INTEGER NOT NULL,
-            updated_at   TEXT    NOT NULL,
-            PRIMARY KEY(user_id, group_id)
-        )
-        "#,
-    )
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        r#"
         CREATE UNIQUE INDEX IF NOT EXISTS idx_submissions_report_unique
-        ON submissions(practice_id, group_id, table_number)
-        WHERE table_number IS NOT NULL
+        ON submissions(practice_id, group_id, subgroup_number)
+        WHERE subgroup_number IS NOT NULL
         "#,
     )
     .execute(pool)
@@ -756,6 +728,128 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn rename_tables_to_subgroups(pool: &SqlitePool) -> anyhow::Result<()> {
+    let mut tx = super::begin_write(pool).await?;
+    rename_column(&mut tx, "lab_groups", "table_count", "subgroup_count").await?;
+    if has_column(&mut tx, "submissions", "subgroup_number").await?
+        && has_column(&mut tx, "submissions", "table_number").await?
+    {
+        sqlx::query(
+            r#"
+            UPDATE submissions SET table_number = NULL
+            WHERE subgroup_number IS NULL AND table_number IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM submissions o
+                WHERE o.id != submissions.id
+                  AND o.practice_id = submissions.practice_id
+                  AND o.group_id = submissions.group_id
+                  AND COALESCE(o.subgroup_number, o.table_number) = submissions.table_number
+                  AND (o.subgroup_number IS NOT NULL OR o.rowid < submissions.rowid)
+              )
+            "#,
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    rename_column(&mut tx, "submissions", "table_number", "subgroup_number").await?;
+    if has_column(&mut tx, "practice_table_assignments", "table_number").await? {
+        if has_column(&mut tx, "practice_subgroup_assignments", "subgroup_number").await? {
+            for sql in [
+                "INSERT OR IGNORE INTO practice_subgroup_assignments \
+                 (course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at) \
+                 SELECT course_id, practice_id, group_id, user_id, table_number, created_at, updated_at \
+                 FROM practice_table_assignments",
+                "DROP TABLE practice_table_assignments",
+            ] {
+                sqlx::query(sql).execute(&mut *tx).await?;
+            }
+        } else {
+            for sql in [
+                "ALTER TABLE practice_table_assignments RENAME COLUMN table_number TO subgroup_number",
+                "ALTER TABLE practice_table_assignments RENAME TO practice_subgroup_assignments",
+            ] {
+                sqlx::query(sql).execute(&mut *tx).await?;
+            }
+        }
+        sqlx::query(
+            "DELETE FROM practice_subgroup_assignments WHERE subgroup_number > \
+             (SELECT subgroup_count FROM lab_groups g WHERE g.id = practice_subgroup_assignments.group_id)",
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    if has_column(&mut tx, "user_default_tables", "table_number").await? {
+        if !has_column(&mut tx, "group_members", "subgroup_number").await? {
+            sqlx::query("ALTER TABLE group_members ADD COLUMN subgroup_number INTEGER")
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query(
+            r#"
+            UPDATE group_members SET subgroup_number = COALESCE(subgroup_number, (
+                SELECT udt.table_number FROM user_default_tables udt
+                WHERE udt.user_id = group_members.user_id AND udt.group_id = group_members.group_id
+            ))
+            "#,
+        )
+        .execute(&mut *tx)
+        .await?;
+        for sql in [
+            "DROP TABLE user_default_tables",
+            "UPDATE group_members SET subgroup_number = NULL WHERE subgroup_number > \
+             (SELECT subgroup_count FROM lab_groups g WHERE g.id = group_members.group_id)",
+        ] {
+            sqlx::query(sql).execute(&mut *tx).await?;
+        }
+    }
+    for table in ["practice_subgroup_members", "practice_subgroups"] {
+        let drop = format!("DROP TABLE IF EXISTS {table}");
+        sqlx::query(sqlx::AssertSqlSafe(drop))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn rename_column(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    old: &str,
+    new: &str,
+) -> anyhow::Result<()> {
+    if !has_column(conn, table, old).await? {
+        return Ok(());
+    }
+    let sql = if has_column(conn, table, new).await? {
+        vec![
+            format!("UPDATE {table} SET {new} = COALESCE({new}, {old})"),
+            format!("ALTER TABLE {table} DROP COLUMN {old}"),
+        ]
+    } else {
+        vec![format!("ALTER TABLE {table} RENAME COLUMN {old} TO {new}")]
+    };
+    for statement in sql {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn has_column(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    column: &str,
+) -> anyhow::Result<bool> {
+    let pragma = format!("PRAGMA table_info({table})");
+    let rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(pragma))
+            .fetch_all(&mut *conn)
+            .await?;
+    Ok(rows.iter().any(|(_, name, _, _, _, _)| name == column))
+}
+
 async fn create_course_staff(pool: &SqlitePool) -> anyhow::Result<()> {
     let mut tx = super::begin_write(pool).await?;
     let exists: Option<(i64,)> = sqlx::query_as(
@@ -807,12 +901,7 @@ async fn add_column_if_missing(
     column: &str,
     definition: &str,
 ) -> anyhow::Result<()> {
-    let pragma = format!("PRAGMA table_info({table})");
-    let rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(pragma))
-            .fetch_all(pool)
-            .await?;
-    if rows.iter().any(|(_, name, _, _, _, _)| name == column) {
+    if has_column(&mut *pool.acquire().await?, table, column).await? {
         return Ok(());
     }
 

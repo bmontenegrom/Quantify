@@ -10,7 +10,7 @@ import { escapeHtml, canReview } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 
 const accountDefaultGroup = () => document.querySelector("#account-default-group");
-const accountDefaultTable = () => document.querySelector("#account-default-table");
+const accountDefaultSubgroup = () => document.querySelector("#account-default-subgroup");
 
 export function renderSessionUser() {
   sessionUser.textContent = `${state.user.display_name} (${state.user.role})`;
@@ -29,13 +29,13 @@ export function renderAccount() {
 
 function renderDefaultGroupSelect() {
   const groupEl = accountDefaultGroup();
-  const tableEl = accountDefaultTable();
-  if (!groupEl || !tableEl) return;
+  const subgroupEl = accountDefaultSubgroup();
+  if (!groupEl || !subgroupEl) return;
 
   const groups = (state.academic?.courses ?? []).flatMap((c) =>
     c.groups
       .filter((g) => g.members?.some((m) => m.id === state.user.id))
-      .map((g) => ({ id: g.id, label: `${g.name} (${c.name})`, tableCount: g.table_count ?? 0 })),
+      .map((g) => ({ id: g.id, label: `${g.name} (${c.name})`, subgroupCount: g.subgroup_count ?? 0 })),
   );
 
   const currentGroupId = state.user.default_group_id ?? "";
@@ -48,31 +48,35 @@ function renderDefaultGroupSelect() {
       )
       .join("");
 
-  renderDefaultTableSelect(groups);
+  renderDefaultSubgroupSelect(groups);
 
-  if (!groupEl.dataset.wired) {
-    groupEl.dataset.wired = "1";
-    groupEl.addEventListener("change", () => renderDefaultTableSelect(groups));
-  }
+  groupEl.dataset.touched = "";
+  groupEl.onchange = () => {
+    groupEl.dataset.touched = "1";
+    renderDefaultSubgroupSelect(groups);
+  };
+  subgroupEl.onchange = () => {
+    groupEl.dataset.touched = "1";
+  };
 }
 
-function renderDefaultTableSelect(groups) {
+function renderDefaultSubgroupSelect(groups) {
   const groupEl = accountDefaultGroup();
-  const tableEl = accountDefaultTable();
-  if (!groupEl || !tableEl) return;
+  const subgroupEl = accountDefaultSubgroup();
+  if (!groupEl || !subgroupEl) return;
 
   const selectedGroup = groups.find((g) => g.id === groupEl.value);
-  const tableCount = selectedGroup?.tableCount ?? 0;
-  const currentTable = state.user.default_table_number;
-  tableEl.innerHTML =
-    `<option value="">— sin mesa —</option>` +
-    (tableCount
-      ? Array.from({ length: tableCount }, (_, i) => {
+  const subgroupCount = selectedGroup?.subgroupCount ?? 0;
+  const currentSubgroup = state.user.subgroups?.[groupEl.value] ?? null;
+  subgroupEl.innerHTML =
+    `<option value="">— sin subgrupo —</option>` +
+    (subgroupCount
+      ? Array.from({ length: subgroupCount }, (_, i) => {
           const n = i + 1;
-          return `<option value="${n}" ${n === currentTable && groupEl.value === (state.user.default_group_id ?? "") ? "selected" : ""}>Mesa ${n}</option>`;
+          return `<option value="${n}" ${n === currentSubgroup ? "selected" : ""}>Subgrupo ${n}</option>`;
         }).join("")
       : "");
-  tableEl.disabled = !tableCount;
+  subgroupEl.disabled = !subgroupCount;
 }
 
 export function setupAuth(onLogin) {
@@ -131,12 +135,9 @@ export function setupAuth(onLogin) {
         email: raw.email,
         role: state.user.role,
       };
-      if (!canReview(state.user)) {
-        if (raw.default_group_id) {
-          payload.default_group_id = raw.default_group_id;
-          const tableNum = Number(raw.default_table_number);
-          if (tableNum) payload.default_table_number = tableNum;
-        }
+      if (!canReview(state.user) && accountDefaultGroup()?.dataset.touched) {
+        payload.default_group_id = raw.default_group_id ?? "";
+        payload.default_subgroup_number = Number(raw.default_subgroup_number) || null;
       }
       const user = await postJson("/api/auth/profile", payload);
       state.user = user;

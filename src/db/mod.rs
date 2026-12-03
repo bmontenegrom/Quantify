@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Row, SqlitePool};
+use sqlx::{FromRow, SqlitePool};
 use std::{collections::HashMap, env, path::PathBuf, sync::Mutex};
 use uuid::Uuid;
 
@@ -401,30 +401,6 @@ pub async fn seed_users(pool: &SqlitePool) -> anyhow::Result<()> {
     insert_accounts(&mut conn, &accounts).await
 }
 
-async fn ensure_lab_group_columns(pool: &SqlitePool) -> anyhow::Result<()> {
-    let rows = sqlx::query("PRAGMA table_info(lab_groups)")
-        .fetch_all(pool)
-        .await?;
-    let columns: Vec<String> = rows
-        .iter()
-        .map(|row| row.get::<String, _>("name"))
-        .collect();
-
-    if !columns.iter().any(|column| column == "table_count") {
-        sqlx::query("ALTER TABLE lab_groups ADD COLUMN table_count INTEGER NOT NULL DEFAULT 4")
-            .execute(pool)
-            .await?;
-    }
-
-    if !columns.iter().any(|column| column == "group_type") {
-        sqlx::query("ALTER TABLE lab_groups ADD COLUMN group_type TEXT NOT NULL DEFAULT 'regular'")
-            .execute(pool)
-            .await?;
-    }
-
-    Ok(())
-}
-
 const TEST_COURSE_ID: &str = "fisica-experimental-i-2026";
 const TEST_GROUP_ID: &str = "fisica-exp-i-grupo-1";
 
@@ -443,7 +419,7 @@ async fn seed_course(pool: &SqlitePool, enable_library: bool) -> anyhow::Result<
 
     sqlx::query(
         r#"
-        INSERT INTO lab_groups (id, course_id, name, table_count, group_type, created_at)
+        INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at)
         VALUES (?1, ?2, 'Grupo 1', 4, 'regular', ?3)
         ON CONFLICT DO NOTHING
         "#,
@@ -856,6 +832,172 @@ mod tests {
             1
         );
         assert_eq!(count(&pool, "SELECT COUNT(*) FROM course_staff").await, 1);
+    }
+
+    #[tokio::test]
+    async fn migrate_renames_tables_to_subgroups() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        for sql in [
+            "ALTER TABLE lab_groups RENAME COLUMN subgroup_count TO table_count",
+            "ALTER TABLE submissions RENAME COLUMN subgroup_number TO table_number",
+            "ALTER TABLE practice_subgroup_assignments RENAME COLUMN subgroup_number TO table_number",
+            "ALTER TABLE practice_subgroup_assignments RENAME TO practice_table_assignments",
+            "ALTER TABLE group_members DROP COLUMN subgroup_number",
+            "CREATE TABLE user_default_tables (user_id TEXT NOT NULL, group_id TEXT NOT NULL, \
+             table_number INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(user_id, group_id))",
+            "CREATE TABLE practice_subgroups (id TEXT PRIMARY KEY)",
+            "CREATE TABLE practice_subgroup_members (subgroup_id TEXT NOT NULL)",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        sqlx::query("INSERT INTO user_default_tables VALUES (?1, ?2, 3, '2026-01-01')")
+            .bind(&student.id)
+            .bind(GROUP)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO practice_table_assignments VALUES (?1, 'p1-estadistica', ?2, ?3, 9, 'x', 'x')",
+        )
+        .bind(COURSE)
+        .bind(GROUP)
+        .bind(&student.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        migrate(&pool).await.unwrap();
+        migrate(&pool).await.unwrap();
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM practice_subgroup_assignments").await,
+            0
+        );
+
+        let me = me_user(&pool, &student.id).await.unwrap().unwrap();
+        assert_eq!(me.default_subgroup_number, None);
+        sqlx::query("UPDATE users SET default_group_id = ?1 WHERE id = ?2")
+            .bind(GROUP)
+            .bind(&student.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let me = me_user(&pool, &student.id).await.unwrap().unwrap();
+        assert_eq!(me.default_subgroup_number, Some(3));
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM lab_groups WHERE subgroup_count = 4"
+            )
+            .await,
+            count(&pool, "SELECT COUNT(*) FROM lab_groups").await
+        );
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
+                ('user_default_tables', 'practice_table_assignments', 'practice_subgroups', 'practice_subgroup_members')")
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM submissions WHERE subgroup_number IS NULL"
+            )
+            .await,
+            count(&pool, "SELECT COUNT(*) FROM submissions").await
+        );
+    }
+
+    #[tokio::test]
+    async fn migrate_merges_old_names_recreated_by_older_code() {
+        let (pool, _dir) = seeded().await;
+        for sql in [
+            "ALTER TABLE lab_groups ADD COLUMN table_count INTEGER NOT NULL DEFAULT 4",
+            "ALTER TABLE submissions ADD COLUMN table_number INTEGER",
+            "CREATE TABLE practice_table_assignments (course_id TEXT NOT NULL, practice_id TEXT NOT NULL, \
+             group_id TEXT NOT NULL, user_id TEXT NOT NULL, table_number INTEGER NOT NULL, \
+             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(practice_id, group_id, user_id))",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        for (role, subgroup) in [("estudiante", 2), ("docente", 9)] {
+            sqlx::query(
+                "INSERT INTO practice_table_assignments VALUES (?1, 'p1-estadistica', ?2, \
+                 (SELECT id FROM users WHERE role = ?3 LIMIT 1), ?4, 'x', 'x')",
+            )
+            .bind(COURSE)
+            .bind(GROUP)
+            .bind(role)
+            .bind(subgroup)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (id, subgroup, table) in [
+            ("nueva", Some(2), None),
+            ("vieja", None, Some(2)),
+            ("otra", None, Some(3)),
+        ] {
+            sqlx::query(
+                "INSERT INTO submissions (id, student_name, group_name, course, practice_id, file_name, \
+                 csv_path, analysis_json, submitted_at, group_id, subgroup_number, table_number) \
+                 VALUES (?1, 'x', 'x', 'x', 'p1-estadistica', 'x', 'x', '{}', 'x', ?2, ?3, ?4)",
+            )
+            .bind(id)
+            .bind(GROUP)
+            .bind(subgroup)
+            .bind(table)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        migrate(&pool).await.unwrap();
+
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM submissions WHERE id = 'vieja' AND subgroup_number IS NULL"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM submissions WHERE id = 'otra' AND subgroup_number = 3"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number = 2"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number > 4"
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM pragma_table_info('lab_groups') WHERE name = 'table_count'"
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('practice_table_assignments', 'user_default_tables')").await,
+            0
+        );
     }
 
     async fn count(pool: &SqlitePool, sql: &str) -> i64 {

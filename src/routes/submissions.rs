@@ -323,7 +323,7 @@ pub(super) async fn submission_invitations(
 pub(super) struct ExistingReportQuery {
     practice_id: String,
     group_id: String,
-    table_number: i64,
+    subgroup_number: i64,
 }
 
 pub(super) async fn existing_report(
@@ -332,8 +332,17 @@ pub(super) async fn existing_report(
     Query(q): Query<ExistingReportQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let user = current_user(&state, &headers).await?;
+    let course_id = db::course_of_group(&state.pool, &q.group_id)
+        .await?
+        .unwrap_or_default();
+    if !db::user_can_submit(&state.pool, &user, &course_id, &q.group_id, &q.practice_id).await? {
+        return Err(AppError::forbidden(
+            "no tenes acceso a ese curso, grupo o practica",
+        ));
+    }
     let submission_id =
-        db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, q.table_number).await?;
+        db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, q.subgroup_number)
+            .await?;
     match submission_id {
         None => Ok(Json(serde_json::Value::Null)),
         Some(sid) => {
@@ -452,7 +461,7 @@ pub(super) async fn remove_submission_member(
 #[derive(Debug, Deserialize)]
 pub(super) struct UpdateReportMeta {
     group_id: Option<String>,
-    table_number: Option<i64>,
+    subgroup_number: Option<i64>,
 }
 
 pub(super) async fn update_report_meta(
@@ -473,10 +482,10 @@ pub(super) async fn update_report_meta(
         &state.pool,
         &id,
         body.group_id.as_deref(),
-        body.table_number,
+        body.subgroup_number,
     )
     .await
-    .map_err(|e| AppError::bad_request(e.to_string()))?
+    .map_err(AppError::from_domain_or_db)?
     .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     Ok(Json(updated))
 }

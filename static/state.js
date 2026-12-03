@@ -39,5 +39,5 @@ export const state = {
   draftPreviewPracticeId: null,
   editPrefill: null,
   invitations: [],
-  submissionFilters: { groupId: "", tableNumber: "" },
+  submissionFilters: { groupId: "", subgroupNumber: "" },
 };

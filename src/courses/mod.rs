@@ -35,8 +35,7 @@ pub struct CourseSummary {
     pub can_manage: bool,
     pub groups: Vec<GroupSummary>,
     pub practices: Vec<Practice>,
-    pub subgroups: Vec<SubgroupSummary>,
-    pub table_assignments: Vec<PracticeTableAssignment>,
+    pub subgroup_assignments: Vec<PracticeSubgroupAssignment>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -543,15 +542,16 @@ async fn student_course_summaries(
     summaries.iter_mut().for_each(|summary| {
         hide_unpublished(summary);
         summary.staff.clear();
+        let published: Vec<String> = summary.practices.iter().map(|p| p.id.clone()).collect();
+        summary
+            .subgroup_assignments
+            .retain(|a| a.user_id == user_id && published.contains(&a.practice_id));
     });
     Ok(summaries)
 }
 
 pub(crate) fn hide_unpublished(summary: &mut CourseSummary) {
     summary.practices.retain(|p| p.status == "publicada");
-    summary
-        .subgroups
-        .retain(|s| s.practice.status == "publicada");
 }
 
 async fn course_summaries(
@@ -564,8 +564,7 @@ async fn course_summaries(
         let staff = staff_for_course(pool, &course.id).await?;
         let groups = groups_for_course(pool, &course.id).await?;
         let practices = practices_for_course(pool, &course.id).await?;
-        let subgroups = subgroups_for_course(pool, &course.id).await?;
-        let table_assignments = table_assignments_for_course(pool, &course.id).await?;
+        let subgroup_assignments = subgroup_assignments_for_course(pool, &course.id).await?;
         summaries.push(CourseSummary {
             id: course.id,
             name: course.name,
@@ -578,8 +577,7 @@ async fn course_summaries(
             can_manage: false,
             groups,
             practices,
-            subgroups,
-            table_assignments,
+            subgroup_assignments,
         });
     }
     Ok(summaries)
@@ -780,13 +778,13 @@ mod tests {
             &course.id,
             CreateGroup {
                 name: "G".into(),
-                table_count: Some(999),
+                subgroup_count: Some(999),
                 group_type: Some("raro".into()),
             },
         )
         .await
         .unwrap();
-        assert_eq!(group.table_count, 24);
+        assert_eq!(group.subgroup_count, 24);
         assert_eq!(group.group_type, "regular");
 
         let recup = create_group(
@@ -794,13 +792,13 @@ mod tests {
             &course.id,
             CreateGroup {
                 name: "GR".into(),
-                table_count: None,
+                subgroup_count: None,
                 group_type: Some("recuperacion".into()),
             },
         )
         .await
         .unwrap();
-        assert_eq!(recup.table_count, 4);
+        assert_eq!(recup.subgroup_count, 4);
         assert_eq!(recup.group_type, "recuperacion");
     }
 
@@ -812,7 +810,7 @@ mod tests {
             GROUP,
             UpdateGroup {
                 name: "Grupo Uno".into(),
-                table_count: 6,
+                subgroup_count: 6,
                 group_type: "regular".into(),
             },
         )
@@ -820,86 +818,63 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(updated.name, "Grupo Uno");
-        assert_eq!(updated.table_count, 6);
+        assert_eq!(updated.subgroup_count, 6);
+
+        let student = find_user(&pool, STUDENT).await;
+        sqlx::query(
+            "UPDATE group_members SET subgroup_number = 5 WHERE group_id = ?1 AND user_id = ?2",
+        )
+        .bind(GROUP)
+        .bind(&student.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        set_practice_subgroup_assignment(
+            &pool,
+            GROUP,
+            &student.id,
+            SetPracticeSubgroup {
+                practice_id: "p1-estadistica".into(),
+                subgroup_number: 5,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let lowered = update_group(
+            &pool,
+            GROUP,
+            UpdateGroup {
+                name: "Grupo Uno".into(),
+                subgroup_count: 4,
+                group_type: "regular".into(),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(lowered.subgroup_count, 4);
+        let (left,): (i64,) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM group_members WHERE subgroup_number > 4) \
+             + (SELECT COUNT(*) FROM practice_subgroup_assignments WHERE subgroup_number > 4)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
 
         assert!(update_group(
             &pool,
             "x",
             UpdateGroup {
                 name: "n".into(),
-                table_count: 2,
+                subgroup_count: 2,
                 group_type: "regular".into()
             }
         )
         .await
         .unwrap()
         .is_none());
-    }
-
-    #[tokio::test]
-    async fn create_subgroup_persists() {
-        let (pool, _dir) = seeded().await;
-        let subgroup = create_subgroup(
-            &pool,
-            COURSE,
-            CreateSubgroup {
-                practice_id: "p1-estadistica".into(),
-                group_id: GROUP.into(),
-                name: "Sub A".into(),
-            },
-        )
-        .await
-        .unwrap()
-        .expect("p1 está publicada y habilitada en el curso");
-        assert_eq!(subgroup.name, "Sub A");
-        assert_eq!(subgroup.practice_id, "p1-estadistica");
-
-        sqlx::query(
-            "INSERT INTO practices (id, name, description, status) \
-             VALUES ('borrador-x', 'Borrador', '', 'borrador')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO course_practices (course_id, practice_id, created_at) \
-             VALUES (?1, 'borrador-x', '2026-01-01')",
-        )
-        .bind(COURSE)
-        .execute(&pool)
-        .await
-        .unwrap();
-        let draft = create_subgroup(
-            &pool,
-            COURSE,
-            CreateSubgroup {
-                practice_id: "borrador-x".into(),
-                group_id: GROUP.into(),
-                name: "Sub B".into(),
-            },
-        )
-        .await
-        .unwrap();
-        assert!(draft.is_none());
-
-        sqlx::query("UPDATE practices SET status = 'archivada' WHERE id = 'p1-estadistica'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let teacher = all_course_summaries(&pool).await.unwrap();
-        let course = teacher.iter().find(|c| c.id == COURSE).unwrap();
-        assert!(course
-            .subgroups
-            .iter()
-            .any(|s| s.practice.id == "p1-estadistica" && s.practice.status == "archivada"));
-        let student = find_user(&pool, STUDENT).await;
-        let student_view = student_course_summaries(&pool, &student.id).await.unwrap();
-        let course = student_view.iter().find(|c| c.id == COURSE).unwrap();
-        assert!(course
-            .subgroups
-            .iter()
-            .all(|s| s.practice.id != "p1-estadistica"));
-        assert!(course.practices.iter().all(|p| p.id != "p1-estadistica"));
     }
 
     #[tokio::test]
@@ -964,36 +939,64 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn set_practice_table_validates_membership_and_range() {
+    async fn set_practice_subgroup_validates_membership_and_range() {
         let (pool, _dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
 
-        let ok = set_practice_table_assignment(
+        let ok = set_practice_subgroup_assignment(
             &pool,
             GROUP,
             &student.id,
-            SetPracticeTable {
+            SetPracticeSubgroup {
                 practice_id: "p1-estadistica".into(),
-                table_number: 2,
+                subgroup_number: 2,
             },
         )
         .await
         .unwrap()
         .unwrap();
-        assert_eq!(ok.table_number, 2);
+        assert_eq!(ok.subgroup_number, 2);
+        sqlx::query(
+            "INSERT INTO practice_subgroup_assignments \
+             SELECT ?1, 'p1-estadistica', ?2, id, 3, 'x', 'x' FROM users WHERE id != ?3 LIMIT 1",
+        )
+        .bind(COURSE)
+        .bind(GROUP)
+        .bind(&student.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let view = student_course_summaries(&pool, &student.id).await.unwrap();
+        let course = view.iter().find(|c| c.id == COURSE).unwrap();
+        assert!(course
+            .subgroup_assignments
+            .iter()
+            .all(|a| a.user_id == student.id));
+        assert_eq!(course.subgroup_assignments.len(), 1);
 
-        assert!(set_practice_table_assignment(
+        assert!(set_practice_subgroup_assignment(
             &pool,
             GROUP,
             &student.id,
-            SetPracticeTable {
+            SetPracticeSubgroup {
                 practice_id: "p1-estadistica".into(),
-                table_number: 99
+                subgroup_number: 99
             },
         )
         .await
         .unwrap()
         .is_none());
+
+        assert!(remove_group_member(&pool, GROUP, &student.id)
+            .await
+            .unwrap());
+        let (left,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM practice_subgroup_assignments WHERE user_id = ?1")
+                .bind(&student.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[tokio::test]

@@ -53,7 +53,7 @@ await withE2E({ port: PORT, dbName: "quantify-versionado.db" }, async ({ login }
   await sPage.click(`#practice-nav-children .nav-child:has-text("${NAME}")`);
   await sPage.waitForSelector("#measurement-fields .measure-given-value");
   assert(!(await sPage.locator("#draft-preview-banner").isVisible()), "el estudiante no debía ver el aviso del borrador");
-  await sPage.selectOption("#table-select", "1");
+  await sPage.selectOption("#subgroup-select", "1");
   await sPage.waitForLoadState("networkidle");
   const given = sPage.locator(".measurement-row--given").first();
   await given.locator(".measure-given-value").fill("5");
@@ -168,12 +168,12 @@ await withE2E({ port: PORT, dbName: "quantify-versionado.db" }, async ({ login }
   step("una entrega nueva usa la fórmula nueva");
   await sPage.reload();
   await sPage.waitForSelector("#app-shell:not(.hidden)");
-  await apiPost(sPage, `/api/academic/groups/${groupId}/practice-table`, { practice_id: ID, table_number: 2 });
+  await apiPost(sPage, `/api/academic/groups/${groupId}/practice-subgroup`, { practice_id: ID, subgroup_number: 2 });
   const created = await apiPost(sPage, "/api/submissions/form", {
     course_id: courseId,
     group_id: groupId,
     practice_id: ID,
-    table_number: 2,
+    subgroup_number: 2,
     measurements: [{ quantity_id: x.id, values: [5], given_u: 0.1 }],
     student_results: [],
     practice_version: 2,

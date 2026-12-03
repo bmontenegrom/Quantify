@@ -10,7 +10,7 @@ pub struct LabGroup {
     pub id: String,
     pub course_id: String,
     pub name: String,
-    pub table_count: i64,
+    pub subgroup_count: i64,
     pub group_type: String,
 }
 
@@ -18,7 +18,7 @@ pub struct LabGroup {
 pub struct GroupSummary {
     pub id: String,
     pub name: String,
-    pub table_count: i64,
+    pub subgroup_count: i64,
     pub group_type: String,
     pub members: Vec<AuthUser>,
 }
@@ -26,14 +26,14 @@ pub struct GroupSummary {
 #[derive(Debug, Deserialize)]
 pub struct CreateGroup {
     pub name: String,
-    pub table_count: Option<i64>,
+    pub subgroup_count: Option<i64>,
     pub group_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateGroup {
     pub name: String,
-    pub table_count: i64,
+    pub subgroup_count: i64,
     pub group_type: String,
 }
 
@@ -62,25 +62,25 @@ async fn insert_group(
     input: CreateGroup,
 ) -> anyhow::Result<LabGroup> {
     let id = Uuid::new_v4().to_string();
-    let table_count = input.table_count.unwrap_or(4).clamp(1, 24);
+    let subgroup_count = input.subgroup_count.unwrap_or(4).clamp(1, 24);
     let group_type = normalize_group_type(input.group_type.as_deref());
     sqlx::query(
         r#"
-        INSERT INTO lab_groups (id, course_id, name, table_count, group_type, created_at)
+        INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at)
         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
         "#,
     )
     .bind(&id)
     .bind(course_id)
     .bind(input.name.trim())
-    .bind(table_count)
+    .bind(subgroup_count)
     .bind(group_type)
     .bind(Utc::now())
     .execute(&mut *conn)
     .await?;
 
     Ok(sqlx::query_as::<_, LabGroup>(
-        "SELECT id, course_id, name, table_count, group_type FROM lab_groups WHERE id = ?1",
+        "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE id = ?1",
     )
     .bind(id)
     .fetch_one(&mut *conn)
@@ -99,13 +99,15 @@ pub async fn update_group(
     group_id: &str,
     input: UpdateGroup,
 ) -> anyhow::Result<Option<LabGroup>> {
-    let course: Option<(String,)> =
-        sqlx::query_as("SELECT course_id FROM lab_groups WHERE id = ?1")
+    let subgroup_count = input.subgroup_count.clamp(1, 24);
+    let mut tx = crate::db::begin_write(pool).await?;
+    let course: Option<(String, i64)> =
+        sqlx::query_as("SELECT course_id, subgroup_count FROM lab_groups WHERE id = ?1")
             .bind(group_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
 
-    let Some((course_id,)) = course else {
+    let Some((course_id, previous_count)) = course else {
         return Ok(None);
     };
 
@@ -113,25 +115,56 @@ pub async fn update_group(
         r#"
         UPDATE lab_groups
         SET name = ?2,
-            table_count = ?3,
+            subgroup_count = ?3,
             group_type = ?4
         WHERE id = ?1
         "#,
     )
     .bind(group_id)
     .bind(input.name.trim())
-    .bind(input.table_count.clamp(1, 24))
+    .bind(subgroup_count)
     .bind(normalize_group_type(Some(&input.group_type)))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
     if result.rows_affected() == 0 {
         return Ok(None);
     }
+    let blocking: Vec<(i64,)> = sqlx::query_as(
+        "SELECT DISTINCT subgroup_number FROM submissions \
+         WHERE group_id = ?1 AND subgroup_number > ?2 AND subgroup_number <= ?3 \
+         ORDER BY subgroup_number",
+    )
+    .bind(group_id)
+    .bind(subgroup_count)
+    .bind(previous_count)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !blocking.is_empty() {
+        let list = blocking
+            .iter()
+            .map(|(n,)| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        anyhow::bail!(
+            "No se puede bajar a {subgroup_count} subgrupos: hay informes en los subgrupos {list}."
+        );
+    }
+    for sql in [
+        "UPDATE group_members SET subgroup_number = NULL WHERE group_id = ?1 AND subgroup_number > ?2",
+        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND subgroup_number > ?2",
+    ] {
+        sqlx::query(sql)
+            .bind(group_id)
+            .bind(subgroup_count)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
 
     Ok(Some(
         sqlx::query_as::<_, LabGroup>(
-            "SELECT id, course_id, name, table_count, group_type FROM lab_groups WHERE id = ?1 AND course_id = ?2",
+            "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE id = ?1 AND course_id = ?2",
         )
         .bind(group_id)
         .bind(course_id)
@@ -198,7 +231,7 @@ async fn ensure_default_group(
 ) -> anyhow::Result<String> {
     let existing = sqlx::query_as::<_, LabGroup>(
         r#"
-        SELECT id, course_id, name, table_count, group_type
+        SELECT id, course_id, name, subgroup_count, group_type
         FROM lab_groups
         WHERE course_id = ?1 AND name = 'General'
         LIMIT 1
@@ -217,7 +250,7 @@ async fn ensure_default_group(
         course_id,
         CreateGroup {
             name: "General".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: Some("regular".into()),
         },
     )
@@ -269,18 +302,28 @@ pub async fn remove_group_member(
     group_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
-    let result = sqlx::query(
-        r#"
-        DELETE FROM group_members
-        WHERE group_id = ?1 AND user_id = ?2
-        "#,
-    )
-    .bind(group_id)
-    .bind(user_id)
-    .execute(pool)
-    .await?;
-
-    Ok(result.rows_affected() > 0)
+    let mut tx = crate::db::begin_write(pool).await?;
+    let removed = sqlx::query("DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2")
+        .bind(group_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        > 0;
+    for sql in [
+        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND user_id = ?2",
+        "UPDATE users SET default_group_id = NULL WHERE default_group_id = ?1 AND id = ?2",
+        "DELETE FROM report_members WHERE user_id = ?2 AND status = 'pending' \
+         AND submission_id IN (SELECT id FROM submissions WHERE group_id = ?1)",
+    ] {
+        sqlx::query(sql)
+            .bind(group_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(removed)
 }
 
 pub async fn groups_for_course(
@@ -288,7 +331,7 @@ pub async fn groups_for_course(
     course_id: &str,
 ) -> anyhow::Result<Vec<GroupSummary>> {
     let groups = sqlx::query_as::<_, LabGroup>(
-        "SELECT id, course_id, name, table_count, group_type FROM lab_groups WHERE course_id = ?1 ORDER BY name",
+        "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE course_id = ?1 ORDER BY name",
     )
     .bind(course_id)
     .fetch_all(pool)
@@ -312,7 +355,7 @@ pub async fn groups_for_course(
         summaries.push(GroupSummary {
             id: group.id,
             name: group.name,
-            table_count: group.table_count,
+            subgroup_count: group.subgroup_count,
             group_type: group.group_type,
             members,
         });

@@ -1973,7 +1973,7 @@ button.back-link {
   color: var(--muted);
 }
 
-.submission-table-group {
+.submission-subgroup-group {
   padding: 6px 0 6px 12px;
   border-left: 2px solid var(--line);
   margin: 4px 0;

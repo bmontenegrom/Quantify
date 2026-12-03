@@ -25,7 +25,7 @@ export function renderGroupDirectory() {
           <div class="submission-meta">estudiantes</div>
         </td>
         <td>
-          <strong>${group.table_count ?? 4}</strong>
+          <strong>${group.subgroup_count ?? 4}</strong>
           <div class="submission-meta">${renderGroupType(group.group_type)}</div>
         </td>
         <td>
@@ -48,7 +48,7 @@ export function renderGroupDirectory() {
                 <th>Grupo</th>
                 <th>Curso</th>
                 <th>Cantidad</th>
-                <th>Mesas</th>
+                <th>Subgrupos</th>
                 <th>Estudiantes</th>
                 <th>Acciones</th>
               </tr>
@@ -92,8 +92,8 @@ export function renderGroupsPage() {
           <div class="metric-value">${group.members.length}</div>
         </div>
         <div class="metric">
-          <div class="metric-label">Mesas</div>
-          <div class="metric-value">${group.table_count ?? 4}</div>
+          <div class="metric-label">Subgrupos</div>
+          <div class="metric-value">${group.subgroup_count ?? 4}</div>
         </div>
         <div class="metric">
           <div class="metric-label">Tipo</div>
@@ -108,8 +108,8 @@ export function renderGroupsPage() {
     </section>
 
     <section class="panel workspace-panel">
-      <h3>Mesas del grupo</h3>
-      ${renderGroupTablesPanel(group)}
+      <h3>Subgrupos del grupo</h3>
+      ${renderGroupSubgroupsPanel(group)}
     </section>
 
     <section class="panel workspace-panel">
@@ -139,8 +139,8 @@ function renderGroupProfileForm(group) {
         <input name="name" value="${escapeHtml(group.name)}" required />
       </label>
       <label>
-        Mesas
-        <input name="table_count" type="number" min="1" max="24" step="1" value="${escapeHtml(group.table_count ?? 4)}" required />
+        Subgrupos
+        <input name="subgroup_count" type="number" min="1" max="24" step="1" value="${escapeHtml(group.subgroup_count ?? 4)}" required />
       </label>
       <label>
         Tipo
@@ -157,11 +157,11 @@ function renderGroupProfileForm(group) {
   `;
 }
 
-function renderGroupTablesPanel(group) {
-  const tables = Array.from({ length: group.table_count ?? 4 }, (_, index) => index + 1);
+function renderGroupSubgroupsPanel(group) {
+  const subgroups = Array.from({ length: group.subgroup_count ?? 4 }, (_, index) => index + 1);
   return `
     <div class="directory-listing">
-      ${tables.map((tableNumber) => `<span class="inline-pill">Mesa ${tableNumber}</span>`).join("")}
+      ${subgroups.map((subgroupNumber) => `<span class="inline-pill">Subgrupo ${subgroupNumber}</span>`).join("")}
     </div>
   `;
 }
@@ -263,7 +263,7 @@ async function saveGroupEdit(event) {
     state.groupActionStatus = "";
     await postJson(`/api/academic/groups/${payload.id}`, {
       name: payload.name,
-      table_count: Number(payload.table_count),
+      subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
     });
     state.groupActionStatus = "Cambios guardados";
