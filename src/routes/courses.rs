@@ -311,10 +311,10 @@ pub(super) async fn set_subgroup_name(
     Path((group_id, number)): Path<(String, String)>,
     Json(input): Json<SubgroupNameInput>,
 ) -> Result<Json<Health>, AppError> {
+    let user = current_user(&state, &headers).await?;
     let number: i64 = number
         .parse()
         .map_err(|_| AppError::bad_request("subgrupo no disponible para este grupo"))?;
-    let user = current_user(&state, &headers).await?;
     if user.role.is_staff() {
         require_course_staff(
             &state,

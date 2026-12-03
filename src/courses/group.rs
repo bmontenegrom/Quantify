@@ -338,6 +338,23 @@ pub async fn groups_for_course(
     .bind(course_id)
     .fetch_all(pool)
     .await?;
+    let names: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT sn.group_id, sn.number, sn.name FROM subgroup_names sn \
+         JOIN lab_groups g ON g.id = sn.group_id WHERE g.course_id = ?1",
+    )
+    .bind(course_id)
+    .fetch_all(pool)
+    .await?;
+    let mut names_by_group: std::collections::HashMap<
+        String,
+        std::collections::HashMap<i64, String>,
+    > = std::collections::HashMap::new();
+    for (group_id, number, name) in names {
+        names_by_group
+            .entry(group_id)
+            .or_default()
+            .insert(number, name);
+    }
 
     let mut summaries = Vec::with_capacity(groups.len());
     for group in groups {
@@ -353,11 +370,7 @@ pub async fn groups_for_course(
         .bind(&group.id)
         .fetch_all(pool)
         .await?;
-        let names: Vec<(i64, String)> =
-            sqlx::query_as("SELECT number, name FROM subgroup_names WHERE group_id = ?1")
-                .bind(&group.id)
-                .fetch_all(pool)
-                .await?;
+        let subgroup_names = names_by_group.remove(&group.id).unwrap_or_default();
 
         summaries.push(GroupSummary {
             id: group.id,
@@ -365,7 +378,7 @@ pub async fn groups_for_course(
             subgroup_count: group.subgroup_count,
             group_type: group.group_type,
             members,
-            subgroup_names: names.into_iter().collect(),
+            subgroup_names,
         });
     }
 

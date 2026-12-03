@@ -15,6 +15,11 @@ export async function loadSubmissions() {
   renderSubmissionsPage();
 }
 
+export async function refreshSubmissionLabels() {
+  const { loadInvitations } = await import("./invitations.js");
+  await Promise.all([loadSubmissions(), loadInvitations()]);
+}
+
 export function renderSubmissionsPage() {
   const teacher = canReview(state.user);
   submissionsTitle.textContent = teacher ? "Entregas" : "Mis entregas";

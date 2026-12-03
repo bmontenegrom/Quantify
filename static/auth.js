@@ -82,8 +82,10 @@ function renderSubgroupNameInput(groups) {
   if (!nameEl) return;
   const group = groups.find((g) => g.id === accountDefaultGroup()?.value);
   const number = Number(accountDefaultSubgroup()?.value);
-  nameEl.value = (group && number && group.names[number]) || "";
-  nameEl.dataset.original = nameEl.value;
+  const typed = nameEl.value !== (nameEl.dataset.original ?? "") ? nameEl.value : null;
+  const stored = (group && number && group.names[number]) || "";
+  nameEl.value = typed ?? stored;
+  nameEl.dataset.original = stored;
   nameEl.disabled = !(group && number);
 }
 
@@ -187,6 +189,8 @@ export function setupAuth(onLogin) {
           const chosen = subgroupSelect?.value;
           updateSubgroupSelector();
           if (chosen && subgroupSelect.querySelector(`option[value="${chosen}"]`)) subgroupSelect.value = chosen;
+          const { refreshSubmissionLabels } = await import("./submissions.js");
+          await refreshSubmissionLabels();
         } catch (error) {
           accountStatus.textContent = `Se guardó el perfil, pero no el nombre del subgrupo: ${error.message}`;
           const el = accountSubgroupName();

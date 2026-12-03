@@ -200,6 +200,10 @@ async function saveSubgroupNames(event) {
     }
     state.subgroupNameStatus = changedCount ? "Nombres guardados" : "Sin cambios";
     await refreshAcademic("Nombres de subgrupos actualizados");
+    if (changedCount) {
+      const { refreshSubmissionLabels } = await import("./submissions.js");
+      await refreshSubmissionLabels();
+    }
   } catch (error) {
     await loadAcademic().catch(() => {});
     state.subgroupNameStatus = error.message;
