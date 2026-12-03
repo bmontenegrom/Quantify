@@ -12,6 +12,12 @@ function boardFor(group) {
   const count = group.subgroup_count ?? 0;
   for (const [id, n] of [...board.moves]) if (!isMember(id) || n > count) board.moves.delete(id);
   for (const id of [...board.selected]) if (!isMember(id)) board.selected.delete(id);
+  const practices = sourceGroup(group).course?.practices;
+  if (board.practiceId && practices && !practices.some((p) => p.id === board.practiceId)) {
+    board.practiceId = "";
+    board.moves.clear();
+    board.status = "La práctica ya no está habilitada en el curso; se volvió al subgrupo habitual.";
+  }
   return board;
 }
 

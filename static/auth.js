@@ -1,4 +1,5 @@
 import { state } from "./state.js";
+import { canLeaveBoard } from "./group-board.js";
 import {
   loginScreen, appShell, loginForm, loginStatus,
   sessionUser, accountProfileForm, accountDisplayName,
@@ -151,6 +152,7 @@ export function setupAuth(onLogin) {
   });
 
   logoutButton.addEventListener("click", async () => {
+    if (!canLeaveBoard(null)) return;
     try {
       await send("/api/auth/logout", { method: "POST" });
       location.reload();
