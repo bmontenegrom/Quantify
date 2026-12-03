@@ -129,6 +129,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
    - Excepción por práctica en la misma vista (selector de práctica).
    - Endpoint en lote `PUT /academic/groups/{id}/subgroups` (mapa usuario → subgrupo), solo personal
      del curso. El mensaje "pedile al docente" pasa a ser cierto.
+   - Del review de #196: mover un informe a otro grupo o subgrupo (`update_report_meta`) solo
+     cambia `group_id` y `subgroup_number`. Hay que invitar al subgrupo de destino y decidir qué pasa
+     con las invitaciones pendientes del subgrupo de origen.
 
 ### Fase 3 — Importar inscriptos
 
