@@ -33,10 +33,8 @@ pub async fn set_practice_subgroup_assignment(
         JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ?2
         JOIN course_practices cp
             ON cp.course_id = g.course_id AND cp.practice_id = ?3 AND cp.enabled = TRUE
-        WHERE g.id = ?1 AND ?4 BETWEEN 1 AND g.subgroup_count
-        ON CONFLICT(practice_id, group_id, user_id) DO UPDATE SET
-            subgroup_number = excluded.subgroup_number,
-            updated_at = excluded.updated_at
+        WHERE g.id = ?1 AND ?4 BETWEEN 1 AND g.subgroup_count AND gm.subgroup_number IS NULL
+        ON CONFLICT(practice_id, group_id, user_id) DO NOTHING
         "#,
     )
     .bind(group_id)

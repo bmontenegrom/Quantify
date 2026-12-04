@@ -824,14 +824,6 @@ mod tests {
         assert_eq!(updated.subgroup_count, 6);
 
         let student = find_user(&pool, STUDENT).await;
-        sqlx::query(
-            "UPDATE group_members SET subgroup_number = 5 WHERE group_id = ?1 AND user_id = ?2",
-        )
-        .bind(GROUP)
-        .bind(&student.id)
-        .execute(&pool)
-        .await
-        .unwrap();
         set_practice_subgroup_assignment(
             &pool,
             GROUP,
@@ -843,6 +835,14 @@ mod tests {
         )
         .await
         .unwrap()
+        .unwrap();
+        sqlx::query(
+            "UPDATE group_members SET subgroup_number = 5 WHERE group_id = ?1 AND user_id = ?2",
+        )
+        .bind(GROUP)
+        .bind(&student.id)
+        .execute(&pool)
+        .await
         .unwrap();
         let lowered = update_group(
             &pool,
@@ -1008,6 +1008,21 @@ mod tests {
         .await
         .unwrap()
         .is_none());
+        assert!(set_practice_subgroup_assignment(
+            &pool,
+            GROUP,
+            &student.id,
+            SetPracticeSubgroup {
+                practice_id: "p1-estadistica".into(),
+                subgroup_number: 3
+            },
+        )
+        .await
+        .unwrap()
+        .is_none());
+        let view = student_course_summaries(&pool, &student.id).await.unwrap();
+        let course = view.iter().find(|c| c.id == COURSE).unwrap();
+        assert_eq!(course.subgroup_assignments[0].subgroup_number, 2);
 
         assert!(remove_group_member(&pool, GROUP, &student.id)
             .await
