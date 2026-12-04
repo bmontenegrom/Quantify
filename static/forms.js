@@ -83,7 +83,7 @@ export function updateSubgroupSelector() {
   if (!subgroupSelect) return;
   const group = selectedCourse()?.groups.find((item) => item.id === groupSelect.value);
   const assignment = selectedSubgroupAssignment();
-  const profileSubgroup = state.user?.subgroups?.[groupSelect.value] ?? null;
+  const profileSubgroup = group?.member_subgroups?.[state.user?.id] ?? state.user?.subgroups?.[groupSelect.value] ?? null;
   const subgroupCount = group?.subgroup_count ?? 0;
   const unknown = !assignment && profileSubgroup == null;
   subgroupSelect.innerHTML = subgroupCount
@@ -943,6 +943,10 @@ export async function submitFormSubmission() {
     showError(error);
   } finally {
     if (submitButton) submitButton.disabled = false;
+    if (!canReview(state.user)) {
+      state.academic = await fetchJson("/api/academic/context").catch(() => state.academic);
+      updateSubgroupSelector();
+    }
   }
 }
 

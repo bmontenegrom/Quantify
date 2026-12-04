@@ -21,8 +21,7 @@ function boardFor(group) {
   return board;
 }
 
-const hasUnsavedMoves = () =>
-  board.moves.size > 0 && !board.saving && Boolean(sourceGroup({ id: board.groupId }).course);
+const hasUnsavedMoves = () => board.moves.size > 0 && Boolean(sourceGroup({ id: board.groupId }).course);
 
 window.addEventListener("beforeunload", (event) => {
   if (!hasUnsavedMoves()) return;
@@ -31,10 +30,11 @@ window.addEventListener("beforeunload", (event) => {
 });
 
 const DISCARD = "Hay cambios sin guardar en el tablero de subgrupos. ¿Descartarlos?";
+const STILL_SAVING = "Todavía se están guardando los cambios del tablero de subgrupos. Si salís y el guardado falla, se pierden. ¿Salir igual?";
 
 export function canLeaveBoard(groupId) {
   if (board.groupId === groupId) return true;
-  if (hasUnsavedMoves() && !window.confirm(DISCARD)) return false;
+  if (hasUnsavedMoves() && !window.confirm(board.saving ? STILL_SAVING : DISCARD)) return false;
   board = freshBoard(null);
   return true;
 }
@@ -280,6 +280,7 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
     } catch (error) {
       b.saving = false;
       b.status = error.message;
+      if (b !== board) showToast(`No se guardaron los cambios del tablero de subgrupos: ${error.message}`, "error");
       return rerender();
     }
     b.saving = false;
