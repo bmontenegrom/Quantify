@@ -194,6 +194,13 @@ export function setupAuth(onLogin) {
           ? { groupId: accountDefaultGroup().value, number: accountDefaultSubgroup().value, name: nameEl.value }
           : null;
       state.user = await postJson("/api/auth/profile", payload);
+      for (const group of (state.academic?.courses ?? []).flatMap((course) => course.groups)) {
+        const number = state.user.subgroups?.[group.id];
+        group.member_subgroups ??= {};
+        if (number == null) delete group.member_subgroups[state.user.id];
+        else group.member_subgroups[state.user.id] = number;
+      }
+      import("./forms.js").then(({ updateSubgroupSelector }) => updateSubgroupSelector()).catch(showError);
       renderSessionUser();
       renderAccount();
       if (pendingName) {
