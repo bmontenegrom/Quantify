@@ -241,10 +241,11 @@ pub async fn assign_subgroups(
                 .bind(number)
                 .execute(&mut *tx)
                 .await?;
-                sqlx::query(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "DELETE FROM practice_subgroup_assignments \
-                     WHERE group_id = ?1 AND user_id = ?2 AND (subgroup_number = ?3 OR self_assigned)",
-                )
+                     WHERE group_id = ?1 AND user_id = ?2 \
+                       AND (subgroup_number = ?3 OR (self_assigned AND {NOT_REPORTED}))"
+                )))
                 .bind(group_id)
                 .bind(&assignment.user_id)
                 .bind(number)
@@ -291,15 +292,21 @@ pub async fn assign_subgroups(
     Ok(())
 }
 
+const NOT_REPORTED: &str = "NOT EXISTS (SELECT 1 FROM report_members rm \
+     JOIN submissions s ON s.id = rm.submission_id \
+     WHERE rm.user_id = ?2 AND rm.status = 'accepted' AND s.group_id = ?1 \
+       AND s.practice_id = practice_subgroup_assignments.practice_id)";
+
 pub async fn drop_own_picks(
     conn: &mut SqliteConnection,
     group_id: &str,
     user_id: &str,
 ) -> anyhow::Result<()> {
     let before = invites_in_own_subgroup(conn, group_id, user_id).await?;
-    sqlx::query(
-        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND user_id = ?2 AND self_assigned",
-    )
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM practice_subgroup_assignments \
+         WHERE group_id = ?1 AND user_id = ?2 AND self_assigned AND {NOT_REPORTED}"
+    )))
     .bind(group_id)
     .bind(user_id)
     .execute(&mut *conn)

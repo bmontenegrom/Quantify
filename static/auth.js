@@ -200,7 +200,11 @@ export function setupAuth(onLogin) {
         if (number == null) delete group.member_subgroups[state.user.id];
         else group.member_subgroups[state.user.id] = number;
       }
-      import("./forms.js").then(({ updateSubgroupSelector }) => updateSubgroupSelector()).catch(showError);
+      import("./forms.js")
+        .then(({ refreshOwnSubgroups, updateSubgroupSelector }) =>
+          canReview(state.user) ? updateSubgroupSelector() : refreshOwnSubgroups(),
+        )
+        .catch(showError);
       renderSessionUser();
       renderAccount();
       if (pendingName) {

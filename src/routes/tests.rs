@@ -1449,6 +1449,36 @@ async fn students_change_only_the_subgroups_they_picked() {
     assert_eq!(exception().await, Some(4));
     let (status, _) = app.post(&own_uri, &student, own(20)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let cleared = json!({ "practice_id": "p1-partes", "assignments": [{ "user_id": id, "subgroup_number": null }] });
+    app.post(&board, &teacher, cleared).await;
+    app.post(
+        &board,
+        &teacher,
+        json!({ "assignments": [{ "user_id": id, "subgroup_number": null }] }),
+    )
+    .await;
+    app.post(&own_uri, &student, own(3)).await;
+    let (status, body) = app.submit_form(&student, &course_id, &group_id, 3).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    app.post(
+        &board,
+        &teacher,
+        json!({ "assignments": [{ "user_id": id, "subgroup_number": 1 }] }),
+    )
+    .await;
+    assert_eq!(
+        exception().await,
+        Some(3),
+        "ya entregó en el 3 para esa práctica"
+    );
+    let profile = json!({ "display_name": "Elige", "email": "elige@quantify.local", "default_group_id": group_id, "default_subgroup_number": 2 });
+    app.post("/auth/profile", &student, profile).await;
+    assert_eq!(
+        exception().await,
+        Some(3),
+        "ya entregó en el 3 para esa práctica"
+    );
 }
 
 #[tokio::test]

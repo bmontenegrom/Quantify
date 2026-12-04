@@ -948,7 +948,7 @@ export async function submitFormSubmission() {
   }
 }
 
-async function refreshOwnSubgroups() {
+export async function refreshOwnSubgroups() {
   const [academic, me] = await Promise.all([
     fetchJson("/api/academic/context").catch(() => null),
     fetchJson("/api/auth/me").catch(() => null),
