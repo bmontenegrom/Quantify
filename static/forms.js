@@ -917,9 +917,9 @@ export async function submitFormSubmission() {
         subgroup_number: Number(subgroupSelect.value),
       });
       const course = selectedCourse();
-      if (course) {
+      if (course && assignment) {
         const previous = selectedSubgroupAssignment();
-        course.subgroup_assignments = (course.subgroup_assignments ?? []).filter((a) => a !== previous).concat(assignment ?? []);
+        course.subgroup_assignments = (course.subgroup_assignments ?? []).filter((a) => a !== previous).concat(assignment);
       }
     }
     const submission = await postJson("/api/submissions/form", {

@@ -280,7 +280,7 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
     } catch (error) {
       b.saving = false;
       b.status = error.message;
-      if (b !== board) showToast(`No se guardaron los cambios del tablero de subgrupos: ${error.message}`, "error");
+      if (b !== board) return showToast(`No se guardaron los cambios del tablero de subgrupos: ${error.message}`, "error");
       return rerender();
     }
     b.saving = false;
@@ -289,7 +289,7 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
     else rememberSaved(course, stored, practiceId, assignments);
     for (const [id, n] of sent) if (b.moves.has(id) && b.moves.get(id) === n) b.moves.delete(id);
     b.status = "Cambios guardados";
-    rerender();
+    if (b === board) rerender();
     try {
       if (!practiceId) {
         const fresh = (await fetchJson("/api/academic/context")).courses.find((c) => c.id === sourceGroup(group).course?.id);

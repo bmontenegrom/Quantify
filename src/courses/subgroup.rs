@@ -26,7 +26,7 @@ pub async fn set_practice_subgroup_assignment(
 ) -> anyhow::Result<Option<PracticeSubgroupAssignment>> {
     let mut tx = crate::db::begin_write(pool).await?;
     let before = invites_in_own_subgroup(&mut tx, group_id, user_id).await?;
-    let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
+    let inserted = sqlx::query(
         r#"
         INSERT INTO practice_subgroup_assignments (
             course_id, practice_id, group_id, user_id, subgroup_number, self_assigned,
@@ -38,12 +38,15 @@ pub async fn set_practice_subgroup_assignment(
         JOIN course_practices cp
             ON cp.course_id = g.course_id AND cp.practice_id = ?3 AND cp.enabled = TRUE
         WHERE g.id = ?1 AND ?4 BETWEEN 1 AND g.subgroup_count AND gm.subgroup_number IS NULL
+          AND NOT EXISTS (SELECT 1 FROM report_members rm
+            JOIN submissions s ON s.id = rm.submission_id
+            WHERE rm.user_id = ?2 AND rm.status = 'accepted' AND s.group_id = ?1 AND s.practice_id = ?3)
         ON CONFLICT(practice_id, group_id, user_id) DO UPDATE SET
             subgroup_number = excluded.subgroup_number,
             updated_at = excluded.updated_at
-        WHERE practice_subgroup_assignments.self_assigned AND {NOT_REPORTED}
-        "#
-    )))
+        WHERE practice_subgroup_assignments.self_assigned
+        "#,
+    )
     .bind(group_id)
     .bind(user_id)
     .bind(&input.practice_id)
