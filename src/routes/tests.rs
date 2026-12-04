@@ -1484,6 +1484,8 @@ async fn students_change_only_the_subgroups_they_picked() {
     app.post(&own_uri, &student, own(3)).await;
     let (status, body) = app.submit_form(&student, &course_id, &group_id, 3).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = app.post(&own_uri, &student, own(2)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "ya entregó en el 3");
     app.post(
         &board,
         &teacher,

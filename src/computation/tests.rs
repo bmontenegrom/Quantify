@@ -1723,7 +1723,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "Tu subgrupo asignado para esta práctica es el 4, no el 3. Elegí tu subgrupo en el formulario y volvé a entregar: lo que cargaste queda guardado como borrador."
+        "Tu subgrupo asignado para esta práctica es el 4, no el 3. Revisá el subgrupo del formulario y volvé a entregar: lo que cargaste queda guardado como borrador."
     );
     let partner = db::create_user(
         &pool,
