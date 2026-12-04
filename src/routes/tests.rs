@@ -1489,7 +1489,7 @@ async fn students_change_only_the_subgroups_they_picked() {
     let reported = json!({ "practice_id": "p1-partes", "assignments": [{ "user_id": id, "subgroup_number": null }] });
     app.post(&board, &teacher, reported).await;
     let (status, _) = app.post(&own_uri, &student, own(2)).await;
-    assert_ne!(status, StatusCode::OK, "sin fila, igual ya entregó");
+    assert_eq!(status, StatusCode::FORBIDDEN, "sin fila, igual ya entregó");
     assert_eq!(exception().await, None);
     app.post(&board, &teacher, json!({ "practice_id": "p1-partes", "assignments": [{ "user_id": id, "subgroup_number": 3 }] })).await;
     app.post(

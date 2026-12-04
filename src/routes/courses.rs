@@ -311,8 +311,8 @@ pub(super) async fn set_practice_subgroup(
         Some(assigned) => Err(AppError::forbidden(format!(
             "tu subgrupo para esta práctica es el {assigned} y no se puede cambiar desde acá"
         ))),
-        None => Err(AppError::bad_request(
-            "subgrupo no disponible para este grupo",
+        None => Err(AppError::forbidden(
+            "no podés elegir subgrupo para esta práctica",
         )),
     }
 }
