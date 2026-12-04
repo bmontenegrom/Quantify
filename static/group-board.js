@@ -77,7 +77,7 @@ export function renderGroupBoard(group) {
     const isException = b.practiceId && now != null && now !== usual;
     const pending = b.moves.has(member.id);
     return `
-      <article class="board-card${pending ? " pending" : ""}" draggable="true" data-board-user="${escapeHtml(member.id)}">
+      <article class="board-card${pending ? " pending" : ""}" draggable="${!b.saving}" data-board-user="${escapeHtml(member.id)}">
         <label>
           <input type="checkbox" data-board-select="${escapeHtml(member.id)}" ${b.selected.has(member.id) ? "checked" : ""} />
           ${escapeHtml(member.display_name)}
@@ -95,7 +95,7 @@ export function renderGroupBoard(group) {
         <header>
           <strong>${title}</strong>
           <span class="submission-meta">${members.length}</span>
-          <button type="button" data-board-target="${n ?? ""}">Mover acá</button>
+          <button type="button" data-board-target="${n ?? ""}" ${b.saving ? "disabled" : ""}>Mover acá</button>
         </header>
         ${members.map(card).join("") || `<p class="submission-meta">—</p>`}
       </section>`;
@@ -113,7 +113,7 @@ export function renderGroupBoard(group) {
             .join("")}
         </select>
       </label>
-      <button type="button" data-board-distribute ${b.practiceId ? "disabled" : ""}>Repartir</button>
+      <button type="button" data-board-distribute ${b.practiceId || b.saving ? "disabled" : ""}>Repartir</button>
       <button type="button" data-board-save ${b.moves.size && !b.saving ? "" : "disabled"}>Guardar cambios</button>
       <button type="button" data-board-discard ${b.moves.size && !b.saving ? "" : "disabled"}>Descartar</button>
       <span class="submission-meta" data-board-status>${escapeHtml(b.status)}</span>
@@ -140,6 +140,7 @@ export function renderGroupBoard(group) {
 
 function moveTo(course, group, userIds, target) {
   const b = boardFor(group);
+  if (b.saving) return;
   for (const id of userIds) {
     const to = b.practiceId && target == null ? (group.member_subgroups?.[id] ?? null) : target;
     if (to === savedSubgroup(course, group, b.practiceId, id)) b.moves.delete(id);
