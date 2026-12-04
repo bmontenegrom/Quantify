@@ -149,7 +149,7 @@ pub async fn update_group(
             .collect::<Vec<_>>()
             .join(", ");
         anyhow::bail!(
-            "No se puede bajar a {subgroup_count} subgrupos: hay informes en los subgrupos {list}."
+            "No se puede bajar a {subgroup_count} subgrupos: hay informes en los subgrupos {list}. Movelos primero desde cada entrega."
         );
     }
     for sql in [

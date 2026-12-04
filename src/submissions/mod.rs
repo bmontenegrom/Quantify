@@ -616,6 +616,25 @@ pub async fn add_report_member(
     .bind(accepted_at)
     .execute(pool)
     .await?;
+    if force_accept {
+        let report: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+            "SELECT practice_id, group_id, subgroup_number FROM submissions WHERE id = ?1",
+        )
+        .bind(submission_id)
+        .fetch_optional(pool)
+        .await?;
+        if let Some((practice_id, Some(group_id), Some(number))) = report {
+            let mut conn = pool.acquire().await?;
+            crate::courses::pin_practice_subgroup(
+                &mut conn,
+                &practice_id,
+                &group_id,
+                user_id,
+                number,
+            )
+            .await?;
+        }
+    }
 
     Ok(true)
 }
@@ -720,10 +739,22 @@ pub async fn update_report_meta(
         }
     }
 
+    if group_changed || new_subgroup != current_subgroup {
+        move_report_members(
+            &mut tx,
+            submission_id,
+            &practice_id,
+            new_group,
+            new_subgroup,
+            group_changed,
+        )
+        .await?;
+    }
     sqlx::query(
         r#"
         UPDATE submissions
         SET group_id = COALESCE(?2, group_id),
+            group_name = COALESCE((SELECT name FROM lab_groups WHERE id = ?2), group_name),
             subgroup_number = ?3
         WHERE id = ?1
         "#,
@@ -736,6 +767,64 @@ pub async fn update_report_meta(
     tx.commit().await?;
 
     submission_detail(pool, submission_id).await
+}
+
+async fn move_report_members(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    practice_id: &str,
+    group_id: &str,
+    subgroup_number: Option<i64>,
+    group_changed: bool,
+) -> anyhow::Result<()> {
+    let members: Vec<(String, String, bool, String)> = sqlx::query_as(
+        r#"
+        SELECT rm.user_id, u.display_name,
+               EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = ?2 AND gm.user_id = rm.user_id),
+               rm.role
+        FROM report_members rm JOIN users u ON u.id = rm.user_id
+        WHERE rm.submission_id = ?1 AND rm.status = 'accepted'
+        ORDER BY u.display_name
+        "#,
+    )
+    .bind(submission_id)
+    .bind(group_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let outside: Vec<&str> = members
+        .iter()
+        .filter(|(_, _, in_group, _)| !in_group)
+        .map(|(_, name, _, _)| name.as_str())
+        .collect();
+    if group_changed && !outside.is_empty() {
+        anyhow::bail!(
+            "Agregá primero al grupo de destino a: {}.",
+            outside.join(", ")
+        );
+    }
+    sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND status = 'pending'")
+        .bind(submission_id)
+        .execute(&mut *conn)
+        .await?;
+    let Some(number) = subgroup_number else {
+        return Ok(());
+    };
+    for (user_id, _, _, _) in &members {
+        crate::courses::pin_practice_subgroup(conn, practice_id, group_id, user_id, number).await?;
+    }
+    if let Some((owner, _, _, _)) = members.iter().find(|(_, _, _, role)| role == "owner") {
+        invite_subgroup_members(
+            conn,
+            submission_id,
+            group_id,
+            practice_id,
+            number,
+            owner,
+            Utc::now(),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn submission_detail(

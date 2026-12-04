@@ -232,12 +232,51 @@ pub async fn assign_subgroups(
                 anyhow::bail!("El subgrupo {n} de {name} no existe en este grupo (1..={count}).");
             }
         }
+        if let Some(practice_id) = &input.practice_id {
+            let reported: Option<(i64, String)> = sqlx::query_as(
+                "SELECT s.subgroup_number, p.name FROM report_members rm \
+                 JOIN submissions s ON s.id = rm.submission_id JOIN practices p ON p.id = s.practice_id \
+                 WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.group_id = ?2 \
+                   AND s.practice_id = ?3 AND s.subgroup_number IS NOT NULL",
+            )
+            .bind(&assignment.user_id)
+            .bind(group_id)
+            .bind(practice_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some((r, practice)) = reported {
+                if assignment.subgroup_number.or(usual) != Some(r) {
+                    anyhow::bail!(
+                        "{name} ya entregó {practice} en el subgrupo {r}: mové el informe desde la entrega."
+                    );
+                }
+            }
+        }
         let before = invites_in_own_subgroup(&mut tx, group_id, &assignment.user_id).await?;
         let number = assignment
             .subgroup_number
             .filter(|n| input.practice_id.is_none() || Some(*n) != usual);
         match (&input.practice_id, number) {
             (None, number) => {
+                sqlx::query(
+                    r#"
+                    INSERT INTO practice_subgroup_assignments (
+                        course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at
+                    )
+                    SELECT DISTINCT ?4, s.practice_id, ?1, ?2, s.subgroup_number, ?5, ?5
+                    FROM report_members rm JOIN submissions s ON s.id = rm.submission_id
+                    WHERE rm.user_id = ?2 AND rm.status = 'accepted' AND s.group_id = ?1
+                      AND s.subgroup_number IS NOT NULL AND s.subgroup_number IS NOT ?3
+                    ON CONFLICT(practice_id, group_id, user_id) DO NOTHING
+                    "#,
+                )
+                .bind(group_id)
+                .bind(&assignment.user_id)
+                .bind(number)
+                .bind(&course_id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
                 sqlx::query(
                     "UPDATE group_members SET subgroup_number = ?3 WHERE group_id = ?1 AND user_id = ?2",
                 )
@@ -294,6 +333,41 @@ pub async fn assign_subgroups(
         drop_left_behind_invites(&mut tx, group_id, &assignment.user_id, before).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+pub async fn pin_practice_subgroup(
+    conn: &mut SqliteConnection,
+    practice_id: &str,
+    group_id: &str,
+    user_id: &str,
+    number: i64,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "DELETE FROM practice_subgroup_assignments WHERE practice_id = ?1 AND group_id = ?2 AND user_id = ?3",
+    )
+    .bind(practice_id)
+    .bind(group_id)
+    .bind(user_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO practice_subgroup_assignments (
+            course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at
+        )
+        SELECT g.course_id, ?1, g.id, gm.user_id, ?4, ?5, ?5
+        FROM lab_groups g JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ?3
+        WHERE g.id = ?2 AND gm.subgroup_number IS NOT ?4
+        "#,
+    )
+    .bind(practice_id)
+    .bind(group_id)
+    .bind(user_id)
+    .bind(number)
+    .bind(Utc::now())
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 

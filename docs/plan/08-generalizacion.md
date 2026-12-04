@@ -135,6 +135,12 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      (copia del nombre que muestran listas e invitaciones). Mover informes desde la interfaz también
      va acá: hoy bajar la cantidad de subgrupos se rechaza si hay informes en los que quedarían
      afuera, y ninguna pantalla permite moverlos.
+     **7b (hecho):** el informe se mueve desde la entrega. Los integrantes aceptados se mueven con
+     él (excepción para esa práctica), las invitaciones pendientes se rehacen en el subgrupo de
+     destino y se actualiza `group_name`; a otro grupo solo si todos los aceptados son de ese grupo.
+     En el tablero, las prácticas ya entregadas quedan en el subgrupo del informe: cambiar el
+     habitual les fija una excepción y cambiar la excepción de una práctica entregada se rechaza
+     ("mové el informe desde la entrega").
    - Desde #198 el alumno elige su subgrupo en un grupo una sola vez (`set_user_default_subgroup`
      rechaza cambiarlo o borrarlo: "pedile al docente"). Hasta esta PR, el docente solo puede
      corregirlo sacando al alumno del grupo y volviéndolo a agregar; acá pasa a cambiarlo directo.

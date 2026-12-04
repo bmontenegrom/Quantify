@@ -1,6 +1,6 @@
 import { state } from "./state.js";
 import { postJson } from "./api.js";
-import { escapeHtml, formatDate, allStudents } from "./lib.js";
+import { escapeHtml, formatDate, allStudents, subgroupLabel } from "./lib.js";
 import { openSubmissionWorkspace } from "./submissions.js";
 
 export function membersEditorMarkup(submission) {
@@ -42,8 +42,28 @@ export function membersEditorMarkup(submission) {
         <button type="button" class="add-member-btn">Agregar</button>
         <span class="members-status submission-meta"></span>
       </div>
+      ${moveMarkup(submission, course)}
     </section>
   `;
+}
+
+function subgroupOptions(group, selected) {
+  return Array.from({ length: group?.subgroup_count ?? 0 }, (_, i) => i + 1)
+    .map((n) => `<option value="${n}" ${n === selected ? "selected" : ""}>${subgroupLabel(n, group.subgroup_names?.[n])}</option>`)
+    .join("");
+}
+
+function moveMarkup(submission, course) {
+  if (!course?.groups.length) return "";
+  const current = course.groups.find((g) => g.id === submission.group_id) ?? course.groups[0];
+  return `
+      <div class="members-add-row report-move">
+        <select class="move-group-select" aria-label="Grupo de destino">
+          ${course.groups.map((g) => `<option value="${escapeHtml(g.id)}" ${g.id === current.id ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
+        </select>
+        <select class="move-subgroup-select" aria-label="Subgrupo de destino">${subgroupOptions(current, submission.subgroup_number)}</select>
+        <button type="button" class="move-report-btn">Mover informe</button>
+      </div>`;
 }
 
 export function wireMembersEditor(target, submissionId) {
@@ -51,6 +71,30 @@ export function wireMembersEditor(target, submissionId) {
   if (!editor) return;
   const statusEl = editor.querySelector(".members-status");
   const setStatus = (msg) => { if (statusEl) statusEl.textContent = msg; };
+  const groupSelect = editor.querySelector(".move-group-select");
+  const subgroupSelect = editor.querySelector(".move-subgroup-select");
+  const groupOf = (id) => state.academic?.courses.flatMap((c) => c.groups).find((g) => g.id === id);
+
+  groupSelect?.addEventListener("change", () => {
+    subgroupSelect.innerHTML = subgroupOptions(groupOf(groupSelect.value), Number(subgroupSelect.value));
+  });
+  editor.querySelector(".move-report-btn")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    setStatus("Moviendo...");
+    try {
+      await postJson(`/api/submissions/${submissionId}/report`, {
+        group_id: groupSelect.value,
+        subgroup_number: Number(subgroupSelect.value),
+      });
+      const [{ loadAcademic }, { loadSubmissions }] = await Promise.all([import("./academic.js"), import("./submissions.js")]);
+      await Promise.all([loadAcademic(), loadSubmissions()]);
+      await openSubmissionWorkspace(submissionId);
+    } catch (error) {
+      setStatus(error.message);
+      button.disabled = false;
+    }
+  });
 
   editor.querySelectorAll(".remove-member-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {

@@ -55,6 +55,7 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 
 **Curso y revisión**
 - Cursos, grupos, subgrupos (con nombre opcional, que ponen sus integrantes o el docente; el docente los asigna en un tablero por grupo, con arrastrar, "Repartir" y excepciones por práctica), estudiantes y prácticas habilitadas por curso.
+- Mover un informe a otro grupo o subgrupo desde la entrega: sus integrantes se mueven con él para esa práctica y se invita al subgrupo de destino. Un estudiante que ya entregó una práctica queda en el subgrupo de ese informe aunque el docente le cambie el habitual.
 - Roles admin, docente y estudiante.
 - Personal docente por curso: cada curso tiene sus docentes, y en cada uno el admin marca quién lo
   administra (estructura del curso y prácticas) y quién es docente común (revisión, notas y
