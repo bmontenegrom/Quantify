@@ -9,6 +9,7 @@ import {
 import { refreshAcademic } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeField } from "./gradebook.js";
 import { selectView } from "./navigation.js";
+import { canLeaveBoard } from "./group-board.js";
 import { removeGroupMember } from "./groups.js";
 
 export function renderStudentPoints(totals) {
@@ -301,6 +302,7 @@ export function renderStudentsPage() {
 }
 
 export function openStudentWorkspace(studentId, section = "overview") {
+  if (!canLeaveBoard(null)) return;
   state.activeStudentId = studentId;
   state.studentDetailSection = section;
   renderStudentsPage();

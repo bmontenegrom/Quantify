@@ -177,7 +177,7 @@ async fn resolve_subgroup(
     match input.subgroup_number {
         Some(t) if t != assigned => anyhow::bail!(
             "Tu subgrupo asignado para esta práctica es el {assigned}, no el {t}. \
-             Elegí tu subgrupo en el formulario y volvé a entregar: lo que cargaste queda \
+             Revisá el subgrupo del formulario y volvé a entregar: lo que cargaste queda \
              guardado como borrador."
         ),
         _ => Ok(Some(assigned)),

@@ -1,4 +1,5 @@
 import { state } from "./state.js";
+import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { escapeHtml } from "./lib.js";
@@ -342,6 +343,7 @@ function renderCourseGroupsTable(course) {
 }
 
 export function openCourseWorkspace(courseId) {
+  if (!canLeaveBoard(null)) return;
   state.activeCourseId = courseId;
   state.courseActionStatus = "";
   state.courseStaffStatus = "";

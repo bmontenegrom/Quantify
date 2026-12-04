@@ -1,4 +1,5 @@
 import { state } from "./state.js";
+import { canLeaveBoard } from "./group-board.js";
 import {
   loginScreen, appShell, loginForm, loginStatus,
   sessionUser, accountProfileForm, accountDisplayName,
@@ -151,6 +152,7 @@ export function setupAuth(onLogin) {
   });
 
   logoutButton.addEventListener("click", async () => {
+    if (!canLeaveBoard(null)) return;
     try {
       await send("/api/auth/logout", { method: "POST" });
       location.reload();
@@ -192,6 +194,17 @@ export function setupAuth(onLogin) {
           ? { groupId: accountDefaultGroup().value, number: accountDefaultSubgroup().value, name: nameEl.value }
           : null;
       state.user = await postJson("/api/auth/profile", payload);
+      for (const group of (state.academic?.courses ?? []).flatMap((course) => course.groups)) {
+        const number = state.user.subgroups?.[group.id];
+        group.member_subgroups ??= {};
+        if (number == null) delete group.member_subgroups[state.user.id];
+        else group.member_subgroups[state.user.id] = number;
+      }
+      import("./forms.js")
+        .then(({ refreshOwnSubgroups, updateSubgroupSelector }) =>
+          canReview(state.user) ? updateSubgroupSelector() : refreshOwnSubgroups(),
+        )
+        .catch(showError);
       renderSessionUser();
       renderAccount();
       if (pendingName) {

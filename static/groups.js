@@ -4,6 +4,7 @@ import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
 import { escapeHtml, allGroups, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
+import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
@@ -90,7 +91,7 @@ export function renderGroupsPage() {
       <div class="metrics compact-metrics">
         <div class="metric">
           <div class="metric-label">Estudiantes</div>
-          <div class="metric-value">${group.members.length}</div>
+          <div class="metric-value" data-group-member-count>${group.members.length}</div>
         </div>
         <div class="metric">
           <div class="metric-label">Subgrupos</div>
@@ -113,7 +114,11 @@ export function renderGroupsPage() {
       ${renderGroupSubgroupsPanel(group)}
     </section>
 
-    <section class="panel workspace-panel">
+    <section class="panel workspace-panel" id="group-board">
+      ${renderGroupBoard(group)}
+    </section>
+
+    <section class="panel workspace-panel" id="group-members">
       <h3>Estudiantes del grupo</h3>
       ${renderGroupMembersPanel(group)}
     </section>
@@ -124,12 +129,28 @@ export function renderGroupsPage() {
   groupWorkspace.querySelector("#group-workspace-back")?.addEventListener("click", closeGroupWorkspace);
   groupWorkspace.querySelector("#group-profile-form")?.addEventListener("submit", saveGroupEdit);
   groupWorkspace.querySelector("#group-subgroup-names-form")?.addEventListener("submit", saveSubgroupNames);
-  groupWorkspace.querySelectorAll("[data-student-open]").forEach((button) => {
+  wireGroupBoard(groupWorkspace.querySelector("#group-board"), group, renderBoard, renderMembers);
+  wireGroupMembers(groupWorkspace.querySelector("#group-members"));
+}
+
+function wireGroupMembers(container) {
+  container.querySelectorAll("[data-student-open]").forEach((button) => {
     button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
   });
-  groupWorkspace.querySelectorAll("[data-remove-group-member]").forEach((button) => {
+  container.querySelectorAll("[data-remove-group-member]").forEach((button) => {
     button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, "group"));
   });
+}
+
+function renderMembers() {
+  const group = allGroups(state.academic).find((item) => item.id === state.activeGroupId);
+  const container = groupWorkspace?.querySelector("#group-members");
+  if (!group || !container) return renderGroupsPage();
+  renderGroupDirectory();
+  groupWorkspace.querySelector("[data-group-member-count]").textContent = group.members.length;
+  container.innerHTML = `<h3>Estudiantes del grupo</h3>${renderGroupMembersPanel(group)}`;
+  wireGroupMembers(container);
+  renderBoard();
 }
 
 function renderGroupProfileForm(group) {
@@ -290,7 +311,16 @@ function renderGroupMembersPanel(group) {
   `;
 }
 
+function renderBoard() {
+  const group = allGroups(state.academic).find((item) => item.id === state.activeGroupId);
+  const container = groupWorkspace?.querySelector("#group-board");
+  if (!group || !container) return renderGroupsPage();
+  container.innerHTML = renderGroupBoard(group);
+  wireGroupBoard(container, group, renderBoard, renderMembers);
+}
+
 export function openGroupWorkspace(groupId) {
+  if (!canLeaveBoard(groupId)) return;
   state.activeGroupId = groupId;
   state.groupActionStatus = "";
   state.subgroupNameStatus = "";
@@ -299,6 +329,7 @@ export function openGroupWorkspace(groupId) {
 }
 
 export function closeGroupWorkspace() {
+  if (!canLeaveBoard(null)) return;
   state.activeGroupId = null;
   state.groupActionStatus = "";
   state.subgroupNameStatus = "";

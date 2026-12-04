@@ -542,6 +542,9 @@ async fn student_course_summaries(
     summaries.iter_mut().for_each(|summary| {
         hide_unpublished(summary);
         summary.staff.clear();
+        for group in &mut summary.groups {
+            group.member_subgroups.retain(|id, _| id == user_id);
+        }
         let published: Vec<String> = summary.practices.iter().map(|p| p.id.clone()).collect();
         summary
             .subgroup_assignments
@@ -821,14 +824,6 @@ mod tests {
         assert_eq!(updated.subgroup_count, 6);
 
         let student = find_user(&pool, STUDENT).await;
-        sqlx::query(
-            "UPDATE group_members SET subgroup_number = 5 WHERE group_id = ?1 AND user_id = ?2",
-        )
-        .bind(GROUP)
-        .bind(&student.id)
-        .execute(&pool)
-        .await
-        .unwrap();
         set_practice_subgroup_assignment(
             &pool,
             GROUP,
@@ -840,6 +835,14 @@ mod tests {
         )
         .await
         .unwrap()
+        .unwrap();
+        sqlx::query(
+            "UPDATE group_members SET subgroup_number = 5 WHERE group_id = ?1 AND user_id = ?2",
+        )
+        .bind(GROUP)
+        .bind(&student.id)
+        .execute(&pool)
+        .await
         .unwrap();
         let lowered = update_group(
             &pool,
@@ -958,6 +961,7 @@ mod tests {
         assert_eq!(ok.subgroup_number, 2);
         sqlx::query(
             "INSERT INTO practice_subgroup_assignments \
+             (course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at) \
              SELECT ?1, 'p1-estadistica', ?2, id, 3, 'x', 'x' FROM users WHERE id != ?3 LIMIT 1",
         )
         .bind(COURSE)
@@ -966,8 +970,27 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::query(
+            "INSERT OR IGNORE INTO group_members (group_id, user_id, created_at) \
+             SELECT ?1, id, 'x' FROM users WHERE id != ?2",
+        )
+        .bind(GROUP)
+        .bind(&student.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE group_members SET subgroup_number = 1 WHERE group_id = ?1")
+            .bind(GROUP)
+            .execute(&pool)
+            .await
+            .unwrap();
         let view = student_course_summaries(&pool, &student.id).await.unwrap();
         let course = view.iter().find(|c| c.id == COURSE).unwrap();
+        let group = course.groups.iter().find(|g| g.id == GROUP).unwrap();
+        assert_eq!(
+            group.member_subgroups.keys().collect::<Vec<_>>(),
+            [&student.id]
+        );
         assert!(course
             .subgroup_assignments
             .iter()
@@ -986,6 +1009,21 @@ mod tests {
         .await
         .unwrap()
         .is_none());
+        assert!(set_practice_subgroup_assignment(
+            &pool,
+            GROUP,
+            &student.id,
+            SetPracticeSubgroup {
+                practice_id: "p1-estadistica".into(),
+                subgroup_number: 3
+            },
+        )
+        .await
+        .unwrap()
+        .is_none());
+        let view = student_course_summaries(&pool, &student.id).await.unwrap();
+        let course = view.iter().find(|c| c.id == COURSE).unwrap();
+        assert_eq!(course.subgroup_assignments[0].subgroup_number, 2);
 
         assert!(remove_group_member(&pool, GROUP, &student.id)
             .await

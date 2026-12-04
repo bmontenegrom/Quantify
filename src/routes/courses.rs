@@ -289,15 +289,50 @@ pub(super) async fn set_practice_subgroup(
     headers: HeaderMap,
     Path(group_id): Path<String>,
     Json(input): Json<db::SetPracticeSubgroup>,
-) -> Result<Json<db::PracticeSubgroupAssignment>, AppError> {
+) -> Result<Json<Option<db::PracticeSubgroupAssignment>>, AppError> {
     let user = current_user(&state, &headers).await?;
     if input.practice_id.trim().is_empty() || !valid_subgroup_count(input.subgroup_number) {
         return Err(AppError::bad_request("datos de subgrupo invalidos"));
     }
-    let assignment = db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input)
-        .await?
-        .ok_or_else(|| AppError::bad_request("subgrupo no disponible para este grupo"))?;
-    Ok(Json(assignment))
+    let practice_id = input.practice_id.clone();
+    let requested = input.subgroup_number;
+    if let Some(assignment) =
+        db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input).await?
+    {
+        return Ok(Json(Some(assignment)));
+    }
+    if !db::practice_subgroup_exists(&state.pool, &group_id, &practice_id, requested).await? {
+        return Err(AppError::bad_request(
+            "subgrupo no disponible para este grupo",
+        ));
+    }
+    match db::resolve_user_subgroup(&state.pool, &user.id, &group_id, &practice_id).await? {
+        Some(assigned) if assigned == requested => Ok(Json(None)),
+        Some(assigned) => Err(AppError::forbidden(format!(
+            "tu subgrupo para esta práctica es el {assigned} y no se puede cambiar desde acá"
+        ))),
+        None => Err(AppError::forbidden(
+            "no podés elegir subgrupo para esta práctica",
+        )),
+    }
+}
+
+pub(super) async fn assign_subgroups(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(group_id): Path<String>,
+    Json(input): Json<db::AssignSubgroups>,
+) -> Result<Json<Health>, AppError> {
+    require_course_staff(
+        &state,
+        &headers,
+        &group_course(&state, &headers, &group_id).await?,
+    )
+    .await?;
+    db::assign_subgroups(&state.pool, &group_id, input)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    Ok(Json(Health { status: "ok" }))
 }
 
 #[derive(serde::Deserialize)]

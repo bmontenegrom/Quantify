@@ -445,11 +445,11 @@ pub async fn set_user_default_subgroup(
     .execute(&mut *conn)
     .await?
     .rows_affected();
-    Ok(if updated > 0 {
-        SubgroupChoice::Saved
-    } else {
-        SubgroupChoice::Unavailable
-    })
+    if updated == 0 {
+        return Ok(SubgroupChoice::Unavailable);
+    }
+    crate::courses::drop_own_picks(conn, group_id, user_id).await?;
+    Ok(SubgroupChoice::Saved)
 }
 
 #[derive(Debug, PartialEq)]

@@ -1,4 +1,5 @@
 import { state } from "./state.js";
+import { canLeaveBoard } from "./group-board.js";
 import {
   courseSelect, groupSelect, practiceSelect, subgroupSelect,
   measurementFields, latestResult, submitStatus, submitButton,
@@ -82,9 +83,10 @@ export function updateSubgroupSelector() {
   if (!subgroupSelect) return;
   const group = selectedCourse()?.groups.find((item) => item.id === groupSelect.value);
   const assignment = selectedSubgroupAssignment();
-  const profileSubgroup = state.user?.subgroups?.[groupSelect.value] ?? null;
+  const profileSubgroup = group?.member_subgroups?.[state.user?.id] ?? null;
   const subgroupCount = group?.subgroup_count ?? 0;
   const unknown = !assignment && profileSubgroup == null;
+  const canPick = profileSubgroup == null && (!assignment || assignment.self_assigned);
   subgroupSelect.innerHTML = subgroupCount
     ? (unknown ? `<option value="" selected>— elegí subgrupo —</option>` : "") +
       Array.from({ length: subgroupCount }, (_, index) => {
@@ -95,7 +97,7 @@ export function updateSubgroupSelector() {
         return `<option value="${subgroupNumber}" ${selected ? "selected" : ""}>${subgroupLabel(subgroupNumber, group.subgroup_names?.[subgroupNumber])}</option>`;
       }).join("")
     : `<option value="">Sin subgrupos</option>`;
-  subgroupSelect.disabled = !subgroupCount;
+  subgroupSelect.disabled = !subgroupCount || !canPick;
 }
 
 export function selectedCourse() {
@@ -909,13 +911,13 @@ export async function submitFormSubmission() {
     }
     saveDraft();
     const groupId = groupSelect.value;
-    if (subgroupSelect.value) {
+    if (subgroupSelect.value && !subgroupSelect.disabled) {
       const assignment = await postJson(`/api/academic/groups/${groupId}/practice-subgroup`, {
         practice_id: practiceSelect.value,
         subgroup_number: Number(subgroupSelect.value),
       });
       const course = selectedCourse();
-      if (course) {
+      if (course && assignment) {
         const previous = selectedSubgroupAssignment();
         course.subgroup_assignments = (course.subgroup_assignments ?? []).filter((a) => a !== previous).concat(assignment);
       }
@@ -942,7 +944,26 @@ export async function submitFormSubmission() {
     showError(error);
   } finally {
     if (submitButton) submitButton.disabled = false;
+    if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
   }
+}
+
+export async function refreshOwnSubgroups() {
+  const [academic, me] = await Promise.all([
+    fetchJson("/api/academic/context").catch(() => null),
+    fetchJson("/api/auth/me").catch(() => null),
+  ]);
+  if (me) state.user = me.user;
+  for (const fresh of academic?.courses ?? []) {
+    const course = state.academic?.courses.find((item) => item.id === fresh.id);
+    if (!course) continue;
+    course.subgroup_assignments = fresh.subgroup_assignments;
+    for (const group of fresh.groups) {
+      const current = course.groups.find((item) => item.id === group.id);
+      if (current) current.member_subgroups = group.member_subgroups;
+    }
+  }
+  updateSubgroupSelector();
 }
 
 let draftPreviewRequest = 0;
@@ -1039,6 +1060,7 @@ function showDraftPreviewChrome(active) {
 }
 
 export async function openDraftPreview(practiceId) {
+  if (!canLeaveBoard(null)) return;
   state.draftPreviewPracticeId = practiceId;
   const course = state.academic?.courses.find((c) => c.practices.some((p) => p.id === practiceId));
   if (course) courseSelect.value = course.id;

@@ -22,6 +22,7 @@ pub struct GroupSummary {
     pub group_type: String,
     pub members: Vec<AuthUser>,
     pub subgroup_names: std::collections::HashMap<i64, String>,
+    pub member_subgroups: std::collections::HashMap<String, i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -358,9 +359,15 @@ pub async fn groups_for_course(
 
     let mut summaries = Vec::with_capacity(groups.len());
     for group in groups {
-        let members = sqlx::query_as::<_, AuthUser>(
+        #[derive(FromRow)]
+        struct MemberRow {
+            #[sqlx(flatten)]
+            user: AuthUser,
+            subgroup_number: Option<i64>,
+        }
+        let rows = sqlx::query_as::<_, MemberRow>(
             r#"
-            SELECT u.id, u.username, u.email, u.display_name, u.role
+            SELECT u.id, u.username, u.email, u.display_name, u.role, gm.subgroup_number
             FROM group_members gm
             JOIN users u ON u.id = gm.user_id
             WHERE gm.group_id = ?1
@@ -370,6 +377,11 @@ pub async fn groups_for_course(
         .bind(&group.id)
         .fetch_all(pool)
         .await?;
+        let member_subgroups = rows
+            .iter()
+            .filter_map(|row| Some((row.user.id.clone(), row.subgroup_number?)))
+            .collect();
+        let members = rows.into_iter().map(|row| row.user).collect();
         let subgroup_names = names_by_group.remove(&group.id).unwrap_or_default();
 
         summaries.push(GroupSummary {
@@ -379,6 +391,7 @@ pub async fn groups_for_course(
             group_type: group.group_type,
             members,
             subgroup_names,
+            member_subgroups,
         });
     }
 

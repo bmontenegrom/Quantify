@@ -1,4 +1,5 @@
 import { state } from "./state.js";
+import { canLeaveBoard } from "./group-board.js";
 import {
   submissionList, submissionWorkspace, submissionsTitle,
   submissionsSubtitle, submissionsListTitle,
@@ -259,6 +260,7 @@ async function retryDefinition(id) {
 }
 
 export async function openSubmissionWorkspace(id) {
+  if (!canLeaveBoard(null)) return;
   state.activeSubmissionId = id;
   const { selectView } = await import("./navigation.js");
   selectView("submissions");
