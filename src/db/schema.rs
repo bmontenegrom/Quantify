@@ -149,6 +149,7 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
             group_id TEXT NOT NULL REFERENCES lab_groups(id) ON DELETE CASCADE,
             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             subgroup_number INTEGER NOT NULL,
+            self_assigned BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             PRIMARY KEY(practice_id, group_id, user_id)
@@ -739,6 +740,13 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .await?;
     add_column_if_missing(pool, "practice_quantities", "default_u", "REAL").await?;
+    add_column_if_missing(
+        pool,
+        "practice_subgroup_assignments",
+        "self_assigned",
+        "BOOLEAN NOT NULL DEFAULT FALSE",
+    )
+    .await?;
     Ok(())
 }
 

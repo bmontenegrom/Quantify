@@ -1398,6 +1398,50 @@ async fn staff_assign_usual_subgroups_and_practice_exceptions() {
 }
 
 #[tokio::test]
+async fn students_change_only_the_subgroups_they_picked() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let id = app.new_student(&teacher, "elige@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &id).await;
+    let student = app.login(("elige@quantify.local", "clave-segura")).await;
+    let own_uri = format!("/academic/groups/{group_id}/practice-subgroup");
+    let own = |n: i64| json!({ "practice_id": "p1-partes", "subgroup_number": n });
+    let board = format!("/academic/groups/{group_id}/subgroups");
+    let exception = async || {
+        let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+        context["courses"][0]["subgroup_assignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["user_id"] == json!(id))
+            .map(|a| a["subgroup_number"].as_i64().unwrap())
+    };
+
+    for n in [2, 3] {
+        let (status, body) = app.post(&own_uri, &student, own(n)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    assert_eq!(exception().await, Some(3));
+
+    let usual = json!({ "assignments": [{ "user_id": id, "subgroup_number": 1 }] });
+    app.post(&board, &teacher, usual).await;
+    assert_eq!(exception().await, None);
+    let (status, _) = app.post(&own_uri, &student, own(2)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let none = json!({ "assignments": [{ "user_id": id, "subgroup_number": null }] });
+    app.post(&board, &teacher, none).await;
+    let by_teacher = json!({ "practice_id": "p1-partes", "assignments": [{ "user_id": id, "subgroup_number": 4 }] });
+    app.post(&board, &teacher, by_teacher).await;
+    let (status, _) = app.post(&own_uri, &student, own(2)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = app.post(&own_uri, &student, own(4)).await;
+    assert_eq!((status, body), (StatusCode::OK, Value::Null));
+    assert_eq!(exception().await, Some(4));
+}
+
+#[tokio::test]
 async fn leaving_the_group_drops_pending_invitations() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;

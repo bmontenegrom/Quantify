@@ -156,7 +156,7 @@ function rememberSaved(course, group, practiceId, assignments) {
       if (subgroup_number == null) delete group.member_subgroups[user_id];
       else group.member_subgroups[user_id] = subgroup_number;
       course.subgroup_assignments = (course.subgroup_assignments ?? []).filter(
-        (a) => !(a.group_id === group.id && a.user_id === user_id && a.subgroup_number === subgroup_number),
+        (a) => !(a.group_id === group.id && a.user_id === user_id && (a.subgroup_number === subgroup_number || a.self_assigned)),
       );
       continue;
     }

@@ -86,6 +86,7 @@ export function updateSubgroupSelector() {
   const profileSubgroup = group?.member_subgroups?.[state.user?.id] ?? null;
   const subgroupCount = group?.subgroup_count ?? 0;
   const unknown = !assignment && profileSubgroup == null;
+  const canPick = profileSubgroup == null && (!assignment || assignment.self_assigned);
   subgroupSelect.innerHTML = subgroupCount
     ? (unknown ? `<option value="" selected>— elegí subgrupo —</option>` : "") +
       Array.from({ length: subgroupCount }, (_, index) => {
@@ -96,7 +97,7 @@ export function updateSubgroupSelector() {
         return `<option value="${subgroupNumber}" ${selected ? "selected" : ""}>${subgroupLabel(subgroupNumber, group.subgroup_names?.[subgroupNumber])}</option>`;
       }).join("")
     : `<option value="">Sin subgrupos</option>`;
-  subgroupSelect.disabled = !subgroupCount || !unknown;
+  subgroupSelect.disabled = !subgroupCount || !canPick;
 }
 
 export function selectedCourse() {
@@ -943,16 +944,26 @@ export async function submitFormSubmission() {
     showError(error);
   } finally {
     if (submitButton) submitButton.disabled = false;
-    if (!canReview(state.user)) {
-      const [academic, me] = await Promise.all([
-        fetchJson("/api/academic/context").catch(() => null),
-        fetchJson("/api/auth/me").catch(() => null),
-      ]);
-      if (academic) state.academic = academic;
-      if (me) state.user = me.user;
-      updateSubgroupSelector();
+    if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
+  }
+}
+
+async function refreshOwnSubgroups() {
+  const [academic, me] = await Promise.all([
+    fetchJson("/api/academic/context").catch(() => null),
+    fetchJson("/api/auth/me").catch(() => null),
+  ]);
+  if (me) state.user = me.user;
+  for (const fresh of academic?.courses ?? []) {
+    const course = state.academic?.courses.find((item) => item.id === fresh.id);
+    if (!course) continue;
+    course.subgroup_assignments = fresh.subgroup_assignments;
+    for (const group of fresh.groups) {
+      const current = course.groups.find((item) => item.id === group.id);
+      if (current) current.member_subgroups = group.member_subgroups;
     }
   }
+  updateSubgroupSelector();
 }
 
 let draftPreviewRequest = 0;

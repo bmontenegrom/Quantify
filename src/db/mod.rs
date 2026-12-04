@@ -858,7 +858,7 @@ mod tests {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO practice_table_assignments VALUES (?1, 'p1-estadistica', ?2, ?3, 9, 'x', 'x')",
+            "INSERT INTO practice_table_assignments (course_id, practice_id, group_id, user_id, table_number, created_at, updated_at) VALUES (?1, 'p1-estadistica', ?2, ?3, 9, 'x', 'x')",
         )
         .bind(COURSE)
         .bind(GROUP)

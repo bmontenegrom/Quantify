@@ -9,6 +9,7 @@ pub struct PracticeSubgroupAssignment {
     pub group_id: String,
     pub user_id: String,
     pub subgroup_number: i64,
+    pub self_assigned: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -26,15 +27,19 @@ pub async fn set_practice_subgroup_assignment(
     let inserted = sqlx::query(
         r#"
         INSERT INTO practice_subgroup_assignments (
-            course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at
+            course_id, practice_id, group_id, user_id, subgroup_number, self_assigned,
+            created_at, updated_at
         )
-        SELECT g.course_id, cp.practice_id, g.id, gm.user_id, ?4, ?5, ?5
+        SELECT g.course_id, cp.practice_id, g.id, gm.user_id, ?4, TRUE, ?5, ?5
         FROM lab_groups g
         JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ?2
         JOIN course_practices cp
             ON cp.course_id = g.course_id AND cp.practice_id = ?3 AND cp.enabled = TRUE
         WHERE g.id = ?1 AND ?4 BETWEEN 1 AND g.subgroup_count AND gm.subgroup_number IS NULL
-        ON CONFLICT(practice_id, group_id, user_id) DO NOTHING
+        ON CONFLICT(practice_id, group_id, user_id) DO UPDATE SET
+            subgroup_number = excluded.subgroup_number,
+            updated_at = excluded.updated_at
+        WHERE practice_subgroup_assignments.self_assigned
         "#,
     )
     .bind(group_id)
@@ -52,7 +57,7 @@ pub async fn set_practice_subgroup_assignment(
     Ok(Some(
         sqlx::query_as::<_, PracticeSubgroupAssignment>(
             r#"
-            SELECT course_id, practice_id, group_id, user_id, subgroup_number
+            SELECT course_id, practice_id, group_id, user_id, subgroup_number, self_assigned
             FROM practice_subgroup_assignments
             WHERE practice_id = ?1 AND group_id = ?2 AND user_id = ?3
             "#,
@@ -71,7 +76,7 @@ pub(super) async fn subgroup_assignments_for_course(
 ) -> anyhow::Result<Vec<PracticeSubgroupAssignment>> {
     Ok(sqlx::query_as::<_, PracticeSubgroupAssignment>(
         r#"
-        SELECT course_id, practice_id, group_id, user_id, subgroup_number
+        SELECT course_id, practice_id, group_id, user_id, subgroup_number, self_assigned
         FROM practice_subgroup_assignments
         WHERE course_id = ?1
         ORDER BY practice_id, group_id, subgroup_number
@@ -216,7 +221,7 @@ pub async fn assign_subgroups(
                 .await?;
                 sqlx::query(
                     "DELETE FROM practice_subgroup_assignments \
-                     WHERE group_id = ?1 AND user_id = ?2 AND subgroup_number = ?3",
+                     WHERE group_id = ?1 AND user_id = ?2 AND (subgroup_number = ?3 OR self_assigned)",
                 )
                 .bind(group_id)
                 .bind(&assignment.user_id)
@@ -233,6 +238,7 @@ pub async fn assign_subgroups(
                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
                     ON CONFLICT(practice_id, group_id, user_id) DO UPDATE SET
                         subgroup_number = excluded.subgroup_number,
+                        self_assigned = FALSE,
                         updated_at = excluded.updated_at
                     "#,
                 )

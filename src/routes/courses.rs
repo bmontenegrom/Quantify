@@ -294,19 +294,20 @@ pub(super) async fn set_practice_subgroup(
     if input.practice_id.trim().is_empty() || !valid_subgroup_count(input.subgroup_number) {
         return Err(AppError::bad_request("datos de subgrupo invalidos"));
     }
-    match db::resolve_user_subgroup(&state.pool, &user.id, &group_id, &input.practice_id).await? {
-        Some(assigned) if assigned == input.subgroup_number => return Ok(Json(None)),
-        Some(assigned) => {
-            return Err(AppError::forbidden(format!(
-                "tu subgrupo para esta práctica es el {assigned} y lo asigna el docente: pedile que lo cambie"
-            )))
-        }
-        None => {}
+    let practice_id = input.practice_id.clone();
+    let requested = input.subgroup_number;
+    if let Some(assignment) =
+        db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input).await?
+    {
+        return Ok(Json(Some(assignment)));
     }
-    let assignment = db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input)
-        .await?
-        .ok_or_else(|| AppError::bad_request("subgrupo no disponible para este grupo"))?;
-    Ok(Json(Some(assignment)))
+    match db::resolve_user_subgroup(&state.pool, &user.id, &group_id, &practice_id).await? {
+        Some(assigned) if assigned == requested => Ok(Json(None)),
+        Some(assigned) => Err(AppError::forbidden(format!(
+            "tu subgrupo para esta práctica es el {assigned} y lo asigna el docente: pedile que lo cambie"
+        ))),
+        None => Err(AppError::bad_request("subgrupo no disponible para este grupo")),
+    }
 }
 
 pub(super) async fn assign_subgroups(

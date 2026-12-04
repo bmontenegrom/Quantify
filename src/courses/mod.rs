@@ -961,6 +961,7 @@ mod tests {
         assert_eq!(ok.subgroup_number, 2);
         sqlx::query(
             "INSERT INTO practice_subgroup_assignments \
+             (course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at) \
              SELECT ?1, 'p1-estadistica', ?2, id, 3, 'x', 'x' FROM users WHERE id != ?3 LIMIT 1",
         )
         .bind(COURSE)
