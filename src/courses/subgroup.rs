@@ -24,6 +24,8 @@ pub async fn set_practice_subgroup_assignment(
     user_id: &str,
     input: SetPracticeSubgroup,
 ) -> anyhow::Result<Option<PracticeSubgroupAssignment>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let before = invites_in_own_subgroup(&mut tx, group_id, user_id).await?;
     let inserted = sqlx::query(
         r#"
         INSERT INTO practice_subgroup_assignments (
@@ -47,27 +49,27 @@ pub async fn set_practice_subgroup_assignment(
     .bind(&input.practice_id)
     .bind(input.subgroup_number)
     .bind(Utc::now())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
     if inserted == 0 {
         return Ok(None);
     }
-
-    Ok(Some(
-        sqlx::query_as::<_, PracticeSubgroupAssignment>(
-            r#"
+    drop_left_behind_invites(&mut tx, group_id, user_id, before).await?;
+    let assignment = sqlx::query_as::<_, PracticeSubgroupAssignment>(
+        r#"
             SELECT course_id, practice_id, group_id, user_id, subgroup_number, self_assigned
             FROM practice_subgroup_assignments
             WHERE practice_id = ?1 AND group_id = ?2 AND user_id = ?3
             "#,
-        )
-        .bind(input.practice_id)
-        .bind(group_id)
-        .bind(user_id)
-        .fetch_one(pool)
-        .await?,
-    ))
+    )
+    .bind(input.practice_id)
+    .bind(group_id)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(assignment))
 }
 
 pub(super) async fn subgroup_assignments_for_course(
@@ -244,7 +246,7 @@ pub async fn assign_subgroups(
                 sqlx::query(sqlx::AssertSqlSafe(format!(
                     "DELETE FROM practice_subgroup_assignments \
                      WHERE group_id = ?1 AND user_id = ?2 \
-                       AND (subgroup_number = ?3 OR (self_assigned AND {NOT_REPORTED}))"
+                       AND (subgroup_number = ?3 OR (?3 IS NOT NULL AND self_assigned AND {NOT_REPORTED}))"
                 )))
                 .bind(group_id)
                 .bind(&assignment.user_id)

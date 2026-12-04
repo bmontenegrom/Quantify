@@ -1435,6 +1435,29 @@ async fn students_change_only_the_subgroups_they_picked() {
     let (status, _) = app.post(&own_uri, &student, own(4)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(exception().await, Some(4));
+    let none = json!({ "assignments": [{ "user_id": id, "subgroup_number": null }] });
+    app.post(&board, &teacher, none).await;
+    assert_eq!(
+        exception().await,
+        Some(4),
+        "quitar el habitual no borra lo elegido"
+    );
+
+    let author_id = app.user_id(&teacher, STUDENT.0).await;
+    let author_exception = json!({ "practice_id": "p1-partes", "assignments": [{ "user_id": author_id, "subgroup_number": 4 }] });
+    app.post(&board, &teacher, author_exception).await;
+    let author = app.login(STUDENT).await;
+    let (status, created) = app.submit_form(&author, &course_id, &group_id, 4).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let report = created["id"].as_str().unwrap().to_string();
+    let invite = json!({ "user_id": id });
+    let (status, body) = app
+        .post(&format!("/submissions/{report}/members"), &teacher, invite)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    app.post(&own_uri, &student, own(2)).await;
+    let (_, invitations) = app.get("/submissions/invitations", Some(&student)).await;
+    assert!(!invitations.to_string().contains(&report), "{invitations}");
     let profile = json!({ "display_name": "Elige", "email": "elige@quantify.local", "default_group_id": group_id, "default_subgroup_number": 2 });
     let (status, body) = app.post("/auth/profile", &student, profile).await;
     assert_eq!(status, StatusCode::OK, "{body}");

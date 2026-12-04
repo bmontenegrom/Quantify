@@ -309,9 +309,11 @@ pub(super) async fn set_practice_subgroup(
     match db::resolve_user_subgroup(&state.pool, &user.id, &group_id, &practice_id).await? {
         Some(assigned) if assigned == requested => Ok(Json(None)),
         Some(assigned) => Err(AppError::forbidden(format!(
-            "tu subgrupo para esta práctica es el {assigned} y lo asigna el docente: pedile que lo cambie"
+            "tu subgrupo para esta práctica es el {assigned} y no se puede cambiar desde acá"
         ))),
-        None => Err(AppError::bad_request("subgrupo no disponible para este grupo")),
+        None => Err(AppError::bad_request(
+            "subgrupo no disponible para este grupo",
+        )),
     }
 }
 

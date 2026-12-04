@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { postJson } from "./api.js";
+import { fetchJson, postJson } from "./api.js";
 import { showToast } from "./toast.js";
 import { escapeHtml, subgroupLabel, distribute } from "./lib.js";
 
@@ -156,7 +156,7 @@ function rememberSaved(course, group, practiceId, assignments) {
       if (subgroup_number == null) delete group.member_subgroups[user_id];
       else group.member_subgroups[user_id] = subgroup_number;
       course.subgroup_assignments = (course.subgroup_assignments ?? []).filter(
-        (a) => !(a.group_id === group.id && a.user_id === user_id && (a.subgroup_number === subgroup_number || a.self_assigned)),
+        (a) => !(a.group_id === group.id && a.user_id === user_id && a.subgroup_number === subgroup_number),
       );
       continue;
     }
@@ -291,6 +291,11 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
     b.status = "Cambios guardados";
     rerender();
     try {
+      if (!practiceId) {
+        const fresh = (await fetchJson("/api/academic/context")).courses.find((c) => c.id === sourceGroup(group).course?.id);
+        if (fresh) sourceGroup(group).course.subgroup_assignments = fresh.subgroup_assignments;
+        if (b === board) rerender();
+      }
       const { refreshSubmissionLabels } = await import("./submissions.js");
       await refreshSubmissionLabels();
     } catch {
