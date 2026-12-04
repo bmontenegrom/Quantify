@@ -87,6 +87,28 @@ pub(super) async fn subgroup_assignments_for_course(
     .await?)
 }
 
+pub async fn practice_subgroup_exists(
+    pool: &SqlitePool,
+    group_id: &str,
+    practice_id: &str,
+    number: i64,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT 1 FROM lab_groups g
+        JOIN course_practices cp
+            ON cp.course_id = g.course_id AND cp.practice_id = ?2 AND cp.enabled = TRUE
+        WHERE g.id = ?1 AND ?3 BETWEEN 1 AND g.subgroup_count
+        "#,
+    )
+    .bind(group_id)
+    .bind(practice_id)
+    .bind(number)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
 pub async fn is_usual_subgroup_member(
     pool: &SqlitePool,
     group_id: &str,
@@ -263,18 +285,44 @@ pub async fn assign_subgroups(
                 .await?;
             }
         }
-        let after = invites_in_own_subgroup(&mut tx, group_id, &assignment.user_id).await?;
-        for submission_id in before.iter().filter(|id| !after.contains(id)) {
-            sqlx::query(
-                "DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending'",
-            )
-            .bind(submission_id)
-            .bind(&assignment.user_id)
-            .execute(&mut *tx)
-            .await?;
-        }
+        drop_left_behind_invites(&mut tx, group_id, &assignment.user_id, before).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+pub async fn drop_own_picks(
+    conn: &mut SqliteConnection,
+    group_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let before = invites_in_own_subgroup(conn, group_id, user_id).await?;
+    sqlx::query(
+        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND user_id = ?2 AND self_assigned",
+    )
+    .bind(group_id)
+    .bind(user_id)
+    .execute(&mut *conn)
+    .await?;
+    drop_left_behind_invites(conn, group_id, user_id, before).await
+}
+
+async fn drop_left_behind_invites(
+    conn: &mut SqliteConnection,
+    group_id: &str,
+    user_id: &str,
+    before: Vec<String>,
+) -> anyhow::Result<()> {
+    let after = invites_in_own_subgroup(conn, group_id, user_id).await?;
+    for submission_id in before.iter().filter(|id| !after.contains(id)) {
+        sqlx::query(
+            "DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending'",
+        )
+        .bind(submission_id)
+        .bind(user_id)
+        .execute(&mut *conn)
+        .await?;
+    }
     Ok(())
 }
 

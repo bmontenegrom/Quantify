@@ -301,6 +301,11 @@ pub(super) async fn set_practice_subgroup(
     {
         return Ok(Json(Some(assignment)));
     }
+    if !db::practice_subgroup_exists(&state.pool, &group_id, &practice_id, requested).await? {
+        return Err(AppError::bad_request(
+            "subgrupo no disponible para este grupo",
+        ));
+    }
     match db::resolve_user_subgroup(&state.pool, &user.id, &group_id, &practice_id).await? {
         Some(assigned) if assigned == requested => Ok(Json(None)),
         Some(assigned) => Err(AppError::forbidden(format!(
