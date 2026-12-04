@@ -98,4 +98,10 @@ await withE2E({ port: PORT, dbName: "quantify-asignacion.db" }, async ({ login }
   const value = await sp.inputValue("#account-default-subgroup");
   assert(value !== "", "el estudiante debía tener un subgrupo asignado");
   assert(await sp.isDisabled("#account-default-subgroup"), "el selector debía estar bloqueado");
+
+  step("estudiante: en el formulario de la práctica tampoco puede cambiar el subgrupo");
+  await sp.click("#practice-nav-children .nav-child >> nth=0");
+  await sp.waitForSelector("#measurement-fields .measure-given-value");
+  await sp.selectOption("#group-select", GROUP);
+  assert(await sp.isDisabled("#subgroup-select"), "el subgrupo del formulario debía estar bloqueado");
 });

@@ -289,15 +289,24 @@ pub(super) async fn set_practice_subgroup(
     headers: HeaderMap,
     Path(group_id): Path<String>,
     Json(input): Json<db::SetPracticeSubgroup>,
-) -> Result<Json<db::PracticeSubgroupAssignment>, AppError> {
+) -> Result<Json<Option<db::PracticeSubgroupAssignment>>, AppError> {
     let user = current_user(&state, &headers).await?;
     if input.practice_id.trim().is_empty() || !valid_subgroup_count(input.subgroup_number) {
         return Err(AppError::bad_request("datos de subgrupo invalidos"));
     }
+    match db::resolve_user_subgroup(&state.pool, &user.id, &group_id, &input.practice_id).await? {
+        Some(assigned) if assigned == input.subgroup_number => return Ok(Json(None)),
+        Some(assigned) => {
+            return Err(AppError::forbidden(format!(
+                "tu subgrupo para esta práctica es el {assigned} y lo asigna el docente: pedile que lo cambie"
+            )))
+        }
+        None => {}
+    }
     let assignment = db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input)
         .await?
         .ok_or_else(|| AppError::bad_request("subgrupo no disponible para este grupo"))?;
-    Ok(Json(assignment))
+    Ok(Json(Some(assignment)))
 }
 
 pub(super) async fn assign_subgroups(

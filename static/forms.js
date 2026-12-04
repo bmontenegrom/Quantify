@@ -96,7 +96,7 @@ export function updateSubgroupSelector() {
         return `<option value="${subgroupNumber}" ${selected ? "selected" : ""}>${subgroupLabel(subgroupNumber, group.subgroup_names?.[subgroupNumber])}</option>`;
       }).join("")
     : `<option value="">Sin subgrupos</option>`;
-  subgroupSelect.disabled = !subgroupCount;
+  subgroupSelect.disabled = !subgroupCount || !unknown;
 }
 
 export function selectedCourse() {
@@ -910,7 +910,7 @@ export async function submitFormSubmission() {
     }
     saveDraft();
     const groupId = groupSelect.value;
-    if (subgroupSelect.value) {
+    if (subgroupSelect.value && !subgroupSelect.disabled) {
       const assignment = await postJson(`/api/academic/groups/${groupId}/practice-subgroup`, {
         practice_id: practiceSelect.value,
         subgroup_number: Number(subgroupSelect.value),
@@ -918,7 +918,7 @@ export async function submitFormSubmission() {
       const course = selectedCourse();
       if (course) {
         const previous = selectedSubgroupAssignment();
-        course.subgroup_assignments = (course.subgroup_assignments ?? []).filter((a) => a !== previous).concat(assignment);
+        course.subgroup_assignments = (course.subgroup_assignments ?? []).filter((a) => a !== previous).concat(assignment ?? []);
       }
     }
     const submission = await postJson("/api/submissions/form", {

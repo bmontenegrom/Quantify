@@ -1355,9 +1355,26 @@ async fn staff_assign_usual_subgroups_and_practice_exceptions() {
     let (_, context) = app.get("/academic/context", Some(&teacher)).await;
     assert_eq!(member_subgroups(&context)[&partner_id], 1);
 
-    let (status, created) = app
-        .form_submission(&student, &course_id, &group_id, 4)
-        .await;
+    let own = |n: i64| json!({ "practice_id": "p1-partes", "subgroup_number": n });
+    let own_uri = format!("/academic/groups/{group_id}/practice-subgroup");
+    let (status, body) = app.post(&own_uri, &student, own(3)).await;
+    assert_eq!((status, body), (StatusCode::OK, Value::Null));
+    let (status, _) = app.post(&own_uri, &student, own(4)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let assignments = context["courses"][0]["subgroup_assignments"]
+        .as_array()
+        .unwrap();
+    assert!(assignments
+        .iter()
+        .all(|a| a["user_id"] != json!(student_id)));
+    app.post(
+        &uri,
+        &teacher,
+        json!({ "practice_id": "p1-partes", "assignments": [{ "user_id": student_id, "subgroup_number": 4 }] }),
+    )
+    .await;
+    let (status, created) = app.submit_form(&student, &course_id, &group_id, 4).await;
     assert_eq!(status, StatusCode::OK, "{created}");
     let report = created["id"].as_str().unwrap().to_string();
     let (status, body) = app

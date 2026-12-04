@@ -168,7 +168,11 @@ await withE2E({ port: PORT, dbName: "quantify-versionado.db" }, async ({ login }
   step("una entrega nueva usa la fórmula nueva");
   await sPage.reload();
   await sPage.waitForSelector("#app-shell:not(.hidden)");
-  await apiPost(sPage, `/api/academic/groups/${groupId}/practice-subgroup`, { practice_id: ID, subgroup_number: 2 });
+  const me = await sPage.evaluate(async () => (await fetch("/api/auth/me")).json());
+  await apiPost(page, `/api/academic/groups/${groupId}/subgroups`, {
+    practice_id: ID,
+    assignments: [{ user_id: me.user.id, subgroup_number: 2 }],
+  });
   const created = await apiPost(sPage, "/api/submissions/form", {
     course_id: courseId,
     group_id: groupId,
