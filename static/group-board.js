@@ -21,8 +21,11 @@ function boardFor(group) {
   return board;
 }
 
+const hasUnsavedMoves = () =>
+  board.moves.size > 0 && !board.saving && Boolean(sourceGroup({ id: board.groupId }).course);
+
 window.addEventListener("beforeunload", (event) => {
-  if (!board.moves.size) return;
+  if (!hasUnsavedMoves()) return;
   event.preventDefault();
   event.returnValue = "";
 });
@@ -31,7 +34,7 @@ const DISCARD = "Hay cambios sin guardar en el tablero de subgrupos. ¿Descartar
 
 export function canLeaveBoard(groupId) {
   if (board.groupId === groupId) return true;
-  if (board.moves.size && !window.confirm(DISCARD)) return false;
+  if (hasUnsavedMoves() && !window.confirm(DISCARD)) return false;
   board = freshBoard(null);
   return true;
 }
@@ -112,7 +115,7 @@ export function renderGroupBoard(group) {
       </label>
       <button type="button" data-board-distribute ${b.practiceId ? "disabled" : ""}>Repartir</button>
       <button type="button" data-board-save ${b.moves.size && !b.saving ? "" : "disabled"}>Guardar cambios</button>
-      <button type="button" data-board-discard ${b.moves.size ? "" : "disabled"}>Descartar</button>
+      <button type="button" data-board-discard ${b.moves.size && !b.saving ? "" : "disabled"}>Descartar</button>
       <span class="submission-meta" data-board-status>${escapeHtml(b.status)}</span>
     </div>
     <p class="submission-meta">Marcá estudiantes y apretá "Mover acá" en el subgrupo de destino, o arrastralos.${
