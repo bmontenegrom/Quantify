@@ -560,6 +560,9 @@ pub async fn accept_report_invitation(
     if accepted == 0 && in_another_report(pool, submission_id, user_id).await? {
         return Ok(AcceptOutcome::InAnotherReport);
     }
+    if accepted > 0 {
+        pin_to_report(pool, submission_id, user_id).await?;
+    }
 
     Ok(AcceptOutcome::Accepted)
 }
@@ -582,6 +585,25 @@ async fn in_another_report(
     .fetch_optional(pool)
     .await?;
     Ok(row.is_some())
+}
+
+async fn pin_to_report(
+    pool: &SqlitePool,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let report: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT practice_id, group_id, subgroup_number FROM submissions WHERE id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(pool)
+    .await?;
+    if let Some((practice_id, Some(group_id), Some(number))) = report {
+        let mut conn = pool.acquire().await?;
+        crate::courses::pin_practice_subgroup(&mut conn, &practice_id, &group_id, user_id, number)
+            .await?;
+    }
+    Ok(())
 }
 
 pub async fn add_report_member(
@@ -654,23 +676,7 @@ pub async fn add_report_member(
     .execute(pool)
     .await?;
     if force_accept {
-        let report: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
-            "SELECT practice_id, group_id, subgroup_number FROM submissions WHERE id = ?1",
-        )
-        .bind(submission_id)
-        .fetch_optional(pool)
-        .await?;
-        if let Some((practice_id, Some(group_id), Some(number))) = report {
-            let mut conn = pool.acquire().await?;
-            crate::courses::pin_practice_subgroup(
-                &mut conn,
-                &practice_id,
-                &group_id,
-                user_id,
-                number,
-            )
-            .await?;
-        }
+        pin_to_report(pool, submission_id, user_id).await?;
     }
 
     Ok(true)
@@ -783,7 +789,7 @@ pub async fn update_report_meta(
             &practice_id,
             new_group,
             new_subgroup,
-            group_changed,
+            current_group.as_deref().filter(|_| group_changed),
         )
         .await?;
     }
@@ -812,8 +818,9 @@ async fn move_report_members(
     practice_id: &str,
     group_id: &str,
     subgroup_number: Option<i64>,
-    group_changed: bool,
+    source_group: Option<&str>,
 ) -> anyhow::Result<()> {
+    let group_changed = source_group.is_some();
     let members: Vec<(String, String, bool, String)> = sqlx::query_as(
         r#"
         SELECT rm.user_id, u.display_name,
@@ -862,6 +869,18 @@ async fn move_report_members(
             reported_elsewhere.join(", ")
         );
     }
+    sqlx::query(
+        r#"
+        DELETE FROM practice_subgroup_assignments
+        WHERE practice_id = ?1 AND group_id = ?2 AND user_id IN
+            (SELECT user_id FROM report_members WHERE submission_id = ?3 AND status = 'accepted')
+        "#,
+    )
+    .bind(practice_id)
+    .bind(source_group)
+    .bind(submission_id)
+    .execute(&mut *conn)
+    .await?;
     sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND status = 'pending'")
         .bind(submission_id)
         .execute(&mut *conn)

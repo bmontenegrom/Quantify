@@ -1917,6 +1917,14 @@ async fn moving_a_report_moves_its_members() {
     let (status, moved) = app.post(&report_uri, &teacher, to_other).await;
     assert_eq!(status, StatusCode::OK, "{moved}");
     assert_eq!(moved["group_name"], "Grupo 2");
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let left_behind: Vec<_> = context["courses"][0]["subgroup_assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["group_id"] == json!(group_id) && a["practice_id"] == "p1-partes")
+        .collect();
+    assert!(left_behind.is_empty(), "{left_behind:?}");
 }
 
 #[tokio::test]
@@ -1992,6 +2000,28 @@ async fn the_board_keeps_practices_already_handed_in() {
         .form_submission(&student, &course_id, &group_id, 2)
         .await;
     assert_eq!(status, StatusCode::OK, "{created}");
+
+    let guest_id = app.new_student(&teacher, "invitado@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &guest_id).await;
+    let guest_usual = json!({ "assignments": [{ "user_id": guest_id, "subgroup_number": 4 }] });
+    app.post(&board, &teacher, guest_usual).await;
+    let report = created["id"].as_str().unwrap();
+    let invite = json!({ "user_id": guest_id });
+    let (status, body) = app
+        .post(&format!("/submissions/{report}/members"), &teacher, invite)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let guest = app.login(("invitado@quantify.local", "clave-segura")).await;
+    let (status, body) = app
+        .post(&format!("/submissions/{report}/accept"), &guest, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert!(context["courses"][0]["subgroup_assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["user_id"] == json!(guest_id) && a["subgroup_number"] == 2));
 
     let (status, body) = app.post(&board, &teacher, usual(1)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
