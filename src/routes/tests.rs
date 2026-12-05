@@ -1920,6 +1920,64 @@ async fn moving_a_report_moves_its_members() {
 }
 
 #[tokio::test]
+async fn a_student_is_in_one_report_per_practice() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let partner_id = app.new_student(&teacher, "socio@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let student = app.login(STUDENT).await;
+    let (status, first) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let first = first["id"].as_str().unwrap().to_string();
+    let partner = app.login(("socio@quantify.local", "clave-segura")).await;
+    let (status, own) = app
+        .form_submission(&partner, &course_id, &group_id, 2)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+
+    let members = format!("/submissions/{first}/members");
+    let add = |force: bool| json!({ "user_id": partner_id, "force_accept": force });
+    let (status, body) = app.post(&members, &teacher, add(true)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "Ya está en otro informe de esta práctica en el grupo."
+    );
+
+    let (status, body) = app.post(&members, &teacher, add(false)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query(
+        "UPDATE report_members SET invited_at = ?1 WHERE submission_id = ?2 AND user_id = ?3",
+    )
+    .bind(chrono::Utc::now() - chrono::Duration::days(30))
+    .bind(&first)
+    .bind(&partner_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let invited = async || {
+        let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
+        invitations.to_string().contains(&first)
+    };
+    assert!(!invited().await, "la invitación vieja ya venció");
+    app.post(&members, &teacher, add(false)).await;
+    assert!(invited().await, "volver a invitar renueva el plazo");
+
+    let (status, body) = app
+        .post(&format!("/submissions/{first}/accept"), &partner, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "Ya estás en otro informe de esta práctica en el grupo."
+    );
+}
+
+#[tokio::test]
 async fn the_board_keeps_practices_already_handed_in() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;

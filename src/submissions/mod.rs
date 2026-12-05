@@ -39,6 +39,7 @@ pub enum AcceptOutcome {
     NotInvited,
     Expired,
     AlreadyAccepted,
+    InAnotherReport,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -546,20 +547,41 @@ pub async fn accept_report_invitation(
     }
 
     let now = Utc::now();
-    sqlx::query(
-        r#"
-        UPDATE report_members
-        SET status = 'accepted', accepted_at = ?3
-        WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending'
-        "#,
-    )
+    let accepted = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE report_members SET status = 'accepted', accepted_at = ?3 \
+         WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending' AND NOT {IN_ANOTHER_REPORT}"
+    )))
     .bind(submission_id)
     .bind(user_id)
     .bind(now)
     .execute(pool)
-    .await?;
+    .await?
+    .rows_affected();
+    if accepted == 0 && in_another_report(pool, submission_id, user_id).await? {
+        return Ok(AcceptOutcome::InAnotherReport);
+    }
 
     Ok(AcceptOutcome::Accepted)
+}
+
+const IN_ANOTHER_REPORT: &str = "EXISTS (SELECT 1 FROM report_members o \
+     JOIN submissions os ON os.id = o.submission_id JOIN submissions s ON s.id = ?1 \
+     WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1 \
+       AND os.practice_id = s.practice_id AND os.group_id IS s.group_id)";
+
+async fn in_another_report(
+    pool: &SqlitePool,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT 1 WHERE {IN_ANOTHER_REPORT}"
+    )))
+    .bind(submission_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
 }
 
 pub async fn add_report_member(
@@ -604,6 +626,9 @@ pub async fn add_report_member(
         if in_group.is_none() {
             anyhow::bail!("Agregalo primero al grupo del informe.");
         }
+        if in_another_report(pool, submission_id, user_id).await? {
+            anyhow::bail!("Ya está en otro informe de esta práctica en el grupo.");
+        }
     }
 
     let now = Utc::now();
@@ -616,6 +641,7 @@ pub async fn add_report_member(
         VALUES (?1, ?2, 'member', ?3, ?4, ?5)
         ON CONFLICT(submission_id, user_id) DO UPDATE SET
             status = excluded.status,
+            invited_at = excluded.invited_at,
             accepted_at = excluded.accepted_at
         WHERE report_members.role <> 'owner' AND report_members.status <> 'accepted'
         "#,

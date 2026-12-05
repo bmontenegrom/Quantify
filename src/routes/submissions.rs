@@ -380,6 +380,11 @@ pub(super) async fn accept_invitation(
                 "No tenés una invitación para este informe.",
             ));
         }
+        db::AcceptOutcome::InAnotherReport => {
+            return Err(AppError::bad_request(
+                "Ya estás en otro informe de esta práctica en el grupo.",
+            ));
+        }
         db::AcceptOutcome::Expired => {
             return Err(AppError::bad_request(
                 "La ventana de aceptación venció. Pedile al docente que te agregue manualmente.",
