@@ -134,6 +134,14 @@ export function showFirstLogin(onDone) {
   appShell.classList.add("hidden");
   loginForm.classList.add("hidden");
   form.classList.remove("hidden");
+  form.querySelector("#first-login-logout").onclick = async () => {
+    try {
+      await send("/api/auth/logout", { method: "POST" });
+      location.reload();
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  };
   form.onsubmit = async (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form).entries());

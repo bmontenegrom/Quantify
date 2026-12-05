@@ -59,6 +59,13 @@ await withE2E({ port: PORT, dbName: "quantify-importar-ods.db" }, async ({ brows
   await student.click('#login-form button[type="submit"]');
   await student.waitForSelector("#first-login-form:not(.hidden)");
   assert(await student.locator("#app-shell.hidden").count(), "la app no debía abrirse antes del primer ingreso");
+  await student.click("#first-login-logout");
+  await student.waitForSelector("#login-form:not(.hidden)");
+  assert(await student.locator("#first-login-form.hidden").count(), "al salir debía volver al login");
+  await student.fill('#login-form input[name="email"]', "1.234.567-8");
+  await student.fill('#login-form input[name="password"]', "12345678");
+  await student.click('#login-form button[type="submit"]');
+  await student.waitForSelector("#first-login-form:not(.hidden)");
   await student.fill('#first-login-form input[name="email"]', "maria@quantify.local");
   await student.fill('#first-login-form input[name="new_password"]', "clave-nueva-1");
   await student.fill('#first-login-form input[name="repeat"]', "clave-nueva-1");
