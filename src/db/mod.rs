@@ -887,10 +887,35 @@ mod tests {
             .execute(&mut *conn)
             .await
             .unwrap();
+        sqlx::query(
+            "INSERT INTO submissions (id, student_name, group_name, course, practice_id, file_name, \
+             csv_path, analysis_json, submitted_at, group_id) \
+             VALUES ('en-general', 'x', 'General', 'x', 'p1-estadistica', 'x', 'x', '{}', 'x', ?1)",
+        )
+        .bind(&general_id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+             VALUES ('en-general', ?1, 'member', 'pending', '2026-01-01')",
+        )
+        .bind(&student.id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
         drop(conn);
         assert_eq!(in_general(pool.clone(), student.id.clone()).await, 1);
         migrate(&pool).await.unwrap();
         assert_eq!(in_general(pool.clone(), student.id.clone()).await, 0);
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM report_members WHERE submission_id = 'en-general'"
+            )
+            .await,
+            0
+        );
         assert_eq!(
             count(
                 &pool,
