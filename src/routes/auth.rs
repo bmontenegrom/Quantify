@@ -16,6 +16,12 @@ pub(super) fn client_ip(
     headers: &HeaderMap,
     connect: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
 ) -> Option<String> {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    if !state.trust_proxy && headers.contains_key("x-forwarded-for") {
+        WARNED.call_once(|| {
+            tracing::warn!("llega X-Forwarded-For sin APP_TRUST_PROXY: el límite por IP ve a todos con la IP del proxy");
+        });
+    }
     let forwarded = state
         .trust_proxy
         .then(|| headers.get("x-forwarded-for")?.to_str().ok())

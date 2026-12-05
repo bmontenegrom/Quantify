@@ -3367,7 +3367,7 @@ async fn a_course_manager_imports_the_enrolment_ods() {
         .post(
             &format!("/academic/courses/{course}/groups"),
             &teacher,
-            json!({ "name": "grupo 1" }),
+            json!({ "name": "grupo ñandú" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -3456,7 +3456,7 @@ async fn a_course_manager_imports_the_enrolment_ods() {
     );
     assert_eq!(
         count(
-            "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id              JOIN users u ON u.id = gm.user_id WHERE g.name = 'grupo 1' AND u.document = '89012345'"
+            "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id              JOIN users u ON u.id = gm.user_id WHERE g.name = 'grupo ñandú' AND u.document = '89012345'"
         )
         .await,
         1
@@ -4020,4 +4020,52 @@ async fn the_client_ip_comes_from_the_trusted_proxy_or_the_socket() {
     assert_eq!(ip(true, &headers).as_deref(), Some("9.9.9.9"));
     assert_eq!(ip(false, &headers).as_deref(), Some("10.0.0.7"));
     assert_eq!(ip(true, &HeaderMap::new()).as_deref(), Some("10.0.0.7"));
+}
+
+#[tokio::test]
+async fn a_student_keeps_the_group_of_a_report_after_leaving_it() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (status, body) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, other) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo 2" }),
+        )
+        .await;
+    let member = json!({ "user_id": app.user_id(&teacher, STUDENT.0).await });
+    app.post(
+        &format!("/academic/groups/{}/members", other["id"].as_str().unwrap()),
+        &teacher,
+        member.clone(),
+    )
+    .await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{group_id}/members/remove"),
+            &teacher,
+            member,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&student)).await;
+    let course = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == course_id.as_str())
+        .unwrap();
+    let names: Vec<&str> = course["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Grupo 1", "Grupo 2"]);
 }

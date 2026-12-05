@@ -139,15 +139,16 @@ async fn other_group(
     user_id: &str,
     group: &str,
 ) -> anyhow::Result<Option<String>> {
-    Ok(sqlx::query_scalar(
+    let names: Vec<String> = sqlx::query_scalar(
         "SELECT g.name FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
-         WHERE g.course_id = ?1 AND gm.user_id = ?2 AND g.name <> 'General' AND lower(g.name) <> lower(?3) LIMIT 1",
+         WHERE g.course_id = ?1 AND gm.user_id = ?2 AND g.name <> 'General'",
     )
     .bind(course_id)
     .bind(user_id)
-    .bind(group)
-    .fetch_optional(&mut *conn)
-    .await?)
+    .fetch_all(&mut *conn)
+    .await?;
+    let group = group.to_lowercase();
+    Ok(names.into_iter().find(|name| name.to_lowercase() != group))
 }
 
 async fn in_group(
@@ -314,7 +315,7 @@ pub async fn import_members(
                 if let Some(account) = undocumented.iter().find(|a| a.words.is_subset(&row_words)) {
                     out.status = "aviso";
                     out.message = Some(format!(
-                        "puede ser la cuenta sin cédula de {} ({}): si es la misma persona, pedile al admin que le cargue la cédula y volvé a importar; si no, creá la cuenta a mano",
+                        "puede ser la cuenta sin cédula de {} ({}): si es la misma persona, pedile al admin que le cargue la cédula y volvé a importar; si no, creá la cuenta a mano y pedile al admin que le cargue la cédula",
                         account.display_name,
                         account.email.as_deref().unwrap_or("sin email")
                     ));

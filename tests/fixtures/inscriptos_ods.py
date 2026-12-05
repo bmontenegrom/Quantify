@@ -15,7 +15,7 @@ ROWS = [
     ["G1", "Lunes 8:00", "", "SIN CÉDULA, ALGUIEN"],
     ["G1", "Lunes 8:00", "6.789.012-3", "ESTUDIANTE, DE PRUEBA"],
     ["G2", "Martes 10:00", "7.890.123-4", "DOCENTE, DE PRUEBA"],
-    ["Grupo  1", "Jueves 14:00", "8.901.234-5", "SUÁREZ, CARLA"],
+    ["GRUPO  ÑANDÚ", "Jueves 14:00", "8.901.234-5", "SUÁREZ, CARLA"],
 ]
 
 
