@@ -346,8 +346,8 @@ pub async fn update_user(
     let result = sqlx::query(
         r#"
         UPDATE users
-        SET username = ?2,
-            email = ?2,
+        SET username = CASE WHEN ?2 = '' THEN username ELSE ?2 END,
+            email = NULLIF(?2, ''),
             display_name = ?3,
             role = ?4,
             document = CASE WHEN ?5 THEN NULLIF(?6, '') ELSE document END

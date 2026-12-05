@@ -3443,6 +3443,10 @@ async fn a_course_manager_imports_the_enrolment_ods() {
         count("SELECT COUNT(*) FROM users WHERE document IS NOT NULL").await,
         6
     );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM users WHERE username = document").await,
+        0
+    );
 
     let (status, group) = app
         .post(
@@ -3479,6 +3483,26 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["user"]["must_change_password"], true);
     assert_eq!(body["user"]["email"], Value::Null);
+    let admin = app.login(ADMIN).await;
+    let id: String = sqlx::query_scalar("SELECT id FROM users WHERE document = '12345678'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (status, edited) = app
+        .post(
+            &format!("/users/{id}"),
+            &admin,
+            json!({
+                "email": "",
+                "display_name": "Pérez González, María José",
+                "role": "estudiante",
+                "document": "1.234.567-8",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["email"], Value::Null);
+    assert_eq!(edited["username"], id.as_str());
     let session = app.login(("12345678", "12345678")).await;
     let hash: String =
         sqlx::query_scalar("SELECT password_hash FROM users WHERE document = '12345678'")

@@ -178,6 +178,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      normalizada. Para no duplicar cuentas viejas sin cédula, el admin puede cargarla en la ficha
      del alumno y la importación avisa (no crea) cuando una cuenta sin cédula tiene un nombre
      compatible (todas sus palabras están en el del ODS).
+     El `username` de una cuenta importada es su id interno (no la cédula), para que la cédula no
+     aparezca en las listas de miembros que ven otros alumnos. El admin puede editar un alumno sin
+     email (queda NULL).
 
 ### Fase 4 — Expresión del resultado
 

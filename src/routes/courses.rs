@@ -28,7 +28,7 @@ pub(super) async fn create_user(
     Json(input): Json<db::CreateUser>,
 ) -> Result<Json<db::AuthUser>, AppError> {
     let user = require_manager(&state, &headers).await?;
-    let role = valid_user_input(&input.email, &input.display_name, &input.role)?;
+    let role = valid_user_input(Some(&input.email), &input.display_name, &input.role)?;
     only_students_unless_admin(&user, role)?;
     validate_password(&input.password)?;
     Ok(Json(
@@ -59,7 +59,11 @@ pub(super) async fn update_user(
     Json(mut input): Json<db::UpdateUser>,
 ) -> Result<Json<db::AuthUser>, AppError> {
     super::require_admin(&state, &headers).await?;
-    let role = valid_user_input(&input.email, &input.display_name, &input.role)?;
+    let role = valid_user_input(
+        Some(input.email.trim()).filter(|e| !e.is_empty()),
+        &input.display_name,
+        &input.role,
+    )?;
     input.document = match input.document.as_deref().map(str::trim) {
         None => None,
         Some("") => Some(String::new()),
@@ -93,9 +97,13 @@ fn email_or_document_taken(err: anyhow::Error) -> AppError {
     email_taken(err)
 }
 
-fn valid_user_input(email: &str, display_name: &str, role: &str) -> Result<db::Role, AppError> {
+fn valid_user_input(
+    email: Option<&str>,
+    display_name: &str,
+    role: &str,
+) -> Result<db::Role, AppError> {
     let invalid = || AppError::bad_request("datos de usuario invalidos");
-    if !is_valid_email(email) || display_name.trim().is_empty() {
+    if !email.is_none_or(is_valid_email) || display_name.trim().is_empty() {
         return Err(invalid());
     }
     role.parse().map_err(|()| invalid())

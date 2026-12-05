@@ -87,7 +87,7 @@ export function renderStudentProfileForm(student) {
       </label>
       <label>
         Email
-        <input name="email" type="email" value="${escapeHtml(student.email)}" required />
+        <input name="email" type="email" value="${escapeHtml(student.email)}" />
       </label>
       <label>
         Cédula

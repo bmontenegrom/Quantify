@@ -217,7 +217,7 @@ async fn create_student(
     let id = Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO users (id, username, email, display_name, role, password_hash, created_at, \
-         document, must_change_password) VALUES (?1, ?2, NULL, ?3, 'estudiante', ?4, ?5, ?2, 1)",
+         document, must_change_password) VALUES (?1, ?1, NULL, ?3, 'estudiante', ?4, ?5, ?2, 1)",
     )
     .bind(&id)
     .bind(document)

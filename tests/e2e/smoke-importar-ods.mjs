@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ROOT, TEACHER, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, ROOT, TEACHER, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8203";
 const SEEDED = '[data-course-open][data-course-id="fisica-experimental-i-2026"]';
@@ -24,6 +24,24 @@ await withE2E({ port: PORT, dbName: "quantify-importar-ods.db" }, async ({ brows
   const groups = await page.locator("#course-workspace").textContent();
   for (const group of ["G1", "G2", "GX"]) assert(groups.includes(group), `faltaba el grupo ${group}`);
   assert(groups.includes("Pérez González, María"), "el nombre debía quedar en formato título");
+
+  step("admin: carga la cédula de la cuenta sembrada que quedó como aviso");
+  const { page: admin } = await login(ADMIN, "admin");
+  await admin.click('.tab[data-view="students"]:visible');
+  await admin.click('tr:has-text("Estudiante de prueba") [data-student-open]');
+  await admin.fill('#student-profile-form input[name="document"]', "6.789.012-3");
+  await admin.click('#student-profile-form button[type="submit"]');
+  await admin.waitForFunction(
+    () => document.querySelector('#student-profile-form input[name="document"]')?.value === "67890123",
+  );
+
+  step("docente: al reimportar, se reconoce esa cuenta por la cédula");
+  await page.setInputFiles('#course-import-form input[name="file"]', FIXTURE);
+  await page.click('#course-import-form button[type="submit"]');
+  await page.waitForSelector("#course-import-confirm");
+  const row = await page.locator('#course-import-report tr:has-text("Estudiante, De Prueba")').textContent();
+  assert(row.includes("ya está en el grupo Grupo 1"), `debía reconocer la cuenta sembrada por su cédula: ${row}`);
+  assert(!row.includes("sin cédula"), "ya no debía avisar una cuenta sin cédula");
 
   step("alumna importada: entra con la cédula y elige clave y email");
   const context = await browser.newContext();
