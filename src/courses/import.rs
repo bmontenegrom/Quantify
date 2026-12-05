@@ -257,7 +257,7 @@ pub async fn import_members(
     let mut rows = Vec::with_capacity(sheet.len());
     for row in sheet {
         let name = title_case(&row.name);
-        let group = row.group.split_whitespace().collect::<String>();
+        let group = row.group.split_whitespace().collect::<Vec<_>>().join(" ");
         let document = normalize_document(&row.document);
         let mut out = ImportRow {
             line: row.line,

@@ -3362,6 +3362,14 @@ async fn a_course_manager_imports_the_enrolment_ods() {
     let teacher = app.login(TEACHER).await;
     app.course_with_student(&teacher).await;
     let course = app.new_course(TEACHER.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &teacher,
+            json!({ "name": "Grupo 1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
     for (email, document) in [(STUDENT.0, "67890123"), (TEACHER.0, "78901234")] {
         sqlx::query("UPDATE users SET document = ?2 WHERE email = ?1")
             .bind(email)
@@ -3387,6 +3395,7 @@ async fn a_course_manager_imports_the_enrolment_ods() {
         ("Sin Cédula, Alguien", "error"),
         ("Estudiante, De Prueba", "inscribir"),
         ("Docente, De Prueba", "aviso"),
+        ("Suárez, Carla", "nuevo"),
     ]
     .map(|(n, s)| (n.to_string(), s.to_string()));
     assert_eq!(import_statuses(&preview), expected);
@@ -3435,13 +3444,21 @@ async fn a_course_manager_imports_the_enrolment_ods() {
             "aviso",
             "error",
             "ya_inscripto",
-            "aviso"
+            "aviso",
+            "ya_inscripto"
         ]
     );
     assert_eq!(again["groups_to_create"], json!([]));
     assert_eq!(
         count("SELECT COUNT(*) FROM users WHERE document IS NOT NULL").await,
-        6
+        7
+    );
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id              JOIN users u ON u.id = gm.user_id WHERE g.name = 'Grupo 1' AND u.document = '89012345'"
+        )
+        .await,
+        1
     );
     assert_eq!(
         count("SELECT COUNT(*) FROM users WHERE username = document").await,
@@ -3503,6 +3520,19 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
     assert_eq!(status, StatusCode::OK, "{edited}");
     assert_eq!(edited["email"], Value::Null);
     assert_eq!(edited["username"], id.as_str());
+    let (status, _) = app
+        .post(
+            &format!("/users/{id}"),
+            &admin,
+            json!({
+                "email": "",
+                "display_name": "Pérez González, María José",
+                "role": "estudiante",
+                "document": "",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let session = app.login(("12345678", "12345678")).await;
     let hash: String =
         sqlx::query_scalar("SELECT password_hash FROM users WHERE document = '12345678'")

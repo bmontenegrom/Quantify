@@ -73,6 +73,20 @@ pub(super) async fn update_user(
         ),
     };
     let mut tx = db::begin_write(&state.pool).await?;
+    if input.document.as_deref() == Some("") {
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND must_change_password = 1 \
+             AND password_hash = '')",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if pending {
+            return Err(AppError::bad_request(
+                "no se puede quitar la cedula antes del primer ingreso: es su clave inicial",
+            ));
+        }
+    }
     if let Some(document) = input.document.as_deref().filter(|d| !d.is_empty()) {
         let taken: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM users WHERE username = ?1 AND id <> ?2)",
