@@ -62,6 +62,9 @@ pub struct AuthUser {
     pub email: Option<String>,
     pub display_name: String,
     pub role: Role,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<String>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -106,6 +109,8 @@ pub struct UpdateUser {
     pub email: String,
     pub display_name: String,
     pub role: String,
+    #[serde(default)]
+    pub document: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -208,7 +213,7 @@ pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::R
 
 pub async fn users(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(
-        "SELECT id, username, email, display_name, role FROM users ORDER BY role, display_name",
+        "SELECT id, username, email, display_name, role, document FROM users ORDER BY role, display_name",
     )
     .fetch_all(pool)
     .await?)
@@ -266,7 +271,7 @@ pub async fn students_for_staff(
 
 pub async fn students(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(
-        "SELECT id, username, email, display_name, role FROM users WHERE role = 'estudiante' ORDER BY display_name",
+        "SELECT id, username, email, display_name, role, document FROM users WHERE role = 'estudiante' ORDER BY display_name",
     )
     .fetch_all(pool)
     .await?)
@@ -344,7 +349,8 @@ pub async fn update_user(
         SET username = ?2,
             email = ?2,
             display_name = ?3,
-            role = ?4
+            role = ?4,
+            document = CASE WHEN ?5 THEN NULLIF(?6, '') ELSE document END
         WHERE id = ?1
         "#,
     )
@@ -352,6 +358,8 @@ pub async fn update_user(
     .bind(&email)
     .bind(&display_name)
     .bind(&role)
+    .bind(input.document.is_some())
+    .bind(input.document.as_deref().unwrap_or_default())
     .execute(&mut *conn)
     .await?;
 
@@ -369,7 +377,7 @@ pub async fn update_user(
 
     Ok(Some(
         sqlx::query_as::<_, AuthUser>(
-            "SELECT id, username, email, display_name, role FROM users WHERE id = ?1",
+            "SELECT id, username, email, display_name, role, document FROM users WHERE id = ?1",
         )
         .bind(user_id)
         .fetch_one(&mut *conn)
@@ -660,6 +668,7 @@ mod tests {
                 email: "nuevo@test.local".into(),
                 display_name: "Nuevo Nombre".into(),
                 role: "estudiante".into(),
+                document: None,
             },
         )
         .await
@@ -676,6 +685,7 @@ mod tests {
                 email: "x@x.com".into(),
                 display_name: "X".into(),
                 role: "estudiante".into(),
+                document: None,
             },
         )
         .await

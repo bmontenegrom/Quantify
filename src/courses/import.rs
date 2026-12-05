@@ -9,7 +9,6 @@ use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use super::{enroll_in_course, insert_group, CreateGroup};
-use crate::db::hash_password;
 use crate::users::{normalize_document, title_case};
 
 #[derive(Debug, Serialize)]
@@ -180,11 +179,40 @@ async fn join_group(
     Ok(())
 }
 
+fn words(name: &str) -> HashSet<String> {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+struct Undocumented {
+    display_name: String,
+    email: Option<String>,
+    words: HashSet<String>,
+}
+
+async fn undocumented_accounts(conn: &mut SqliteConnection) -> anyhow::Result<Vec<Undocumented>> {
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT display_name, email FROM users WHERE document IS NULL")
+            .fetch_all(&mut *conn)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(display_name, email)| Undocumented {
+            words: words(&display_name),
+            display_name,
+            email,
+        })
+        .filter(|account| account.words.len() >= 2)
+        .collect())
+}
+
 async fn create_student(
     conn: &mut SqliteConnection,
     document: &str,
     name: &str,
-    hash: bool,
 ) -> anyhow::Result<String> {
     let id = Uuid::new_v4().to_string();
     sqlx::query(
@@ -194,11 +222,7 @@ async fn create_student(
     .bind(&id)
     .bind(document)
     .bind(name)
-    .bind(if hash {
-        hash_password(document)
-    } else {
-        String::new()
-    })
+    .bind("")
     .bind(Utc::now())
     .execute(&mut *conn)
     .await?;
@@ -229,6 +253,7 @@ pub async fn import_members(
         groups: groups.into_iter().collect(),
         created: Vec::new(),
     };
+    let undocumented = undocumented_accounts(&mut tx).await?;
     let mut rows = Vec::with_capacity(sheet.len());
     for row in sheet {
         let name = title_case(&row.name);
@@ -280,8 +305,19 @@ pub async fn import_members(
                 id
             }
             None => {
+                let row_words = words(&name);
+                if let Some(account) = undocumented.iter().find(|a| a.words.is_subset(&row_words)) {
+                    out.status = "aviso";
+                    out.message = Some(format!(
+                        "puede ser la cuenta sin cédula de {} ({}): cargale la cédula y volvé a importar",
+                        account.display_name,
+                        account.email.as_deref().unwrap_or("sin email")
+                    ));
+                    rows.push(out);
+                    continue;
+                }
                 out.status = "nuevo";
-                create_student(&mut tx, &document, &name, confirm).await?
+                create_student(&mut tx, &document, &name).await?
             }
         };
         let group_id = course.group_id(&mut tx, &group).await?;

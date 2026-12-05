@@ -255,6 +255,10 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
+  courseWorkspace.querySelector('#course-import-form input[name="file"]')?.addEventListener("change", () => {
+    state.importReport = null;
+    courseWorkspace.querySelector("#course-import-report").innerHTML = "";
+  });
   courseWorkspace.querySelector("#course-import-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     importMembers(course, event.currentTarget, false);

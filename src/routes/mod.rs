@@ -427,11 +427,27 @@ async fn ensure_submission_member(
     Err(AppError::forbidden(forbidden))
 }
 
-async fn current_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+async fn session_user(
+    state: &SharedState,
+    headers: &HeaderMap,
+) -> Result<(db::AuthUser, bool), AppError> {
     let token = session_token(headers).ok_or_else(|| AppError::unauthorized("login requerido"))?;
-    db::user_by_session(&state.pool, &token)
+    db::session_user(&state.pool, &token)
         .await?
         .ok_or_else(|| AppError::unauthorized("sesion invalida o vencida"))
+}
+
+async fn current_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+    match session_user(state, headers).await? {
+        (_, true) => Err(AppError::forbidden(
+            "primero elegi tu clave y tu email (primer ingreso)",
+        )),
+        (user, false) => Ok(user),
+    }
+}
+
+async fn pending_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+    Ok(session_user(state, headers).await?.0)
 }
 
 fn found<T>(value: Option<T>, message: &str) -> Result<T, AppError> {

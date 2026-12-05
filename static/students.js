@@ -90,6 +90,10 @@ export function renderStudentProfileForm(student) {
         <input name="email" type="email" value="${escapeHtml(student.email)}" required />
       </label>
       <label>
+        Cédula
+        <input name="document" value="${escapeHtml(student.document)}" placeholder="1.234.567-8" />
+      </label>
+      <label>
         Rol
         <select name="role" required>
           ${["estudiante", "docente", "admin"]
@@ -335,6 +339,7 @@ async function saveStudentEdit(event) {
       display_name: payload.display_name,
       email: payload.email,
       role: payload.role,
+      document: payload.document,
     });
     state.studentActionStatus = "Cambios guardados";
     await refreshAcademic("Estudiante actualizado");

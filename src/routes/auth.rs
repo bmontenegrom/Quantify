@@ -1,6 +1,6 @@
 use super::{
-    compute_csrf, current_user, email_taken, is_valid_email, session_cookie, session_token,
-    validate_password, Health, SharedState,
+    compute_csrf, current_user, email_taken, is_valid_email, pending_user, session_cookie,
+    session_token, validate_password, Health, SharedState,
 };
 use crate::{db, error::AppError};
 use axum::{
@@ -22,6 +22,7 @@ pub(super) async fn login(
         .unwrap_or("")
         .trim()
         .to_lowercase();
+    let email_key = db::login_document(&email_key).unwrap_or(email_key);
 
     let now = Utc::now();
 
@@ -97,7 +98,7 @@ pub(super) async fn me(
     State(state): State<SharedState>,
     headers: HeaderMap,
 ) -> Result<Json<db::LoginResponse>, AppError> {
-    let auth_user = current_user(&state, &headers).await?;
+    let auth_user = pending_user(&state, &headers).await?;
     let token = session_token(&headers).unwrap_or_default();
     let user = db::me_user(&state.pool, &auth_user.id)
         .await?
@@ -131,7 +132,7 @@ pub(super) async fn first_login(
     headers: HeaderMap,
     Json(input): Json<FirstLogin>,
 ) -> Result<Json<db::MeUser>, AppError> {
-    let user = current_user(&state, &headers).await?;
+    let user = pending_user(&state, &headers).await?;
     if !is_valid_email(&input.email) {
         return Err(AppError::bad_request("email invalido"));
     }

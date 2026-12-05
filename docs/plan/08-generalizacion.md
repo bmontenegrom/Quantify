@@ -171,6 +171,13 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      importación en una transacción que se descarta; confirmar reenvía el archivo. No se busca por
      email (el ODS no lo trae), y los inscriptos que no están en el archivo solo se informan. El
      fixture `tests/fixtures/inscriptos.ods` sale de `tests/fixtures/inscriptos_ods.py`.
+     Las cuentas importadas no guardan hash: hasta el primer ingreso la clave se valida contra
+     `document` (1000 alumnos se importan en ~0,2 s; con argon2 eran ~18 s con la base trabada).
+     Mientras no completen el primer ingreso, la sesión solo puede usar `/auth/me`,
+     `/auth/first-login` y `/auth/logout`. El límite de intentos de login cuenta por la cédula
+     normalizada. Para no duplicar cuentas viejas sin cédula, el admin puede cargarla en la ficha
+     del alumno y la importación avisa (no crea) cuando una cuenta sin cédula tiene un nombre
+     compatible (todas sus palabras están en el del ODS).
 
 ### Fase 4 — Expresión del resultado
 

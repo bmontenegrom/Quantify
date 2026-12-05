@@ -56,10 +56,18 @@ pub(super) async fn update_user(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(input): Json<db::UpdateUser>,
+    Json(mut input): Json<db::UpdateUser>,
 ) -> Result<Json<db::AuthUser>, AppError> {
     super::require_admin(&state, &headers).await?;
     let role = valid_user_input(&input.email, &input.display_name, &input.role)?;
+    input.document = match input.document.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(String::new()),
+        Some(raw) => Some(
+            db::normalize_document(raw)
+                .ok_or_else(|| AppError::bad_request("la cedula no es valida"))?,
+        ),
+    };
     let mut tx = db::begin_write(&state.pool).await?;
     if role != db::Role::Admin && db::is_last_admin(&mut tx, &id).await? {
         return Err(AppError::bad_request(
@@ -68,10 +76,21 @@ pub(super) async fn update_user(
     }
     let updated = db::update_user(&mut tx, &id, input)
         .await
-        .map_err(email_taken)?
+        .map_err(email_or_document_taken)?
         .ok_or_else(|| AppError::not_found("usuario no encontrado"))?;
     tx.commit().await?;
     Ok(Json(updated))
+}
+
+fn email_or_document_taken(err: anyhow::Error) -> AppError {
+    let document = err
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .is_some_and(|db| db.message().contains("users.document"));
+    if document {
+        return AppError::conflict("ya existe una cuenta con esa cedula");
+    }
+    email_taken(err)
 }
 
 fn valid_user_input(email: &str, display_name: &str, role: &str) -> Result<db::Role, AppError> {

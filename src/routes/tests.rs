@@ -3480,6 +3480,16 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
     assert_eq!(body["user"]["must_change_password"], true);
     assert_eq!(body["user"]["email"], Value::Null);
     let session = app.login(("12345678", "12345678")).await;
+    let hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE document = '12345678'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(hash, "");
+    let (status, _) = app.get("/academic/context", Some(&session)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app.get("/auth/me", Some(&session)).await;
+    assert_eq!(status, StatusCode::OK);
 
     let first = |email: &str, password: &str| json!({ "email": email, "new_password": password });
     let (status, _) = app
@@ -3516,8 +3526,92 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    let (status, _) = app.get("/academic/context", Some(&session)).await;
+    assert_eq!(status, StatusCode::OK);
     let (status, _, _) = app.try_login(("12345678", "12345678")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     app.login(("1.234.567-8", "clave-nueva-1")).await;
     app.login(("maria@quantify.local", "clave-nueva-1")).await;
+}
+
+#[tokio::test]
+async fn document_logins_share_the_attempt_limit() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    app.import_ods(&teacher, &course, true).await;
+    let formats = [
+        "12345678",
+        "1.234.567-8",
+        "1234567-8",
+        "1 234 567 8",
+        "1.234.5678",
+    ];
+    for (i, login) in formats
+        .iter()
+        .cycle()
+        .take(crate::db::MAX_LOGIN_ATTEMPTS as usize)
+        .enumerate()
+    {
+        let (status, _, _) = app.try_login((login, &format!("mala-{i}"))).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _, _) = app.try_login(("12.345.678", "12345678")).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn an_account_without_document_is_not_duplicated_by_the_import() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    let maria = app.new_student(&admin, "maria@quantify.local").await;
+    let edit = |document: &str| {
+        json!({
+            "email": "maria@quantify.local",
+            "display_name": "María Pérez",
+            "role": "estudiante",
+            "document": document,
+        })
+    };
+    let (status, _) = app.post(&format!("/users/{maria}"), &admin, edit("")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, preview) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(preview["rows"][0]["status"], "aviso");
+    assert!(
+        preview["rows"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("maria@quantify.local"),
+        "{preview}"
+    );
+
+    let (status, _) = app
+        .post(&format!("/users/{maria}"), &admin, edit("12"))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, user) = app
+        .post(&format!("/users/{maria}"), &admin, edit("1.234.567-8"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{user}");
+    assert_eq!(user["document"], "12345678");
+    let other = app.new_student(&admin, "otra@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{other}"),
+            &admin,
+            json!({
+                "email": "otra@quantify.local",
+                "display_name": "Otra",
+                "role": "estudiante",
+                "document": "12345678",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (_, preview) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(preview["rows"][0]["status"], "inscribir");
 }
