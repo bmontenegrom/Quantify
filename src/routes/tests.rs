@@ -1884,11 +1884,33 @@ async fn moving_a_report_moves_its_members() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "Agregalo primero al grupo del informe.");
+    let invite = json!({ "user_id": outsider_id });
+    let (status, body) = app
+        .post(&format!("/submissions/{id}/members"), &teacher, invite)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let outsider = app.login(("otro@quantify.local", "clave-segura")).await;
+    let (status, body) = app
+        .post(&format!("/submissions/{id}/accept"), &outsider, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("No sos del grupo"),
+        "{body}"
+    );
+    app.post(
+        &format!("/submissions/{id}/members/remove"),
+        &teacher,
+        json!({ "user_id": outsider_id }),
+    )
+    .await;
 
     for user in [&student_id, partner_id, pending_id] {
         app.enroll(&teacher, &course_id, &other_id, user).await;
     }
-    let outsider = app.login(("otro@quantify.local", "clave-segura")).await;
     let (status, elsewhere) = app
         .form_submission(&outsider, &course_id, &other_id, 2)
         .await;

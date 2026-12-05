@@ -380,6 +380,11 @@ pub(super) async fn accept_invitation(
                 "No tenés una invitación para este informe.",
             ));
         }
+        db::AcceptOutcome::NotInGroup => {
+            return Err(AppError::bad_request(
+                "No sos del grupo de este informe. Pedile al docente que te agregue al grupo.",
+            ));
+        }
         db::AcceptOutcome::InAnotherReport => {
             return Err(AppError::bad_request(
                 "Ya estás en otro informe de esta práctica en el grupo.",

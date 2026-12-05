@@ -40,6 +40,7 @@ pub enum AcceptOutcome {
     Expired,
     AlreadyAccepted,
     InAnotherReport,
+    NotInGroup,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -517,6 +518,7 @@ pub async fn accept_report_invitation(
         invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
     }
+    let mut tx = crate::db::begin_write(pool).await?;
     let row: Option<Row> = sqlx::query_as(
         r#"
         SELECT rm.status, rm.invited_at,
@@ -529,7 +531,7 @@ pub async fn accept_report_invitation(
     )
     .bind(submission_id)
     .bind(user_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some(row) = row else {
@@ -545,50 +547,67 @@ pub async fn accept_report_invitation(
     if Utc::now() >= expires_at {
         return Ok(AcceptOutcome::Expired);
     }
-
-    let now = Utc::now();
-    let accepted = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE report_members SET status = 'accepted', accepted_at = ?3 \
-         WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending' AND NOT {IN_ANOTHER_REPORT}"
-    )))
-    .bind(submission_id)
-    .bind(user_id)
-    .bind(now)
-    .execute(pool)
-    .await?
-    .rows_affected();
-    if accepted == 0 && in_another_report(pool, submission_id, user_id).await? {
+    if !in_report_group(&mut tx, submission_id, user_id).await? {
+        return Ok(AcceptOutcome::NotInGroup);
+    }
+    if in_another_report(&mut tx, submission_id, user_id).await? {
         return Ok(AcceptOutcome::InAnotherReport);
     }
-    if accepted > 0 {
-        pin_to_report(pool, submission_id, user_id).await?;
-    }
+
+    sqlx::query(
+        "UPDATE report_members SET status = 'accepted', accepted_at = ?3 \
+         WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending'",
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .bind(Utc::now())
+    .execute(&mut *tx)
+    .await?;
+    pin_to_report(&mut tx, submission_id, user_id).await?;
+    tx.commit().await?;
 
     Ok(AcceptOutcome::Accepted)
 }
 
-const IN_ANOTHER_REPORT: &str = "EXISTS (SELECT 1 FROM report_members o \
-     JOIN submissions os ON os.id = o.submission_id JOIN submissions s ON s.id = ?1 \
-     WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1 \
-       AND os.practice_id = s.practice_id AND os.group_id IS s.group_id)";
-
-async fn in_another_report(
-    pool: &SqlitePool,
+async fn in_report_group(
+    conn: &mut sqlx::SqliteConnection,
     submission_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
-    let row: Option<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT 1 WHERE {IN_ANOTHER_REPORT}"
-    )))
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM submissions s WHERE s.id = ?1 AND (s.group_id IS NULL OR EXISTS \
+         (SELECT 1 FROM group_members gm WHERE gm.group_id = s.group_id AND gm.user_id = ?2))",
+    )
     .bind(submission_id)
     .bind(user_id)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.is_some())
+}
+
+async fn in_another_report(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT 1 FROM report_members o
+        JOIN submissions os ON os.id = o.submission_id
+        JOIN submissions s ON s.id = ?1
+        WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
+          AND os.practice_id = s.practice_id AND os.group_id IS s.group_id
+        "#,
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .fetch_optional(conn)
     .await?;
     Ok(row.is_some())
 }
 
 async fn pin_to_report(
-    pool: &SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     submission_id: &str,
     user_id: &str,
 ) -> anyhow::Result<()> {
@@ -596,11 +615,10 @@ async fn pin_to_report(
         "SELECT practice_id, group_id, subgroup_number FROM submissions WHERE id = ?1",
     )
     .bind(submission_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await?;
     if let Some((practice_id, Some(group_id), Some(number))) = report {
-        let mut conn = pool.acquire().await?;
-        crate::courses::pin_practice_subgroup(&mut conn, &practice_id, &group_id, user_id, number)
+        crate::courses::pin_practice_subgroup(conn, &practice_id, &group_id, user_id, number)
             .await?;
     }
     Ok(())
@@ -612,6 +630,7 @@ pub async fn add_report_member(
     user_id: &str,
     force_accept: bool,
 ) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
     let exists: Option<(i64,)> = sqlx::query_as(
         r#"
         SELECT 1
@@ -631,24 +650,16 @@ pub async fn add_report_member(
     )
     .bind(user_id)
     .bind(submission_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     if exists.is_none() {
         return Ok(false);
     }
     if force_accept {
-        let in_group: Option<(i64,)> = sqlx::query_as(
-            "SELECT 1 FROM submissions s WHERE s.id = ?1 AND (s.group_id IS NULL OR EXISTS \
-             (SELECT 1 FROM group_members gm WHERE gm.group_id = s.group_id AND gm.user_id = ?2))",
-        )
-        .bind(submission_id)
-        .bind(user_id)
-        .fetch_optional(pool)
-        .await?;
-        if in_group.is_none() {
+        if !in_report_group(&mut tx, submission_id, user_id).await? {
             anyhow::bail!("Agregalo primero al grupo del informe.");
         }
-        if in_another_report(pool, submission_id, user_id).await? {
+        if in_another_report(&mut tx, submission_id, user_id).await? {
             anyhow::bail!("Ya está en otro informe de esta práctica en el grupo.");
         }
     }
@@ -673,11 +684,12 @@ pub async fn add_report_member(
     .bind(status)
     .bind(now)
     .bind(accepted_at)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     if force_accept {
-        pin_to_report(pool, submission_id, user_id).await?;
+        pin_to_report(&mut tx, submission_id, user_id).await?;
     }
+    tx.commit().await?;
 
     Ok(true)
 }
