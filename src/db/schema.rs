@@ -761,7 +761,7 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
 
 async fn create_institutes(pool: &SqlitePool) -> anyhow::Result<()> {
     sqlx::query(
-        "CREATE TABLE IF NOT EXISTS institutes (id TEXT PRIMARY KEY, name TEXT NOT NULL,          created_at TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS institutes (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)",
     )
     .execute(pool)
     .await?;
@@ -797,7 +797,7 @@ async fn create_institutes(pool: &SqlitePool) -> anyhow::Result<()> {
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO institutes (id, name, created_at)          SELECT 'instituto', 'Instituto', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')          WHERE NOT EXISTS (SELECT 1 FROM institutes)",
+        "INSERT INTO institutes (id, name, name_key, created_at)          SELECT 'instituto', 'Instituto', 'instituto', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')          WHERE NOT EXISTS (SELECT 1 FROM institutes)",
     )
     .execute(&mut *tx)
     .await?;

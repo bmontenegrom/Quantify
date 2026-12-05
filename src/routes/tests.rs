@@ -3057,6 +3057,22 @@ async fn an_institute_manager_runs_its_courses_staff_and_practices() {
         .await;
     assert_eq!(status, StatusCode::OK, "{institute}");
     let institute = institute["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .post(
+            "/academic/institutes",
+            &admin,
+            json!({ "name": " química " }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = app
+        .post(
+            "/academic/institutes/instituto",
+            &admin,
+            json!({ "name": "QUÍMICA" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
     let staff_url = format!("/academic/institutes/{institute}/staff");
     let (status, _) = app
         .post(
@@ -3088,6 +3104,23 @@ async fn an_institute_manager_runs_its_courses_staff_and_practices() {
         .find(|c| c["id"] == course.as_str())
         .unwrap();
     assert_eq!(listed["can_manage"], true);
+    let (status, group) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &teacher,
+            json!({ "name": "Grupo Q" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{group}");
+    let student = app.new_student(&teacher, "quimica@quantify.local").await;
+    app.enroll(&teacher, &course, group["id"].as_str().unwrap(), &student)
+        .await;
+    let (_, users) = app.get("/users", Some(&teacher)).await;
+    assert!(users
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|u| u["id"] == student.as_str()));
 
     let colleague = app
         .new_user(&admin, "colega@quantify.local", "docente")

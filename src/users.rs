@@ -171,6 +171,12 @@ pub async fn students_for_staff(
                 JOIN course_staff cs ON cs.course_id = cm.course_id
                 WHERE cm.user_id = u.id AND cs.user_id = ?1
             )
+            OR EXISTS (
+                SELECT 1 FROM course_members cm
+                JOIN courses c ON c.id = cm.course_id
+                JOIN institute_staff s ON s.institute_id = c.institute_id
+                WHERE cm.user_id = u.id AND s.user_id = ?1 AND s.manager = 1
+            )
           )
         ORDER BY u.display_name
         "#,

@@ -376,10 +376,12 @@ fn validate_password(password: &str) -> Result<(), AppError> {
 }
 
 fn email_taken(err: anyhow::Error) -> AppError {
-    match err.downcast_ref::<sqlx::Error>() {
-        Some(sqlx::Error::Database(db)) if db.is_unique_violation() => {
-            AppError::conflict("ya existe un usuario con ese email")
-        }
+    unique_name("ya existe un usuario con ese email")(err)
+}
+
+fn unique_name(message: &'static str) -> impl Fn(anyhow::Error) -> AppError {
+    move |err| match err.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Database(db)) if db.is_unique_violation() => AppError::conflict(message),
         _ => AppError::from(err),
     }
 }

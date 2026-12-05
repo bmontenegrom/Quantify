@@ -1,7 +1,7 @@
 use super::{
     chosen_institute, current_user, email_taken, found, group_course, is_valid_email, not_blank,
     require_admin, require_course_manager, require_course_staff, require_manager, require_staff,
-    validate_password, Health, SharedState,
+    unique_name, validate_password, Health, SharedState,
 };
 use crate::{db, error::AppError};
 use axum::{
@@ -156,6 +156,8 @@ pub(super) async fn create_course(
     Ok(Json(db::create_course(&state.pool, input).await?))
 }
 
+const INSTITUTE_TAKEN: &str = "ya existe un instituto con ese nombre";
+
 pub(super) async fn create_institute(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -163,7 +165,11 @@ pub(super) async fn create_institute(
 ) -> Result<Json<db::Institute>, AppError> {
     require_admin(&state, &headers).await?;
     not_blank(&input.name, "nombre es requerido")?;
-    Ok(Json(db::create_institute(&state.pool, &input.name).await?))
+    Ok(Json(
+        db::create_institute(&state.pool, &input.name)
+            .await
+            .map_err(unique_name(INSTITUTE_TAKEN))?,
+    ))
 }
 
 pub(super) async fn rename_institute(
@@ -174,7 +180,10 @@ pub(super) async fn rename_institute(
 ) -> Result<Json<Health>, AppError> {
     require_admin(&state, &headers).await?;
     not_blank(&input.name, "nombre es requerido")?;
-    if !db::rename_institute(&state.pool, &id, &input.name).await? {
+    if !db::rename_institute(&state.pool, &id, &input.name)
+        .await
+        .map_err(unique_name(INSTITUTE_TAKEN))?
+    {
         return Err(AppError::not_found("instituto no encontrado"));
     }
     Ok(Json(Health { status: "ok" }))

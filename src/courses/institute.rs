@@ -31,9 +31,10 @@ pub async fn create_institute(pool: &SqlitePool, name: &str) -> anyhow::Result<I
         id: Uuid::new_v4().to_string(),
         name: name.trim().to_string(),
     };
-    sqlx::query("INSERT INTO institutes (id, name, created_at) VALUES (?1, ?2, ?3)")
+    sqlx::query("INSERT INTO institutes (id, name, name_key, created_at) VALUES (?1, ?2, ?3, ?4)")
         .bind(&institute.id)
         .bind(&institute.name)
+        .bind(institute.name.to_lowercase())
         .bind(Utc::now())
         .execute(pool)
         .await?;
@@ -41,9 +42,10 @@ pub async fn create_institute(pool: &SqlitePool, name: &str) -> anyhow::Result<I
 }
 
 pub async fn rename_institute(pool: &SqlitePool, id: &str, name: &str) -> anyhow::Result<bool> {
-    let result = sqlx::query("UPDATE institutes SET name = ?2 WHERE id = ?1")
+    let result = sqlx::query("UPDATE institutes SET name = ?2, name_key = ?3 WHERE id = ?1")
         .bind(id)
         .bind(name.trim())
+        .bind(name.trim().to_lowercase())
         .execute(pool)
         .await?;
     Ok(result.rows_affected() > 0)

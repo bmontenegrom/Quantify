@@ -295,7 +295,7 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       de prácticas es por instituto (`practices.institute_id`): las edita quien administra el
       instituto o alguno de sus cursos, las ve su personal, y solo se habilitan en cursos del mismo
       instituto. No hay prácticas compartidas entre institutos: para eso están la biblioteca y
-      exportar/importar. Las cuentas de docente las sigue creando solo el admin. Mover un curso o
+      exportar/importar. El nombre del instituto es único sin distinguir mayúsculas (`name_key`, en minúsculas Unicode). Las cuentas de docente las sigue creando solo el admin. Mover un curso o
       una práctica de instituto y borrar institutos quedan para cuando aparezca el caso.
 
 ### Fase 10 — Cierre
