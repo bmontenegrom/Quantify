@@ -137,6 +137,11 @@ pub(super) async fn first_login(
         return Err(AppError::bad_request("email invalido"));
     }
     validate_password(&input.new_password)?;
+    if user.document.is_some() && db::normalize_document(&input.new_password) == user.document {
+        return Err(AppError::bad_request(
+            "la clave nueva no puede ser tu cedula",
+        ));
+    }
     let token = session_token(&headers).unwrap_or_default();
     let done = db::complete_first_login(
         &state.pool,

@@ -3571,14 +3571,16 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    let (status, _) = app
-        .post(
-            "/auth/first-login",
-            &session,
-            first("maria@quantify.local", "corta"),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for password in ["corta", "12345678", "1.234.567-8"] {
+        let (status, _) = app
+            .post(
+                "/auth/first-login",
+                &session,
+                first("maria@quantify.local", password),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{password}");
+    }
     let (status, me) = app
         .post(
             "/auth/first-login",
