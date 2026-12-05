@@ -2027,6 +2027,10 @@ async fn a_student_is_in_one_report_per_practice() {
         .form_submission(&partner, &course_id, &group_id, 2)
         .await;
     assert_eq!(status, StatusCode::OK, "{own}");
+    assert!(
+        !invited().await,
+        "entregar su propio informe borra la invitación al otro"
+    );
     for force in [true, false] {
         let (status, body) = app.post(&members, &teacher, add(force)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -2035,6 +2039,16 @@ async fn a_student_is_in_one_report_per_practice() {
             "Ya está en otro informe de esta práctica en el curso."
         );
     }
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+         VALUES (?1, ?2, 'member', 'pending', ?3)",
+    )
+    .bind(&first)
+    .bind(&partner_id)
+    .bind(chrono::Utc::now())
+    .execute(&app.pool)
+    .await
+    .unwrap();
     let (status, body) = app
         .post(&format!("/submissions/{first}/accept"), &partner, json!({}))
         .await;
@@ -2300,6 +2314,22 @@ async fn a_student_uploads_a_csv_submission() {
     assert_eq!(response.status(), StatusCode::OK);
     let response = app.app.clone().oneshot(multipart("")).await.unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let again = app
+        .app
+        .clone()
+        .oneshot(multipart("T1\n5.0\n5.2\n4.9"))
+        .await
+        .unwrap();
+    assert_eq!(
+        again.status(),
+        StatusCode::BAD_REQUEST,
+        "ya está en un informe de esta práctica"
+    );
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
 }
 
 #[test]

@@ -187,6 +187,47 @@ pub async fn create_submission(
     tokio::fs::write(&csv_path, submission.csv_content.as_bytes()).await?;
     let analysis_json = serde_json::to_string(&submission.analysis)?;
 
+    if let Err(error) = insert_csv_submission(
+        pool,
+        &id,
+        &submission,
+        &csv_path,
+        &analysis_json,
+        submitted_at,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_file(&csv_path).await;
+        return Err(error);
+    }
+
+    submission_detail(pool, &id)
+        .await?
+        .map(Some)
+        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+}
+
+async fn insert_csv_submission(
+    pool: &SqlitePool,
+    id: &str,
+    submission: &NewSubmission,
+    csv_path: &Path,
+    analysis_json: &str,
+    submitted_at: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    if has_report_for_practice(
+        &mut tx,
+        &submission.submitted_by_user_id,
+        &submission.practice_id,
+        &submission.course_id,
+    )
+    .await?
+    {
+        anyhow::bail!(
+            "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo."
+        );
+    }
     let inserted = sqlx::query(
         r#"
         INSERT INTO submissions (
@@ -201,7 +242,7 @@ pub async fn create_submission(
             AND p.id = ?5 AND p.current_version_id IS NOT NULL
         "#,
     )
-    .bind(&id)
+    .bind(id)
     .bind(&submission.submitted_by_user_id)
     .bind(&submission.group_id)
     .bind(&submission.course_id)
@@ -213,28 +254,24 @@ pub async fn create_submission(
     .bind(&submission.submitted_by_user_id)
     .bind(&submission.course_id)
     .bind(&submission.group_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
     if inserted == 0 {
-        let _ = tokio::fs::remove_file(&csv_path).await;
         anyhow::bail!("no se pudo crear la entrega {id}");
     }
-
     sqlx::query(
         "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
          VALUES (?1, ?2, 'owner', 'accepted', ?3, ?3)",
     )
-    .bind(&id)
+    .bind(id)
     .bind(&submission.submitted_by_user_id)
     .bind(submitted_at)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-
-    submission_detail(pool, &id)
-        .await?
-        .map(Some)
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+    drop_other_invitations(&mut tx, id, &submission.submitted_by_user_id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 pub async fn submission_list_for_user(
@@ -623,6 +660,19 @@ async fn join_report(
             .bind(submission_id)
             .fetch_optional(&mut *conn)
             .await?;
+    drop_other_invitations(conn, submission_id, user_id).await?;
+    if let Some((Some(group_id), Some(number))) = report {
+        crate::courses::pin_practice_subgroup(conn, submission_id, &group_id, user_id, number)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn drop_other_invitations(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
     sqlx::query(
         r#"
         DELETE FROM report_members
@@ -635,13 +685,31 @@ async fn join_report(
     )
     .bind(submission_id)
     .bind(user_id)
-    .execute(&mut *conn)
+    .execute(conn)
     .await?;
-    if let Some((Some(group_id), Some(number))) = report {
-        crate::courses::pin_practice_subgroup(conn, submission_id, &group_id, user_id, number)
-            .await?;
-    }
     Ok(())
+}
+
+pub async fn has_report_for_practice(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    practice_id: &str,
+    course_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT 1 FROM report_members rm
+        JOIN submissions s ON s.id = rm.submission_id
+        JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
+        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2 AND s.course_id = ?3
+        "#,
+    )
+    .bind(user_id)
+    .bind(practice_id)
+    .bind(course_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.is_some())
 }
 
 pub async fn add_report_member(
@@ -897,7 +965,6 @@ async fn move_report_members(
     )
     .bind(submission_id)
     .bind(practice_id)
-    .bind(group_id)
     .fetch_all(&mut *conn)
     .await?;
     if !reported_elsewhere.is_empty() {

@@ -201,25 +201,6 @@ async fn check_subgroup(
             anyhow::bail!("El número de subgrupo {t} no es válido para este grupo (1..={count})");
         }
     }
-    let reported: Option<(i64,)> = sqlx::query_as(
-        r#"
-        SELECT 1 FROM report_members rm
-        JOIN submissions s ON s.id = rm.submission_id
-        JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
-        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2 AND s.course_id = ?3
-        "#,
-    )
-    .bind(row.user_id)
-    .bind(row.practice_id)
-    .bind(row.course_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    if reported.is_some() {
-        anyhow::bail!(
-            "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo. \
-             Lo que cargaste queda guardado como borrador."
-        );
-    }
     if db::find_existing_report(&mut *conn, row.practice_id, row.group_id, t)
         .await?
         .is_some()
@@ -262,9 +243,16 @@ async fn write_submission(
     prepared: &Prepared,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if db::has_report_for_practice(&mut tx, row.user_id, row.practice_id, row.course_id).await? {
+        anyhow::bail!(
+            "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo. \
+             Lo que cargaste queda guardado como borrador."
+        );
+    }
     check_subgroup(&mut tx, row).await?;
     insert_submission(&mut tx, row, prepared).await?;
     insert_owner(&mut tx, row.id, row.user_id, row.now).await?;
+    db::drop_other_invitations(&mut tx, row.id, row.user_id).await?;
     invite_subgroup(&mut tx, row).await?;
     insert_measurements(&mut tx, row.id, &prepared.measurements, &prepared.series).await?;
     if !row.student_results.is_empty() {
