@@ -106,7 +106,7 @@ function renderInstitutePanel() {
   panel.innerHTML = `
     <div class="list-head">
       <h3>Institutos</h3>
-      <span class="submission-meta">${escapeHtml(state.instituteStatus)}</span>
+      <span id="institute-status" class="submission-meta">${escapeHtml(state.instituteStatus)}</span>
     </div>
     <p class="submission-meta">Quien administra un instituto crea sus cursos, elige a sus docentes y edita sus prácticas.</p>
     ${managed.map((institute) => renderInstitute(institute, isAdmin)).join("")}
@@ -160,6 +160,12 @@ async function changeInstitute(url, body, done) {
   } catch (error) {
     state.instituteStatus = error.message;
     renderCoursesPage();
+    window.setTimeout(() => {
+      if (state.instituteStatus !== error.message) return;
+      state.instituteStatus = "";
+      const status = document.querySelector("#institute-status");
+      if (status) status.textContent = "";
+    }, 4000);
   }
 }
 
