@@ -766,7 +766,29 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .await?;
     create_institutes(pool).await?;
-    assign_default_institute(pool).await
+    assign_default_institute(pool).await?;
+    leave_general_when_grouped(pool).await
+}
+
+async fn leave_general_when_grouped(pool: &SqlitePool) -> anyhow::Result<()> {
+    let redundant = "SELECT gm.group_id, gm.user_id FROM group_members gm \
+         JOIN lab_groups g ON g.id = gm.group_id AND g.name = 'General' \
+         WHERE EXISTS (SELECT 1 FROM group_members o JOIN lab_groups og ON og.id = o.group_id \
+                       WHERE o.user_id = gm.user_id AND og.course_id = g.course_id \
+                         AND og.name <> 'General')";
+    let mut tx = super::begin_write(pool).await?;
+    for sql in [
+        "DELETE FROM practice_subgroup_assignments WHERE (group_id, user_id) IN ({redundant})",
+        "UPDATE users SET default_group_id = NULL \
+         WHERE (default_group_id, id) IN ({redundant})",
+        "DELETE FROM group_members WHERE (group_id, user_id) IN ({redundant})",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql.replace("{redundant}", redundant)))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn create_institutes(pool: &SqlitePool) -> anyhow::Result<()> {

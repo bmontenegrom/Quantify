@@ -581,6 +581,9 @@ async fn student_course_summaries(
     summaries.iter_mut().for_each(|summary| {
         hide_unpublished(summary);
         summary.staff.clear();
+        summary
+            .groups
+            .retain(|group| group.members.iter().any(|m| m.id == user_id));
         for group in &mut summary.groups {
             group.member_subgroups.retain(|id, _| id == user_id);
         }

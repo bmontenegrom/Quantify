@@ -514,19 +514,7 @@ async fn enroll_test_student(conn: &mut sqlx::SqliteConnection) -> anyhow::Resul
     let Some(group_id) = test_group_id(conn).await? else {
         return Ok(());
     };
-    sqlx::query(
-        r#"
-        INSERT INTO group_members (group_id, user_id, created_at)
-        VALUES (?1, ?2, ?3)
-        ON CONFLICT(group_id, user_id) DO NOTHING
-        "#,
-    )
-    .bind(group_id)
-    .bind(student_id)
-    .bind(Utc::now())
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
+    crate::courses::join_group(conn, &group_id, &student_id).await
 }
 
 #[cfg(test)]
@@ -872,6 +860,43 @@ mod tests {
         );
         assert_eq!(
             count(&pool, "SELECT COUNT(*) FROM institute_staff").await,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn migrate_drops_general_for_students_with_a_group() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let general = "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id                        WHERE g.name = 'General' AND gm.user_id = ?1";
+        let in_general = |pool: SqlitePool, id: String| async move {
+            sqlx::query_scalar::<_, i64>(general)
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        assert_eq!(in_general(pool.clone(), student.id.clone()).await, 0);
+        let mut conn = pool.acquire().await.unwrap();
+        let general_id = crate::courses::ensure_default_group(&mut conn, TEST_COURSE_ID)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO group_members (group_id, user_id, created_at) VALUES (?1, ?2, '2026-01-01')")
+            .bind(&general_id)
+            .bind(&student.id)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        drop(conn);
+        assert_eq!(in_general(pool.clone(), student.id.clone()).await, 1);
+        migrate(&pool).await.unwrap();
+        assert_eq!(in_general(pool.clone(), student.id.clone()).await, 0);
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM group_members WHERE group_id = 'fisica-exp-i-grupo-1'"
+            )
+            .await,
             1
         );
     }

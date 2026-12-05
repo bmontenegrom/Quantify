@@ -8,7 +8,7 @@ use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use super::{enroll_in_course, insert_group, CreateGroup};
+use super::{enroll_in_course, insert_group, join_group, CreateGroup};
 use crate::users::{normalize_document, title_case};
 
 #[derive(Debug, Serialize)]
@@ -160,23 +160,6 @@ async fn in_group(
     .bind(user_id)
     .fetch_one(&mut *conn)
     .await?)
-}
-
-async fn join_group(
-    conn: &mut SqliteConnection,
-    group_id: &str,
-    user_id: &str,
-) -> anyhow::Result<()> {
-    sqlx::query(
-        "INSERT INTO group_members (group_id, user_id, created_at) VALUES (?1, ?2, ?3) \
-         ON CONFLICT(group_id, user_id) DO NOTHING",
-    )
-    .bind(group_id)
-    .bind(user_id)
-    .bind(Utc::now())
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
 }
 
 fn words(name: &str) -> HashSet<String> {

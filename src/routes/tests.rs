@@ -3756,3 +3756,81 @@ async fn documents_stay_with_the_admin_and_never_shadow_a_username() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["user"]["id"], legacy.as_str());
 }
+
+#[tokio::test]
+async fn general_holds_only_students_without_another_group() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    let (_, group) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &teacher,
+            json!({ "name": "G1" }),
+        )
+        .await;
+    let group = group["id"].as_str().unwrap().to_string();
+    let student = app.new_student(&teacher, "solo@quantify.local").await;
+    let groups_of = |user: &str| {
+        let pool = app.pool.clone();
+        let user = user.to_string();
+        let course = course.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT g.name FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
+                 WHERE g.course_id = ?1 AND gm.user_id = ?2 ORDER BY g.name",
+            )
+            .bind(course)
+            .bind(user)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let member = json!({ "user_id": student });
+    app.post(
+        &format!("/academic/courses/{course}/members"),
+        &teacher,
+        member.clone(),
+    )
+    .await;
+    assert_eq!(groups_of(&student).await, ["General"]);
+    app.post(
+        &format!("/academic/groups/{group}/members"),
+        &teacher,
+        member.clone(),
+    )
+    .await;
+    assert_eq!(groups_of(&student).await, ["G1"]);
+    app.post(
+        &format!("/academic/courses/{course}/members"),
+        &teacher,
+        member.clone(),
+    )
+    .await;
+    assert_eq!(groups_of(&student).await, ["G1"]);
+    app.post(
+        &format!("/academic/groups/{group}/members/remove"),
+        &teacher,
+        member,
+    )
+    .await;
+    assert_eq!(groups_of(&student).await, ["General"]);
+
+    app.import_ods(&teacher, &course, true).await;
+    let maria: String = sqlx::query_scalar("SELECT id FROM users WHERE document = '12345678'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(groups_of(&maria).await, ["G1"]);
+
+    let solo = app.login(("solo@quantify.local", "clave-segura")).await;
+    let (_, context) = app.get("/academic/context", Some(&solo)).await;
+    let names: Vec<&str> = context["courses"][0]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["General"]);
+}

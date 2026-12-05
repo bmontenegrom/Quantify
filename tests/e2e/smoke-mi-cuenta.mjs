@@ -1,10 +1,11 @@
-import { STUDENT, assert, step, withE2E } from "./lib.mjs";
+import { STUDENT, addStudentToSecondGroup, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8195";
 const GROUP = "#account-default-group";
 const SUBGROUP = "#account-default-subgroup";
 
 await withE2E({ port: PORT, dbName: "quantify-mi-cuenta.db" }, async ({ login }) => {
+  await addStudentToSecondGroup(login);
   const { page } = await login(STUDENT, "estudiante");
   const save = async () => {
     await page.click('#account-profile-form button[type="submit"]');

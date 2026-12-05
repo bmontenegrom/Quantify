@@ -181,6 +181,12 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      El `username` de una cuenta importada es su id interno (no la cédula), para que la cédula no
      aparezca en las listas de miembros que ven otros alumnos. El admin puede editar un alumno sin
      email (queda NULL).
+     **Grupo General (decidido en el review de #202, para toda la app):** un alumno inscripto está
+     en General solo si no tiene otro grupo en el curso. Sumarlo a un grupo (a mano o importando)
+     lo saca de General; quitarlo del último lo devuelve; reinscribirlo no lo vuelve a meter. Una
+     migración idempotente limpia las membresías redundantes que ya existían. Un estudiante recibe
+     en el contexto solo los grupos donde es integrante (el formulario de entrega elegía el primer
+     grupo del curso aunque no fuera suyo).
 
 ### Fase 4 — Expresión del resultado
 
