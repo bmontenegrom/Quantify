@@ -453,7 +453,6 @@ pub async fn pending_invitations_for(
         subgroup_name: Option<String>,
         owner_name: String,
         invited_at: DateTime<Utc>,
-        submitted_at: DateTime<Utc>,
         acceptance_window_hours: f64,
     }
     let rows = sqlx::query_as::<_, Row>(
@@ -467,7 +466,6 @@ pub async fn pending_invitations_for(
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             owner_u.display_name AS owner_name,
             rm.invited_at,
-            s.submitted_at,
             COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
@@ -487,7 +485,7 @@ pub async fn pending_invitations_for(
     Ok(rows
         .into_iter()
         .filter_map(|r| {
-            let expires_at = r.submitted_at
+            let expires_at = r.invited_at
                 + chrono::Duration::milliseconds((r.acceptance_window_hours * 3_600_000.0) as i64);
             if now >= expires_at {
                 return None;
@@ -515,12 +513,12 @@ pub async fn accept_report_invitation(
     #[derive(sqlx::FromRow)]
     struct Row {
         status: String,
-        submitted_at: DateTime<Utc>,
+        invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
     }
     let row: Option<Row> = sqlx::query_as(
         r#"
-        SELECT rm.status, s.submitted_at,
+        SELECT rm.status, rm.invited_at,
                COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
@@ -541,7 +539,7 @@ pub async fn accept_report_invitation(
         return Ok(AcceptOutcome::AlreadyAccepted);
     }
 
-    let expires_at = row.submitted_at
+    let expires_at = row.invited_at
         + chrono::Duration::milliseconds((row.acceptance_window_hours * 3_600_000.0) as i64);
     if Utc::now() >= expires_at {
         return Ok(AcceptOutcome::Expired);
@@ -593,6 +591,19 @@ pub async fn add_report_member(
     .await?;
     if exists.is_none() {
         return Ok(false);
+    }
+    if force_accept {
+        let in_group: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM submissions s WHERE s.id = ?1 AND (s.group_id IS NULL OR EXISTS \
+             (SELECT 1 FROM group_members gm WHERE gm.group_id = s.group_id AND gm.user_id = ?2))",
+        )
+        .bind(submission_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+        if in_group.is_none() {
+            anyhow::bail!("Agregalo primero al grupo del informe.");
+        }
     }
 
     let now = Utc::now();
@@ -800,6 +811,29 @@ async fn move_report_members(
         anyhow::bail!(
             "Agregá primero al grupo de destino a: {}.",
             outside.join(", ")
+        );
+    }
+    let reported_elsewhere: Vec<String> = sqlx::query_scalar(
+        r#"
+        SELECT DISTINCT u.display_name
+        FROM report_members rm
+        JOIN users u ON u.id = rm.user_id
+        JOIN report_members other ON other.user_id = rm.user_id AND other.status = 'accepted'
+        JOIN submissions s ON s.id = other.submission_id
+        WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND s.id != ?1
+          AND s.practice_id = ?2 AND s.group_id = ?3
+        ORDER BY u.display_name
+        "#,
+    )
+    .bind(submission_id)
+    .bind(practice_id)
+    .bind(group_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if !reported_elsewhere.is_empty() {
+        anyhow::bail!(
+            "Ya están en otro informe de esta práctica en ese grupo: {}.",
+            reported_elsewhere.join(", ")
         );
     }
     sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND status = 'pending'")

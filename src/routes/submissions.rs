@@ -432,7 +432,9 @@ pub(super) async fn add_submission_member(
     Json(body): Json<AddMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
     require_submission_staff(&state, &headers, &id).await?;
-    let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept).await?;
+    let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     if !added {
         return Err(super::student_not_added(&state, &body.user_id).await);
     }

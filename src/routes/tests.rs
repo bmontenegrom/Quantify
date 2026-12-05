@@ -1810,6 +1810,12 @@ async fn moving_a_report_moves_its_members() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
+    sqlx::query("UPDATE submissions SET submitted_at = ?1 WHERE id = ?2")
+        .bind(chrono::Utc::now() - chrono::Duration::days(30))
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
     let report_uri = format!("/submissions/{id}/report");
     let (status, body) = app
         .post(&report_uri, &teacher, json!({ "subgroup_number": 3 }))
@@ -1869,9 +1875,45 @@ async fn moving_a_report_moves_its_members() {
             .contains("Agregá primero al grupo de destino"),
         "{body}"
     );
+    let outsider_id = app.new_student(&teacher, "otro@quantify.local").await;
+    app.enroll(&teacher, &course_id, &other_id, &outsider_id)
+        .await;
+    let forced = json!({ "user_id": outsider_id, "force_accept": true });
+    let (status, body) = app
+        .post(&format!("/submissions/{id}/members"), &teacher, forced)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "Agregalo primero al grupo del informe.");
+
     for user in [&student_id, partner_id, pending_id] {
         app.enroll(&teacher, &course_id, &other_id, user).await;
     }
+    let outsider = app.login(("otro@quantify.local", "clave-segura")).await;
+    let (status, elsewhere) = app
+        .form_submission(&outsider, &course_id, &other_id, 2)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{elsewhere}");
+    let elsewhere_members = format!("/submissions/{}/members", elsewhere["id"].as_str().unwrap());
+    let forced = json!({ "user_id": partner_id, "force_accept": true });
+    let (status, body) = app.post(&elsewhere_members, &teacher, forced).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app.post(&report_uri, &teacher, to_other.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("Ya están en otro informe"),
+        "{body}"
+    );
+    let (status, body) = app
+        .post(
+            &format!("{elsewhere_members}/remove"),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, moved) = app.post(&report_uri, &teacher, to_other).await;
     assert_eq!(status, StatusCode::OK, "{moved}");
     assert_eq!(moved["group_name"], "Grupo 2");
