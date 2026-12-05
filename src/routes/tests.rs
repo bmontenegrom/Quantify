@@ -3303,3 +3303,221 @@ async fn a_practice_without_institute_is_only_for_the_admin() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+impl TestApp {
+    async fn import_ods(
+        &self,
+        session: &Session,
+        course: &str,
+        confirm: bool,
+    ) -> (StatusCode, Value) {
+        let boundary = "quantify-boundary";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"inscriptos.ods\"\r\n\
+             Content-Type: application/vnd.oasis.opendocument.spreadsheet\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(include_bytes!("../../tests/fixtures/inscriptos.ods"));
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let request = axum::http::Request::post(format!(
+            "/academic/courses/{course}/import?confirm={confirm}"
+        ))
+        .header(header::COOKIE, &session.cookie)
+        .header("x-csrf-token", &session.csrf)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+}
+
+fn import_statuses(report: &Value) -> Vec<(String, String)> {
+    report["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["name"].as_str().unwrap().to_string(),
+                r["status"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_course_manager_imports_the_enrolment_ods() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let course = app.new_course(TEACHER.0).await;
+    for (email, document) in [(STUDENT.0, "67890123"), (TEACHER.0, "78901234")] {
+        sqlx::query("UPDATE users SET document = ?2 WHERE email = ?1")
+            .bind(email)
+            .bind(document)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+
+    let student = app.login(STUDENT).await;
+    let (status, _) = app.import_ods(&student, &course, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, preview) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let expected = [
+        ("Pérez González, María", "nuevo"),
+        ("Rodríguez, Juan", "nuevo"),
+        ("O'Neill Silva, Ana", "nuevo"),
+        ("López Da Silva, Pedro", "nuevo"),
+        ("Martínez, Lucía", "aviso"),
+        ("Martínez, Lucía", "aviso"),
+        ("Sin Cédula, Alguien", "error"),
+        ("Estudiante, De Prueba", "inscribir"),
+        ("Docente, De Prueba", "aviso"),
+    ]
+    .map(|(n, s)| (n.to_string(), s.to_string()));
+    assert_eq!(import_statuses(&preview), expected);
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["groups_to_create"], json!(["G1", "G2", "GX"]));
+    let count = |sql: &'static str| {
+        let pool = app.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM users WHERE document = '12345678'").await,
+        0
+    );
+
+    let (status, applied) = app.import_ods(&teacher, &course, true).await;
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    assert_eq!(import_statuses(&applied), expected);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM lab_groups WHERE name IN ('G1', 'G2', 'GX')").await,
+        3
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM users WHERE document = '12345678' AND email IS NULL AND must_change_password = 1").await,
+        1
+    );
+    app.login(STUDENT).await;
+
+    let (_, again) = app.import_ods(&teacher, &course, true).await;
+    let statuses: Vec<String> = import_statuses(&again)
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            "ya_inscripto",
+            "ya_inscripto",
+            "ya_inscripto",
+            "ya_inscripto",
+            "aviso",
+            "aviso",
+            "error",
+            "ya_inscripto",
+            "aviso"
+        ]
+    );
+    assert_eq!(again["groups_to_create"], json!([]));
+    assert_eq!(
+        count("SELECT COUNT(*) FROM users WHERE document IS NOT NULL").await,
+        6
+    );
+
+    let (status, group) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &teacher,
+            json!({ "name": "G9" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{group}");
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{}/members", group["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "user_id": student_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, moved) = app.import_ods(&teacher, &course, false).await;
+    let row = &moved["rows"][7];
+    assert_eq!(row["status"], "aviso");
+    assert!(row["message"].as_str().unwrap().contains("G9"), "{row}");
+}
+
+#[tokio::test]
+async fn an_imported_student_enters_with_the_document_and_picks_password_and_email() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    let (status, _) = app.import_ods(&teacher, &course, true).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = app.try_login(("1.234.567-8", "12345678")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["user"]["must_change_password"], true);
+    assert_eq!(body["user"]["email"], Value::Null);
+    let session = app.login(("12345678", "12345678")).await;
+
+    let first = |email: &str, password: &str| json!({ "email": email, "new_password": password });
+    let (status, _) = app
+        .post(
+            "/auth/first-login",
+            &session,
+            first(TEACHER.0, "clave-nueva-1"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = app
+        .post(
+            "/auth/first-login",
+            &session,
+            first("maria@quantify.local", "corta"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, me) = app
+        .post(
+            "/auth/first-login",
+            &session,
+            first("maria@quantify.local", "clave-nueva-1"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["must_change_password"], false);
+    let (status, _) = app
+        .post(
+            "/auth/first-login",
+            &session,
+            first("otra@quantify.local", "clave-nueva-2"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = app.try_login(("12345678", "12345678")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    app.login(("1.234.567-8", "clave-nueva-1")).await;
+    app.login(("maria@quantify.local", "clave-nueva-1")).await;
+}

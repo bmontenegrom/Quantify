@@ -30,6 +30,7 @@ export const state = {
   practiceInstituteId: null,
   instituteStatus: "",
   openInstituteId: null,
+  importReport: null,
   editing: { kind: null, id: null },
   practiceGuide: null,
   practiceGuideLastStep: null,

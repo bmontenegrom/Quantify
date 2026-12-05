@@ -58,7 +58,7 @@ pub async fn create_group(
     insert_group(&mut conn, course_id, input).await
 }
 
-async fn insert_group(
+pub(crate) async fn insert_group(
     conn: &mut sqlx::SqliteConnection,
     course_id: &str,
     input: CreateGroup,

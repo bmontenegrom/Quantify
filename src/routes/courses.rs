@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{db, error::AppError};
 use axum::{
-    extract::{Path, State},
+    extract::{Multipart, Path, Query, State},
     http::HeaderMap,
     Json,
 };
@@ -583,6 +583,43 @@ pub(super) async fn remove_course_staff(
             "el docente no es del personal del curso",
         )),
     }
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ImportQuery {
+    #[serde(default)]
+    confirm: bool,
+}
+
+pub(super) async fn import_course_members(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Query(query): Query<ImportQuery>,
+    mut multipart: Multipart,
+) -> Result<Json<db::ImportReport>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    let mut file = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| AppError::bad_request("el formulario enviado no es valido"))?
+    {
+        if field.name() == Some("file") {
+            file = Some(
+                field
+                    .bytes()
+                    .await
+                    .map_err(|_| AppError::bad_request("no se pudo leer el archivo"))?,
+            );
+        }
+    }
+    let file = file.ok_or_else(|| AppError::bad_request("falta el archivo"))?;
+    Ok(Json(
+        db::import_members(&state.pool, &course_id, &file, query.confirm)
+            .await
+            .map_err(AppError::from_domain_or_db)?,
+    ))
 }
 
 #[cfg(test)]

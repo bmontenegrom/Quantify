@@ -7,10 +7,12 @@ use crate::db::Practice;
 use crate::users::{AuthUser, Role};
 
 mod group;
+mod import;
 mod institute;
 mod subgroup;
 
 pub use group::*;
+pub use import::*;
 pub use institute::*;
 pub use subgroup::*;
 

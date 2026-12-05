@@ -1,0 +1,333 @@
+use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
+
+use anyhow::Context;
+use calamine::{Ods, Reader};
+use chrono::Utc;
+use serde::Serialize;
+use sqlx::{SqliteConnection, SqlitePool};
+use uuid::Uuid;
+
+use super::{enroll_in_course, insert_group, CreateGroup};
+use crate::db::hash_password;
+use crate::users::{normalize_document, title_case};
+
+#[derive(Debug, Serialize)]
+pub struct ImportRow {
+    pub line: usize,
+    pub document: String,
+    pub name: String,
+    pub group: String,
+    pub status: &'static str,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MissingMember {
+    pub id: String,
+    pub display_name: String,
+    pub document: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ImportReport {
+    pub applied: bool,
+    pub rows: Vec<ImportRow>,
+    pub groups_to_create: Vec<String>,
+    pub missing: Vec<MissingMember>,
+}
+
+struct SheetRow {
+    line: usize,
+    group: String,
+    document: String,
+    name: String,
+}
+
+fn fold(text: &str) -> String {
+    text.trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' | 'ü' => 'u',
+            other => other,
+        })
+        .collect()
+}
+
+fn read_sheet(bytes: &[u8]) -> anyhow::Result<Vec<SheetRow>> {
+    let mut book = Ods::new(Cursor::new(bytes)).context("el archivo no es un ODS válido")?;
+    let range = book
+        .worksheet_range_at(0)
+        .context("el ODS no tiene hojas")?
+        .context("no se pudo leer la hoja del ODS")?;
+    let cells: Vec<Vec<String>> = range
+        .rows()
+        .map(|row| {
+            row.iter()
+                .map(|c| c.to_string().trim().to_string())
+                .collect()
+        })
+        .collect();
+    let column = |header: &[String], name: &str| header.iter().position(|h| fold(h) == name);
+    let (start, group, document, name) = cells
+        .iter()
+        .enumerate()
+        .find_map(|(i, header)| {
+            Some((
+                i,
+                column(header, "horario")?,
+                column(header, "documento")?,
+                column(header, "nombre")?,
+            ))
+        })
+        .context("no se encontró el encabezado Horario | Documento | Nombre")?;
+    let cell = |row: &[String], i: usize| row.get(i).cloned().unwrap_or_default();
+    Ok(cells
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .filter(|(_, row)| row.iter().any(|c| !c.is_empty()))
+        .map(|(i, row)| SheetRow {
+            line: i + 1,
+            group: cell(row, group),
+            document: cell(row, document),
+            name: cell(row, name),
+        })
+        .collect())
+}
+
+struct Course<'a> {
+    id: &'a str,
+    groups: HashMap<String, String>,
+    created: Vec<String>,
+}
+
+impl Course<'_> {
+    async fn group_id(
+        &mut self,
+        conn: &mut SqliteConnection,
+        name: &str,
+    ) -> anyhow::Result<String> {
+        if let Some(id) = self.groups.get(name) {
+            return Ok(id.clone());
+        }
+        let group = insert_group(
+            conn,
+            self.id,
+            CreateGroup {
+                name: name.to_string(),
+                subgroup_count: None,
+                group_type: None,
+            },
+        )
+        .await?;
+        self.groups.insert(name.to_string(), group.id.clone());
+        self.created.push(name.to_string());
+        Ok(group.id)
+    }
+}
+
+async fn other_group(
+    conn: &mut SqliteConnection,
+    course_id: &str,
+    user_id: &str,
+    group: &str,
+) -> anyhow::Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT g.name FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
+         WHERE g.course_id = ?1 AND gm.user_id = ?2 AND g.name NOT IN ('General', ?3) LIMIT 1",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .bind(group)
+    .fetch_optional(&mut *conn)
+    .await?)
+}
+
+async fn in_group(
+    conn: &mut SqliteConnection,
+    group_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM group_members WHERE group_id = ?1 AND user_id = ?2)",
+    )
+    .bind(group_id)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+async fn join_group(
+    conn: &mut SqliteConnection,
+    group_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO group_members (group_id, user_id, created_at) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(group_id, user_id) DO NOTHING",
+    )
+    .bind(group_id)
+    .bind(user_id)
+    .bind(Utc::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+async fn create_student(
+    conn: &mut SqliteConnection,
+    document: &str,
+    name: &str,
+    hash: bool,
+) -> anyhow::Result<String> {
+    let id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO users (id, username, email, display_name, role, password_hash, created_at, \
+         document, must_change_password) VALUES (?1, ?2, NULL, ?3, 'estudiante', ?4, ?5, ?2, 1)",
+    )
+    .bind(&id)
+    .bind(document)
+    .bind(name)
+    .bind(if hash {
+        hash_password(document)
+    } else {
+        String::new()
+    })
+    .bind(Utc::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(id)
+}
+
+pub async fn import_members(
+    pool: &SqlitePool,
+    course_id: &str,
+    bytes: &[u8],
+    confirm: bool,
+) -> anyhow::Result<ImportReport> {
+    let sheet = read_sheet(bytes)?;
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for row in &sheet {
+        if let Some(document) = normalize_document(&row.document) {
+            *seen.entry(document).or_default() += 1;
+        }
+    }
+    let mut tx = crate::db::begin_write(pool).await?;
+    let groups: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, id FROM lab_groups WHERE course_id = ?1")
+            .bind(course_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let mut course = Course {
+        id: course_id,
+        groups: groups.into_iter().collect(),
+        created: Vec::new(),
+    };
+    let mut rows = Vec::with_capacity(sheet.len());
+    for row in sheet {
+        let name = title_case(&row.name);
+        let group = row.group.split_whitespace().collect::<String>();
+        let document = normalize_document(&row.document);
+        let mut out = ImportRow {
+            line: row.line,
+            document: document.clone().unwrap_or(row.document),
+            name: name.clone(),
+            group: group.clone(),
+            status: "error",
+            message: None,
+        };
+        let problem = match &document {
+            None => Some("la cédula falta o no es válida".to_string()),
+            Some(_) if name.is_empty() => Some("falta el nombre".to_string()),
+            Some(_) if group.is_empty() || group == "---" => Some("falta el horario".to_string()),
+            Some(d) if seen.get(d).copied().unwrap_or(0) > 1 => {
+                out.status = "aviso";
+                Some("la cédula aparece más de una vez en el archivo".to_string())
+            }
+            Some(_) => None,
+        };
+        if let Some(message) = problem {
+            out.message = Some(message);
+            rows.push(out);
+            continue;
+        }
+        let document = document.unwrap_or_default();
+        let existing: Option<(String, String)> =
+            sqlx::query_as("SELECT id, role FROM users WHERE document = ?1")
+                .bind(&document)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let user_id = match existing {
+            Some((_, role)) if role != "estudiante" => {
+                out.status = "aviso";
+                out.message = Some(format!("la cédula es de una cuenta de {role}"));
+                rows.push(out);
+                continue;
+            }
+            Some((id, _)) => {
+                if let Some(other) = other_group(&mut tx, course_id, &id, &group).await? {
+                    out.status = "aviso";
+                    out.message = Some(format!("ya está en el grupo {other} del curso"));
+                    rows.push(out);
+                    continue;
+                }
+                id
+            }
+            None => {
+                out.status = "nuevo";
+                create_student(&mut tx, &document, &name, confirm).await?
+            }
+        };
+        let group_id = course.group_id(&mut tx, &group).await?;
+        let enrolled: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2)",
+        )
+        .bind(course_id)
+        .bind(&user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if out.status != "nuevo" {
+            out.status = if enrolled && in_group(&mut tx, &group_id, &user_id).await? {
+                "ya_inscripto"
+            } else {
+                "inscribir"
+            };
+        }
+        enroll_in_course(&mut tx, course_id, &user_id).await?;
+        join_group(&mut tx, &group_id, &user_id).await?;
+        rows.push(out);
+    }
+    let in_file: HashSet<&str> = rows.iter().map(|r| r.document.as_str()).collect();
+    let members: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT u.id, u.display_name, u.document FROM course_members cm \
+         JOIN users u ON u.id = cm.user_id \
+         WHERE cm.course_id = ?1 AND u.role = 'estudiante' ORDER BY u.display_name",
+    )
+    .bind(course_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let missing = members
+        .into_iter()
+        .filter(|(_, _, document)| !document.as_deref().is_some_and(|d| in_file.contains(d)))
+        .map(|(id, display_name, document)| MissingMember {
+            id,
+            display_name,
+            document,
+        })
+        .collect();
+    if confirm {
+        tx.commit().await?;
+    }
+    Ok(ImportReport {
+        applied: confirm,
+        rows,
+        groups_to_create: course.created,
+        missing,
+    })
+}

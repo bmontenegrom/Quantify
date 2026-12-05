@@ -109,6 +109,7 @@ pub fn api_router(state: SharedState) -> Router {
         .route("/auth/me", get(me))
         .route("/auth/profile", post(update_profile))
         .route("/auth/password", post(change_password))
+        .route("/auth/first-login", post(first_login))
         .route("/users", get(users).post(create_user))
         .route("/users/{id}", post(update_user))
         .route("/users/{id}/password", post(reset_password))
@@ -136,6 +137,7 @@ pub fn api_router(state: SharedState) -> Router {
             post(disable_course_practice),
         )
         .route("/academic/courses/{id}/members", post(add_course_member))
+        .route("/academic/courses/{id}/import", post(import_course_members))
         .route("/academic/courses/{id}/staff", post(add_course_staff))
         .route(
             "/academic/courses/{id}/staff/remove",

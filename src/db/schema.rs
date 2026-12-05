@@ -665,15 +665,25 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
             WHEN 'admin' THEN 'admin@quantify.local'
             WHEN 'docente' THEN 'docente@quantify.local'
             WHEN 'estudiante' THEN 'estudiante@quantify.local'
-            ELSE username
         END
-        WHERE email IS NULL OR email = ''
+        WHERE (email IS NULL OR email = '') AND username IN ('admin', 'docente', 'estudiante')
         "#,
     )
     .execute(pool)
     .await?;
 
     sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(email)")
+        .execute(pool)
+        .await?;
+    add_column_if_missing(pool, "users", "document", "TEXT").await?;
+    add_column_if_missing(
+        pool,
+        "users",
+        "must_change_password",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_document_unique ON users(document)")
         .execute(pool)
         .await?;
 

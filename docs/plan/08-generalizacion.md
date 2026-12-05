@@ -164,6 +164,13 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      - el alumno ya está en otro grupo de ese curso. Se informa y el docente decide si lo mueve.
    - Tests con un ODS sintético que cubra alumnos nuevos, existentes en otro curso, ya inscriptos
      (reimportar) y los conflictos de arriba.
+   - **Hecho:** `users.document` (cédula normalizada, única) y `users.must_change_password`. El
+     email es opcional (NULL hasta el primer ingreso; la migración vieja que copiaba el usuario al
+     email quedó solo para las tres cuentas sembradas). Login por email, usuario o cédula (con o
+     sin puntos y guion). Los nombres se guardan en formato título. La vista previa corre la misma
+     importación en una transacción que se descarta; confirmar reenvía el archivo. No se busca por
+     email (el ODS no lo trae), y los inscriptos que no están en el archivo solo se informan. El
+     fixture `tests/fixtures/inscriptos.ods` sale de `tests/fixtures/inscriptos_ods.py`.
 
 ### Fase 4 — Expresión del resultado
 

@@ -21,7 +21,7 @@ export function renderSessionUser() {
 export function renderAccount() {
   if (!state.user) return;
   accountDisplayName.value = state.user.display_name;
-  accountEmail.value = state.user.email;
+  accountEmail.value = state.user.email ?? "";
   accountRole.value = state.user.role;
   const nameEl = accountSubgroupName();
   if (nameEl && nameEl.dataset.userId !== state.user.id) {
@@ -125,6 +125,34 @@ function renderDefaultSubgroupSelect(groups) {
   subgroupEl.disabled = !subgroupCount || locked;
   subgroupEl.title = locked ? "Ya elegiste tu subgrupo en este grupo. Para cambiarlo, pedile al docente." : "";
   renderSubgroupNameInput(groups);
+}
+
+export function showFirstLogin(onDone) {
+  const form = document.querySelector("#first-login-form");
+  const status = document.querySelector("#first-login-status");
+  loginScreen.classList.remove("hidden");
+  appShell.classList.add("hidden");
+  loginForm.classList.add("hidden");
+  form.classList.remove("hidden");
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form).entries());
+    if (data.new_password !== data.repeat) {
+      status.textContent = "Las claves no coinciden.";
+      return;
+    }
+    try {
+      status.textContent = "Guardando...";
+      state.user = await postJson("/api/auth/first-login", { email: data.email, new_password: data.new_password });
+      form.reset();
+      status.textContent = "";
+      form.classList.add("hidden");
+      loginForm.classList.remove("hidden");
+      await onDone();
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  };
 }
 
 export function setupAuth(onLogin) {

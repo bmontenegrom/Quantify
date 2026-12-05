@@ -640,7 +640,7 @@ async fn create_form_submission_persists_and_reads_back() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
@@ -710,7 +710,7 @@ async fn create_form_submission_trims_and_persists_student_comment() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
@@ -792,7 +792,7 @@ async fn create_form_submission_persists_optional_student_result() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
@@ -864,7 +864,7 @@ async fn create_form_submission_rejects_unknown_student_result_symbol() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
@@ -935,7 +935,7 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-estadistica")
         .await
@@ -1054,7 +1054,7 @@ async fn point_based_submission_stores_point_index_per_point() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     crate::practices::set_analysis_kind(&pool, "p1-partes", "curva")
         .await
@@ -1197,7 +1197,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     crate::practices::set_analysis_kind(&pool, "p1-partes", "curva")
         .await
@@ -1314,7 +1314,7 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
@@ -1406,7 +1406,7 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
@@ -1502,7 +1502,7 @@ async fn update_form_submission_replaces_student_comment() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
@@ -1586,7 +1586,7 @@ async fn create_form_submission_rejects_unknown_course_and_rolls_back() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
@@ -1656,7 +1656,13 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
     .await
     .unwrap();
     let users = db::users(&pool).await.unwrap();
-    let by_email = |email: &str| users.iter().find(|u| u.email == email).unwrap().clone();
+    let by_email = |email: &str| {
+        users
+            .iter()
+            .find(|u| u.email.as_deref() == Some(email))
+            .unwrap()
+            .clone()
+    };
     let student = by_email("estudiante@quantify.local");
     let teacher = by_email("docente@quantify.local");
     db::enroll_course_member(&pool, &course.id, &student.id)
@@ -3570,7 +3576,7 @@ async fn editing_a_published_practice_does_not_change_old_submissions() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
@@ -3755,7 +3761,7 @@ async fn a_practice_without_a_published_version_rejects_submissions() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     sqlx::query("UPDATE practices SET current_version_id = NULL WHERE id = 'p1-estadistica'")
         .execute(&pool)
@@ -3810,7 +3816,7 @@ async fn a_retired_quantity_stays_in_the_submissions_that_used_it() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let practice = "p1-partes";
     let def = crate::practices::definition(&pool, practice)
@@ -4549,7 +4555,7 @@ async fn a_submission_stores_and_computes_the_fixed_value_not_the_sent_one() {
         .await
         .unwrap()
         .into_iter()
-        .find(|u| u.email == "docente@quantify.local")
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
         .await

@@ -805,7 +805,7 @@ mod tests {
             .await
             .unwrap()
             .into_iter()
-            .find(|u| u.email == email)
+            .find(|u| u.email.as_deref() == Some(email))
             .unwrap()
     }
 

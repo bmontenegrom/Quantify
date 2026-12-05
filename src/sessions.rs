@@ -10,7 +10,7 @@ use crate::users::{AuthUser, MeUser};
 struct UserWithPassword {
     pub id: String,
     pub username: String,
-    pub email: String,
+    pub email: Option<String>,
     pub display_name: String,
     pub role: crate::users::Role,
     pub password_hash: String,
@@ -44,10 +44,11 @@ pub async fn login(
         r#"
         SELECT id, username, email, display_name, role, password_hash
         FROM users
-        WHERE lower(email) = ?1 OR lower(username) = ?1
+        WHERE lower(email) = ?1 OR lower(username) = ?1 OR document = ?2
         "#,
     )
-    .bind(login)
+    .bind(&login)
+    .bind(crate::users::login_document(&login))
     .fetch_optional(pool)
     .await?;
 

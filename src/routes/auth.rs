@@ -120,6 +120,41 @@ pub(super) async fn change_password(
     Ok(Json(Health { status: "ok" }))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct FirstLogin {
+    email: String,
+    new_password: String,
+}
+
+pub(super) async fn first_login(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(input): Json<FirstLogin>,
+) -> Result<Json<db::MeUser>, AppError> {
+    let user = current_user(&state, &headers).await?;
+    if !is_valid_email(&input.email) {
+        return Err(AppError::bad_request("email invalido"));
+    }
+    validate_password(&input.new_password)?;
+    let token = session_token(&headers).unwrap_or_default();
+    let done = db::complete_first_login(
+        &state.pool,
+        &user.id,
+        &token,
+        &input.email,
+        &input.new_password,
+    )
+    .await
+    .map_err(email_taken)?;
+    if !done {
+        return Err(AppError::bad_request("la cuenta ya eligio su clave"));
+    }
+    db::me_user(&state.pool, &user.id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| AppError::not_found("usuario no encontrado"))
+}
+
 pub(super) async fn update_profile(
     State(state): State<SharedState>,
     headers: HeaderMap,

@@ -12,8 +12,8 @@
         <p class="eyebrow">Laboratorio de fisica</p>
         <h1>Quantify</h1>
         <label>
-          Email
-          <input name="email" type="email" required autocomplete="username" placeholder="correo@ejemplo.com" />
+          Email o cédula
+          <input name="email" type="text" required autocomplete="username" placeholder="correo@ejemplo.com o 1.234.567-8" />
         </label>
         <label>
           Contrasena
@@ -21,6 +21,25 @@
         </label>
         <button type="submit">Entrar</button>
         <span id="login-status" role="status"></span>
+      </form>
+      <form id="first-login-form" class="login-card hidden">
+        <p class="eyebrow">Primer ingreso</p>
+        <h1>Elegí tu clave</h1>
+        <p class="submission-meta">Entraste con tu cédula. Elegí una clave nueva y cargá tu email para seguir.</p>
+        <label>
+          Email
+          <input name="email" type="email" required autocomplete="email" />
+        </label>
+        <label>
+          Clave nueva
+          <input name="new_password" type="password" required minlength="8" autocomplete="new-password" />
+        </label>
+        <label>
+          Repetir clave
+          <input name="repeat" type="password" required minlength="8" autocomplete="new-password" />
+        </label>
+        <button type="submit">Guardar y entrar</button>
+        <span id="first-login-status" role="status"></span>
       </form>
     </section>
 

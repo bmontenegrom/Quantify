@@ -3,7 +3,7 @@ import { state } from "./state.js";
 import { loginScreen, appShell } from "./dom.js";
 import { fetchJson, setCsrfToken } from "./api.js";
 import { canReview } from "./lib.js";
-import { renderSessionUser, renderAccount, setupAuth } from "./auth.js";
+import { renderSessionUser, renderAccount, setupAuth, showFirstLogin } from "./auth.js";
 import { selectView } from "./navigation.js";
 import { loadAcademic } from "./academic.js";
 import { loadSubmissions } from "./submissions.js";
@@ -34,6 +34,10 @@ async function init() {
 }
 
 async function startApp() {
+  if (state.user?.must_change_password) {
+    showFirstLogin(startApp);
+    return;
+  }
   loginScreen.classList.add("hidden");
   appShell.classList.remove("hidden");
   renderSessionUser();
