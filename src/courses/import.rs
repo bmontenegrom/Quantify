@@ -304,6 +304,18 @@ pub async fn import_members(
                 }
                 id
             }
+            None if sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM users WHERE username = ?1)",
+            )
+            .bind(&document)
+            .fetch_one(&mut *tx)
+            .await? =>
+            {
+                out.status = "aviso";
+                out.message = Some("la cédula es el usuario de otra cuenta".to_string());
+                rows.push(out);
+                continue;
+            }
             None => {
                 let row_words = words(&name);
                 if let Some(account) = undocumented.iter().find(|a| a.words.is_subset(&row_words)) {

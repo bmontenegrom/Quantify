@@ -105,8 +105,12 @@ pub async fn academic_context(
         institutes: institute_summaries(pool, user).await?,
         courses,
         practices: crate::db::practices_for_user(pool, user).await?,
-        students: if can_manage {
+        students: if user.role == Role::Admin {
             crate::users::students(pool).await?
+        } else if can_manage {
+            let mut students = crate::users::students(pool).await?;
+            students.iter_mut().for_each(|s| s.document = None);
+            students
         } else if user.role.is_staff() {
             crate::users::students_for_staff(pool, user, false).await?
         } else {

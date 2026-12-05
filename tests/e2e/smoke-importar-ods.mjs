@@ -29,8 +29,13 @@ await withE2E({ port: PORT, dbName: "quantify-importar-ods.db" }, async ({ brows
   const { page: admin } = await login(ADMIN, "admin");
   await admin.click('.tab[data-view="students"]:visible');
   await admin.click('tr:has-text("Estudiante de prueba") [data-student-open]');
+  await admin.waitForLoadState("networkidle");
   await admin.fill('#student-profile-form input[name="document"]', "6.789.012-3");
+  const saved = admin.waitForResponse((r) => r.url().includes("/api/users/") && r.request().method() === "POST");
   await admin.click('#student-profile-form button[type="submit"]');
+  const response = await saved;
+  assert(response.ok(), `no se pudo guardar la cédula: ${response.status()}`);
+  assert(response.request().postData().includes("6.789.012-3"), "el formulario debía mandar la cédula");
   await admin.waitForFunction(
     () => document.querySelector('#student-profile-form input[name="document"]')?.value === "67890123",
   );

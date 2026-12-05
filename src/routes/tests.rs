@@ -3639,3 +3639,73 @@ async fn an_account_without_document_is_not_duplicated_by_the_import() {
     let (_, preview) = app.import_ods(&teacher, &course, false).await;
     assert_eq!(preview["rows"][0]["status"], "inscribir");
 }
+
+#[tokio::test]
+async fn documents_stay_with_the_admin_and_never_shadow_a_username() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    app.import_ods(&teacher, &course, true).await;
+
+    let documents = |context: &Value| {
+        context["students"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s.get("document").is_some())
+            .count()
+    };
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert_eq!(documents(&context), 0);
+    let (_, context) = app.get("/academic/context", Some(&admin)).await;
+    assert!(documents(&context) > 0);
+
+    let legacy = app.new_student(&admin, "legado@quantify.local").await;
+    sqlx::query("UPDATE users SET username = '99887766' WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let other = app.new_student(&admin, "otro@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{other}"),
+            &admin,
+            json!({
+                "email": "otro@quantify.local",
+                "display_name": "Otro",
+                "role": "estudiante",
+                "document": "9.988.776-6",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    sqlx::query("UPDATE users SET username = '23456789' WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM users WHERE document = '23456789'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, preview) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(preview["rows"][1]["status"], "aviso");
+    assert!(
+        preview["rows"][1]["message"]
+            .as_str()
+            .unwrap()
+            .contains("usuario de otra cuenta"),
+        "{preview}"
+    );
+
+    sqlx::query("UPDATE users SET document = '23456789' WHERE email = 'otro@quantify.local'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _, body) = app.try_login(("23456789", "clave-segura")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["user"]["id"], legacy.as_str());
+}

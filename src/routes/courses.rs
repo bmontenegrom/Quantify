@@ -73,6 +73,18 @@ pub(super) async fn update_user(
         ),
     };
     let mut tx = db::begin_write(&state.pool).await?;
+    if let Some(document) = input.document.as_deref().filter(|d| !d.is_empty()) {
+        let taken: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE username = ?1 AND id <> ?2)",
+        )
+        .bind(document)
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if taken {
+            return Err(AppError::conflict("la cedula es el usuario de otra cuenta"));
+        }
+    }
     if role != db::Role::Admin && db::is_last_admin(&mut tx, &id).await? {
         return Err(AppError::bad_request(
             "no se puede quitar el rol al unico administrador",

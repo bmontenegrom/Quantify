@@ -47,6 +47,8 @@ pub async fn login(
         SELECT id, username, email, display_name, role, password_hash, document, must_change_password
         FROM users
         WHERE lower(email) = ?1 OR lower(username) = ?1 OR document = ?2
+        ORDER BY lower(email) = ?1 OR lower(username) = ?1 DESC
+        LIMIT 1
         "#,
     )
     .bind(&login)
