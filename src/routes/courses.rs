@@ -75,15 +75,14 @@ pub(super) async fn update_user(
     let mut tx = db::begin_write(&state.pool).await?;
     if input.document.as_deref() == Some("") {
         let pending: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND must_change_password = 1 \
-             AND password_hash = '')",
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND (must_change_password = 1 OR email IS NULL))",
         )
         .bind(&id)
         .fetch_one(&mut *tx)
         .await?;
         if pending {
             return Err(AppError::bad_request(
-                "no se puede quitar la cedula antes del primer ingreso: es su clave inicial",
+                "no se puede quitar la cedula de una cuenta sin email o que no completo el primer ingreso",
             ));
         }
     }
@@ -405,7 +404,9 @@ pub(super) async fn remove_group_member(
         &group_course(&state, &headers, &group_id).await?,
     )
     .await?;
-    let removed = db::remove_group_member(&state.pool, &group_id, &input.user_id).await?;
+    let removed = db::remove_group_member(&state.pool, &group_id, &input.user_id)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     if !removed {
         return Err(AppError::not_found("miembro de grupo no encontrado"));
     }
@@ -423,7 +424,9 @@ pub(super) async fn remove_group_member_path(
         &group_course(&state, &headers, &group_id).await?,
     )
     .await?;
-    let removed = db::remove_group_member(&state.pool, &group_id, &user_id).await?;
+    let removed = db::remove_group_member(&state.pool, &group_id, &user_id)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     if !removed {
         return Err(AppError::not_found("miembro de grupo no encontrado"));
     }

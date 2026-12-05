@@ -14,7 +14,7 @@ await withE2E({ port: PORT, dbName: "quantify-importar-ods.db" }, async ({ brows
   await page.click('#course-import-form button[type="submit"]');
   await page.waitForSelector("#course-import-confirm");
   const preview = await page.locator("#course-import-report").textContent();
-  assert(preview.includes("Cuenta nueva: 5"), `debían ser 5 cuentas nuevas: ${preview}`);
+  assert(preview.includes("Cuenta nueva: 6"), `debían ser 6 cuentas nuevas: ${preview}`);
   assert(preview.includes("puede ser la cuenta sin cédula de Estudiante de prueba"), "debía avisar la cuenta sembrada sin cédula");
   assert(preview.includes("Grupos a crear: G1, G2, GX"), "debía avisar los grupos a crear");
 

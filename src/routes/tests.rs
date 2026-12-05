@@ -3571,6 +3571,22 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = app
+        .post(
+            &format!("/users/{id}/password"),
+            &admin,
+            json!({ "password": "reseteada-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            &format!("/users/{id}"),
+            &admin,
+            json!({ "email": "", "display_name": "X", "role": "estudiante", "document": "" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     for password in ["corta", "12345678", "1.234.567-8"] {
         let (status, _) = app
             .post(
@@ -3651,8 +3667,20 @@ async fn an_account_without_document_is_not_duplicated_by_the_import() {
     let (status, _) = app.post(&format!("/users/{maria}"), &admin, edit("")).await;
     assert_eq!(status, StatusCode::OK);
 
+    let colleague = app
+        .new_user(&admin, "ana.silva@quantify.local", "docente")
+        .await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{colleague}"),
+            &admin,
+            json!({ "email": "ana.silva@quantify.local", "display_name": "Ana Silva", "role": "docente" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
     let (_, preview) = app.import_ods(&teacher, &course, false).await;
     assert_eq!(preview["rows"][0]["status"], "aviso");
+    assert_eq!(preview["rows"][2]["status"], "nuevo", "{preview}");
     assert!(
         preview["rows"][0]["message"]
             .as_str()
@@ -3817,6 +3845,21 @@ async fn general_holds_only_students_without_another_group() {
         member,
     )
     .await;
+    assert_eq!(groups_of(&student).await, ["General"]);
+    let general: String =
+        sqlx::query_scalar("SELECT id FROM lab_groups WHERE course_id = ?1 AND name = 'General'")
+            .bind(&course)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{general}/members/remove"),
+            &teacher,
+            json!({ "user_id": student }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(groups_of(&student).await, ["General"]);
 
     app.import_ods(&teacher, &course, true).await;

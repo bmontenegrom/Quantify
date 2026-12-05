@@ -672,6 +672,9 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query("UPDATE users SET email = NULL WHERE email = ''")
+        .execute(pool)
+        .await?;
     sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(email)")
         .execute(pool)
         .await?;

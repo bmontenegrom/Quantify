@@ -371,6 +371,17 @@ pub async fn remove_group_member(
     user_id: &str,
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
+    let general: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lab_groups WHERE id = ?1 AND name = 'General')",
+    )
+    .bind(group_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if general {
+        anyhow::bail!(
+            "General es el grupo de quienes no tienen otro: para sacarlo de ahí, sumalo a otro grupo"
+        );
+    }
     let removed = leave_group(&mut tx, group_id, user_id).await?;
     if removed {
         let course_id = course_of(&mut tx, group_id).await?;

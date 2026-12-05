@@ -64,6 +64,7 @@ fn read_sheet(bytes: &[u8]) -> anyhow::Result<Vec<SheetRow>> {
         .worksheet_range_at(0)
         .context("el ODS no tiene hojas")?
         .context("no se pudo leer la hoja del ODS")?;
+    let first_row = range.start().map_or(0, |(row, _)| row as usize);
     let cells: Vec<Vec<String>> = range
         .rows()
         .map(|row| {
@@ -92,7 +93,7 @@ fn read_sheet(bytes: &[u8]) -> anyhow::Result<Vec<SheetRow>> {
         .skip(start + 1)
         .filter(|(_, row)| row.iter().any(|c| !c.is_empty()))
         .map(|(i, row)| SheetRow {
-            line: i + 1,
+            line: first_row + i + 1,
             group: cell(row, group),
             document: cell(row, document),
             name: cell(row, name),
@@ -177,10 +178,11 @@ struct Undocumented {
 }
 
 async fn undocumented_accounts(conn: &mut SqliteConnection) -> anyhow::Result<Vec<Undocumented>> {
-    let rows: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT display_name, email FROM users WHERE document IS NULL")
-            .fetch_all(&mut *conn)
-            .await?;
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT display_name, email FROM users WHERE document IS NULL AND role = 'estudiante'",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     Ok(rows
         .into_iter()
         .map(|(display_name, email)| Undocumented {
