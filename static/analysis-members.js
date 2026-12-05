@@ -55,11 +55,12 @@ function subgroupOptions(group, selected) {
 
 function moveMarkup(submission, course) {
   if (!course?.groups.length) return "";
-  const current = course.groups.find((g) => g.id === submission.group_id) ?? course.groups[0];
+  const current = course.groups.find((g) => g.id === submission.group_id);
   return `
       <div class="members-add-row report-move">
         <select class="move-group-select" aria-label="Grupo de destino">
-          ${course.groups.map((g) => `<option value="${escapeHtml(g.id)}" ${g.id === current.id ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
+          ${current ? "" : `<option value="" selected>— Elegí un grupo —</option>`}
+          ${course.groups.map((g) => `<option value="${escapeHtml(g.id)}" ${g.id === current?.id ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
         </select>
         <select class="move-subgroup-select" aria-label="Subgrupo de destino">${subgroupOptions(current, submission.subgroup_number)}</select>
         <button type="button" class="move-report-btn">Mover informe</button>
@@ -80,6 +81,7 @@ export function wireMembersEditor(target, submissionId) {
   });
   editor.querySelector(".move-report-btn")?.addEventListener("click", async (event) => {
     const button = event.currentTarget;
+    if (!groupSelect.value) return setStatus("Elegí un grupo.");
     button.disabled = true;
     setStatus("Moviendo...");
     try {

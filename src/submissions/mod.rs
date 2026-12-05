@@ -654,13 +654,11 @@ pub async fn add_report_member(
     if exists.is_none() {
         return Ok(false);
     }
-    if force_accept {
-        if !in_report_group(&mut tx, submission_id, user_id).await? {
-            anyhow::bail!("Agregalo primero al grupo del informe.");
-        }
-        if in_another_report(&mut tx, submission_id, user_id).await? {
-            anyhow::bail!("Ya está en otro informe de esta práctica en el grupo.");
-        }
+    if !in_report_group(&mut tx, submission_id, user_id).await? {
+        anyhow::bail!("Agregalo primero al grupo del informe.");
+    }
+    if in_another_report(&mut tx, submission_id, user_id).await? {
+        anyhow::bail!("Ya está en otro informe de esta práctica en el grupo.");
     }
 
     let now = Utc::now();

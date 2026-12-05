@@ -1647,6 +1647,10 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    let (status, body) = app.post(&members_uri, &teacher, invite(&third_id)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "Agregalo primero al grupo del informe.");
+    app.enroll(&teacher, &course_id, &group_id, &third_id).await;
     let (status, _) = app.post(&members_uri, &teacher, invite(&third_id)).await;
     assert_eq!(status, StatusCode::OK);
     let (_, invitations) = app.get("/submissions/invitations", Some(&third)).await;
@@ -1898,7 +1902,17 @@ async fn moving_a_report_moves_its_members() {
     let (status, body) = app
         .post(&format!("/submissions/{id}/members"), &teacher, invite)
         .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+         VALUES (?1, ?2, 'member', 'pending', ?3)",
+    )
+    .bind(&id)
+    .bind(&outsider_id)
+    .bind(chrono::Utc::now())
+    .execute(&app.pool)
+    .await
+    .unwrap();
     let outsider = app.login(("otro@quantify.local", "clave-segura")).await;
     let (status, body) = app
         .post(&format!("/submissions/{id}/accept"), &outsider, json!({}))
@@ -1974,20 +1988,8 @@ async fn a_student_is_in_one_report_per_practice() {
     assert_eq!(status, StatusCode::OK, "{first}");
     let first = first["id"].as_str().unwrap().to_string();
     let partner = app.login(("socio@quantify.local", "clave-segura")).await;
-    let (status, own) = app
-        .form_submission(&partner, &course_id, &group_id, 2)
-        .await;
-    assert_eq!(status, StatusCode::OK, "{own}");
-
     let members = format!("/submissions/{first}/members");
     let add = |force: bool| json!({ "user_id": partner_id, "force_accept": force });
-    let (status, body) = app.post(&members, &teacher, add(true)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(
-        body["error"],
-        "Ya está en otro informe de esta práctica en el grupo."
-    );
-
     let (status, body) = app.post(&members, &teacher, add(false)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     sqlx::query(
@@ -2007,6 +2009,18 @@ async fn a_student_is_in_one_report_per_practice() {
     app.post(&members, &teacher, add(false)).await;
     assert!(invited().await, "volver a invitar renueva el plazo");
 
+    let (status, own) = app
+        .form_submission(&partner, &course_id, &group_id, 2)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    for force in [true, false] {
+        let (status, body) = app.post(&members, &teacher, add(force)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["error"],
+            "Ya está en otro informe de esta práctica en el grupo."
+        );
+    }
     let (status, body) = app
         .post(&format!("/submissions/{first}/accept"), &partner, json!({}))
         .await;
@@ -2078,6 +2092,9 @@ async fn report_pins_leave_with_the_report() {
         Some(2),
         "la excepción era del docente"
     );
+    let same = json!({ "practice_id": "p1-partes", "assignments": [{ "user_id": pinned_id, "subgroup_number": 2 }] });
+    let (status, body) = app.post(&board, &teacher, same).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     let (status, body) = app
         .delete(&format!("/submissions/{report}"), &student)

@@ -307,7 +307,10 @@ pub async fn assign_subgroups(
                     ON CONFLICT(practice_id, group_id, user_id) DO UPDATE SET
                         subgroup_number = excluded.subgroup_number,
                         self_assigned = FALSE,
-                        report_id = NULL,
+                        report_id = CASE
+                            WHEN practice_subgroup_assignments.subgroup_number = excluded.subgroup_number
+                            THEN practice_subgroup_assignments.report_id
+                        END,
                         updated_at = excluded.updated_at
                     "#,
                 )
