@@ -22,7 +22,7 @@ pub(super) async fn login(
         .unwrap_or("")
         .trim()
         .to_lowercase();
-    let email_key = db::login_document(&email_key).unwrap_or(email_key);
+    let email_key = db::normalize_document(&email_key).unwrap_or(email_key);
 
     let now = Utc::now();
 

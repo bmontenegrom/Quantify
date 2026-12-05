@@ -52,7 +52,7 @@ pub async fn login(
         "#,
     )
     .bind(&login)
-    .bind(crate::users::login_document(&login))
+    .bind(crate::users::normalize_document(&login))
     .fetch_optional(pool)
     .await?;
 

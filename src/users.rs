@@ -119,27 +119,22 @@ pub struct ChangePassword {
     pub new_password: String,
 }
 
-/// La cédula con solo sus dígitos, si tiene entre 6 y 9.
+/// La cédula con solo sus dígitos, si tiene entre 6 y 9 y fuera de ellos solo puntos, guiones o espacios.
 ///
 /// ```
 /// assert_eq!(quantify::users::normalize_document("1.234.567-8").as_deref(), Some("12345678"));
+/// assert_eq!(quantify::users::normalize_document("12345678X"), None);
 /// ```
 pub fn normalize_document(raw: &str) -> Option<String> {
-    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
-    (6..=9).contains(&digits.len()).then_some(digits)
-}
-
-/// La cédula escrita al entrar, si lo ingresado parece una cédula y no un email o un usuario.
-///
-/// ```
-/// assert_eq!(quantify::users::login_document("1.234.567-8").as_deref(), Some("12345678"));
-/// ```
-pub fn login_document(login: &str) -> Option<String> {
-    login
+    let raw = raw.trim();
+    if !raw
         .chars()
         .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | ' '))
-        .then(|| normalize_document(login))
-        .flatten()
+    {
+        return None;
+    }
+    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
+    (6..=9).contains(&digits.len()).then_some(digits)
 }
 
 /// El nombre en minúsculas con mayúscula al inicio de cada palabra.
@@ -175,7 +170,7 @@ pub async fn complete_first_login(
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     let result = sqlx::query(
-        "UPDATE users SET email = ?2, password_hash = ?3, must_change_password = 0 \
+        "UPDATE users SET username = ?2, email = ?2, password_hash = ?3, must_change_password = 0 \
          WHERE id = ?1 AND must_change_password = 1",
     )
     .bind(user_id)

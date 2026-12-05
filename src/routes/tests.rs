@@ -3546,6 +3546,23 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
     assert_eq!(status, StatusCode::OK);
 
     let first = |email: &str, password: &str| json!({ "email": email, "new_password": password });
+    let former = app.new_student(&admin, "antes@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{former}"),
+            &admin,
+            json!({ "email": "", "display_name": "Antes", "role": "estudiante" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            "/auth/first-login",
+            &session,
+            first("antes@quantify.local", "clave-nueva-1"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = app
         .post(
             "/auth/first-login",
