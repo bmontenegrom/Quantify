@@ -150,7 +150,7 @@ pub(super) async fn create_course(
 ) -> Result<Json<db::Course>, AppError> {
     let user = require_staff(&state, &headers).await?;
     let managed = db::managed_institutes(&state.pool, &user).await?;
-    input.institute_id = Some(chosen_institute(input.institute_id.take(), managed)?);
+    input.institute_id = Some(chosen_institute(&state, input.institute_id.take(), managed).await?);
     not_blank(&input.name, "nombre es requerido")?;
     not_blank(&input.term, "periodo es requerido")?;
     Ok(Json(db::create_course(&state.pool, input).await?))

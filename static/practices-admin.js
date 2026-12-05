@@ -799,6 +799,8 @@ function instituteName(id) {
 
 function renderPracticeDirectory() {
   if (!practiceCatalog) return;
+  const editable = new Set(editableInstitutes().map((i) => i.id));
+  const canEdit = (p) => state.user?.role === "admin" || editable.has(p.institute_id);
 
   const rows = state.practices.map((p) => `
     <tr>
@@ -807,8 +809,12 @@ function renderPracticeDirectory() {
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(p.analysis_kind))}</span></td>
       <td>${escapeHtml(p.description)}</td>
       <td class="directory-actions">
-        <button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
-        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>
+        ${
+          canEdit(p)
+            ? `<button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
+        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>`
+            : `<span class="submission-meta">Sin permiso de edición</span>`
+        }
       </td>
     </tr>
   `);

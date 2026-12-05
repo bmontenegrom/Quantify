@@ -144,7 +144,7 @@ async fn target_institute(
     target: InstituteTarget,
 ) -> Result<String, AppError> {
     let allowed = db::practice_institutes(&state.pool, user).await?;
-    chosen_institute(target.institute_id, allowed)
+    chosen_institute(state, target.institute_id, allowed).await
 }
 
 pub(super) async fn create_practice(

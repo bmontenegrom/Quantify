@@ -518,9 +518,16 @@ async fn require_course_manager(
     Ok(user)
 }
 
-fn chosen_institute(requested: Option<String>, allowed: Vec<String>) -> Result<String, AppError> {
+async fn chosen_institute(
+    state: &SharedState,
+    requested: Option<String>,
+    allowed: Vec<String>,
+) -> Result<String, AppError> {
     match requested {
         Some(id) if allowed.contains(&id) => Ok(id),
+        Some(id) if !db::institute_exists(&state.pool, &id).await? => {
+            Err(AppError::not_found("instituto no encontrado"))
+        }
         Some(_) => Err(AppError::forbidden("no administras ese instituto")),
         None if allowed.len() == 1 => Ok(allowed.into_iter().next().unwrap_or_default()),
         None if allowed.is_empty() => Err(AppError::forbidden("no administras ningun instituto")),

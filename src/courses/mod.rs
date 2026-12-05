@@ -452,6 +452,10 @@ pub async fn add_course_staff(
         r#"
         INSERT INTO course_staff (course_id, user_id, manager, created_at)
         SELECT ?1, id, ?3, ?4 FROM users WHERE id = ?2 AND role = 'docente'
+          AND EXISTS (
+            SELECT 1 FROM institute_staff s JOIN courses c ON c.institute_id = s.institute_id
+            WHERE c.id = ?1 AND s.user_id = ?2
+          )
         ON CONFLICT(course_id, user_id) DO UPDATE SET manager = excluded.manager
         "#,
     )
@@ -473,6 +477,10 @@ pub async fn add_plain_course_staff(
         r#"
         INSERT INTO course_staff (course_id, user_id, manager, created_at)
         SELECT ?1, id, 0, ?3 FROM users WHERE id = ?2 AND role = 'docente'
+          AND EXISTS (
+            SELECT 1 FROM institute_staff s JOIN courses c ON c.institute_id = s.institute_id
+            WHERE c.id = ?1 AND s.user_id = ?2
+          )
         ON CONFLICT(course_id, user_id) DO UPDATE SET manager = manager
         "#,
     )

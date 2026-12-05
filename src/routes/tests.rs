@@ -3083,6 +3083,9 @@ async fn an_institute_manager_runs_its_courses_staff_and_practices() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
+    let missing = json!({ "name": "X", "term": "2026", "institute_id": "no-existe" });
+    let (status, _) = app.post("/academic/courses", &admin, missing).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let course = json!({ "name": "Química I", "term": "2026", "institute_id": "instituto" });
     let (status, _) = app.post("/academic/courses", &teacher, course).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
