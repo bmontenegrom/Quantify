@@ -1,5 +1,7 @@
 use super::{
-    current_user, ensure_submission_access, require_manager, require_staff, Health, SharedState,
+    chosen_institute, current_user, ensure_sees_practice, ensure_submission_access,
+    require_manager, require_practice_editor, require_practice_viewer, require_staff, Health,
+    SharedState,
 };
 use crate::{
     computation, db,
@@ -94,7 +96,7 @@ pub(super) async fn serialize_practice_edits(
         .into_response();
     };
     let (parts, body) = request.into_parts();
-    if let Err(error) = require_manager(&state, &parts.headers).await {
+    if let Err(error) = require_practice_editor(&state, &parts.headers, &practice_id).await {
         return error.into_response();
     }
     let mut buffered = axum::extract::Request::new(body);
@@ -130,21 +132,49 @@ fn validate_practice_name(name: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct InstituteTarget {
+    #[serde(default)]
+    institute_id: Option<String>,
+}
+
+async fn target_institute(
+    state: &SharedState,
+    user: &db::AuthUser,
+    target: InstituteTarget,
+) -> Result<String, AppError> {
+    let allowed = db::practice_institutes(&state.pool, user).await?;
+    chosen_institute(target.institute_id, allowed)
+}
+
+async fn place_practice(
+    state: &SharedState,
+    practice: db::Practice,
+    institute: String,
+) -> Result<Json<db::Practice>, AppError> {
+    db::set_practice_institute(&state.pool, &practice.id, &institute).await?;
+    Ok(Json(db::Practice {
+        institute_id: Some(institute),
+        ..practice
+    }))
+}
+
 pub(super) async fn create_practice(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    Query(target): Query<InstituteTarget>,
     Json(input): Json<practices::NewPracticeInput>,
 ) -> Result<Json<db::Practice>, AppError> {
     let user = require_manager(&state, &headers).await?;
+    let institute = target_institute(&state, &user, target).await?;
     validate_practice_name(&input.name)?;
     if !ANALYSIS_KINDS.contains(&input.analysis_kind.trim()) {
         return Err(AppError::bad_request(
             "analysis_kind debe ser estadistico, regresion_lineal o curva",
         ));
     }
-    Ok(Json(
-        practices::create_practice(&state.pool, &input, &user.id).await?,
-    ))
+    let practice = practices::create_practice(&state.pool, &input, &user.id).await?;
+    place_practice(&state, practice, institute).await
 }
 
 pub(super) async fn update_practice(
@@ -199,7 +229,7 @@ pub(super) async fn export_practice(
     Path(id): Path<String>,
     Query(query): Query<ExportQuery>,
 ) -> Result<Json<practices::PracticeTemplate>, AppError> {
-    require_staff(&state, &headers).await?;
+    require_practice_viewer(&state, &headers, &id).await?;
     if let Some(template) = practices::export_template(&state.pool, &id, query.version).await? {
         return Ok(Json(template));
     }
@@ -216,9 +246,11 @@ pub(super) async fn export_practice(
 pub(super) async fn import_practice(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    Query(target): Query<InstituteTarget>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<db::Practice>, AppError> {
     let user = require_manager(&state, &headers).await?;
+    let institute = target_institute(&state, &user, target).await?;
     let not_a_template =
         || AppError::bad_request("El archivo no es una práctica exportada de Quantify.");
     let version = body
@@ -235,9 +267,8 @@ pub(super) async fn import_practice(
     })?;
     practices::check_template(&template).map_err(AppError::bad_request)?;
     validate_template_items(&template)?;
-    Ok(Json(
-        practices::import_template(&state.pool, &template, &user.id).await?,
-    ))
+    let practice = practices::import_template(&state.pool, &template, &user.id).await?;
+    place_practice(&state, practice, institute).await
 }
 
 #[derive(Debug, Serialize)]
@@ -273,16 +304,17 @@ pub(super) async fn create_from_library(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(key): Path<String>,
+    Query(target): Query<InstituteTarget>,
 ) -> Result<Json<db::Practice>, AppError> {
     let user = require_manager(&state, &headers).await?;
+    let institute = target_institute(&state, &user, target).await?;
     let mut template = practices::library_template(&key)
         .ok_or_else(|| AppError::not_found("plantilla no encontrada"))??;
     practices::check_template(&template).map_err(AppError::bad_request)?;
     validate_template_items(&template)?;
     template.name = format!("{} (desde plantilla)", template.name);
-    Ok(Json(
-        practices::import_template(&state.pool, &template, &user.id).await?,
-    ))
+    let practice = practices::import_template(&state.pool, &template, &user.id).await?;
+    place_practice(&state, practice, institute).await
 }
 
 fn validate_template_items(t: &practices::PracticeTemplate) -> Result<(), AppError> {
@@ -649,7 +681,7 @@ pub(super) async fn practice_problems(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Problem>>, AppError> {
-    require_staff(&state, &headers).await?;
+    require_practice_viewer(&state, &headers, &id).await?;
     let def = load_definition(&state, &id).await?;
     let mut problems = draft_problems(&def);
     problems.extend(unit_warnings(&def));
@@ -853,7 +885,7 @@ pub(super) async fn practice_draft_changes(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Option<practices::DraftChanges>>, AppError> {
-    require_staff(&state, &headers).await?;
+    require_practice_viewer(&state, &headers, &id).await?;
     Ok(Json(practices::draft_changes(&state.pool, &id).await?))
 }
 
@@ -982,7 +1014,7 @@ async fn ensure_student_can_see(
     allowed: &[&str],
 ) -> Result<(), AppError> {
     if user.role.is_staff() {
-        return Ok(());
+        return ensure_sees_practice(state, user, practice_id).await;
     }
     match practices::practice(&state.pool, practice_id).await? {
         Some(p) if allowed.contains(&p.status.as_str()) => Ok(()),
@@ -5812,7 +5844,12 @@ mod tests {
             })
         };
         let import = |headers: HeaderMap, symbol: &str| {
-            import_practice(State(state.clone()), headers, Json(template(symbol)))
+            import_practice(
+                State(state.clone()),
+                headers,
+                Query(InstituteTarget::default()),
+                Json(template(symbol)),
+            )
         };
         let status = |r: Result<Json<db::Practice>, AppError>| {
             r.err()
@@ -5851,10 +5888,15 @@ mod tests {
             let state = state.clone();
             let headers = teacher.clone();
             async move {
-                let practice = import_practice(State(state.clone()), headers, Json(body))
-                    .await
-                    .unwrap_or_else(|e| panic!("{}", e.message()))
-                    .0;
+                let practice = import_practice(
+                    State(state.clone()),
+                    headers,
+                    Query(InstituteTarget::default()),
+                    Json(body),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{}", e.message()))
+                .0;
                 let def = practices::definition(&state.pool, &practice.id)
                     .await
                     .unwrap()
@@ -5917,6 +5959,7 @@ mod tests {
         let not_a_template = import_practice(
             State(state.clone()),
             teacher.clone(),
+            Query(InstituteTarget::default()),
             Json(serde_json::json!({"instruments": []})),
         )
         .await
@@ -5927,6 +5970,7 @@ mod tests {
         let future = import_practice(
             State(state.clone()),
             teacher.clone(),
+            Query(InstituteTarget::default()),
             Json(serde_json::json!({"schema_version": 2, "quantities": {"otra": "forma"}})),
         )
         .await
@@ -5935,6 +5979,7 @@ mod tests {
         let typo = import_practice(
             State(state.clone()),
             teacher.clone(),
+            Query(InstituteTarget::default()),
             Json(serde_json::json!({"schema_version": 1, "name": "X", "quantities": {"otra": "forma"}})),
         )
         .await
@@ -5946,16 +5991,21 @@ mod tests {
             .0;
         assert_eq!(library.len(), practices::LIBRARY.len());
         for (key, _) in practices::LIBRARY {
-            let created =
-                create_from_library(State(state.clone()), teacher.clone(), Path(key.to_string()))
-                    .await
-                    .unwrap_or_else(|e| panic!("{key}: {}", e.message()));
+            let created = create_from_library(
+                State(state.clone()),
+                teacher.clone(),
+                Path(key.to_string()),
+                Query(InstituteTarget::default()),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{key}: {}", e.message()));
             assert!(created.name.ends_with("(desde plantilla)"), "{key}");
         }
         let from_library = create_from_library(
             State(state.clone()),
             teacher.clone(),
             Path("fluidos-1".into()),
+            Query(InstituteTarget::default()),
         )
         .await
         .unwrap()
@@ -5965,7 +6015,8 @@ mod tests {
         assert!(create_from_library(
             State(state.clone()),
             teacher.clone(),
-            Path("no-existe".into())
+            Path("no-existe".into()),
+            Query(InstituteTarget::default())
         )
         .await
         .is_err());
@@ -6005,6 +6056,7 @@ mod tests {
             let imported = import_practice(
                 State(state.clone()),
                 teacher.clone(),
+                Query(InstituteTarget::default()),
                 Json(serde_json::to_value(exported).unwrap()),
             )
             .await

@@ -33,6 +33,7 @@ impl TestApp {
     async fn new() -> Self {
         let (pool, dir) = crate::computation::tests::setup().await;
         crate::computation::tests::p1_partes(&pool).await;
+        crate::db::assign_default_institute(&pool).await.unwrap();
         let app = api_router(test_state(pool.clone(), &dir));
         TestApp {
             app,
@@ -163,7 +164,18 @@ impl TestApp {
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{user}");
-        user["id"].as_str().unwrap().to_string()
+        let id = user["id"].as_str().unwrap().to_string();
+        if role == "docente" {
+            let (status, body) = self
+                .post(
+                    "/academic/institutes/instituto/staff",
+                    session,
+                    json!({ "user_id": id }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        id
     }
 
     async fn enroll(&self, teacher: &Session, course_id: &str, group_id: &str, user_id: &str) {
@@ -192,12 +204,21 @@ impl TestApp {
             .post(
                 "/academic/courses",
                 &admin,
-                json!({ "name": "Física", "term": "2026" }),
+                json!({ "name": "Física", "term": "2026", "institute_id": "instituto" }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{course}");
         let course_id = course["id"].as_str().unwrap().to_string();
         let staff = self.user_id(&admin, staff_email).await;
+        let institute = course["institute_id"].as_str().unwrap();
+        let (status, body) = self
+            .post(
+                &format!("/academic/institutes/{institute}/staff"),
+                &admin,
+                json!({ "user_id": staff }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
         let (status, body) = self
             .post(
                 &format!("/academic/courses/{course_id}/staff"),
@@ -3023,4 +3044,158 @@ async fn missing_courses_and_submissions_are_not_found() {
             .await;
         assert_eq!(status, expected);
     }
+}
+
+#[tokio::test]
+async fn an_institute_manager_runs_its_courses_staff_and_practices() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let teacher_id = app.user_id(&admin, TEACHER.0).await;
+    let (status, institute) = app
+        .post("/academic/institutes", &admin, json!({ "name": "Química" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{institute}");
+    let institute = institute["id"].as_str().unwrap().to_string();
+    let staff_url = format!("/academic/institutes/{institute}/staff");
+    let (status, _) = app
+        .post(
+            &staff_url,
+            &admin,
+            json!({ "user_id": teacher_id, "manager": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let course = json!({ "name": "Química I", "term": "2026", "institute_id": "instituto" });
+    let (status, _) = app.post("/academic/courses", &teacher, course).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, course) = app
+        .post(
+            "/academic/courses",
+            &teacher,
+            json!({ "name": "Química I", "term": "2026" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{course}");
+    assert_eq!(course["institute_id"], institute.as_str());
+    let course = course["id"].as_str().unwrap().to_string();
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let listed = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == course.as_str())
+        .unwrap();
+    assert_eq!(listed["can_manage"], true);
+
+    let colleague = app
+        .new_user(&admin, "colega@quantify.local", "docente")
+        .await;
+    let course_staff = format!("/academic/courses/{course}/staff");
+    let (status, _) = app
+        .post(&course_staff, &teacher, json!({ "user_id": colleague }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post(
+            &staff_url,
+            &teacher,
+            json!({ "user_id": colleague, "manager": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(&staff_url, &teacher, json!({ "user_id": colleague }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            &course_staff,
+            &teacher,
+            json!({ "user_id": colleague, "manager": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, practice) = app
+        .post(
+            &format!("/practices?institute_id={institute}"),
+            &teacher,
+            json!({ "name": "Titulación", "analysis_kind": "estadistico" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{practice}");
+    assert_eq!(practice["institute_id"], institute.as_str());
+    let practice = practice["id"].as_str().unwrap().to_string();
+    let colleague_session = app.login(("colega@quantify.local", "clave-segura")).await;
+    let rename = json!({ "name": "Titulación ácido-base" });
+    let (status, _) = app
+        .post(
+            &format!("/practices/{practice}"),
+            &colleague_session,
+            rename.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let other = app.new_user(&admin, "otro@quantify.local", "docente").await;
+    let other_course = app.new_course("otro@quantify.local").await;
+    let other_session = app.login(("otro@quantify.local", "clave-segura")).await;
+    let (status, _) = app
+        .post(&format!("/practices/{practice}"), &other_session, rename)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .get(
+            &format!("/practices/{practice}/problems"),
+            Some(&other_session),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, practices) = app.get("/practices", Some(&other_session)).await;
+    assert!(practices
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["id"] != practice.as_str()));
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course}/practices"),
+            &teacher,
+            json!({ "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post(&course_staff, &teacher, json!({ "user_id": other }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{other_course}/groups"),
+            &teacher,
+            json!({ "name": "Grupo X" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = app
+        .post(
+            &format!("{staff_url}/remove"),
+            &teacher,
+            json!({ "user_id": colleague }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&colleague_session)).await;
+    assert!(context["courses"].as_array().unwrap().is_empty());
+    let (status, _) = app
+        .post(
+            &format!("{staff_url}/remove"),
+            &teacher,
+            json!({ "user_id": teacher_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

@@ -121,7 +121,7 @@ pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::R
         return Ok(false);
     }
     let (manages,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM course_staff WHERE user_id = ?1 AND manager = 1)",
+        "SELECT EXISTS (SELECT 1 FROM course_staff WHERE user_id = ?1 AND manager = 1)          OR EXISTS (SELECT 1 FROM institute_staff WHERE user_id = ?1 AND manager = 1)",
     )
     .bind(&user.id)
     .fetch_one(pool)
@@ -276,10 +276,12 @@ pub async fn update_user(
         return Ok(None);
     }
     if role != Role::Docente.as_str() {
-        sqlx::query("DELETE FROM course_staff WHERE user_id = ?1")
-            .bind(user_id)
-            .execute(&mut *conn)
-            .await?;
+        for sql in [
+            "DELETE FROM course_staff WHERE user_id = ?1",
+            "DELETE FROM institute_staff WHERE user_id = ?1",
+        ] {
+            sqlx::query(sql).bind(user_id).execute(&mut *conn).await?;
+        }
     }
 
     Ok(Some(

@@ -57,10 +57,14 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - Cursos, grupos, subgrupos (con nombre opcional, que ponen sus integrantes o el docente; el docente los asigna en un tablero por grupo, con arrastrar, "Repartir" y excepciones por práctica), estudiantes y prácticas habilitadas por curso.
 - Mover un informe a otro grupo o subgrupo desde la entrega: sus integrantes se mueven con él para esa práctica y se invita al subgrupo de destino. Un estudiante que ya entregó una práctica queda en el subgrupo de ese informe aunque el docente le cambie el habitual. Cada estudiante integra un solo informe por práctica en el curso.
 - Roles admin, docente y estudiante.
-- Personal docente por curso: cada curso tiene sus docentes, y en cada uno el admin marca quién lo
-  administra (estructura del curso y prácticas) y quién es docente común (revisión, notas y
-  grupos). Un docente solo ve los cursos donde está asignado, y puede administrar uno y ser
-  docente común en otro.
+- Institutos o cátedras: cada curso y cada práctica pertenecen a un instituto. El admin crea los
+  institutos y nombra a quién los administra; quien administra un instituto crea sus cursos, suma
+  docentes al instituto y administra todos sus cursos. El catálogo de prácticas es por instituto
+  (las plantillas de la biblioteca y exportar/importar sirven para compartirlas).
+- Personal docente por curso: cada curso tiene sus docentes, elegidos entre los del instituto, y en
+  cada uno el admin o quien administra el instituto marca quién lo administra (estructura del curso
+  y prácticas) y quién es docente común (revisión, notas y grupos). Un docente solo ve los cursos
+  donde está asignado, y puede administrar uno y ser docente común en otro.
 - Revisión docente de cada entrega; el docente puede habilitar que el alumno vea el cálculo
   automático y compare sus propios resultados, con una tolerancia por mensurando.
 - Notas por curso: preguntas, informes y parciales, con normalización a un total.

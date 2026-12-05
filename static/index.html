@@ -224,15 +224,21 @@
 
         <section id="course-workspace" class="panel hidden" data-course-scope></section>
 
+        <section id="institute-panel" class="panel hidden"></section>
+
         <section class="panel catalog-panel">
           <div class="list-head">
             <h3>Directorio de cursos</h3>
             <span id="admin-status" class="submission-meta"></span>
           </div>
-          <details class="add-panel admin-only">
+          <details id="course-create-panel" class="add-panel hidden">
             <summary>Nuevo curso</summary>
             <p class="submission-meta">Después de crearlo, asignale el personal docente desde la ficha del curso.</p>
             <form id="course-create-form" class="detail-form detail-form-grid">
+              <label id="course-institute-field">
+                Instituto
+                <select name="institute_id"></select>
+              </label>
               <label>
                 Nombre
                 <input name="name" required placeholder="Física 103" />

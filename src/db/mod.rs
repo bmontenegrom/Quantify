@@ -16,6 +16,7 @@ mod schema;
 pub(crate) use password::{
     digest_password, hash_password, verify_password, VerifyResult, MIN_PASSWORD_LEN,
 };
+pub(crate) use schema::assign_default_institute;
 pub use schema::migrate;
 pub(crate) use schema::DISPLAY_SYMBOL_TABLES;
 
@@ -134,9 +135,10 @@ pub struct Practice {
     pub description: String,
     pub analysis_kind: Option<String>,
     pub status: String,
+    pub institute_id: Option<String>,
 }
 
-pub(crate) const PRACTICE_COLS: &str = "id, name, description, analysis_kind, status";
+pub(crate) const PRACTICE_COLS: &str = "id, name, description, analysis_kind, status, institute_id";
 
 fn default_true() -> bool {
     true
@@ -450,7 +452,7 @@ async fn seed_course(pool: &SqlitePool, enable_library: bool) -> anyhow::Result<
         .await?;
     }
 
-    Ok(())
+    assign_default_institute(pool).await
 }
 
 #[cfg(test)]
@@ -466,6 +468,18 @@ async fn add_test_teacher_to_course(conn: &mut sqlx::SqliteConnection) -> anyhow
         r#"
         INSERT INTO course_staff (course_id, user_id, manager, created_at)
         SELECT ?1, id, 1, ?2 FROM users WHERE email = 'docente@quantify.local'
+        ON CONFLICT DO NOTHING
+        "#,
+    )
+    .bind(TEST_COURSE_ID)
+    .bind(Utc::now())
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO institute_staff (institute_id, user_id, manager, created_at)
+        SELECT c.institute_id, u.id, 0, ?2 FROM courses c, users u
+        WHERE c.id = ?1 AND u.email = 'docente@quantify.local'
         ON CONFLICT DO NOTHING
         "#,
     )
@@ -622,13 +636,20 @@ pub async fn practices(pool: &SqlitePool) -> anyhow::Result<Vec<Practice>> {
     Ok(rows)
 }
 
-pub async fn practices_for_role(
+pub async fn practices_for_user(
     pool: &SqlitePool,
-    role: crate::users::Role,
+    user: &crate::users::AuthUser,
 ) -> anyhow::Result<Vec<Practice>> {
     let mut all = practices(pool).await?;
-    if !role.is_staff() {
+    if !user.role.is_staff() {
         all.retain(|p| p.status == "publicada");
+    } else if user.role != crate::users::Role::Admin {
+        let visible = crate::courses::visible_institutes(pool, user).await?;
+        all.retain(|p| {
+            p.institute_id
+                .as_ref()
+                .is_some_and(|id| visible.contains(id))
+        });
     }
     Ok(all)
 }
@@ -832,6 +853,27 @@ mod tests {
             1
         );
         assert_eq!(count(&pool, "SELECT COUNT(*) FROM course_staff").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM institutes").await, 1);
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM courses WHERE institute_id = 'instituto'"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM institute_staff WHERE user_id = 'd' AND manager = 0"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM institute_staff").await,
+            1
+        );
     }
 
     #[tokio::test]

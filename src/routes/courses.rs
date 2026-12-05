@@ -1,7 +1,7 @@
 use super::{
-    current_user, email_taken, found, group_course, is_valid_email, not_blank,
-    require_course_manager, require_course_staff, require_manager, validate_password, Health,
-    SharedState,
+    chosen_institute, current_user, email_taken, found, group_course, is_valid_email, not_blank,
+    require_admin, require_course_manager, require_course_staff, require_manager, require_staff,
+    validate_password, Health, SharedState,
 };
 use crate::{db, error::AppError};
 use axum::{
@@ -146,12 +146,96 @@ pub(super) async fn academic_context(
 pub(super) async fn create_course(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    Json(input): Json<db::CreateCourse>,
+    Json(mut input): Json<db::CreateCourse>,
 ) -> Result<Json<db::Course>, AppError> {
-    super::require_admin(&state, &headers).await?;
+    let user = require_staff(&state, &headers).await?;
+    let managed = db::managed_institutes(&state.pool, &user).await?;
+    input.institute_id = Some(chosen_institute(input.institute_id.take(), managed)?);
     not_blank(&input.name, "nombre es requerido")?;
     not_blank(&input.term, "periodo es requerido")?;
     Ok(Json(db::create_course(&state.pool, input).await?))
+}
+
+pub(super) async fn create_institute(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(input): Json<db::InstituteInput>,
+) -> Result<Json<db::Institute>, AppError> {
+    require_admin(&state, &headers).await?;
+    not_blank(&input.name, "nombre es requerido")?;
+    Ok(Json(db::create_institute(&state.pool, &input.name).await?))
+}
+
+pub(super) async fn rename_institute(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<db::InstituteInput>,
+) -> Result<Json<Health>, AppError> {
+    require_admin(&state, &headers).await?;
+    not_blank(&input.name, "nombre es requerido")?;
+    if !db::rename_institute(&state.pool, &id, &input.name).await? {
+        return Err(AppError::not_found("instituto no encontrado"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+async fn require_institute_manager(
+    state: &SharedState,
+    headers: &HeaderMap,
+    institute_id: &str,
+) -> Result<db::AuthUser, AppError> {
+    let user = require_staff(state, headers).await?;
+    if !db::institute_exists(&state.pool, institute_id).await? {
+        return Err(AppError::not_found("instituto no encontrado"));
+    }
+    if !db::is_institute_manager(&state.pool, &user, institute_id).await? {
+        return Err(AppError::forbidden("no administras este instituto"));
+    }
+    Ok(user)
+}
+
+pub(super) async fn add_institute_staff(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<StaffInput>,
+) -> Result<Json<Health>, AppError> {
+    let user = require_institute_manager(&state, &headers, &id).await?;
+    let manager = if user.role == crate::users::Role::Admin {
+        Some(input.manager)
+    } else if input.manager {
+        return Err(AppError::forbidden(
+            "solo un admin define quien administra el instituto",
+        ));
+    } else {
+        None
+    };
+    if !db::add_institute_staff(&state.pool, &id, &input.user_id, manager).await? {
+        return Err(AppError::bad_request(
+            "solo se agregan docentes al instituto",
+        ));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+pub(super) async fn remove_institute_staff(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<db::AddGroupMember>,
+) -> Result<Json<Health>, AppError> {
+    let user = require_institute_manager(&state, &headers, &id).await?;
+    let only_plain = user.role != crate::users::Role::Admin;
+    if db::remove_institute_staff(&state.pool, &id, &input.user_id, only_plain).await? {
+        return Ok(Json(Health { status: "ok" }));
+    }
+    match db::institute_manager_flag(&state.pool, &id, &input.user_id).await? {
+        Some(true) => Err(AppError::forbidden(
+            "solo un admin quita a quien administra el instituto",
+        )),
+        _ => Err(AppError::not_found("el docente no es del instituto")),
+    }
 }
 
 pub(super) async fn update_course(
@@ -382,6 +466,11 @@ pub(super) async fn enable_course_practice(
     Json(input): Json<db::SetCoursePractice>,
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
+    if db::institute_of_practice(&state.pool, &input.practice_id).await?
+        != db::institute_of_course(&state.pool, &course_id).await?
+    {
+        return Err(AppError::bad_request("la practica es de otro instituto"));
+    }
     if !db::enable_course_practice(&state.pool, &course_id, input).await? {
         return Err(AppError::bad_request(
             "Solo se puede habilitar una practica publicada (no un borrador ni una archivada).",
@@ -426,7 +515,15 @@ pub(super) async fn add_course_staff(
             "solo se agregan docentes al personal",
         ));
     }
-    let added = if user.role == crate::users::Role::Admin {
+    let institute = db::institute_of_course(&state.pool, &course_id)
+        .await?
+        .unwrap_or_default();
+    if !db::in_institute_staff(&state.pool, &institute, &input.user_id).await? {
+        return Err(AppError::bad_request(
+            "el docente no es del instituto del curso",
+        ));
+    }
+    let added = if db::is_institute_manager(&state.pool, &user, &institute).await? {
         db::add_course_staff(&state.pool, &course_id, &input.user_id, input.manager).await?
     } else if input.manager {
         return Err(AppError::forbidden(
@@ -450,7 +547,10 @@ pub(super) async fn remove_course_staff(
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
-    let only_plain = user.role != crate::users::Role::Admin;
+    let institute = db::institute_of_course(&state.pool, &course_id)
+        .await?
+        .unwrap_or_default();
+    let only_plain = !db::is_institute_manager(&state.pool, &user, &institute).await?;
     if db::remove_course_staff(&state.pool, &course_id, &input.user_id, only_plain).await? {
         return Ok(Json(Health { status: "ok" }));
     }

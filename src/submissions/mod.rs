@@ -301,6 +301,10 @@ pub async fn submission_list_for_user(
             WHERE ?1 = 'admin' OR EXISTS (
                 SELECT 1 FROM course_staff cs
                 WHERE cs.user_id = ?2 AND cs.course_id = COALESCE(s.course_id, g.course_id)
+            ) OR EXISTS (
+                SELECT 1 FROM institute_staff ist JOIN courses c ON c.institute_id = ist.institute_id
+                WHERE ist.user_id = ?2 AND ist.manager = 1
+                  AND c.id = COALESCE(s.course_id, g.course_id)
             )
             ORDER BY s.course, s.group_name, s.submitted_at DESC
             "#

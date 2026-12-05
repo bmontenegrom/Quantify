@@ -22,7 +22,150 @@ document.querySelector("#course-create-form")?.addEventListener("submit", async 
   }
 });
 
+function institutes() {
+  return state.academic?.institutes ?? [];
+}
+
+function managedInstitutes() {
+  return institutes().filter((institute) => institute.can_manage);
+}
+
+function instituteOptions(list) {
+  return list.map((i) => `<option value="${escapeHtml(i.id)}">${escapeHtml(i.name)}</option>`).join("");
+}
+
+function renderCourseCreate() {
+  const panel = document.querySelector("#course-create-panel");
+  if (!panel) return;
+  const managed = managedInstitutes();
+  panel.classList.toggle("hidden", managed.length === 0);
+  const select = panel.querySelector('select[name="institute_id"]');
+  const current = select.value;
+  select.innerHTML = instituteOptions(managed);
+  if (managed.some((i) => i.id === current)) select.value = current;
+  panel.querySelector("#course-institute-field").classList.toggle("hidden", managed.length < 2);
+}
+
+function renderInstitute(institute, isAdmin) {
+  const inInstitute = new Set(institute.staff.map((member) => member.id));
+  const available = (state.academic?.teachers ?? []).filter((teacher) => !inInstitute.has(teacher.id));
+  const rows = institute.staff.map(
+    (member) => `
+      <tr>
+        <td class="directory-primary"><strong>${escapeHtml(member.display_name)}</strong> <span class="submission-meta">${escapeHtml(member.email)}</span></td>
+        <td><span class="chip">${member.manager ? "Administra el instituto" : "Docente"}</span></td>
+        <td class="directory-actions">
+          ${isAdmin ? `<button type="button" data-institute-manager data-manager="${member.manager}" data-user-id="${escapeHtml(member.id)}">${member.manager ? "Quitar administración" : "Hacer administrador"}</button>` : ""}
+          ${isAdmin || !member.manager ? `<button type="button" class="btn-danger" data-institute-remove data-user-id="${escapeHtml(member.id)}">Quitar</button>` : ""}
+        </td>
+      </tr>
+    `,
+  );
+  return `
+    <details class="add-panel" data-institute-id="${escapeHtml(institute.id)}"${state.openInstituteId === institute.id ? " open" : ""}>
+      <summary>${escapeHtml(institute.name)} <span class="submission-meta">${institute.staff.length} docentes</span></summary>
+      ${
+        isAdmin
+          ? `<form data-institute-rename class="detail-form compact">
+              <label>Nombre <input name="name" value="${escapeHtml(institute.name)}" required /></label>
+              <div class="detail-actions"><button type="submit">Guardar</button></div>
+            </form>`
+          : ""
+      }
+      ${
+        rows.length
+          ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
+          : `<p class="submission-meta">El instituto no tiene docentes.</p>`
+      }
+      <form data-institute-add class="detail-form compact">
+        <label>
+          Agregar docente
+          <select name="user_id" ${available.length ? "" : "disabled"}>
+            ${
+              available.length
+                ? available.map((teacher) => `<option value="${escapeHtml(teacher.id)}">${escapeHtml(teacher.display_name)}</option>`).join("")
+                : `<option value="">Sin docentes disponibles</option>`
+            }
+          </select>
+        </label>
+        ${isAdmin ? `<label class="checkbox-field"><input type="checkbox" name="manager" /> Administra el instituto</label>` : ""}
+        <div class="detail-actions">
+          <button type="submit" ${available.length ? "" : "disabled"}>Agregar</button>
+        </div>
+      </form>
+    </details>
+  `;
+}
+
+function renderInstitutePanel() {
+  const panel = document.querySelector("#institute-panel");
+  if (!panel) return;
+  const isAdmin = state.user?.role === "admin";
+  const managed = managedInstitutes();
+  panel.classList.toggle("hidden", Boolean(state.activeCourseId) || (!isAdmin && managed.length === 0));
+  panel.innerHTML = `
+    <div class="list-head">
+      <h3>Institutos</h3>
+      <span class="submission-meta">${escapeHtml(state.instituteStatus)}</span>
+    </div>
+    <p class="submission-meta">Quien administra un instituto crea sus cursos, elige a sus docentes y edita sus prácticas.</p>
+    ${managed.map((institute) => renderInstitute(institute, isAdmin)).join("")}
+    ${
+      isAdmin
+        ? `<form id="institute-create-form" class="detail-form compact">
+            <label>Nuevo instituto o cátedra <input name="name" required placeholder="Instituto de Física" /></label>
+            <div class="detail-actions"><button type="submit">Crear</button></div>
+          </form>`
+        : ""
+    }
+  `;
+  panel.querySelector("#institute-create-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = new FormData(event.currentTarget).get("name");
+    changeInstitute("/api/academic/institutes", { name }, "Instituto creado");
+  });
+  panel.querySelectorAll("[data-institute-id]").forEach((box) => {
+    const id = box.dataset.instituteId;
+    const url = `/api/academic/institutes/${encodeURIComponent(id)}`;
+    box.addEventListener("toggle", () => {
+      if (box.open) state.openInstituteId = id;
+    });
+    box.querySelector("[data-institute-rename]")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      changeInstitute(url, { name: new FormData(event.currentTarget).get("name") }, "Instituto renombrado");
+    });
+    box.querySelector("[data-institute-add]")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      changeInstitute(`${url}/staff`, { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado al instituto");
+    });
+    box.querySelectorAll("[data-institute-remove]").forEach((button) => {
+      button.addEventListener("click", () => changeInstitute(`${url}/staff/remove`, { user_id: button.dataset.userId }, "Docente quitado del instituto"));
+    });
+    box.querySelectorAll("[data-institute-manager]").forEach((button) => {
+      const manager = button.dataset.manager !== "true";
+      button.addEventListener("click", () =>
+        changeInstitute(`${url}/staff`, { user_id: button.dataset.userId, manager }, manager ? "Ahora administra el instituto" : "Ya no administra el instituto"),
+      );
+    });
+  });
+}
+
+async function changeInstitute(url, body, done) {
+  try {
+    state.instituteStatus = "";
+    await postJson(url, body);
+    state.instituteStatus = done;
+    await refreshAcademic(done);
+  } catch (error) {
+    state.instituteStatus = error.message;
+    renderCoursesPage();
+  }
+}
+
 export function renderCoursesPage() {
+  renderCourseCreate();
+  renderInstitutePanel();
   renderCourseDirectory(state.academic?.courses ?? []);
   if (!courseWorkspace) return;
 
@@ -208,7 +351,9 @@ function renderCourseGroupForm(course) {
 
 function renderCoursePracticesPanel(course) {
   const enabled = new Set(course.practices.map((practice) => practice.id));
-  const available = state.practices.filter((practice) => practice.status === "publicada" && !enabled.has(practice.id));
+  const available = state.practices.filter(
+    (practice) => practice.status === "publicada" && practice.institute_id === course.institute_id && !enabled.has(practice.id),
+  );
   const rows = course.practices.map(
     (practice) => `
       <tr>
@@ -248,8 +393,9 @@ function renderCoursePracticesPanel(course) {
 }
 
 function renderCourseStaffPanel(course) {
-  const isAdmin = state.user?.role === "admin";
-  const teachers = state.academic?.teachers ?? [];
+  const institute = institutes().find((item) => item.id === course.institute_id);
+  const isAdmin = Boolean(institute?.can_manage);
+  const teachers = institute?.staff ?? [];
   const inCourse = new Set(course.staff.map((member) => member.id));
   const available = teachers.filter((teacher) => !inCourse.has(teacher.id));
   const rows = course.staff.map(

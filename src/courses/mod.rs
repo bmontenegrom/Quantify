@@ -7,9 +7,11 @@ use crate::db::Practice;
 use crate::users::{AuthUser, Role};
 
 mod group;
+mod institute;
 mod subgroup;
 
 pub use group::*;
+pub use institute::*;
 pub use subgroup::*;
 
 #[derive(Debug, Serialize, FromRow)]
@@ -20,6 +22,7 @@ pub struct Course {
     pub active: bool,
     pub submission_edit_hours: f64,
     pub acceptance_window_hours: f64,
+    pub institute_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -30,6 +33,7 @@ pub struct CourseSummary {
     pub active: bool,
     pub submission_edit_hours: f64,
     pub acceptance_window_hours: f64,
+    pub institute_id: Option<String>,
     pub members: Vec<AuthUser>,
     pub staff: Vec<StaffMember>,
     pub can_manage: bool,
@@ -49,6 +53,7 @@ pub struct StaffMember {
 #[derive(Debug, Serialize)]
 pub struct AcademicContext {
     pub can_manage: bool,
+    pub institutes: Vec<InstituteSummary>,
     pub courses: Vec<CourseSummary>,
     pub practices: Vec<Practice>,
     pub students: Vec<AuthUser>,
@@ -60,6 +65,8 @@ pub struct AcademicContext {
 pub struct CreateCourse {
     pub name: String,
     pub term: String,
+    #[serde(default)]
+    pub institute_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,8 +100,9 @@ pub async fn academic_context(
 
     Ok(AcademicContext {
         can_manage,
+        institutes: institute_summaries(pool, user).await?,
         courses,
-        practices: crate::db::practices_for_role(pool, user.role).await?,
+        practices: crate::db::practices_for_user(pool, user).await?,
         students: if can_manage {
             crate::users::students(pool).await?
         } else if user.role.is_staff() {
@@ -117,19 +125,21 @@ pub async fn create_course(pool: &SqlitePool, input: CreateCourse) -> anyhow::Re
     let id = Uuid::new_v4().to_string();
     sqlx::query(
         r#"
-        INSERT INTO courses (id, name, term, active, created_at)
-        VALUES (?1, ?2, ?3, 1, ?4)
+        INSERT INTO courses (id, name, term, active, created_at, institute_id)
+        VALUES (?1, ?2, ?3, 1, ?4,
+            COALESCE(?5, (SELECT id FROM institutes ORDER BY created_at, id LIMIT 1)))
         "#,
     )
     .bind(&id)
     .bind(input.name.trim())
     .bind(input.term.trim())
     .bind(Utc::now())
+    .bind(&input.institute_id)
     .execute(pool)
     .await?;
 
     Ok(sqlx::query_as::<_, Course>(
-        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours FROM courses WHERE id = ?1",
+        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id FROM courses WHERE id = ?1",
     )
     .bind(id)
     .fetch_one(pool)
@@ -164,7 +174,7 @@ pub async fn update_course(
 
     Ok(Some(
         sqlx::query_as::<_, Course>(
-            "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours FROM courses WHERE id = ?1",
+            "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id FROM courses WHERE id = ?1",
         )
         .bind(course_id)
         .fetch_one(pool)
@@ -320,7 +330,18 @@ pub async fn is_course_staff(
             .bind(&user.id)
             .fetch_optional(pool)
             .await?;
-    Ok(row.is_some())
+    Ok(row.is_some() || manages_course_institute(pool, user, course_id).await?)
+}
+
+async fn manages_course_institute(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    course_id: &str,
+) -> anyhow::Result<bool> {
+    match institute_of_course(pool, course_id).await? {
+        Some(institute) => is_institute_manager(pool, user, &institute).await,
+        None => Ok(false),
+    }
 }
 
 pub async fn is_course_manager(
@@ -332,7 +353,8 @@ pub async fn is_course_manager(
         return Ok(true);
     }
     Ok(user.role == crate::users::Role::Docente
-        && staff_manager_flag(pool, course_id, &user.id).await? == Some(true))
+        && (staff_manager_flag(pool, course_id, &user.id).await? == Some(true)
+            || manages_course_institute(pool, user, course_id).await?))
 }
 
 async fn course_id_of(
@@ -485,10 +507,13 @@ async fn staff_course_summaries(
 ) -> anyhow::Result<Vec<CourseSummary>> {
     let courses = sqlx::query_as::<_, Course>(
         r#"
-        SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours
+        SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id
         FROM courses c
-        JOIN course_staff cs ON cs.course_id = c.id
-        WHERE cs.user_id = ?1
+        WHERE EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = c.id AND cs.user_id = ?1)
+           OR EXISTS (
+                SELECT 1 FROM institute_staff s
+                WHERE s.institute_id = c.institute_id AND s.user_id = ?1 AND s.manager = 1
+           )
         ORDER BY c.term DESC, c.name
         "#,
     )
@@ -515,7 +540,7 @@ async fn staff_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Result<
 
 async fn all_course_summaries(pool: &SqlitePool) -> anyhow::Result<Vec<CourseSummary>> {
     let courses = sqlx::query_as::<_, Course>(
-        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours FROM courses ORDER BY term DESC, name",
+        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id FROM courses ORDER BY term DESC, name",
     )
     .fetch_all(pool)
     .await?;
@@ -528,7 +553,7 @@ async fn student_course_summaries(
 ) -> anyhow::Result<Vec<CourseSummary>> {
     let courses = sqlx::query_as::<_, Course>(
         r#"
-        SELECT DISTINCT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours
+        SELECT DISTINCT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id
         FROM courses c
         JOIN course_members cm ON cm.course_id = c.id
         WHERE cm.user_id = ?1 AND c.active = 1
@@ -575,6 +600,7 @@ async fn course_summaries(
             active: course.active,
             submission_edit_hours: course.submission_edit_hours,
             acceptance_window_hours: course.acceptance_window_hours,
+            institute_id: course.institute_id,
             members,
             staff,
             can_manage: false,
@@ -610,7 +636,7 @@ pub async fn practices_for_course(
 ) -> anyhow::Result<Vec<Practice>> {
     Ok(sqlx::query_as::<_, Practice>(
         r#"
-        SELECT p.id, p.name, p.description, p.analysis_kind, p.status
+        SELECT p.id, p.name, p.description, p.analysis_kind, p.status, p.institute_id
         FROM course_practices cp
         JOIN practices p ON p.id = cp.practice_id
         WHERE cp.course_id = ?1 AND cp.enabled = TRUE AND p.status <> 'borrador'
@@ -728,6 +754,7 @@ mod tests {
             CreateCourse {
                 name: "Curso".into(),
                 term: "2026".into(),
+                institute_id: None,
             },
         )
         .await
@@ -772,6 +799,7 @@ mod tests {
             CreateCourse {
                 name: "C".into(),
                 term: "2026".into(),
+                institute_id: None,
             },
         )
         .await
@@ -1083,6 +1111,7 @@ mod tests {
             CreateCourse {
                 name: "Vacio".into(),
                 term: "2026".into(),
+                institute_id: None,
             },
         )
         .await

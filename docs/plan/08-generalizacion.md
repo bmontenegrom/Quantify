@@ -283,11 +283,20 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       - administra el curso;
       - es personal del curso.
     - Los docentes y los administradores quedan compartimentados: cada uno ve el personal, los
-      cursos y los estudiantes de sus institutos.
+      cursos y las prácticas de sus institutos. Los estudiantes no: quien administra algo sigue
+      viendo a todos (decisión del 2026-12-01, porque un alumno cursa en varios institutos).
     - El catálogo de prácticas podría pasar a ser por instituto, con plantillas compartidas. Se
       decide al planificar la PR.
     - UI: pestaña o selector de instituto; "Nuevo curso" pasa a quien administra el instituto;
       panel "Personal del instituto".
+    - **Hecho:** `institutes` e `institute_staff` (con `manager = 0` son los docentes del instituto;
+      solo ellos entran al personal de sus cursos). La migración crea "Instituto" con todos los
+      cursos y prácticas y suma a cada docente como común; no nombra administradores. El catálogo
+      de prácticas es por instituto (`practices.institute_id`): las edita quien administra el
+      instituto o alguno de sus cursos, las ve su personal, y solo se habilitan en cursos del mismo
+      instituto. No hay prácticas compartidas entre institutos: para eso están la biblioteca y
+      exportar/importar. Las cuentas de docente las sigue creando solo el admin. Mover un curso o
+      una práctica de instituto y borrar institutos quedan para cuando aparezca el caso.
 
 ### Fase 10 — Cierre
 
