@@ -563,7 +563,7 @@ pub async fn accept_report_invitation(
     .bind(Utc::now())
     .execute(&mut *tx)
     .await?;
-    pin_to_report(&mut tx, submission_id, user_id).await?;
+    join_report(&mut tx, submission_id, user_id).await?;
     tx.commit().await?;
 
     Ok(AcceptOutcome::Accepted)
@@ -606,7 +606,7 @@ async fn in_another_report(
     Ok(row.is_some())
 }
 
-async fn pin_to_report(
+async fn join_report(
     conn: &mut sqlx::SqliteConnection,
     submission_id: &str,
     user_id: &str,
@@ -616,6 +616,20 @@ async fn pin_to_report(
             .bind(submission_id)
             .fetch_optional(&mut *conn)
             .await?;
+    sqlx::query(
+        r#"
+        DELETE FROM report_members
+        WHERE user_id = ?2 AND status = 'pending' AND submission_id != ?1
+          AND submission_id IN (
+              SELECT o.id FROM submissions o JOIN submissions s ON s.id = ?1
+              WHERE o.practice_id = s.practice_id AND o.group_id IS s.group_id
+          )
+        "#,
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .execute(&mut *conn)
+    .await?;
     if let Some((Some(group_id), Some(number))) = report {
         crate::courses::pin_practice_subgroup(conn, submission_id, &group_id, user_id, number)
             .await?;
@@ -684,7 +698,7 @@ pub async fn add_report_member(
     .execute(&mut *tx)
     .await?;
     if force_accept {
-        pin_to_report(&mut tx, submission_id, user_id).await?;
+        join_report(&mut tx, submission_id, user_id).await?;
     }
     tx.commit().await?;
 

@@ -2029,6 +2029,24 @@ async fn a_student_is_in_one_report_per_practice() {
         body["error"],
         "Ya estás en otro informe de esta práctica en el grupo."
     );
+
+    let third_id = app.new_student(&teacher, "tercero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &third_id).await;
+    let own = own["id"].as_str().unwrap().to_string();
+    for report in [&first, &own] {
+        let invite = json!({ "user_id": third_id });
+        let (status, body) = app
+            .post(&format!("/submissions/{report}/members"), &teacher, invite)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let third = app.login(("tercero@quantify.local", "clave-segura")).await;
+    let (status, body) = app
+        .post(&format!("/submissions/{own}/accept"), &third, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, invitations) = app.get("/submissions/invitations", Some(&third)).await;
+    assert!(!invitations.to_string().contains(&first), "{invitations}");
 }
 
 #[tokio::test]

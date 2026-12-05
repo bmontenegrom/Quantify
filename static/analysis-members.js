@@ -48,7 +48,9 @@ export function membersEditorMarkup(submission) {
 }
 
 function subgroupOptions(group, selected) {
-  return Array.from({ length: group?.subgroup_count ?? 0 }, (_, i) => i + 1)
+  const numbers = Array.from({ length: group?.subgroup_count ?? 0 }, (_, i) => i + 1);
+  const placeholder = numbers.includes(selected) ? "" : `<option value="" selected>— Elegí subgrupo —</option>`;
+  return placeholder + numbers
     .map((n) => `<option value="${n}" ${n === selected ? "selected" : ""}>${subgroupLabel(n, group.subgroup_names?.[n])}</option>`)
     .join("");
 }
@@ -82,6 +84,7 @@ export function wireMembersEditor(target, submissionId) {
   editor.querySelector(".move-report-btn")?.addEventListener("click", async (event) => {
     const button = event.currentTarget;
     if (!groupSelect.value) return setStatus("Elegí un grupo.");
+    if (!subgroupSelect.value) return setStatus("Elegí un subgrupo.");
     button.disabled = true;
     setStatus("Moviendo...");
     try {
@@ -89,12 +92,17 @@ export function wireMembersEditor(target, submissionId) {
         group_id: groupSelect.value,
         subgroup_number: Number(subgroupSelect.value),
       });
-      const [{ loadAcademic }, { loadSubmissions }] = await Promise.all([import("./academic.js"), import("./submissions.js")]);
-      await Promise.all([loadAcademic(), loadSubmissions()]);
-      await openSubmissionWorkspace(submissionId);
     } catch (error) {
       setStatus(error.message);
       button.disabled = false;
+      return;
+    }
+    try {
+      const [{ loadAcademic }, { loadSubmissions }] = await Promise.all([import("./academic.js"), import("./submissions.js")]);
+      await Promise.all([loadAcademic(), loadSubmissions()]);
+      await openSubmissionWorkspace(submissionId);
+    } catch {
+      setStatus("Se movió el informe; recargá la página para ver los cambios.");
     }
   });
 
