@@ -475,8 +475,17 @@ pub(super) async fn enable_course_practice(
     Json(input): Json<db::SetCoursePractice>,
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
-    if db::institute_of_practice(&state.pool, &input.practice_id).await?
-        != db::institute_of_course(&state.pool, &course_id).await?
+    let same_institute = matches!(
+        (
+            db::institute_of_practice(&state.pool, &input.practice_id).await?,
+            db::institute_of_course(&state.pool, &course_id).await?,
+        ),
+        (Some(practice), Some(course)) if practice == course
+    );
+    if !same_institute
+        && crate::practices::practice(&state.pool, &input.practice_id)
+            .await?
+            .is_some()
     {
         return Err(AppError::bad_request("la practica es de otro instituto"));
     }
@@ -532,7 +541,9 @@ pub(super) async fn add_course_staff(
             "el docente no es del instituto del curso",
         ));
     }
-    let added = if db::is_institute_manager(&state.pool, &user, &institute).await? {
+    let added = if user.role == crate::users::Role::Admin
+        || db::is_institute_manager(&state.pool, &user, &institute).await?
+    {
         db::add_course_staff(&state.pool, &course_id, &input.user_id, input.manager).await?
     } else if input.manager {
         return Err(AppError::forbidden(
@@ -559,7 +570,8 @@ pub(super) async fn remove_course_staff(
     let institute = db::institute_of_course(&state.pool, &course_id)
         .await?
         .unwrap_or_default();
-    let only_plain = !db::is_institute_manager(&state.pool, &user, &institute).await?;
+    let only_plain = user.role != crate::users::Role::Admin
+        && !db::is_institute_manager(&state.pool, &user, &institute).await?;
     if db::remove_course_staff(&state.pool, &course_id, &input.user_id, only_plain).await? {
         return Ok(Json(Health { status: "ok" }));
     }

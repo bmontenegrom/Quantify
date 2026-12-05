@@ -309,6 +309,10 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       `src/submissions/mod.rs`, `src/db/mod.rs` y `static/app.css`; más lo que sumen las fases
       anteriores (permisos, calificación, archivos, PDF). Criterio: un archivo por responsabilidad,
       sin funciones sobre los umbrales del plan 07.
+    - Del review de #201: `is_course_staff` e `is_course_manager` buscan en cada llamada el
+      instituto del curso y los institutos que administra el usuario, y `academic_context` las
+      llama una vez por curso (y `institute_summaries` hace una consulta de personal por
+      instituto). Cargar `managed_institutes` una vez por pedido o resolverlo en SQL.
     - Revisión de duplicación y código muerto (Sonar, knip, `cargo-machete`) y de la política de
       comentarios y doctests.
     - Mismas reglas que los refactors del plan 07: sin cambios de comportamiento, tests, E2E y

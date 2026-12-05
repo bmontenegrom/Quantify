@@ -129,6 +129,7 @@ function renderInstitutePanel() {
     const url = `/api/academic/institutes/${encodeURIComponent(id)}`;
     box.addEventListener("toggle", () => {
       if (box.open) state.openInstituteId = id;
+      else if (state.openInstituteId === id) state.openInstituteId = null;
     });
     box.querySelector("[data-institute-rename]")?.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -155,7 +156,6 @@ async function changeInstitute(url, body, done) {
   try {
     state.instituteStatus = "";
     await postJson(url, body);
-    state.instituteStatus = done;
     await refreshAcademic(done);
   } catch (error) {
     state.instituteStatus = error.message;

@@ -3236,7 +3236,7 @@ async fn an_institute_manager_runs_its_courses_staff_and_practices() {
 #[tokio::test]
 async fn a_practice_without_institute_is_only_for_the_admin() {
     let app = TestApp::new().await;
-    app.new_course(TEACHER.0).await;
+    let course = app.new_course(TEACHER.0).await;
     sqlx::query("UPDATE practices SET institute_id = NULL WHERE id = 'p1-partes'")
         .execute(&app.pool)
         .await
@@ -3254,4 +3254,36 @@ async fn a_practice_without_institute_is_only_for_the_admin() {
     let admin = app.login(ADMIN).await;
     let (status, _) = app.post("/practices/p1-partes", &admin, rename).await;
     assert_eq!(status, StatusCode::OK);
+
+    let enable = format!("/academic/courses/{course}/practices");
+    let (status, body) = app
+        .post(&enable, &admin, json!({ "practice_id": "no-existe" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        !body["error"].as_str().unwrap().contains("instituto"),
+        "{body}"
+    );
+    sqlx::query("UPDATE courses SET institute_id = NULL WHERE id = ?1")
+        .bind(&course)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app
+        .post(&enable, &admin, json!({ "practice_id": "p1-partes" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"].as_str().unwrap().contains("instituto"),
+        "{body}"
+    );
+    let teacher_id = app.user_id(&admin, TEACHER.0).await;
+    let (status, body) = app
+        .post(
+            &format!("/academic/courses/{course}/staff/remove"),
+            &admin,
+            json!({ "user_id": teacher_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
