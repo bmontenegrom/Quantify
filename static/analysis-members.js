@@ -7,7 +7,8 @@ export function membersEditorMarkup(submission) {
   const members = submission.members ?? [];
   if (!members.length) return "";
   const course = state.academic?.courses.find((c) => c.id === submission.course_id);
-  const students = course ? course.members : allStudents(state.academic);
+  const group = course?.groups.find((g) => g.id === submission.group_id);
+  const students = group?.members ?? course?.members ?? allStudents(state.academic);
   const memberIds = new Set(members.map((m) => m.user_id));
   const available = students.filter((s) => !memberIds.has(s.id));
   const rows = members
