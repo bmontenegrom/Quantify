@@ -3427,6 +3427,14 @@ async fn a_course_manager_imports_the_enrolment_ods() {
         count("SELECT COUNT(*) FROM users WHERE document = '12345678' AND email IS NULL AND must_change_password = 1").await,
         1
     );
+    let general: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM lab_groups WHERE course_id = ?1 AND name = 'General'",
+    )
+    .bind(&course)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(general, 0);
     app.login(STUDENT).await;
 
     let (_, again) = app.import_ods(&teacher, &course, true).await;

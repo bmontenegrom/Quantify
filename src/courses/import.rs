@@ -341,8 +341,8 @@ pub async fn import_members(
                 "inscribir"
             };
         }
-        enroll_in_course(&mut tx, course_id, &user_id).await?;
         join_group(&mut tx, &group_id, &user_id).await?;
+        enroll_in_course(&mut tx, course_id, &user_id).await?;
         rows.push(out);
     }
     let in_file: HashSet<&str> = rows.iter().map(|r| r.document.as_str()).collect();
