@@ -83,19 +83,6 @@ pub async fn institute_of_practice(
     Ok(row.and_then(|(id,)| id))
 }
 
-pub async fn set_practice_institute(
-    pool: &SqlitePool,
-    practice_id: &str,
-    institute_id: &str,
-) -> anyhow::Result<()> {
-    sqlx::query("UPDATE practices SET institute_id = ?2 WHERE id = ?1")
-        .bind(practice_id)
-        .bind(institute_id)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
 async fn institute_ids(
     pool: &SqlitePool,
     user: &AuthUser,

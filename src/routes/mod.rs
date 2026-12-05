@@ -534,15 +534,20 @@ async fn require_practice_editor(
     practice_id: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = require_manager(state, headers).await?;
-    if let Some(institute) = db::institute_of_practice(&state.pool, practice_id).await? {
-        if !db::practice_institutes(&state.pool, &user)
-            .await?
-            .contains(&institute)
-        {
-            return Err(AppError::forbidden("la practica es de otro instituto"));
-        }
+    if user.role == db::Role::Admin {
+        return Ok(user);
     }
-    Ok(user)
+    match db::institute_of_practice(&state.pool, practice_id).await? {
+        Some(institute)
+            if db::practice_institutes(&state.pool, &user)
+                .await?
+                .contains(&institute) =>
+        {
+            Ok(user)
+        }
+        Some(_) => Err(AppError::forbidden("la practica es de otro instituto")),
+        None => Err(AppError::not_found("practica no encontrada")),
+    }
 }
 
 async fn ensure_sees_practice(
@@ -550,15 +555,19 @@ async fn ensure_sees_practice(
     user: &db::AuthUser,
     practice_id: &str,
 ) -> Result<(), AppError> {
-    if let Some(institute) = db::institute_of_practice(&state.pool, practice_id).await? {
-        if !db::visible_institutes(&state.pool, user)
-            .await?
-            .contains(&institute)
-        {
-            return Err(AppError::not_found("practica no encontrada"));
-        }
+    if user.role == db::Role::Admin {
+        return Ok(());
     }
-    Ok(())
+    match db::institute_of_practice(&state.pool, practice_id).await? {
+        Some(institute)
+            if db::visible_institutes(&state.pool, user)
+                .await?
+                .contains(&institute) =>
+        {
+            Ok(())
+        }
+        _ => Err(AppError::not_found("practica no encontrada")),
+    }
 }
 
 async fn require_practice_viewer(

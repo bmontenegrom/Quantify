@@ -3232,3 +3232,26 @@ async fn an_institute_manager_runs_its_courses_staff_and_practices() {
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_practice_without_institute_is_only_for_the_admin() {
+    let app = TestApp::new().await;
+    app.new_course(TEACHER.0).await;
+    sqlx::query("UPDATE practices SET institute_id = NULL WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let teacher = app.login(TEACHER).await;
+    let rename = json!({ "name": "Sin instituto" });
+    let (status, _) = app
+        .post("/practices/p1-partes", &teacher, rename.clone())
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = app
+        .get("/practices/p1-partes/problems", Some(&teacher))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let admin = app.login(ADMIN).await;
+    let (status, _) = app.post("/practices/p1-partes", &admin, rename).await;
+    assert_eq!(status, StatusCode::OK);
+}

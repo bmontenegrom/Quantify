@@ -1667,14 +1667,14 @@ async fn practice_lifecycle_create_duplicate_status_and_delete() {
         analysis_kind: "estadistico".into(),
     };
 
-    let a = create_practice(&pool, &new("Péndulo de prueba"), "u1")
+    let a = create_practice(&pool, &new("Péndulo de prueba"), "u1", "instituto")
         .await
         .unwrap();
     assert_eq!(
         (a.id.as_str(), a.status.as_str()),
         ("pendulo-de-prueba", "borrador")
     );
-    let b = create_practice(&pool, &new("Péndulo de prueba"), "u1")
+    let b = create_practice(&pool, &new("Péndulo de prueba"), "u1", "instituto")
         .await
         .unwrap();
     assert_eq!(b.id, "pendulo-de-prueba-2");
@@ -1774,6 +1774,7 @@ async fn only_published_practices_reach_courses_and_students() {
             analysis_kind: "estadistico".into(),
         },
         "u1",
+        "instituto",
     )
     .await
     .unwrap();
@@ -2301,6 +2302,7 @@ async fn a_quantity_measured_without_a_version_waits_for_the_first_publish() {
             analysis_kind: "estadistico".into(),
         },
         "u1",
+        "instituto",
     )
     .await
     .unwrap()
@@ -2950,6 +2952,7 @@ async fn a_practice_without_a_version_has_no_draft_changes() {
             analysis_kind: "estadistico".into(),
         },
         "u1",
+        "instituto",
     )
     .await
     .unwrap();

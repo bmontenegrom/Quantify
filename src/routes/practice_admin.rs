@@ -147,18 +147,6 @@ async fn target_institute(
     chosen_institute(target.institute_id, allowed)
 }
 
-async fn place_practice(
-    state: &SharedState,
-    practice: db::Practice,
-    institute: String,
-) -> Result<Json<db::Practice>, AppError> {
-    db::set_practice_institute(&state.pool, &practice.id, &institute).await?;
-    Ok(Json(db::Practice {
-        institute_id: Some(institute),
-        ..practice
-    }))
-}
-
 pub(super) async fn create_practice(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -173,8 +161,9 @@ pub(super) async fn create_practice(
             "analysis_kind debe ser estadistico, regresion_lineal o curva",
         ));
     }
-    let practice = practices::create_practice(&state.pool, &input, &user.id).await?;
-    place_practice(&state, practice, institute).await
+    Ok(Json(
+        practices::create_practice(&state.pool, &input, &user.id, &institute).await?,
+    ))
 }
 
 pub(super) async fn update_practice(
@@ -267,8 +256,9 @@ pub(super) async fn import_practice(
     })?;
     practices::check_template(&template).map_err(AppError::bad_request)?;
     validate_template_items(&template)?;
-    let practice = practices::import_template(&state.pool, &template, &user.id).await?;
-    place_practice(&state, practice, institute).await
+    Ok(Json(
+        practices::import_template_in(&state.pool, &template, &user.id, Some(&institute)).await?,
+    ))
 }
 
 #[derive(Debug, Serialize)]
@@ -313,8 +303,9 @@ pub(super) async fn create_from_library(
     practices::check_template(&template).map_err(AppError::bad_request)?;
     validate_template_items(&template)?;
     template.name = format!("{} (desde plantilla)", template.name);
-    let practice = practices::import_template(&state.pool, &template, &user.id).await?;
-    place_practice(&state, practice, institute).await
+    Ok(Json(
+        practices::import_template_in(&state.pool, &template, &user.id, Some(&institute)).await?,
+    ))
 }
 
 fn validate_template_items(t: &practices::PracticeTemplate) -> Result<(), AppError> {
@@ -4311,7 +4302,7 @@ mod tests {
         let student = session_token(&pool, "estudiante").await;
         let teacher = session_token(&pool, "docente").await;
         let request = |token: Option<&str>, body: axum::body::Body| {
-            let mut builder = axum::http::Request::post("/practices/lock-body/quantities")
+            let mut builder = axum::http::Request::post("/practices/p3-relajacion/quantities")
                 .header("content-type", "application/json");
             if let Some(token) = token {
                 builder = builder.header("cookie", format!("quantify_session={token}"));
@@ -4354,7 +4345,7 @@ mod tests {
             .await
             .expect("el middleware debía empezar a leer el cuerpo")
             .unwrap();
-        let lock = PracticeLock::new("lock-body");
+        let lock = PracticeLock::new("p3-relajacion");
         assert!(lock.mutex().try_lock().is_ok());
         pending.abort();
     }
@@ -4737,6 +4728,7 @@ mod tests {
                 analysis_kind: "regresion_lineal".into(),
             },
             "u1",
+            "instituto",
         )
         .await
         .unwrap();
