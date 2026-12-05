@@ -35,6 +35,8 @@ pub struct ImportReport {
     pub missing: Vec<MissingMember>,
 }
 
+pub const INITIAL_PASSWORD_DAYS: i64 = 30;
+
 struct SheetRow {
     line: usize,
     group: String,
@@ -201,13 +203,14 @@ async fn create_student(
     let id = Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO users (id, username, email, display_name, role, password_hash, created_at, \
-         document, must_change_password) VALUES (?1, ?1, NULL, ?3, 'estudiante', ?4, ?5, ?2, 1)",
+         document, must_change_password, initial_password_until) \n         VALUES (?1, ?1, NULL, ?3, 'estudiante', ?4, ?5, ?2, 1, ?6)",
     )
     .bind(&id)
     .bind(document)
     .bind(name)
     .bind("")
     .bind(Utc::now())
+    .bind(Utc::now() + chrono::Duration::days(INITIAL_PASSWORD_DAYS))
     .execute(&mut *conn)
     .await?;
     Ok(id)

@@ -10,6 +10,7 @@ pub(crate) fn test_state(pool: sqlx::SqlitePool, dir: &TempDir) -> SharedState {
         upload_dir: dir.path().to_path_buf(),
         secret_key: "secreto".into(),
         secure_cookies: false,
+        trust_proxy: false,
         login_attempts: Default::default(),
     })
 }
@@ -3918,4 +3919,67 @@ async fn general_holds_only_students_without_another_group() {
         .map(|g| g["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["General"]);
+}
+
+impl TestApp {
+    async fn login_from(&self, ip: [u8; 4], (email, password): (&str, &str)) -> StatusCode {
+        let mut request = axum::http::Request::post("/auth/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "email": email, "password": password }).to_string(),
+            ))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                ip, 4000,
+            ))));
+        self.app.clone().oneshot(request).await.unwrap().status()
+    }
+}
+
+#[tokio::test]
+async fn one_address_cannot_sweep_documents() {
+    let app = TestApp::new().await;
+    for i in 0..crate::db::MAX_LOGIN_ATTEMPTS_PER_IP {
+        let document = format!("{}", 30_000_000 + u32::from(i));
+        let status = app.login_from([10, 0, 0, 1], (&document, &document)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(
+        app.login_from([10, 0, 0, 1], TEACHER).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(app.login_from([10, 0, 0, 2], TEACHER).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_initial_password_expires_and_the_admin_resets_it() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    app.import_ods(&teacher, &course, true).await;
+    sqlx::query("UPDATE users SET initial_password_until = '2020-01-01T00:00:00Z' WHERE document = '12345678'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _, _) = app.try_login(("12345678", "12345678")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let admin = app.login(ADMIN).await;
+    let id: String = sqlx::query_scalar("SELECT id FROM users WHERE document = '12345678'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app
+        .post(
+            &format!("/users/{id}/password"),
+            &admin,
+            json!({ "password": "provisoria-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, body) = app.try_login(("1.234.567-8", "provisoria-1")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["user"]["must_change_password"], true);
 }

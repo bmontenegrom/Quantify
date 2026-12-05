@@ -4,17 +4,32 @@ use super::{
 };
 use crate::{db, error::AppError};
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{header, HeaderMap},
     response::IntoResponse,
-    Json,
+    Extension, Json,
 };
 use chrono::Utc;
 
+fn client_ip(
+    state: &SharedState,
+    headers: &HeaderMap,
+    connect: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
+) -> Option<String> {
+    if state.trust_proxy {
+        let forwarded = headers.get("x-forwarded-for")?.to_str().ok()?;
+        return forwarded.split(',').next().map(|ip| ip.trim().to_string());
+    }
+    connect.map(|Extension(ConnectInfo(addr))| addr.ip().to_string())
+}
+
 pub(super) async fn login(
     State(state): State<SharedState>,
+    headers: HeaderMap,
+    connect: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
     Json(request): Json<db::LoginRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    let ip_key = client_ip(&state, &headers, connect).map(|ip| format!("ip:{ip}"));
     let email_key = request
         .email
         .as_deref()
@@ -31,8 +46,11 @@ pub(super) async fn login(
             .login_attempts
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(info) = attempts.get_mut(&email_key) {
-            if info.is_blocked(now) {
+        for key in std::iter::once(&email_key).chain(ip_key.as_ref()) {
+            if attempts
+                .get_mut(key)
+                .is_some_and(|info| info.is_blocked(now))
+            {
                 return Err(AppError::too_many_requests(format!(
                     "demasiados intentos fallidos, esperá {} minutos",
                     db::LOGIN_BLOCK_MINUTES
@@ -57,6 +75,12 @@ pub(super) async fn login(
                     .entry(email_key.clone())
                     .or_default()
                     .register_failure(now);
+                if let Some(ip_key) = &ip_key {
+                    attempts
+                        .entry(ip_key.clone())
+                        .or_default()
+                        .register_failure_up_to(now, db::MAX_LOGIN_ATTEMPTS_PER_IP);
+                }
             }
         }
         db::purge_expired_attempts(&mut attempts, now);

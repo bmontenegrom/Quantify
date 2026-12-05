@@ -21,6 +21,7 @@ pub use schema::migrate;
 pub(crate) use schema::DISPLAY_SYMBOL_TABLES;
 
 pub const MAX_LOGIN_ATTEMPTS: u8 = 5;
+pub const MAX_LOGIN_ATTEMPTS_PER_IP: u8 = 30;
 pub const LOGIN_BLOCK_MINUTES: i64 = 15;
 
 #[derive(Debug, Default)]
@@ -75,9 +76,21 @@ impl AttemptInfo {
     /// assert!(info.blocked_until.is_some());
     /// ```
     pub fn register_failure(&mut self, now: DateTime<Utc>) {
+        self.register_failure_up_to(now, MAX_LOGIN_ATTEMPTS);
+    }
+
+    /// Registra un intento fallido y bloquea al llegar a `max`.
+    ///
+    /// ```
+    /// let now = chrono::Utc::now();
+    /// let mut info = quantify::db::AttemptInfo::default();
+    /// info.register_failure_up_to(now, 1);
+    /// assert!(info.blocked_until.is_some());
+    /// ```
+    pub fn register_failure_up_to(&mut self, now: DateTime<Utc>, max: u8) {
         self.count = self.count.saturating_add(1);
         self.last_seen = Some(now);
-        if self.count >= MAX_LOGIN_ATTEMPTS {
+        if self.count >= max {
             self.blocked_until = Some(now + chrono::Duration::minutes(LOGIN_BLOCK_MINUTES));
         }
     }
@@ -125,6 +138,7 @@ pub struct AppState {
     pub upload_dir: PathBuf,
     pub secret_key: String,
     pub secure_cookies: bool,
+    pub trust_proxy: bool,
     pub login_attempts: std::sync::Arc<Mutex<HashMap<String, AttemptInfo>>>,
 }
 

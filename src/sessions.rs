@@ -16,6 +16,7 @@ struct UserWithPassword {
     pub password_hash: String,
     pub document: Option<String>,
     pub must_change_password: bool,
+    pub initial_password_until: Option<chrono::DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,7 +45,8 @@ pub async fn login(
 
     let user = sqlx::query_as::<_, UserWithPassword>(
         r#"
-        SELECT id, username, email, display_name, role, password_hash, document, must_change_password
+        SELECT id, username, email, display_name, role, password_hash, document,
+               must_change_password, initial_password_until
         FROM users
         WHERE lower(email) = ?1 OR lower(username) = ?1 OR document = ?2
         ORDER BY lower(email) = ?1 OR lower(username) = ?1 DESC
@@ -63,6 +65,9 @@ pub async fn login(
     let initial_password = user.must_change_password
         && user.password_hash.is_empty()
         && user.document.is_some()
+        && user
+            .initial_password_until
+            .is_some_and(|until| until > Utc::now())
         && crate::users::normalize_document(&request.password) == user.document;
     let new_hash = match verify_password(&request.password, &user.password_hash) {
         _ if initial_password => None,

@@ -187,6 +187,11 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      migración idempotente limpia las membresías redundantes que ya existían. Un estudiante recibe
      en el contexto solo los grupos donde es integrante (el formulario de entrega elegía el primer
      grupo del curso aunque no fuera suyo).
+     **Barrido de cédulas (decidido en el review de #202):** además del límite por usuario, 30
+     intentos fallidos desde una IP la bloquean 15 minutos (`APP_TRUST_PROXY` para tomarla de
+     `X-Forwarded-For`), y la clave inicial vence a los 30 días de importada
+     (`users.initial_password_until`); después el admin resetea la clave. El nombre "General" queda
+     reservado (no se crea otro ni se renombra).
 
 ### Fase 4 — Expresión del resultado
 

@@ -81,6 +81,7 @@ async fn main() -> anyhow::Result<()> {
         upload_dir,
         secret_key,
         secure_cookies,
+        trust_proxy: env_flag("APP_TRUST_PROXY"),
         login_attempts: Arc::new(Mutex::new(HashMap::new())),
     });
     let app = Router::new()
@@ -91,7 +92,11 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = bind_addr.parse().context("invalid APP_BIND_ADDR")?;
     let listener = TcpListener::bind(addr).await?;
     tracing::info!("Quantify listening on http://{addr}");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
 
     Ok(())
 }

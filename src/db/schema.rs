@@ -679,6 +679,7 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         .execute(pool)
         .await?;
     add_column_if_missing(pool, "users", "document", "TEXT").await?;
+    add_column_if_missing(pool, "users", "initial_password_until", "TEXT").await?;
     add_column_if_missing(
         pool,
         "users",
