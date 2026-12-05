@@ -3547,22 +3547,29 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
 
     let first = |email: &str, password: &str| json!({ "email": email, "new_password": password });
     let former = app.new_student(&admin, "antes@quantify.local").await;
-    let (status, _) = app
+    let clear = |role: &str, document: Option<&str>| {
+        let mut body = json!({ "email": "", "display_name": "Antes", "role": role });
+        if let Some(document) = document {
+            body["document"] = json!(document);
+        }
+        body
+    };
+    for body in [
+        clear("estudiante", None),
+        clear("docente", Some("9.876.543-2")),
+    ] {
+        let (status, _) = app.post(&format!("/users/{former}"), &admin, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, cleared) = app
         .post(
             &format!("/users/{former}"),
             &admin,
-            json!({ "email": "", "display_name": "Antes", "role": "estudiante" }),
+            clear("estudiante", Some("9.876.543-2")),
         )
         .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = app
-        .post(
-            "/auth/first-login",
-            &session,
-            first("antes@quantify.local", "clave-nueva-1"),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["username"], former.as_str());
     let (status, _) = app
         .post(
             "/auth/first-login",
@@ -3659,7 +3666,7 @@ async fn an_account_without_document_is_not_duplicated_by_the_import() {
     let edit = |document: &str| {
         json!({
             "email": "maria@quantify.local",
-            "display_name": "María Pérez",
+            "display_name": "Maria Perez",
             "role": "estudiante",
             "document": document,
         })
@@ -3831,6 +3838,21 @@ async fn general_holds_only_students_without_another_group() {
         member.clone(),
     )
     .await;
+    assert_eq!(groups_of(&student).await, ["G1"]);
+    let general_id: String =
+        sqlx::query_scalar("SELECT id FROM lab_groups WHERE course_id = ?1 AND name = 'General'")
+            .bind(&course)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{general_id}/members"),
+            &teacher,
+            member.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(groups_of(&student).await, ["G1"]);
     app.post(
         &format!("/academic/courses/{course}/members"),

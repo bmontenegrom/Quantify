@@ -73,6 +73,28 @@ pub(super) async fn update_user(
         ),
     };
     let mut tx = db::begin_write(&state.pool).await?;
+    if input.email.trim().is_empty() {
+        if role != db::Role::Estudiante {
+            return Err(AppError::bad_request(
+                "solo un estudiante puede quedar sin email",
+            ));
+        }
+        let has_document =
+            match input.document.as_deref() {
+                Some(document) => !document.is_empty(),
+                None => sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND document IS NOT NULL)",
+                )
+                .bind(&id)
+                .fetch_one(&mut *tx)
+                .await?,
+            };
+        if !has_document {
+            return Err(AppError::bad_request(
+                "una cuenta sin email necesita la cedula para poder entrar",
+            ));
+        }
+    }
     if input.document.as_deref() == Some("") {
         let pending: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND (must_change_password = 1 OR email IS NULL))",
@@ -371,7 +393,8 @@ pub(super) async fn add_group_member(
     .await?;
     let user_id = input.user_id.clone();
     if db::add_group_member(&state.pool, &group_id, input)
-        .await?
+        .await
+        .map_err(AppError::from_domain_or_db)?
         .is_none()
     {
         return Err(super::student_not_added(&state, &user_id).await);

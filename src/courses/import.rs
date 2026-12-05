@@ -25,7 +25,6 @@ pub struct ImportRow {
 pub struct MissingMember {
     pub id: String,
     pub display_name: String,
-    pub document: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -164,7 +163,7 @@ async fn in_group(
 }
 
 fn words(name: &str) -> HashSet<String> {
-    name.to_lowercase()
+    fold(name)
         .split(|c: char| !c.is_alphabetic())
         .filter(|w| !w.is_empty())
         .map(str::to_string)
@@ -348,11 +347,7 @@ pub async fn import_members(
     let missing = members
         .into_iter()
         .filter(|(_, _, document)| !document.as_deref().is_some_and(|d| in_file.contains(d)))
-        .map(|(id, display_name, document)| MissingMember {
-            id,
-            display_name,
-            document,
-        })
+        .map(|(id, display_name, _)| MissingMember { id, display_name })
         .collect();
     if confirm {
         tx.commit().await?;

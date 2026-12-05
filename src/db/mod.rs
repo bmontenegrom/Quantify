@@ -904,6 +904,15 @@ mod tests {
         .execute(&mut *conn)
         .await
         .unwrap();
+        sqlx::query(
+            "INSERT INTO practice_subgroup_assignments (course_id, practice_id, group_id, user_id,              subgroup_number, report_id, created_at, updated_at)              VALUES (?1, 'p1-estadistica', ?2, ?3, 1, 'en-general', 'x', 'x')",
+        )
+        .bind(TEST_COURSE_ID)
+        .bind(&general_id)
+        .bind(&student.id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
         drop(conn);
         assert_eq!(in_general(pool.clone(), student.id.clone()).await, 1);
         migrate(&pool).await.unwrap();
@@ -915,6 +924,14 @@ mod tests {
             )
             .await,
             0
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM practice_subgroup_assignments WHERE report_id = 'en-general'"
+            )
+            .await,
+            1
         );
         assert_eq!(
             count(

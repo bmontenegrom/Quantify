@@ -233,7 +233,7 @@ async fn settle_general(
     }
     let general = ensure_default_group(&mut *conn, course_id).await?;
     if in_other {
-        leave_group(conn, &general, user_id).await?;
+        leave_group(conn, &general, user_id, true).await?;
     } else {
         insert_member(conn, &general, user_id).await?;
     }
@@ -280,6 +280,7 @@ async fn leave_group(
     conn: &mut sqlx::SqliteConnection,
     group_id: &str,
     user_id: &str,
+    keep_report_pins: bool,
 ) -> anyhow::Result<bool> {
     let removed = sqlx::query("DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2")
         .bind(group_id)
@@ -289,7 +290,7 @@ async fn leave_group(
         .rows_affected()
         > 0;
     for sql in [
-        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND user_id = ?2",
+        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND user_id = ?2          AND (?3 = 0 OR report_id IS NULL)",
         "UPDATE users SET default_group_id = NULL WHERE default_group_id = ?1 AND id = ?2",
         "DELETE FROM report_members WHERE user_id = ?2 AND status = 'pending' \
          AND submission_id IN (SELECT id FROM submissions WHERE group_id = ?1)",
@@ -297,6 +298,7 @@ async fn leave_group(
         sqlx::query(sql)
             .bind(group_id)
             .bind(user_id)
+            .bind(keep_report_pins)
             .execute(&mut *conn)
             .await?;
     }
@@ -360,6 +362,18 @@ pub async fn add_group_member(
     };
 
     let mut tx = crate::db::begin_write(pool).await?;
+    let grouped_into_general: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lab_groups t          JOIN group_members gm ON gm.user_id = ?2          JOIN lab_groups g ON g.id = gm.group_id AND g.course_id = t.course_id          WHERE t.id = ?1 AND t.name = 'General' AND g.name <> 'General')",
+    )
+    .bind(group_id)
+    .bind(&user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if grouped_into_general {
+        anyhow::bail!(
+            "ya está en otro grupo del curso: General es solo para quienes no tienen grupo"
+        );
+    }
     join_group(&mut tx, group_id, &user_id).await?;
     tx.commit().await?;
     Ok(Some(()))
@@ -382,7 +396,7 @@ pub async fn remove_group_member(
             "General es el grupo de quienes no tienen otro: para sacarlo de ahí, sumalo a otro grupo"
         );
     }
-    let removed = leave_group(&mut tx, group_id, user_id).await?;
+    let removed = leave_group(&mut tx, group_id, user_id, false).await?;
     if removed {
         let course_id = course_of(&mut tx, group_id).await?;
         settle_general(&mut tx, &course_id, user_id).await?;
