@@ -297,6 +297,14 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       instituto. No hay prácticas compartidas entre institutos: para eso están la biblioteca y
       exportar/importar. El nombre del instituto es único sin distinguir mayúsculas (`name_key`, en minúsculas Unicode). Las cuentas de docente las sigue creando solo el admin. Mover un curso o
       una práctica de instituto y borrar institutos quedan para cuando aparezca el caso.
+    - **Bug pendiente (PR aparte, del review de #201; existía antes de los institutos):** un
+      estudiante recibe en `/academic/context` y `GET /practices` todas las prácticas publicadas
+      de todos los institutos, y `GET /practices/{id}/definition` le devuelve la definición de
+      cualquier práctica publicada o archivada (`ensure_student_can_see` solo mira el estado).
+      En pantalla no se ve (el menú usa las prácticas de sus cursos) y no puede entregar, pero
+      lee prácticas de cursos y de institutos ajenos. Arreglo: la práctica está habilitada en
+      uno de sus cursos **o** es integrante de una entrega de esa práctica (para que siga viendo
+      entregas viejas de prácticas que se deshabilitaron), con tests de los dos casos.
 
 ### Fase 10 — Cierre
 

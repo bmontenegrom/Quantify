@@ -3179,9 +3179,13 @@ async fn an_institute_manager_runs_its_courses_staff_and_practices() {
     let other_course = app.new_course("otro@quantify.local").await;
     let other_session = app.login(("otro@quantify.local", "clave-segura")).await;
     let (status, _) = app
-        .post(&format!("/practices/{practice}"), &other_session, rename)
+        .post(
+            &format!("/practices/{practice}"),
+            &other_session,
+            rename.clone(),
+        )
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = app
         .get(
             &format!("/practices/{practice}/problems"),
@@ -3232,6 +3236,15 @@ async fn an_institute_manager_runs_its_courses_staff_and_practices() {
             &teacher,
             json!({ "user_id": teacher_id }),
         )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = app
+        .post(&staff_url, &admin, json!({ "user_id": other }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(&format!("/practices/{practice}"), &other_session, rename)
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }

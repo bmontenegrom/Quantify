@@ -552,8 +552,16 @@ async fn require_practice_editor(
         {
             Ok(user)
         }
-        Some(_) => Err(AppError::forbidden("la practica es de otro instituto")),
-        None => Err(AppError::not_found("practica no encontrada")),
+        Some(institute)
+            if db::visible_institutes(&state.pool, &user)
+                .await?
+                .contains(&institute) =>
+        {
+            Err(AppError::forbidden(
+                "no editas las practicas de este instituto",
+            ))
+        }
+        _ => Err(AppError::not_found("practica no encontrada")),
     }
 }
 
