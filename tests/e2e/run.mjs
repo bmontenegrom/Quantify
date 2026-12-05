@@ -1,11 +1,12 @@
 
-import { STUDENT, TEACHER, assert, step, withE2E } from "./lib.mjs";
+import { STUDENT, TEACHER, assert, cancelDemoSubmission, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8123";
 const REVIEW_COMMENT = "Muy buen trabajo (E2E)";
 const STUDENT_COMMENT = "No pude tomar réplicas extra por falta de tiempo (E2E)";
 
 async function studentSubmitsP1(page) {
+  await cancelDemoSubmission(page, "p1-estadistica");
   step("estudiante: abre la práctica P1 (péndulo, tratamiento estadístico)");
   await page.click('#practice-nav-children .nav-child:has-text("Tratamiento estad")');
   await page.waitForSelector(".measurement-row--chrono");

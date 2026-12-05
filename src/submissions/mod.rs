@@ -427,6 +427,13 @@ pub async fn invite_subgroup_members(
         WHERE gm.group_id = ?1
           AND gm.user_id != ?3
           AND COALESCE(pta.subgroup_number, gm.subgroup_number) = ?4
+          AND NOT EXISTS (
+              SELECT 1 FROM report_members rm
+              JOIN submissions other ON other.id = rm.submission_id
+              JOIN submissions this ON this.id = ?5
+              WHERE rm.user_id = gm.user_id AND rm.status = 'accepted' AND other.id != ?5
+                AND other.practice_id = ?2 AND other.course_id = this.course_id
+          )
         ON CONFLICT(submission_id, user_id) DO NOTHING
         "#,
     )
@@ -596,7 +603,7 @@ async fn in_another_report(
         JOIN submissions os ON os.id = o.submission_id
         JOIN submissions s ON s.id = ?1
         WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
-          AND os.practice_id = s.practice_id AND os.group_id IS s.group_id
+          AND os.practice_id = s.practice_id AND os.course_id = s.course_id
         "#,
     )
     .bind(submission_id)
@@ -622,7 +629,7 @@ async fn join_report(
         WHERE user_id = ?2 AND status = 'pending' AND submission_id != ?1
           AND submission_id IN (
               SELECT o.id FROM submissions o JOIN submissions s ON s.id = ?1
-              WHERE o.practice_id = s.practice_id AND o.group_id IS s.group_id
+              WHERE o.practice_id = s.practice_id AND o.course_id = s.course_id
           )
         "#,
     )
@@ -672,7 +679,7 @@ pub async fn add_report_member(
         anyhow::bail!("Agregalo primero al grupo del informe.");
     }
     if in_another_report(&mut tx, submission_id, user_id).await? {
-        anyhow::bail!("Ya está en otro informe de esta práctica en el grupo.");
+        anyhow::bail!("Ya está en otro informe de esta práctica en el curso.");
     }
 
     let now = Utc::now();
@@ -884,7 +891,7 @@ async fn move_report_members(
         JOIN report_members other ON other.user_id = rm.user_id AND other.status = 'accepted'
         JOIN submissions s ON s.id = other.submission_id
         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND s.id != ?1
-          AND s.practice_id = ?2 AND s.group_id = ?3
+          AND s.practice_id = ?2 AND s.course_id = (SELECT course_id FROM submissions WHERE id = ?1)
         ORDER BY u.display_name
         "#,
     )
@@ -895,7 +902,7 @@ async fn move_report_members(
     .await?;
     if !reported_elsewhere.is_empty() {
         anyhow::bail!(
-            "Ya están en otro informe de esta práctica en ese grupo: {}.",
+            "Ya están en otro informe de esta práctica en el curso: {}.",
             reported_elsewhere.join(", ")
         );
     }

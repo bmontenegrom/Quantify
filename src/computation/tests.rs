@@ -1796,6 +1796,13 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
+        "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo. Lo que cargaste queda guardado como borrador."
+    );
+    let err = create_form_submission(&pool, &partner, mk(None))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
         "Ya existe un informe para el subgrupo 4 en esta práctica. Si sos parte de ese subgrupo, aceptá la invitación desde tus notificaciones."
     );
 }

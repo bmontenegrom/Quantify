@@ -387,7 +387,7 @@ pub(super) async fn accept_invitation(
         }
         db::AcceptOutcome::InAnotherReport => {
             return Err(AppError::bad_request(
-                "Ya estás en otro informe de esta práctica en el grupo.",
+                "Ya estás en otro informe de esta práctica en el curso.",
             ));
         }
         db::AcceptOutcome::Expired => {
