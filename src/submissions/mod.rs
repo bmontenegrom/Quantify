@@ -463,6 +463,7 @@ pub async fn invite_subgroup_members(
             AND pta.practice_id = ?2
         WHERE gm.group_id = ?1
           AND gm.user_id != ?3
+          AND EXISTS (SELECT 1 FROM users owner WHERE owner.id = ?3 AND owner.role = 'estudiante')
           AND COALESCE(pta.subgroup_number, gm.subgroup_number) = ?4
           AND NOT EXISTS (
               SELECT 1 FROM report_members rm

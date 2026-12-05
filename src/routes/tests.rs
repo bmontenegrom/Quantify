@@ -2144,7 +2144,17 @@ async fn staff_reports_are_not_bound_by_the_one_report_rule() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{other}");
-    let to_other = json!({ "group_id": other["id"], "subgroup_number": 1 });
+    let other_id = other["id"].as_str().unwrap().to_string();
+    let there_id = app.new_student(&teacher, "alla@quantify.local").await;
+    app.enroll(&teacher, &course_id, &other_id, &there_id).await;
+    let usual = json!({ "assignments": [{ "user_id": there_id, "subgroup_number": 1 }] });
+    app.post(
+        &format!("/academic/groups/{other_id}/subgroups"),
+        &teacher,
+        usual,
+    )
+    .await;
+    let to_other = json!({ "group_id": other_id, "subgroup_number": 1 });
     let (status, moved) = app
         .post(
             &format!("/submissions/{}/report", ids[0]),
@@ -2154,6 +2164,13 @@ async fn staff_reports_are_not_bound_by_the_one_report_rule() {
         .await;
     assert_eq!(status, StatusCode::OK, "{moved}");
     assert_eq!(moved["group_name"], "Grupo 2");
+    let there = app.login(("alla@quantify.local", "clave-segura")).await;
+    let (_, invitations) = app.get("/submissions/invitations", Some(&there)).await;
+    assert_eq!(
+        invitations,
+        json!([]),
+        "un informe del docente no invita al subgrupo"
+    );
 }
 
 #[tokio::test]
