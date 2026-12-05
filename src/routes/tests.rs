@@ -3367,7 +3367,7 @@ async fn a_course_manager_imports_the_enrolment_ods() {
         .post(
             &format!("/academic/courses/{course}/groups"),
             &teacher,
-            json!({ "name": "Grupo 1" }),
+            json!({ "name": "grupo 1" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -3456,7 +3456,7 @@ async fn a_course_manager_imports_the_enrolment_ods() {
     );
     assert_eq!(
         count(
-            "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id              JOIN users u ON u.id = gm.user_id WHERE g.name = 'Grupo 1' AND u.document = '89012345'"
+            "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id              JOIN users u ON u.id = gm.user_id WHERE g.name = 'grupo 1' AND u.document = '89012345'"
         )
         .await,
         1
@@ -3614,6 +3614,14 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
         .await;
     assert_eq!(status, StatusCode::OK, "{me}");
     assert_eq!(me["must_change_password"], false);
+    let (status, _) = app
+        .post(
+            "/auth/password",
+            &session,
+            json!({ "current_password": "clave-nueva-1", "new_password": "1.234.567-8" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = app
         .post(
             "/auth/first-login",
@@ -3863,6 +3871,14 @@ async fn general_holds_only_students_without_another_group() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{general_id}"),
+            &teacher,
+            json!({ "name": "General", "subgroup_count": 6, "group_type": "regular" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     for (id, name) in [(&general_id, "Sin grupo"), (&group, "General")] {
         let (status, _) = app
             .post(
@@ -3982,4 +3998,26 @@ async fn the_initial_password_expires_and_the_admin_resets_it() {
     let (status, _, body) = app.try_login(("1.234.567-8", "provisoria-1")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["user"]["must_change_password"], true);
+}
+
+#[tokio::test]
+async fn the_client_ip_comes_from_the_trusted_proxy_or_the_socket() {
+    let state = |trust_proxy: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+        let mut app = (*test_state(pool, &dir)).clone();
+        app.trust_proxy = trust_proxy;
+        Arc::new(app)
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert("x-forwarded-for", "1.1.1.1, 9.9.9.9".parse().unwrap());
+    let socket = || {
+        Some(axum::Extension(axum::extract::ConnectInfo(
+            std::net::SocketAddr::from(([10, 0, 0, 7], 4000)),
+        )))
+    };
+    let ip = |trust, headers: &HeaderMap| super::auth::client_ip(&state(trust), headers, socket());
+    assert_eq!(ip(true, &headers).as_deref(), Some("9.9.9.9"));
+    assert_eq!(ip(false, &headers).as_deref(), Some("10.0.0.7"));
+    assert_eq!(ip(true, &HeaderMap::new()).as_deref(), Some("10.0.0.7"));
 }

@@ -11,16 +11,19 @@ use axum::{
 };
 use chrono::Utc;
 
-fn client_ip(
+pub(super) fn client_ip(
     state: &SharedState,
     headers: &HeaderMap,
     connect: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
 ) -> Option<String> {
-    if state.trust_proxy {
-        let forwarded = headers.get("x-forwarded-for")?.to_str().ok()?;
-        return forwarded.split(',').next().map(|ip| ip.trim().to_string());
-    }
-    connect.map(|Extension(ConnectInfo(addr))| addr.ip().to_string())
+    let forwarded = state
+        .trust_proxy
+        .then(|| headers.get("x-forwarded-for")?.to_str().ok())
+        .flatten()
+        .and_then(|value| value.rsplit(',').map(str::trim).find(|ip| !ip.is_empty()));
+    forwarded
+        .map(str::to_string)
+        .or_else(|| connect.map(|Extension(ConnectInfo(addr))| addr.ip().to_string()))
 }
 
 pub(super) async fn login(
@@ -138,6 +141,11 @@ pub(super) async fn change_password(
 ) -> Result<Json<Health>, AppError> {
     let user = current_user(&state, &headers).await?;
     validate_password(&input.new_password)?;
+    if user.document.is_some() && db::normalize_document(&input.new_password) == user.document {
+        return Err(AppError::bad_request(
+            "la clave nueva no puede ser tu cedula",
+        ));
+    }
     let changed = db::change_password(&state.pool, &user.id, input).await?;
     if !changed {
         return Err(AppError::unauthorized("contrasena actual incorrecta"));

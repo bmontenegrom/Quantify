@@ -375,7 +375,13 @@ pub(super) async fn update_group(
     )
     .await?;
     not_blank(&input.name, "nombre de grupo es requerido")?;
-    reserved_group_name(&input.name)?;
+    let current: Option<String> = sqlx::query_scalar("SELECT name FROM lab_groups WHERE id = ?1")
+        .bind(&group_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if current.as_deref() != Some("General") {
+        reserved_group_name(&input.name)?;
+    }
     if !valid_subgroup_count(input.subgroup_count) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }

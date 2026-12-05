@@ -29,6 +29,7 @@ pub struct AttemptInfo {
     pub count: u8,
     pub blocked_until: Option<DateTime<Utc>>,
     pub last_seen: Option<DateTime<Utc>>,
+    pub window_start: Option<DateTime<Utc>>,
 }
 
 impl AttemptInfo {
@@ -88,6 +89,11 @@ impl AttemptInfo {
     /// assert!(info.blocked_until.is_some());
     /// ```
     pub fn register_failure_up_to(&mut self, now: DateTime<Utc>, max: u8) {
+        let window = chrono::Duration::minutes(LOGIN_BLOCK_MINUTES);
+        if self.window_start.is_none_or(|start| now - start >= window) {
+            self.window_start = Some(now);
+            self.count = 0;
+        }
         self.count = self.count.saturating_add(1);
         self.last_seen = Some(now);
         if self.count >= max {
@@ -109,12 +115,14 @@ impl AttemptInfo {
 ///     count: 1,
 ///     blocked_until: None,
 ///     last_seen: Some(now - Duration::minutes(20)),
+///     ..Default::default()
 /// });
 /// // Entrada con bloqueo vigente → se conserva.
 /// map.insert("bloqueado@x".to_string(), AttemptInfo {
 ///     count: 5,
 ///     blocked_until: Some(now + Duration::minutes(10)),
 ///     last_seen: Some(now - Duration::minutes(1)),
+///     ..Default::default()
 /// });
 /// purge_expired_attempts(&mut map, now);
 /// assert!(!map.contains_key("viejo@x"));
@@ -710,6 +718,7 @@ mod tests {
                 count: 2,
                 blocked_until: None,
                 last_seen: Some(now - Duration::minutes(LOGIN_BLOCK_MINUTES + 5)),
+                ..Default::default()
             },
         );
         map.insert(
@@ -718,6 +727,7 @@ mod tests {
                 count: 1,
                 blocked_until: None,
                 last_seen: Some(now - Duration::minutes(1)),
+                ..Default::default()
             },
         );
         map.insert(
@@ -726,6 +736,7 @@ mod tests {
                 count: MAX_LOGIN_ATTEMPTS,
                 blocked_until: Some(now + Duration::minutes(5)),
                 last_seen: Some(now - Duration::minutes(LOGIN_BLOCK_MINUTES + 5)),
+                ..Default::default()
             },
         );
         purge_expired_attempts(&mut map, now);
@@ -814,6 +825,19 @@ mod tests {
     const STUDENT: &str = "estudiante@quantify.local";
     const COURSE: &str = "fisica-experimental-i-2026";
     const GROUP: &str = "fisica-exp-i-grupo-1";
+
+    #[test]
+    fn failures_older_than_the_window_do_not_add_up() {
+        let start = Utc::now();
+        let mut info = AttemptInfo::default();
+        for i in 0..MAX_LOGIN_ATTEMPTS_PER_IP {
+            let at = start + Duration::minutes(i64::from(i) * LOGIN_BLOCK_MINUTES);
+            info.register_failure_up_to(at, 2);
+            assert!(info.blocked_until.is_none(), "falla {i}");
+        }
+        info.register_failure_up_to(start + Duration::minutes(LOGIN_BLOCK_MINUTES * 29 + 1), 2);
+        assert!(info.blocked_until.is_some());
+    }
 
     #[tokio::test]
     async fn migrate_is_idempotent() {

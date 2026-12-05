@@ -114,7 +114,7 @@ impl Course<'_> {
         conn: &mut SqliteConnection,
         name: &str,
     ) -> anyhow::Result<String> {
-        if let Some(id) = self.groups.get(name) {
+        if let Some(id) = self.groups.get(&name.to_lowercase()) {
             return Ok(id.clone());
         }
         let group = insert_group(
@@ -127,7 +127,7 @@ impl Course<'_> {
             },
         )
         .await?;
-        self.groups.insert(name.to_string(), group.id.clone());
+        self.groups.insert(name.to_lowercase(), group.id.clone());
         self.created.push(name.to_string());
         Ok(group.id)
     }
@@ -141,7 +141,7 @@ async fn other_group(
 ) -> anyhow::Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT g.name FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
-         WHERE g.course_id = ?1 AND gm.user_id = ?2 AND g.name NOT IN ('General', ?3) LIMIT 1",
+         WHERE g.course_id = ?1 AND gm.user_id = ?2 AND g.name <> 'General' AND lower(g.name) <> lower(?3) LIMIT 1",
     )
     .bind(course_id)
     .bind(user_id)
@@ -237,7 +237,10 @@ pub async fn import_members(
             .await?;
     let mut course = Course {
         id: course_id,
-        groups: groups.into_iter().collect(),
+        groups: groups
+            .into_iter()
+            .map(|(name, id)| (name.to_lowercase(), id))
+            .collect(),
         created: Vec::new(),
     };
     let undocumented = undocumented_accounts(&mut tx).await?;
@@ -258,6 +261,9 @@ pub async fn import_members(
             None => Some("la cédula falta o no es válida".to_string()),
             Some(_) if name.is_empty() => Some("falta el nombre".to_string()),
             Some(_) if group.is_empty() || group == "---" => Some("falta el horario".to_string()),
+            Some(_) if group.eq_ignore_ascii_case("general") => {
+                Some("el horario no puede llamarse General".to_string())
+            }
             Some(d) if seen.get(d).copied().unwrap_or(0) > 1 => {
                 out.status = "aviso";
                 Some("la cédula aparece más de una vez en el archivo".to_string())
