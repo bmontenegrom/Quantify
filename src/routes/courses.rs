@@ -97,14 +97,14 @@ pub(super) async fn update_user(
     }
     if input.document.as_deref() == Some("") {
         let pending: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND (must_change_password = 1 OR email IS NULL))",
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND must_change_password = 1)",
         )
         .bind(&id)
         .fetch_one(&mut *tx)
         .await?;
         if pending {
             return Err(AppError::bad_request(
-                "no se puede quitar la cedula de una cuenta sin email o que no completo el primer ingreso",
+                "no se puede quitar la cedula de una cuenta que no completo el primer ingreso",
             ));
         }
     }
@@ -336,6 +336,15 @@ pub(super) async fn update_course(
     Ok(Json(updated))
 }
 
+fn reserved_group_name(name: &str) -> Result<(), AppError> {
+    if name.trim().eq_ignore_ascii_case("general") {
+        return Err(AppError::bad_request(
+            "General es el grupo de quienes no tienen otro: elegí otro nombre",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn create_group(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -344,6 +353,7 @@ pub(super) async fn create_group(
 ) -> Result<Json<db::LabGroup>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
     not_blank(&input.name, "nombre de grupo es requerido")?;
+    reserved_group_name(&input.name)?;
     if !valid_subgroup_count(input.subgroup_count.unwrap_or(4)) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
@@ -365,6 +375,7 @@ pub(super) async fn update_group(
     )
     .await?;
     not_blank(&input.name, "nombre de grupo es requerido")?;
+    reserved_group_name(&input.name)?;
     if !valid_subgroup_count(input.subgroup_count) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }

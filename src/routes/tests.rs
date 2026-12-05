@@ -3854,6 +3854,24 @@ async fn general_holds_only_students_without_another_group() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(groups_of(&student).await, ["G1"]);
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &teacher,
+            json!({ "name": " general " }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for (id, name) in [(&general_id, "Sin grupo"), (&group, "General")] {
+        let (status, _) = app
+            .post(
+                &format!("/academic/groups/{id}"),
+                &teacher,
+                json!({ "name": name, "subgroup_count": 4, "group_type": "regular" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
+    }
     app.post(
         &format!("/academic/courses/{course}/members"),
         &teacher,

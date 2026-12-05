@@ -112,6 +112,16 @@ pub async fn update_group(
     let Some((course_id, previous_count)) = course else {
         return Ok(None);
     };
+    let renaming_general: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lab_groups WHERE id = ?1 AND name = 'General' AND name <> ?2)",
+    )
+    .bind(group_id)
+    .bind(input.name.trim())
+    .fetch_one(&mut *tx)
+    .await?;
+    if renaming_general {
+        anyhow::bail!("el grupo General no se puede renombrar");
+    }
 
     let result = sqlx::query(
         r#"
@@ -231,10 +241,18 @@ async fn settle_general(
     if !enrolled {
         return Ok(());
     }
-    let general = ensure_default_group(&mut *conn, course_id).await?;
     if in_other {
-        leave_group(conn, &general, user_id, true).await?;
+        let general: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM lab_groups WHERE course_id = ?1 AND name = 'General'",
+        )
+        .bind(course_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(general) = general {
+            leave_group(conn, &general, user_id, true).await?;
+        }
     } else {
+        let general = ensure_default_group(&mut *conn, course_id).await?;
         insert_member(conn, &general, user_id).await?;
     }
     Ok(())

@@ -113,7 +113,7 @@ export function renderStudentEnrollmentPanel(student) {
   const currentCourses = studentCourses(state.academic, student.id);
   const availableCourses = availableCoursesForStudent(state.academic, student.id);
   const currentGroups = studentGroups(state.academic, student.id);
-  const groupOptions = availableGroupsForStudent(state.academic, student.id);
+  const groupOptions = availableGroupsForStudent(state.academic, student.id).filter((group) => group.name !== "General");
 
   return `
     <div class="stack-form">
@@ -151,7 +151,7 @@ export function renderStudentEnrollmentPanel(student) {
                     (group) => `
                       <div class="inline-row">
                         <span class="chip">${escapeHtml(group.courseName)} - ${escapeHtml(group.name)}</span>
-                        <button type="button" class="btn-danger" data-remove-group-member data-group-id="${escapeHtml(group.id)}" data-student-id="${escapeHtml(student.id)}">Quitar</button>
+                        ${group.name === "General" ? "" : `<button type="button" class="btn-danger" data-remove-group-member data-group-id="${escapeHtml(group.id)}" data-student-id="${escapeHtml(student.id)}">Quitar</button>`}
                       </div>
                     `,
                   )

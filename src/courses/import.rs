@@ -275,7 +275,7 @@ pub async fn import_members(
         let user_id = match existing {
             Some((_, role)) if role != "estudiante" => {
                 out.status = "aviso";
-                out.message = Some(format!("la cédula es de una cuenta de {role}"));
+                out.message = Some("la cédula ya es de una cuenta de personal".to_string());
                 rows.push(out);
                 continue;
             }
@@ -305,7 +305,7 @@ pub async fn import_members(
                 if let Some(account) = undocumented.iter().find(|a| a.words.is_subset(&row_words)) {
                     out.status = "aviso";
                     out.message = Some(format!(
-                        "puede ser la cuenta sin cédula de {} ({}): cargale la cédula y volvé a importar",
+                        "puede ser la cuenta sin cédula de {} ({}): si es la misma persona, pedile al admin que le cargue la cédula y volvé a importar; si no, creá la cuenta a mano",
                         account.display_name,
                         account.email.as_deref().unwrap_or("sin email")
                     ));
