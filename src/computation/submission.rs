@@ -243,9 +243,16 @@ async fn write_submission(
     prepared: &Prepared,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if db::has_report_for_practice(&mut tx, row.user_id, row.practice_id, row.course_id).await? {
+        anyhow::bail!(
+            "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo. \
+             Lo que cargaste queda guardado como borrador."
+        );
+    }
     check_subgroup(&mut tx, row).await?;
     insert_submission(&mut tx, row, prepared).await?;
     insert_owner(&mut tx, row.id, row.user_id, row.now).await?;
+    db::drop_other_invitations(&mut tx, row.id, row.user_id).await?;
     invite_subgroup(&mut tx, row).await?;
     insert_measurements(&mut tx, row.id, &prepared.measurements, &prepared.series).await?;
     if !row.student_results.is_empty() {

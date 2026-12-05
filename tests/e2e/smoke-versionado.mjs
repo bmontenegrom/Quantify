@@ -77,6 +77,11 @@ await withE2E({ port: PORT, dbName: "quantify-versionado.db" }, async ({ login }
   const cells = await compareRows.first().locator("td").allTextContents();
   assert(/^x\b/.test(cells[0].trim()), `la fila debía ser la de x, fue "${cells[0]}"`);
 
+  step("docente: mueve el informe al subgrupo 3 desde la entrega");
+  await page.selectOption("#submission-detail-body .move-subgroup-select", "3");
+  await page.click("#submission-detail-body .move-report-btn");
+  await page.waitForSelector('#submission-detail-body .submission-meta:has-text("Subgrupo 3")');
+
   step("docente: recién publicada no hay cambios sin publicar");
   await page.click('.tab.teacher-only[data-view="practices"]');
   await page.click(`[data-practice-open][data-practice-id="${ID}"]`);
@@ -166,14 +171,16 @@ await withE2E({ port: PORT, dbName: "quantify-versionado.db" }, async ({ login }
   );
 
   step("una entrega nueva usa la fórmula nueva");
-  await sPage.reload();
-  await sPage.waitForSelector("#app-shell:not(.hidden)");
-  const me = await sPage.evaluate(async () => (await fetch("/api/auth/me")).json());
+  const other = { email: "otra@quantify.local", password: "clave-segura" };
+  const otherUser = await apiPost(page, "/api/users", { ...other, display_name: "Otra Prueba", role: "estudiante" });
+  await apiPost(page, `/api/academic/courses/${courseId}/members`, { user_id: otherUser.id });
+  await apiPost(page, `/api/academic/groups/${groupId}/members`, { user_id: otherUser.id });
   await apiPost(page, `/api/academic/groups/${groupId}/subgroups`, {
     practice_id: ID,
-    assignments: [{ user_id: me.user.id, subgroup_number: 2 }],
+    assignments: [{ user_id: otherUser.id, subgroup_number: 2 }],
   });
-  const created = await apiPost(sPage, "/api/submissions/form", {
+  const { page: oPage } = await login(other, "otra estudiante");
+  const created = await apiPost(oPage, "/api/submissions/form", {
     course_id: courseId,
     group_id: groupId,
     practice_id: ID,

@@ -86,6 +86,17 @@ export async function apiPost(page, url, body) {
   );
 }
 
+export async function cancelDemoSubmission(page, practiceId) {
+  await page.evaluate(async (practiceId) => {
+    const me = await (await fetch("/api/auth/me")).json();
+    const mine = await (await fetch("/api/submissions")).json();
+    for (const s of mine.filter((item) => item.practice_id === practiceId)) {
+      const r = await fetch(`/api/submissions/${s.id}`, { method: "DELETE", headers: { "x-csrf-token": me.csrf_token } });
+      if (!r.ok) throw new Error(`no se pudo cancelar la entrega de demo: ${await r.text()}`);
+    }
+  }, practiceId);
+}
+
 export async function waitForDraft(page, expected) {
   const found = await page.waitForFunction(
     ({ quantityId, count, result, value, chronoOf, marks, discarded }) => {

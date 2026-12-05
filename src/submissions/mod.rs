@@ -39,6 +39,8 @@ pub enum AcceptOutcome {
     NotInvited,
     Expired,
     AlreadyAccepted,
+    InAnotherReport,
+    NotInGroup,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -185,6 +187,47 @@ pub async fn create_submission(
     tokio::fs::write(&csv_path, submission.csv_content.as_bytes()).await?;
     let analysis_json = serde_json::to_string(&submission.analysis)?;
 
+    if let Err(error) = insert_csv_submission(
+        pool,
+        &id,
+        &submission,
+        &csv_path,
+        &analysis_json,
+        submitted_at,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_file(&csv_path).await;
+        return Err(error);
+    }
+
+    submission_detail(pool, &id)
+        .await?
+        .map(Some)
+        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+}
+
+async fn insert_csv_submission(
+    pool: &SqlitePool,
+    id: &str,
+    submission: &NewSubmission,
+    csv_path: &Path,
+    analysis_json: &str,
+    submitted_at: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    if has_report_for_practice(
+        &mut tx,
+        &submission.submitted_by_user_id,
+        &submission.practice_id,
+        &submission.course_id,
+    )
+    .await?
+    {
+        anyhow::bail!(
+            "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo."
+        );
+    }
     let inserted = sqlx::query(
         r#"
         INSERT INTO submissions (
@@ -199,7 +242,7 @@ pub async fn create_submission(
             AND p.id = ?5 AND p.current_version_id IS NOT NULL
         "#,
     )
-    .bind(&id)
+    .bind(id)
     .bind(&submission.submitted_by_user_id)
     .bind(&submission.group_id)
     .bind(&submission.course_id)
@@ -211,28 +254,24 @@ pub async fn create_submission(
     .bind(&submission.submitted_by_user_id)
     .bind(&submission.course_id)
     .bind(&submission.group_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
     if inserted == 0 {
-        let _ = tokio::fs::remove_file(&csv_path).await;
         anyhow::bail!("no se pudo crear la entrega {id}");
     }
-
     sqlx::query(
         "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
          VALUES (?1, ?2, 'owner', 'accepted', ?3, ?3)",
     )
-    .bind(&id)
+    .bind(id)
     .bind(&submission.submitted_by_user_id)
     .bind(submitted_at)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-
-    submission_detail(pool, &id)
-        .await?
-        .map(Some)
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+    drop_other_invitations(&mut tx, id, &submission.submitted_by_user_id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 pub async fn submission_list_for_user(
@@ -424,7 +463,15 @@ pub async fn invite_subgroup_members(
             AND pta.practice_id = ?2
         WHERE gm.group_id = ?1
           AND gm.user_id != ?3
+          AND EXISTS (SELECT 1 FROM users owner WHERE owner.id = ?3 AND owner.role = 'estudiante')
           AND COALESCE(pta.subgroup_number, gm.subgroup_number) = ?4
+          AND NOT EXISTS (
+              SELECT 1 FROM report_members rm
+              JOIN submissions other ON other.id = rm.submission_id
+              JOIN submissions this ON this.id = ?5
+              WHERE rm.user_id = gm.user_id AND rm.status = 'accepted' AND other.id != ?5
+                AND other.practice_id = ?2 AND other.course_id = this.course_id
+          )
         ON CONFLICT(submission_id, user_id) DO NOTHING
         "#,
     )
@@ -453,7 +500,6 @@ pub async fn pending_invitations_for(
         subgroup_name: Option<String>,
         owner_name: String,
         invited_at: DateTime<Utc>,
-        submitted_at: DateTime<Utc>,
         acceptance_window_hours: f64,
     }
     let rows = sqlx::query_as::<_, Row>(
@@ -467,7 +513,6 @@ pub async fn pending_invitations_for(
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             owner_u.display_name AS owner_name,
             rm.invited_at,
-            s.submitted_at,
             COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
@@ -487,7 +532,7 @@ pub async fn pending_invitations_for(
     Ok(rows
         .into_iter()
         .filter_map(|r| {
-            let expires_at = r.submitted_at
+            let expires_at = r.invited_at
                 + chrono::Duration::milliseconds((r.acceptance_window_hours * 3_600_000.0) as i64);
             if now >= expires_at {
                 return None;
@@ -515,12 +560,13 @@ pub async fn accept_report_invitation(
     #[derive(sqlx::FromRow)]
     struct Row {
         status: String,
-        submitted_at: DateTime<Utc>,
+        invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
     }
+    let mut tx = crate::db::begin_write(pool).await?;
     let row: Option<Row> = sqlx::query_as(
         r#"
-        SELECT rm.status, s.submitted_at,
+        SELECT rm.status, rm.invited_at,
                COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
@@ -530,7 +576,7 @@ pub async fn accept_report_invitation(
     )
     .bind(submission_id)
     .bind(user_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some(row) = row else {
@@ -541,27 +587,131 @@ pub async fn accept_report_invitation(
         return Ok(AcceptOutcome::AlreadyAccepted);
     }
 
-    let expires_at = row.submitted_at
+    let expires_at = row.invited_at
         + chrono::Duration::milliseconds((row.acceptance_window_hours * 3_600_000.0) as i64);
     if Utc::now() >= expires_at {
         return Ok(AcceptOutcome::Expired);
     }
+    if !in_report_group(&mut tx, submission_id, user_id).await? {
+        return Ok(AcceptOutcome::NotInGroup);
+    }
+    if in_another_report(&mut tx, submission_id, user_id).await? {
+        return Ok(AcceptOutcome::InAnotherReport);
+    }
 
-    let now = Utc::now();
     sqlx::query(
+        "UPDATE report_members SET status = 'accepted', accepted_at = ?3 \
+         WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending'",
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .bind(Utc::now())
+    .execute(&mut *tx)
+    .await?;
+    join_report(&mut tx, submission_id, user_id).await?;
+    tx.commit().await?;
+
+    Ok(AcceptOutcome::Accepted)
+}
+
+async fn in_report_group(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM submissions s WHERE s.id = ?1 AND (s.group_id IS NULL OR EXISTS \
+         (SELECT 1 FROM group_members gm WHERE gm.group_id = s.group_id AND gm.user_id = ?2))",
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.is_some())
+}
+
+async fn in_another_report(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
         r#"
-        UPDATE report_members
-        SET status = 'accepted', accepted_at = ?3
-        WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending'
+        SELECT 1 FROM report_members o
+        JOIN submissions os ON os.id = o.submission_id
+        JOIN submissions s ON s.id = ?1
+        JOIN users u ON u.id = o.user_id AND u.role = 'estudiante'
+        WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
+          AND os.practice_id = s.practice_id AND os.course_id = s.course_id
         "#,
     )
     .bind(submission_id)
     .bind(user_id)
-    .bind(now)
-    .execute(pool)
+    .fetch_optional(conn)
     .await?;
+    Ok(row.is_some())
+}
 
-    Ok(AcceptOutcome::Accepted)
+async fn join_report(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let report: Option<(Option<String>, Option<i64>)> =
+        sqlx::query_as("SELECT group_id, subgroup_number FROM submissions WHERE id = ?1")
+            .bind(submission_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    drop_other_invitations(conn, submission_id, user_id).await?;
+    if let Some((Some(group_id), Some(number))) = report {
+        crate::courses::pin_practice_subgroup(conn, submission_id, &group_id, user_id, number)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn drop_other_invitations(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        r#"
+        DELETE FROM report_members
+        WHERE user_id = ?2 AND status = 'pending' AND submission_id != ?1
+          AND submission_id IN (
+              SELECT o.id FROM submissions o JOIN submissions s ON s.id = ?1
+              WHERE o.practice_id = s.practice_id AND o.course_id = s.course_id
+          )
+        "#,
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn has_report_for_practice(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    practice_id: &str,
+    course_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT 1 FROM report_members rm
+        JOIN submissions s ON s.id = rm.submission_id
+        JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
+        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2 AND s.course_id = ?3
+        "#,
+    )
+    .bind(user_id)
+    .bind(practice_id)
+    .bind(course_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.is_some())
 }
 
 pub async fn add_report_member(
@@ -570,6 +720,7 @@ pub async fn add_report_member(
     user_id: &str,
     force_accept: bool,
 ) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
     let exists: Option<(i64,)> = sqlx::query_as(
         r#"
         SELECT 1
@@ -589,10 +740,16 @@ pub async fn add_report_member(
     )
     .bind(user_id)
     .bind(submission_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     if exists.is_none() {
         return Ok(false);
+    }
+    if !in_report_group(&mut tx, submission_id, user_id).await? {
+        anyhow::bail!("Agregalo primero al grupo del informe.");
+    }
+    if in_another_report(&mut tx, submission_id, user_id).await? {
+        anyhow::bail!("Ya está en otro informe de esta práctica en el curso.");
     }
 
     let now = Utc::now();
@@ -605,6 +762,7 @@ pub async fn add_report_member(
         VALUES (?1, ?2, 'member', ?3, ?4, ?5)
         ON CONFLICT(submission_id, user_id) DO UPDATE SET
             status = excluded.status,
+            invited_at = excluded.invited_at,
             accepted_at = excluded.accepted_at
         WHERE report_members.role <> 'owner' AND report_members.status <> 'accepted'
         "#,
@@ -614,8 +772,12 @@ pub async fn add_report_member(
     .bind(status)
     .bind(now)
     .bind(accepted_at)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    if force_accept {
+        join_report(&mut tx, submission_id, user_id).await?;
+    }
+    tx.commit().await?;
 
     Ok(true)
 }
@@ -625,21 +787,26 @@ pub async fn remove_report_member(
     submission_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
-    let result =
+    let mut tx = crate::db::begin_write(pool).await?;
+    let removed =
         sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
             .bind(submission_id)
             .bind(user_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
-
-    if result.rows_affected() == 0 {
+    if removed.rows_affected() == 0 {
         return Ok(false);
     }
+    sqlx::query("DELETE FROM practice_subgroup_assignments WHERE report_id = ?1 AND user_id = ?2")
+        .bind(submission_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
 
     let has_owner: Option<(i64,)> =
         sqlx::query_as("SELECT 1 FROM report_members WHERE submission_id = ?1 AND role = 'owner'")
             .bind(submission_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
 
     if has_owner.is_none() {
@@ -656,9 +823,10 @@ pub async fn remove_report_member(
             "#,
         )
         .bind(submission_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     }
+    tx.commit().await?;
 
     Ok(true)
 }
@@ -720,10 +888,23 @@ pub async fn update_report_meta(
         }
     }
 
+    if group_changed || new_subgroup != current_subgroup {
+        move_report_members(
+            &mut tx,
+            submission_id,
+            &practice_id,
+            new_group,
+            new_subgroup,
+            current_group.as_deref().filter(|_| group_changed),
+            group_changed,
+        )
+        .await?;
+    }
     sqlx::query(
         r#"
         UPDATE submissions
         SET group_id = COALESCE(?2, group_id),
+            group_name = COALESCE((SELECT name FROM lab_groups WHERE id = ?2), group_name),
             subgroup_number = ?3
         WHERE id = ?1
         "#,
@@ -736,6 +917,101 @@ pub async fn update_report_meta(
     tx.commit().await?;
 
     submission_detail(pool, submission_id).await
+}
+
+async fn move_report_members(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    practice_id: &str,
+    group_id: &str,
+    subgroup_number: Option<i64>,
+    source_group: Option<&str>,
+    group_changed: bool,
+) -> anyhow::Result<()> {
+    let members: Vec<(String, String, bool, String)> = sqlx::query_as(
+        r#"
+        SELECT rm.user_id, u.display_name,
+               u.role != 'estudiante' OR EXISTS
+                   (SELECT 1 FROM group_members gm WHERE gm.group_id = ?2 AND gm.user_id = rm.user_id),
+               rm.role
+        FROM report_members rm JOIN users u ON u.id = rm.user_id
+        WHERE rm.submission_id = ?1 AND rm.status = 'accepted'
+        ORDER BY u.display_name
+        "#,
+    )
+    .bind(submission_id)
+    .bind(group_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let outside: Vec<&str> = members
+        .iter()
+        .filter(|(_, _, in_group, _)| !in_group)
+        .map(|(_, name, _, _)| name.as_str())
+        .collect();
+    if group_changed && !outside.is_empty() {
+        anyhow::bail!(
+            "Agregá primero al grupo de destino a: {}.",
+            outside.join(", ")
+        );
+    }
+    let reported_elsewhere: Vec<String> = sqlx::query_scalar(
+        r#"
+        SELECT DISTINCT u.display_name
+        FROM report_members rm
+        JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
+        JOIN report_members other ON other.user_id = rm.user_id AND other.status = 'accepted'
+        JOIN submissions s ON s.id = other.submission_id
+        WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND s.id != ?1
+          AND s.practice_id = ?2 AND s.course_id = (SELECT course_id FROM submissions WHERE id = ?1)
+        ORDER BY u.display_name
+        "#,
+    )
+    .bind(submission_id)
+    .bind(practice_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if !reported_elsewhere.is_empty() {
+        anyhow::bail!(
+            "Ya están en otro informe de esta práctica en el curso: {}.",
+            reported_elsewhere.join(", ")
+        );
+    }
+    sqlx::query(
+        r#"
+        DELETE FROM practice_subgroup_assignments
+        WHERE practice_id = ?1 AND group_id = ?2 AND user_id IN
+            (SELECT user_id FROM report_members WHERE submission_id = ?3 AND status = 'accepted')
+        "#,
+    )
+    .bind(practice_id)
+    .bind(source_group)
+    .bind(submission_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND status = 'pending'")
+        .bind(submission_id)
+        .execute(&mut *conn)
+        .await?;
+    let Some(number) = subgroup_number else {
+        return Ok(());
+    };
+    for (user_id, _, _, _) in &members {
+        crate::courses::pin_practice_subgroup(conn, submission_id, group_id, user_id, number)
+            .await?;
+    }
+    if let Some((owner, _, _, _)) = members.iter().find(|(_, _, _, role)| role == "owner") {
+        invite_subgroup_members(
+            conn,
+            submission_id,
+            group_id,
+            practice_id,
+            number,
+            owner,
+            Utc::now(),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn submission_detail(

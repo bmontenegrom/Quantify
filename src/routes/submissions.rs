@@ -114,6 +114,13 @@ pub(super) async fn create_submission(
             "no tenes acceso a ese curso, grupo o practica",
         ));
     }
+    let mut conn = state.pool.acquire().await?;
+    if db::has_report_for_practice(&mut conn, &user.id, &practice_id, &course_id).await? {
+        return Err(AppError::bad_request(
+            "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo.",
+        ));
+    }
+    drop(conn);
 
     let submission = NewSubmission {
         submitted_by_user_id: user.id.clone(),
@@ -380,6 +387,16 @@ pub(super) async fn accept_invitation(
                 "No tenés una invitación para este informe.",
             ));
         }
+        db::AcceptOutcome::NotInGroup => {
+            return Err(AppError::bad_request(
+                "No sos del grupo de este informe. Pedile al docente que te agregue al grupo.",
+            ));
+        }
+        db::AcceptOutcome::InAnotherReport => {
+            return Err(AppError::bad_request(
+                "Ya estás en otro informe de esta práctica en el curso.",
+            ));
+        }
         db::AcceptOutcome::Expired => {
             return Err(AppError::bad_request(
                 "La ventana de aceptación venció. Pedile al docente que te agregue manualmente.",
@@ -432,7 +449,9 @@ pub(super) async fn add_submission_member(
     Json(body): Json<AddMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
     require_submission_staff(&state, &headers, &id).await?;
-    let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept).await?;
+    let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     if !added {
         return Err(super::student_not_added(&state, &body.user_id).await);
     }

@@ -1,11 +1,12 @@
 import { join } from "node:path";
-import { ARTIFACTS, STUDENT, TEACHER, assert, openAddForm, step, withE2E } from "./lib.mjs";
+import { ARTIFACTS, STUDENT, TEACHER, assert, cancelDemoSubmission, openAddForm, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8171";
 
 await withE2E({ port: PORT, dbName: "quantify-p3.db" }, async ({ login }) => {
   step("estudiante: P3 es una sola práctica en el menú");
   const { page: sPage } = await login(STUDENT, "estudiante");
+  await cancelDemoSubmission(sPage, "p3-relajacion");
   const p3Items = await sPage.locator('#practice-nav-children .nav-child:has-text("Relajacion Exponencial")').count();
   assert(p3Items === 1, `P3 debía aparecer una sola vez en el menú (aparece ${p3Items})`);
   await sPage.click('#practice-nav-children .nav-child:has-text("Relajacion Exponencial")');
