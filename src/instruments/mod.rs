@@ -327,6 +327,7 @@ mod tests {
             db::CreateCourse {
                 name: "Curso".into(),
                 term: "2026".into(),
+                institute_id: None,
             },
         )
         .await
@@ -518,6 +519,7 @@ mod tests {
             db::CreateCourse {
                 name: "Destino".into(),
                 term: "2027".into(),
+                institute_id: None,
             },
         )
         .await

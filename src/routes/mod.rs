@@ -117,6 +117,13 @@ pub fn api_router(state: SharedState) -> Router {
         .route("/grades/scores", post(upsert_grade_score))
         .route("/academic/context", get(academic_context))
         .route("/academic/courses", post(create_course))
+        .route("/academic/institutes", post(create_institute))
+        .route("/academic/institutes/{id}", post(rename_institute))
+        .route("/academic/institutes/{id}/staff", post(add_institute_staff))
+        .route(
+            "/academic/institutes/{id}/staff/remove",
+            post(remove_institute_staff),
+        )
         .route("/academic/courses/{id}", post(update_course))
         .route("/academic/groups/{id}", post(update_group))
         .route("/academic/courses/{id}/groups", post(create_group))
@@ -333,7 +340,7 @@ async fn list_practices(
     headers: HeaderMap,
 ) -> Result<Json<Vec<db::Practice>>, AppError> {
     let user = current_user(&state, &headers).await?;
-    Ok(Json(db::practices_for_role(&state.pool, user.role).await?))
+    Ok(Json(db::practices_for_user(&state.pool, &user).await?))
 }
 
 async fn read_text(field: axum::extract::multipart::Field<'_>) -> Result<String, AppError> {
@@ -369,10 +376,12 @@ fn validate_password(password: &str) -> Result<(), AppError> {
 }
 
 fn email_taken(err: anyhow::Error) -> AppError {
-    match err.downcast_ref::<sqlx::Error>() {
-        Some(sqlx::Error::Database(db)) if db.is_unique_violation() => {
-            AppError::conflict("ya existe un usuario con ese email")
-        }
+    unique_name("ya existe un usuario con ese email")(err)
+}
+
+fn unique_name(message: &'static str) -> impl Fn(anyhow::Error) -> AppError {
+    move |err| match err.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Database(db)) if db.is_unique_violation() => AppError::conflict(message),
         _ => AppError::from(err),
     }
 }
@@ -506,6 +515,83 @@ async fn require_course_manager(
         return Err(AppError::forbidden("no administras este curso"));
     }
     ensure_course_exists(state, course_id).await?;
+    Ok(user)
+}
+
+async fn chosen_institute(
+    state: &SharedState,
+    requested: Option<String>,
+    allowed: Vec<String>,
+) -> Result<String, AppError> {
+    match requested {
+        Some(id) if allowed.contains(&id) => Ok(id),
+        Some(id) if !db::institute_exists(&state.pool, &id).await? => {
+            Err(AppError::not_found("instituto no encontrado"))
+        }
+        Some(_) => Err(AppError::forbidden("no administras ese instituto")),
+        None if allowed.len() == 1 => Ok(allowed.into_iter().next().unwrap_or_default()),
+        None if allowed.is_empty() => Err(AppError::forbidden("no administras ningun instituto")),
+        None => Err(AppError::bad_request("elegí el instituto")),
+    }
+}
+
+async fn require_practice_editor(
+    state: &SharedState,
+    headers: &HeaderMap,
+    practice_id: &str,
+) -> Result<db::AuthUser, AppError> {
+    let user = require_manager(state, headers).await?;
+    if user.role == db::Role::Admin {
+        return Ok(user);
+    }
+    match db::institute_of_practice(&state.pool, practice_id).await? {
+        Some(institute)
+            if db::practice_institutes(&state.pool, &user)
+                .await?
+                .contains(&institute) =>
+        {
+            Ok(user)
+        }
+        Some(institute)
+            if db::visible_institutes(&state.pool, &user)
+                .await?
+                .contains(&institute) =>
+        {
+            Err(AppError::forbidden(
+                "no editas las practicas de este instituto",
+            ))
+        }
+        _ => Err(AppError::not_found("practica no encontrada")),
+    }
+}
+
+async fn ensure_sees_practice(
+    state: &SharedState,
+    user: &db::AuthUser,
+    practice_id: &str,
+) -> Result<(), AppError> {
+    if user.role == db::Role::Admin {
+        return Ok(());
+    }
+    match db::institute_of_practice(&state.pool, practice_id).await? {
+        Some(institute)
+            if db::visible_institutes(&state.pool, user)
+                .await?
+                .contains(&institute) =>
+        {
+            Ok(())
+        }
+        _ => Err(AppError::not_found("practica no encontrada")),
+    }
+}
+
+async fn require_practice_viewer(
+    state: &SharedState,
+    headers: &HeaderMap,
+    practice_id: &str,
+) -> Result<db::AuthUser, AppError> {
+    let user = require_staff(state, headers).await?;
+    ensure_sees_practice(state, &user, practice_id).await?;
     Ok(user)
 }
 

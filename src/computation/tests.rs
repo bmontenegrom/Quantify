@@ -620,6 +620,7 @@ async fn create_form_submission_persists_and_reads_back() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -689,6 +690,7 @@ async fn create_form_submission_trims_and_persists_student_comment() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -770,6 +772,7 @@ async fn create_form_submission_persists_optional_student_result() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -841,6 +844,7 @@ async fn create_form_submission_rejects_unknown_student_result_symbol() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -911,6 +915,7 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -1029,6 +1034,7 @@ async fn point_based_submission_stores_point_index_per_point() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -1171,6 +1177,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -1287,6 +1294,7 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -1378,6 +1386,7 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -1473,6 +1482,7 @@ async fn update_form_submission_replaces_student_comment() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -1629,6 +1639,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -3539,6 +3550,7 @@ async fn editing_a_published_practice_does_not_change_old_submissions() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -3723,6 +3735,7 @@ async fn a_practice_without_a_published_version_rejects_submissions() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -3777,6 +3790,7 @@ async fn a_retired_quantity_stays_in_the_submissions_that_used_it() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await
@@ -4515,6 +4529,7 @@ async fn a_submission_stores_and_computes_the_fixed_value_not_the_sent_one() {
         db::CreateCourse {
             name: "Curso".into(),
             term: "2026".into(),
+            institute_id: None,
         },
     )
     .await

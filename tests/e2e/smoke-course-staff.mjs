@@ -29,7 +29,7 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
 
   step("admin: crea un curso y suma al docente como docente común");
   await page.click("#course-workspace-back");
-  await page.click(".add-panel summary:visible");
+  await page.click("#course-create-panel summary");
   await page.fill('#course-create-form input[name="name"]', "Curso nuevo");
   await page.fill('#course-create-form input[name="term"]', "2027");
   await page.click('#course-create-form button[type="submit"]');
@@ -44,6 +44,16 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   const created = await apiPost(page, "/api/users", { ...helper, display_name: "Ayudante", role: "docente" });
   await page.reload();
   await page.waitForSelector("#app-shell:not(.hidden)");
+  await openCourse(page, SEEDED);
+  assert(
+    !(await page.locator(`#course-staff-form option[value="${created.id}"]`).count()),
+    "un docente que no es del instituto no se ofrece para el curso",
+  );
+  await page.click("#course-workspace-back");
+  await page.click("#institute-panel details summary");
+  await page.selectOption('#institute-panel [data-institute-add] select[name="user_id"]', created.id);
+  await page.click('#institute-panel [data-institute-add] button[type="submit"]');
+  await page.waitForFunction(() => document.querySelectorAll("#institute-panel [data-institute-remove]").length === 2);
   await openCourse(page, SEEDED);
   await page.selectOption('#course-staff-form select[name="user_id"]', created.id);
   await page.click('#course-staff-form button[type="submit"]');
@@ -72,4 +82,35 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   assert(!(await visible(helperPage, "#course-staff-form")), "el docente común no asigna personal");
   await helperPage.click('.tab[data-view="gradebook"]:visible');
   assert(!(await visible(helperPage, "#grade-component-form")), "el docente común no crea componentes de nota");
+});
+
+await withE2E({ port: String(Number(PORT) + 100), dbName: "quantify-institutes.db" }, async ({ login }) => {
+  step("admin: crea un instituto y nombra al docente para administrarlo");
+  const { page } = await login(ADMIN, "admin");
+  await page.click('.tab[data-view="courses"]:visible');
+  await page.fill('#institute-create-form input[name="name"]', "Química");
+  await page.click('#institute-create-form button[type="submit"]');
+  const chemistry = '#institute-panel details:has(summary:has-text("Química"))';
+  await page.waitForSelector(chemistry);
+  await page.click(`${chemistry} summary`);
+  await page.check(`${chemistry} [data-institute-add] input[name="manager"]`);
+  await page.click(`${chemistry} [data-institute-add] button[type="submit"]`);
+  await page.waitForSelector(`${chemistry} [data-institute-manager][data-manager="true"]`);
+
+  step("docente: crea un curso en el instituto que administra");
+  const { page: teacherPage } = await login(TEACHER, "docente");
+  await teacherPage.click('.tab[data-view="courses"]:visible');
+  assert(await visible(teacherPage, "#institute-panel"), "quien administra un instituto debía ver su panel");
+  assert(!(await visible(teacherPage, "#institute-create-form")), "solo el admin crea institutos");
+  await teacherPage.click("#course-create-panel summary");
+  assert(!(await visible(teacherPage, "#course-institute-field")), "con un solo instituto no se elige");
+  await teacherPage.fill('#course-create-form input[name="name"]', "Química I");
+  await teacherPage.fill('#course-create-form input[name="term"]', "2027");
+  await teacherPage.click('#course-create-form button[type="submit"]');
+  await teacherPage.waitForSelector("#course-profile-form");
+  assert((await teacherPage.locator("#course-workspace h3").first().textContent()) === "Química I", "debía abrir el curso nuevo");
+  assert(
+    !(await teacherPage.locator('#course-practice-form option[value="p1-partes"]').count()),
+    "las prácticas de otro instituto no se ofrecen",
+  );
 });

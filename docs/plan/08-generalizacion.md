@@ -283,11 +283,28 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       - administra el curso;
       - es personal del curso.
     - Los docentes y los administradores quedan compartimentados: cada uno ve el personal, los
-      cursos y los estudiantes de sus institutos.
+      cursos y las prácticas de sus institutos. Los estudiantes no: quien administra algo sigue
+      viendo a todos (decisión del 2026-12-01, porque un alumno cursa en varios institutos).
     - El catálogo de prácticas podría pasar a ser por instituto, con plantillas compartidas. Se
       decide al planificar la PR.
     - UI: pestaña o selector de instituto; "Nuevo curso" pasa a quien administra el instituto;
       panel "Personal del instituto".
+    - **Hecho:** `institutes` e `institute_staff` (con `manager = 0` son los docentes del instituto;
+      solo ellos entran al personal de sus cursos). La migración crea "Instituto" con todos los
+      cursos y prácticas y suma a cada docente como común; no nombra administradores. El catálogo
+      de prácticas es por instituto (`practices.institute_id`): las edita quien administra el
+      instituto o alguno de sus cursos, las ve su personal, y solo se habilitan en cursos del mismo
+      instituto. No hay prácticas compartidas entre institutos: para eso están la biblioteca y
+      exportar/importar. El nombre del instituto es único sin distinguir mayúsculas (`name_key`, en minúsculas Unicode). Las cuentas de docente las sigue creando solo el admin. Mover un curso o
+      una práctica de instituto y borrar institutos quedan para cuando aparezca el caso.
+    - **Bug pendiente (PR aparte, del review de #201; existía antes de los institutos):** un
+      estudiante recibe en `/academic/context` y `GET /practices` todas las prácticas publicadas
+      de todos los institutos, y `GET /practices/{id}/definition` le devuelve la definición de
+      cualquier práctica publicada o archivada (`ensure_student_can_see` solo mira el estado).
+      En pantalla no se ve (el menú usa las prácticas de sus cursos) y no puede entregar, pero
+      lee prácticas de cursos y de institutos ajenos. Arreglo: la práctica está habilitada en
+      uno de sus cursos **o** es integrante de una entrega de esa práctica (para que siga viendo
+      entregas viejas de prácticas que se deshabilitaron), con tests de los dos casos.
 
 ### Fase 10 — Cierre
 
@@ -300,6 +317,10 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       `src/submissions/mod.rs`, `src/db/mod.rs` y `static/app.css`; más lo que sumen las fases
       anteriores (permisos, calificación, archivos, PDF). Criterio: un archivo por responsabilidad,
       sin funciones sobre los umbrales del plan 07.
+    - Del review de #201: `is_course_staff` e `is_course_manager` buscan en cada llamada el
+      instituto del curso y los institutos que administra el usuario, y `academic_context` las
+      llama una vez por curso (y `institute_summaries` hace una consulta de personal por
+      instituto). Cargar `managed_institutes` una vez por pedido o resolverlo en SQL.
     - Revisión de duplicación y código muerto (Sonar, knip, `cargo-machete`) y de la política de
       comentarios y doctests.
     - Mismas reglas que los refactors del plan 07: sin cambios de comportamiento, tests, E2E y

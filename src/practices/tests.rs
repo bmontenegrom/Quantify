@@ -1667,14 +1667,14 @@ async fn practice_lifecycle_create_duplicate_status_and_delete() {
         analysis_kind: "estadistico".into(),
     };
 
-    let a = create_practice(&pool, &new("Péndulo de prueba"), "u1")
+    let a = create_practice(&pool, &new("Péndulo de prueba"), "u1", "instituto")
         .await
         .unwrap();
     assert_eq!(
         (a.id.as_str(), a.status.as_str()),
         ("pendulo-de-prueba", "borrador")
     );
-    let b = create_practice(&pool, &new("Péndulo de prueba"), "u1")
+    let b = create_practice(&pool, &new("Péndulo de prueba"), "u1", "instituto")
         .await
         .unwrap();
     assert_eq!(b.id, "pendulo-de-prueba-2");
@@ -1774,6 +1774,7 @@ async fn only_published_practices_reach_courses_and_students() {
             analysis_kind: "estadistico".into(),
         },
         "u1",
+        "instituto",
     )
     .await
     .unwrap();
@@ -1810,6 +1811,7 @@ async fn only_published_practices_reach_courses_and_students() {
         active: true,
         submission_edit_hours: 0.0,
         acceptance_window_hours: 0.0,
+        institute_id: None,
         members: vec![],
         staff: vec![],
         can_manage: false,
@@ -1819,14 +1821,40 @@ async fn only_published_practices_reach_courses_and_students() {
     };
     crate::courses::hide_unpublished(&mut summary);
     assert!(summary.practices.iter().all(|p| p.id != "borrador"));
-    let student_catalog = db::practices_for_role(&pool, db::Role::Estudiante)
+    for (id, role) in [("dentro", "docente"), ("fuera", "docente")] {
+        sqlx::query(
+            "INSERT INTO users (id, username, email, display_name, role, password_hash, created_at) \
+             VALUES (?1, ?1, ?1, ?1, ?2, 'x', '2026-01-01')",
+        )
+        .bind(id)
+        .bind(role)
+        .execute(&pool)
         .await
         .unwrap();
-    assert!(student_catalog.iter().all(|p| p.id != "borrador"));
-    let teacher_catalog = db::practices_for_role(&pool, db::Role::Docente)
-        .await
-        .unwrap();
-    assert!(teacher_catalog.iter().any(|p| p.id == "borrador"));
+    }
+    sqlx::query(
+        "INSERT INTO institute_staff (institute_id, user_id, manager, created_at) \
+         VALUES ('instituto', 'dentro', 0, '2026-01-01')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let catalog = |id: &str, role| {
+        let pool = pool.clone();
+        let user = db::AuthUser {
+            id: id.into(),
+            username: String::new(),
+            email: String::new(),
+            display_name: String::new(),
+            role,
+        };
+        async move { db::practices_for_user(&pool, &user).await.unwrap() }
+    };
+    let has_draft = |list: Vec<db::Practice>| list.iter().any(|p| p.id == "borrador");
+    assert!(!has_draft(catalog("", db::Role::Estudiante).await));
+    assert!(has_draft(catalog("", db::Role::Admin).await));
+    assert!(has_draft(catalog("dentro", db::Role::Docente).await));
+    assert!(!has_draft(catalog("fuera", db::Role::Docente).await));
 }
 
 #[tokio::test]
@@ -2293,6 +2321,7 @@ async fn a_quantity_measured_without_a_version_waits_for_the_first_publish() {
             analysis_kind: "estadistico".into(),
         },
         "u1",
+        "instituto",
     )
     .await
     .unwrap()
@@ -2942,6 +2971,7 @@ async fn a_practice_without_a_version_has_no_draft_changes() {
             analysis_kind: "estadistico".into(),
         },
         "u1",
+        "instituto",
     )
     .await
     .unwrap();

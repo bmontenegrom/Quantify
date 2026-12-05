@@ -767,24 +767,61 @@ function renderNewPracticeForm() {
     </form>`;
 }
 
+function editableInstitutes() {
+  return (state.academic?.institutes ?? []).filter((institute) => institute.can_edit_practices);
+}
+
+function withInstitute(url) {
+  const editable = editableInstitutes();
+  if (editable.length < 2) return url;
+  const chosen = editable.some((i) => i.id === state.practiceInstituteId) ? state.practiceInstituteId : editable[0].id;
+  return `${url}?institute_id=${encodeURIComponent(chosen)}`;
+}
+
+function renderInstitutePicker() {
+  const editable = editableInstitutes();
+  if (editable.length < 2) return "";
+  return `
+    <label class="detail-form compact">
+      Instituto de las prácticas nuevas
+      <select id="practice-institute">
+        ${editable.map((i) => `<option value="${escapeHtml(i.id)}"${i.id === state.practiceInstituteId ? " selected" : ""}>${escapeHtml(i.name)}</option>`).join("")}
+      </select>
+    </label>`;
+}
+
+function instituteName(id) {
+  const institutes = state.academic?.institutes ?? [];
+  if (institutes.length < 2) return "";
+  const name = institutes.find((i) => i.id === id)?.name;
+  return name ? `<div class="submission-meta">${escapeHtml(name)}</div>` : "";
+}
+
 function renderPracticeDirectory() {
   if (!practiceCatalog) return;
+  const editable = new Set(editableInstitutes().map((i) => i.id));
+  const canEdit = (p) => state.user?.role === "admin" || editable.has(p.institute_id);
 
   const rows = state.practices.map((p) => `
     <tr>
-      <td class="directory-primary"><strong>${escapeHtml(p.name)}</strong></td>
+      <td class="directory-primary"><strong>${escapeHtml(p.name)}</strong>${instituteName(p.institute_id)}</td>
       <td>${practiceStatusChip(p.status)}</td>
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(p.analysis_kind))}</span></td>
       <td>${escapeHtml(p.description)}</td>
       <td class="directory-actions">
-        <button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
-        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>
+        ${
+          canEdit(p)
+            ? `<button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
+        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>`
+            : `<span class="submission-meta">Sin permiso de edición</span>`
+        }
       </td>
     </tr>
   `);
 
   const libraryOpen = practiceCatalog.querySelector('details[open][data-add-panel="template"]') !== null;
   practiceCatalog.innerHTML = `
+    ${renderInstitutePicker()}
     <details class="add-panel" data-add-panel="practice">
       <summary>Nueva práctica</summary>
       <p class="submission-meta">Se crea como borrador: cargale magnitudes y mensurandos, y publicala para poder habilitarla en un curso.</p>
@@ -817,6 +854,9 @@ function renderPracticeDirectory() {
   `;
 
   practiceCatalog.querySelector("#new-practice-form")?.addEventListener("submit", createPractice);
+  practiceCatalog.querySelector("#practice-institute")?.addEventListener("change", (e) => {
+    state.practiceInstituteId = e.target.value;
+  });
   practiceCatalog.querySelectorAll("[data-practice-open]").forEach((btn) => {
     btn.addEventListener("click", () => openPracticeWorkspace(btn.dataset.practiceId));
   });
@@ -874,7 +914,7 @@ async function renderLibrary() {
       setBusy(true);
       try {
         await createAndOpen(
-          () => postJson(`/api/practice-templates/${encodeURIComponent(btn.dataset.templateKey)}/create`, {}),
+          () => postJson(withInstitute(`/api/practice-templates/${encodeURIComponent(btn.dataset.templateKey)}/create`), {}),
           "Práctica creada desde plantilla",
         );
       } finally {
@@ -920,7 +960,7 @@ async function createAndOpen(request, done, { guided = false } = {}) {
 async function createPractice(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
-  await createAndOpen(() => postJson("/api/practices", payload), "Práctica creada en borrador", { guided: true });
+  await createAndOpen(() => postJson(withInstitute("/api/practices"), payload), "Práctica creada en borrador", { guided: true });
 }
 
 async function exportPractice(practiceId, version) {
@@ -945,7 +985,7 @@ async function importPractice(event) {
   withPracticeStatus("Importando…", { keep: true });
   try {
     await createAndOpen(
-      async () => postJson("/api/practice-templates/import", await readJsonFile(file)),
+      async () => postJson(withInstitute("/api/practice-templates/import"), await readJsonFile(file)),
       "Práctica importada en borrador",
     );
   } finally {

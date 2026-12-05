@@ -755,6 +755,68 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         "TEXT REFERENCES submissions(id) ON DELETE CASCADE",
     )
     .await?;
+    create_institutes(pool).await?;
+    assign_default_institute(pool).await
+}
+
+async fn create_institutes(pool: &SqlitePool) -> anyhow::Result<()> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS institutes (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)",
+    )
+    .execute(pool)
+    .await?;
+    for table in ["courses", "practices"] {
+        add_column_if_missing(
+            pool,
+            table,
+            "institute_id",
+            "TEXT REFERENCES institutes(id)",
+        )
+        .await?;
+    }
+    let mut tx = super::begin_write(pool).await?;
+    let exists: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'institute_staff'",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if exists.is_some() {
+        return Ok(());
+    }
+    sqlx::query(
+        r#"
+        CREATE TABLE institute_staff (
+            institute_id TEXT NOT NULL REFERENCES institutes(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            manager INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(institute_id, user_id)
+        )
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO institutes (id, name, name_key, created_at)          SELECT 'instituto', 'Instituto', 'instituto', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')          WHERE NOT EXISTS (SELECT 1 FROM institutes)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO institute_staff (institute_id, user_id, manager, created_at)          SELECT (SELECT id FROM institutes ORDER BY created_at, id LIMIT 1), id, 0,          strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM users WHERE role = 'docente'",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(crate) async fn assign_default_institute(pool: &SqlitePool) -> anyhow::Result<()> {
+    for table in ["courses", "practices"] {
+        let sql = format!(
+            "UPDATE {table} SET institute_id =              (SELECT id FROM institutes ORDER BY created_at, id LIMIT 1) WHERE institute_id IS NULL"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await?;
+    }
     Ok(())
 }
 

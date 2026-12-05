@@ -518,14 +518,29 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 pub async fn import_template(
     pool: &SqlitePool,
     t: &PracticeTemplate,
     created_by: &str,
 ) -> anyhow::Result<Practice> {
+    import_template_in(pool, t, created_by, None).await
+}
+
+pub async fn import_template_in(
+    pool: &SqlitePool,
+    t: &PracticeTemplate,
+    created_by: &str,
+    institute_id: Option<&str>,
+) -> anyhow::Result<Practice> {
     let mut tx = crate::db::begin_write(pool).await?;
     let id = super::lifecycle::free_practice_id(&mut tx, &super::slugify(&t.name)).await?;
     write_template(&mut tx, t, &id, "borrador", Some(created_by)).await?;
+    sqlx::query("UPDATE practices SET institute_id = ?2 WHERE id = ?1")
+        .bind(&id)
+        .bind(institute_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     super::practice(pool, &id)
         .await?
