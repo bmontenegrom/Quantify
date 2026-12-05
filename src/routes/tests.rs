@@ -2018,6 +2018,76 @@ async fn a_student_is_in_one_report_per_practice() {
 }
 
 #[tokio::test]
+async fn report_pins_leave_with_the_report() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let kept_id = app.new_student(&teacher, "propia@quantify.local").await;
+    let pinned_id = app.new_student(&teacher, "fijada@quantify.local").await;
+    for id in [&kept_id, &pinned_id] {
+        app.enroll(&teacher, &course_id, &group_id, id).await;
+    }
+    let board = format!("/academic/groups/{group_id}/subgroups");
+    let usuals = json!({ "assignments": [
+        { "user_id": student_id, "subgroup_number": 2 },
+        { "user_id": kept_id, "subgroup_number": 1 },
+        { "user_id": pinned_id, "subgroup_number": 4 },
+    ] });
+    app.post(&board, &teacher, usuals).await;
+    let by_teacher = json!({ "practice_id": "p1-partes", "assignments": [{ "user_id": kept_id, "subgroup_number": 2 }] });
+    app.post(&board, &teacher, by_teacher).await;
+    let student = app.login(STUDENT).await;
+    let (status, created) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let report = created["id"].as_str().unwrap().to_string();
+    let members = format!("/submissions/{report}/members");
+    for id in [&kept_id, &pinned_id] {
+        let (status, body) = app
+            .post(
+                &members,
+                &teacher,
+                json!({ "user_id": id, "force_accept": true }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let exception = async |user: &str| {
+        let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+        context["courses"][0]["subgroup_assignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["user_id"] == json!(user))
+            .map(|a| a["subgroup_number"].as_i64().unwrap())
+    };
+    assert_eq!(exception(&pinned_id).await, Some(2));
+
+    let (status, body) = app
+        .post(
+            &format!("{members}/remove"),
+            &teacher,
+            json!({ "user_id": kept_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        exception(&kept_id).await,
+        Some(2),
+        "la excepción era del docente"
+    );
+
+    let (status, body) = app
+        .delete(&format!("/submissions/{report}"), &student)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(exception(&pinned_id).await, None, "el informe ya no existe");
+    assert_eq!(exception(&kept_id).await, Some(2));
+}
+
+#[tokio::test]
 async fn the_board_keeps_practices_already_handed_in() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;

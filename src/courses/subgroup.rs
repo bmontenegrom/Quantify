@@ -261,9 +261,10 @@ pub async fn assign_subgroups(
                 sqlx::query(
                     r#"
                     INSERT INTO practice_subgroup_assignments (
-                        course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at
+                        course_id, practice_id, group_id, user_id, subgroup_number, report_id,
+                        created_at, updated_at
                     )
-                    SELECT DISTINCT ?4, s.practice_id, ?1, ?2, s.subgroup_number, ?5, ?5
+                    SELECT DISTINCT ?4, s.practice_id, ?1, ?2, s.subgroup_number, s.id, ?5, ?5
                     FROM report_members rm JOIN submissions s ON s.id = rm.submission_id
                     WHERE rm.user_id = ?2 AND rm.status = 'accepted' AND s.group_id = ?1
                       AND s.subgroup_number IS NOT NULL AND s.subgroup_number IS NOT ?3
@@ -306,6 +307,7 @@ pub async fn assign_subgroups(
                     ON CONFLICT(practice_id, group_id, user_id) DO UPDATE SET
                         subgroup_number = excluded.subgroup_number,
                         self_assigned = FALSE,
+                        report_id = NULL,
                         updated_at = excluded.updated_at
                     "#,
                 )
@@ -338,30 +340,38 @@ pub async fn assign_subgroups(
 
 pub async fn pin_practice_subgroup(
     conn: &mut SqliteConnection,
-    practice_id: &str,
+    report_id: &str,
     group_id: &str,
     user_id: &str,
     number: i64,
 ) -> anyhow::Result<()> {
     sqlx::query(
-        "DELETE FROM practice_subgroup_assignments WHERE practice_id = ?1 AND group_id = ?2 AND user_id = ?3",
+        r#"
+        DELETE FROM practice_subgroup_assignments
+        WHERE practice_id = (SELECT practice_id FROM submissions WHERE id = ?1)
+          AND group_id = ?2 AND user_id = ?3 AND subgroup_number IS NOT ?4
+        "#,
     )
-    .bind(practice_id)
+    .bind(report_id)
     .bind(group_id)
     .bind(user_id)
+    .bind(number)
     .execute(&mut *conn)
     .await?;
     sqlx::query(
         r#"
         INSERT INTO practice_subgroup_assignments (
-            course_id, practice_id, group_id, user_id, subgroup_number, created_at, updated_at
+            course_id, practice_id, group_id, user_id, subgroup_number, report_id, created_at, updated_at
         )
-        SELECT g.course_id, ?1, g.id, gm.user_id, ?4, ?5, ?5
-        FROM lab_groups g JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ?3
-        WHERE g.id = ?2 AND gm.subgroup_number IS NOT ?4
+        SELECT g.course_id, s.practice_id, g.id, gm.user_id, ?4, s.id, ?5, ?5
+        FROM submissions s
+        JOIN lab_groups g ON g.id = ?2
+        JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ?3
+        WHERE s.id = ?1 AND gm.subgroup_number IS NOT ?4
+        ON CONFLICT(practice_id, group_id, user_id) DO NOTHING
         "#,
     )
-    .bind(practice_id)
+    .bind(report_id)
     .bind(group_id)
     .bind(user_id)
     .bind(number)

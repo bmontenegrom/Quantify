@@ -611,14 +611,13 @@ async fn pin_to_report(
     submission_id: &str,
     user_id: &str,
 ) -> anyhow::Result<()> {
-    let report: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT practice_id, group_id, subgroup_number FROM submissions WHERE id = ?1",
-    )
-    .bind(submission_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    if let Some((practice_id, Some(group_id), Some(number))) = report {
-        crate::courses::pin_practice_subgroup(conn, &practice_id, &group_id, user_id, number)
+    let report: Option<(Option<String>, Option<i64>)> =
+        sqlx::query_as("SELECT group_id, subgroup_number FROM submissions WHERE id = ?1")
+            .bind(submission_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if let Some((Some(group_id), Some(number))) = report {
+        crate::courses::pin_practice_subgroup(conn, submission_id, &group_id, user_id, number)
             .await?;
     }
     Ok(())
@@ -700,33 +699,20 @@ pub async fn remove_report_member(
     user_id: &str,
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
-    let removed: Option<(String,)> = sqlx::query_as(
-        "DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2 RETURNING status",
-    )
-    .bind(submission_id)
-    .bind(user_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((status,)) = removed else {
+    let removed =
+        sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
+            .bind(submission_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    if removed.rows_affected() == 0 {
         return Ok(false);
-    };
-    if status == "accepted" {
-        sqlx::query(
-            r#"
-            DELETE FROM practice_subgroup_assignments
-            WHERE user_id = ?2 AND EXISTS (
-                SELECT 1 FROM submissions s
-                WHERE s.id = ?1 AND s.practice_id = practice_subgroup_assignments.practice_id
-                  AND s.group_id = practice_subgroup_assignments.group_id
-                  AND s.subgroup_number = practice_subgroup_assignments.subgroup_number
-            )
-            "#,
-        )
+    }
+    sqlx::query("DELETE FROM practice_subgroup_assignments WHERE report_id = ?1 AND user_id = ?2")
         .bind(submission_id)
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    }
 
     let has_owner: Option<(i64,)> =
         sqlx::query_as("SELECT 1 FROM report_members WHERE submission_id = ?1 AND role = 'owner'")
@@ -921,7 +907,8 @@ async fn move_report_members(
         return Ok(());
     };
     for (user_id, _, _, _) in &members {
-        crate::courses::pin_practice_subgroup(conn, practice_id, group_id, user_id, number).await?;
+        crate::courses::pin_practice_subgroup(conn, submission_id, group_id, user_id, number)
+            .await?;
     }
     if let Some((owner, _, _, _)) = members.iter().find(|(_, _, _, role)| role == "owner") {
         invite_subgroup_members(
