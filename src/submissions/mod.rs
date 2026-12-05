@@ -699,21 +699,39 @@ pub async fn remove_report_member(
     submission_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
-    let result =
-        sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
-            .bind(submission_id)
-            .bind(user_id)
-            .execute(pool)
-            .await?;
-
-    if result.rows_affected() == 0 {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let removed: Option<(String,)> = sqlx::query_as(
+        "DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2 RETURNING status",
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((status,)) = removed else {
         return Ok(false);
+    };
+    if status == "accepted" {
+        sqlx::query(
+            r#"
+            DELETE FROM practice_subgroup_assignments
+            WHERE user_id = ?2 AND EXISTS (
+                SELECT 1 FROM submissions s
+                WHERE s.id = ?1 AND s.practice_id = practice_subgroup_assignments.practice_id
+                  AND s.group_id = practice_subgroup_assignments.group_id
+                  AND s.subgroup_number = practice_subgroup_assignments.subgroup_number
+            )
+            "#,
+        )
+        .bind(submission_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     }
 
     let has_owner: Option<(i64,)> =
         sqlx::query_as("SELECT 1 FROM report_members WHERE submission_id = ?1 AND role = 'owner'")
             .bind(submission_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
 
     if has_owner.is_none() {
@@ -730,9 +748,10 @@ pub async fn remove_report_member(
             "#,
         )
         .bind(submission_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     }
+    tx.commit().await?;
 
     Ok(true)
 }
@@ -802,6 +821,7 @@ pub async fn update_report_meta(
             new_group,
             new_subgroup,
             current_group.as_deref().filter(|_| group_changed),
+            group_changed,
         )
         .await?;
     }
@@ -831,8 +851,8 @@ async fn move_report_members(
     group_id: &str,
     subgroup_number: Option<i64>,
     source_group: Option<&str>,
+    group_changed: bool,
 ) -> anyhow::Result<()> {
-    let group_changed = source_group.is_some();
     let members: Vec<(String, String, bool, String)> = sqlx::query_as(
         r#"
         SELECT rm.user_id, u.display_name,

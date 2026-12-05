@@ -1875,6 +1875,16 @@ async fn moving_a_report_moves_its_members() {
             .contains("Agregá primero al grupo de destino"),
         "{body}"
     );
+    let set_group = |group: Option<String>| {
+        sqlx::query("UPDATE submissions SET group_id = ?1 WHERE id = ?2")
+            .bind(group)
+            .bind(id.clone())
+            .execute(&app.pool)
+    };
+    set_group(None).await.unwrap();
+    let (status, body) = app.post(&report_uri, &teacher, to_other.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "sin grupo: {body}");
+    set_group(Some(group_id.clone())).await.unwrap();
     let outsider_id = app.new_student(&teacher, "otro@quantify.local").await;
     app.enroll(&teacher, &course_id, &other_id, &outsider_id)
         .await;
@@ -2044,6 +2054,21 @@ async fn the_board_keeps_practices_already_handed_in() {
         .unwrap()
         .iter()
         .any(|a| a["user_id"] == json!(guest_id) && a["subgroup_number"] == 2));
+    let remove = json!({ "user_id": guest_id });
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{report}/members/remove"),
+            &teacher,
+            remove,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert!(context["courses"][0]["subgroup_assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["user_id"] != json!(guest_id)));
 
     let (status, body) = app.post(&board, &teacher, usual(1)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
