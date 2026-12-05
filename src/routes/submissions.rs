@@ -114,6 +114,13 @@ pub(super) async fn create_submission(
             "no tenes acceso a ese curso, grupo o practica",
         ));
     }
+    let mut conn = state.pool.acquire().await?;
+    if db::has_report_for_practice(&mut conn, &user.id, &practice_id, &course_id).await? {
+        return Err(AppError::bad_request(
+            "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo.",
+        ));
+    }
+    drop(conn);
 
     let submission = NewSubmission {
         submitted_by_user_id: user.id.clone(),
@@ -126,8 +133,7 @@ pub(super) async fn create_submission(
     };
 
     let created = db::create_submission(&state.pool, &state.upload_dir, submission)
-        .await
-        .map_err(AppError::from_domain_or_db)?
+        .await?
         .ok_or_else(|| {
             AppError::bad_request(
                 "La práctica todavía no tiene una versión publicada: publicala para recibir entregas.",

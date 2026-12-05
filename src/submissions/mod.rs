@@ -639,6 +639,7 @@ async fn in_another_report(
         SELECT 1 FROM report_members o
         JOIN submissions os ON os.id = o.submission_id
         JOIN submissions s ON s.id = ?1
+        JOIN users u ON u.id = o.user_id AND u.role = 'estudiante'
         WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
           AND os.practice_id = s.practice_id AND os.course_id = s.course_id
         "#,
@@ -929,7 +930,8 @@ async fn move_report_members(
     let members: Vec<(String, String, bool, String)> = sqlx::query_as(
         r#"
         SELECT rm.user_id, u.display_name,
-               EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = ?2 AND gm.user_id = rm.user_id),
+               u.role != 'estudiante' OR EXISTS
+                   (SELECT 1 FROM group_members gm WHERE gm.group_id = ?2 AND gm.user_id = rm.user_id),
                rm.role
         FROM report_members rm JOIN users u ON u.id = rm.user_id
         WHERE rm.submission_id = ?1 AND rm.status = 'accepted'
@@ -955,7 +957,7 @@ async fn move_report_members(
         r#"
         SELECT DISTINCT u.display_name
         FROM report_members rm
-        JOIN users u ON u.id = rm.user_id
+        JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
         JOIN report_members other ON other.user_id = rm.user_id AND other.status = 'accepted'
         JOIN submissions s ON s.id = other.submission_id
         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND s.id != ?1

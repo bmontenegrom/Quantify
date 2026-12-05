@@ -2126,6 +2126,37 @@ async fn a_student_is_in_one_report_per_practice() {
 }
 
 #[tokio::test]
+async fn staff_reports_are_not_bound_by_the_one_report_rule() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let mut ids = vec![];
+    for n in [1, 2] {
+        let (status, created) = app.submit_form(&teacher, &course_id, &group_id, n).await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        ids.push(created["id"].as_str().unwrap().to_string());
+    }
+    let (status, other) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo 2", "subgroup_count": 4 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    let to_other = json!({ "group_id": other["id"], "subgroup_number": 1 });
+    let (status, moved) = app
+        .post(
+            &format!("/submissions/{}/report", ids[0]),
+            &teacher,
+            to_other,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["group_name"], "Grupo 2");
+}
+
+#[tokio::test]
 async fn report_pins_leave_with_the_report() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
