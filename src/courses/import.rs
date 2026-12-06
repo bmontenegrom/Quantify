@@ -44,7 +44,7 @@ struct SheetRow {
     name: String,
 }
 
-fn group_key(name: &str) -> String {
+pub fn group_key(name: &str) -> String {
     fold(&name.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
@@ -269,7 +269,7 @@ pub async fn import_members(
             None => Some("la cédula falta o no es válida".to_string()),
             Some(_) if name.is_empty() => Some("falta el nombre".to_string()),
             Some(_) if group.is_empty() || group == "---" => Some("falta el horario".to_string()),
-            Some(_) if group.eq_ignore_ascii_case("general") => {
+            Some(_) if group_key(&group) == "general" => {
                 Some("el horario no puede llamarse General".to_string())
             }
             Some(d) if seen.get(d).copied().unwrap_or(0) > 1 => {

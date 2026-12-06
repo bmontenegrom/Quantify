@@ -3889,7 +3889,7 @@ async fn general_holds_only_students_without_another_group() {
         .post(
             &format!("/academic/courses/{course}/groups"),
             &teacher,
-            json!({ "name": " general " }),
+            json!({ "name": " GENERÁL " }),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -3989,6 +3989,10 @@ async fn one_address_cannot_sweep_documents() {
         StatusCode::TOO_MANY_REQUESTS
     );
     assert_eq!(app.login_from([10, 0, 0, 2], TEACHER).await, StatusCode::OK);
+    for _ in 0..crate::db::MAX_LOGIN_ATTEMPTS {
+        app.login_from([10, 0, 0, 2], ("ip:10.0.0.3", "x")).await;
+    }
+    assert_eq!(app.login_from([10, 0, 0, 3], TEACHER).await, StatusCode::OK);
 }
 
 #[tokio::test]

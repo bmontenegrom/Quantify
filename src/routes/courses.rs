@@ -337,7 +337,7 @@ pub(super) async fn update_course(
 }
 
 fn reserved_group_name(name: &str) -> Result<(), AppError> {
-    if name.trim().eq_ignore_ascii_case("general") {
+    if crate::courses::group_key(name) == "general" {
         return Err(AppError::bad_request(
             "General es el grupo de quienes no tienen otro: elegí otro nombre",
         ));
