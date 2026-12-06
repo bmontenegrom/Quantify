@@ -969,7 +969,7 @@ mod tests {
                 "SELECT COUNT(*) FROM practice_subgroup_assignments WHERE report_id = 'en-general'"
             )
             .await,
-            1
+            0
         );
         assert_eq!(
             count(

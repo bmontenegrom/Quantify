@@ -782,10 +782,12 @@ async fn leave_general_when_grouped(pool: &SqlitePool) -> anyhow::Result<()> {
                          AND og.name <> 'General')";
     let mut tx = super::begin_write(pool).await?;
     for sql in [
+        "DELETE FROM practice_subgroup_assignments WHERE (group_id, user_id) IN ({redundant}) \
+         AND (report_id IS NULL OR report_id IN (SELECT rm.submission_id FROM report_members rm \
+              WHERE rm.user_id = practice_subgroup_assignments.user_id AND rm.status = 'pending'))",
         "DELETE FROM report_members WHERE status = 'pending' AND EXISTS ( \
          SELECT 1 FROM submissions s WHERE s.id = report_members.submission_id \
          AND (s.group_id, report_members.user_id) IN ({redundant}))",
-        "DELETE FROM practice_subgroup_assignments WHERE report_id IS NULL          AND (group_id, user_id) IN ({redundant})",
         "UPDATE users SET default_group_id = NULL \
          WHERE (default_group_id, id) IN ({redundant})",
         "DELETE FROM group_members WHERE (group_id, user_id) IN ({redundant})",
