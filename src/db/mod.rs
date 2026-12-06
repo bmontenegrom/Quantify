@@ -100,6 +100,22 @@ impl AttemptInfo {
             self.blocked_until = Some(now + chrono::Duration::minutes(LOGIN_BLOCK_MINUTES));
         }
     }
+
+    /// Devuelve un intento contado por adelantado que terminó bien.
+    ///
+    /// ```
+    /// let now = chrono::Utc::now();
+    /// let mut info = quantify::db::AttemptInfo::default();
+    /// info.register_failure_up_to(now, 1);
+    /// info.release(1);
+    /// assert_eq!((info.count, info.blocked_until), (0, None));
+    /// ```
+    pub fn release(&mut self, max: u8) {
+        self.count = self.count.saturating_sub(1);
+        if self.count < max {
+            self.blocked_until = None;
+        }
+    }
 }
 
 /// Elimina del mapa de rate-limiting las entradas inactivas: sin bloqueo vigente y

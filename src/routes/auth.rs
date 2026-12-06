@@ -69,6 +69,16 @@ pub(super) async fn login(
                 )));
             }
         }
+        attempts
+            .entry(email_key.clone())
+            .or_default()
+            .register_failure(now);
+        if let Some(ip_key) = &ip_key {
+            attempts
+                .entry(ip_key.clone())
+                .or_default()
+                .register_failure_up_to(now, db::MAX_LOGIN_ATTEMPTS_PER_IP);
+        }
     }
 
     let result = db::login(&state.pool, request).await?;
@@ -78,21 +88,10 @@ pub(super) async fn login(
             .login_attempts
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        match &result {
-            Some(_) => {
-                attempts.remove(&email_key);
-            }
-            None => {
-                attempts
-                    .entry(email_key.clone())
-                    .or_default()
-                    .register_failure(now);
-                if let Some(ip_key) = &ip_key {
-                    attempts
-                        .entry(ip_key.clone())
-                        .or_default()
-                        .register_failure_up_to(now, db::MAX_LOGIN_ATTEMPTS_PER_IP);
-                }
+        if result.is_some() {
+            attempts.remove(&email_key);
+            if let Some(info) = ip_key.as_ref().and_then(|key| attempts.get_mut(key)) {
+                info.release(db::MAX_LOGIN_ATTEMPTS_PER_IP);
             }
         }
         db::purge_expired_attempts(&mut attempts, now);

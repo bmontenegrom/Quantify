@@ -255,7 +255,7 @@ pub async fn import_members(
             variants
                 .entry(document)
                 .or_default()
-                .insert((fold(&row.name), group_key(&row.group)));
+                .insert((group_key(&row.name), group_key(&row.group)));
         }
     }
     let mut first_line: HashMap<String, usize> = HashMap::new();
@@ -310,7 +310,6 @@ pub async fn import_members(
             continue;
         }
         let document = document.unwrap_or_default();
-        first_line.insert(document.clone(), row.line);
         let existing: Option<(String, String)> =
             sqlx::query_as("SELECT id, role FROM users WHERE document = ?1")
                 .bind(&document)
@@ -377,6 +376,7 @@ pub async fn import_members(
         }
         join_group(&mut tx, &group_id, &user_id).await?;
         enroll_in_course(&mut tx, course_id, &user_id).await?;
+        first_line.insert(document, row.line);
         rows.push(out);
     }
     let in_file: HashSet<&str> = rows.iter().map(|r| r.document.as_str()).collect();

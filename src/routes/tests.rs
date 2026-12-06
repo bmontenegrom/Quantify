@@ -3399,9 +3399,14 @@ async fn a_course_manager_imports_the_enrolment_ods() {
         ("Suárez, Carla", "nuevo"),
         ("Rojas, Tomás", "aviso"),
         ("Rojas, Tomás", "aviso"),
+        ("Docente, De Prueba", "aviso"),
     ]
     .map(|(n, s)| (n.to_string(), s.to_string()));
     assert_eq!(import_statuses(&preview), expected);
+    assert!(preview["rows"][12]["message"]
+        .as_str()
+        .unwrap()
+        .contains("personal"));
     assert_eq!(preview["applied"], false);
     assert_eq!(preview["groups_to_create"], json!(["G1", "G2", "GX"]));
     let count = |sql: &'static str| {
@@ -3457,6 +3462,7 @@ async fn a_course_manager_imports_the_enrolment_ods() {
             "ya_inscripto",
             "aviso",
             "ya_inscripto",
+            "aviso",
             "aviso",
             "aviso"
         ]
@@ -4117,4 +4123,38 @@ async fn only_a_student_enters_with_the_initial_password() {
             .await,
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn parallel_logins_count_before_the_password_check() {
+    let app = TestApp::new().await;
+    let statuses = futures_util::future::join_all((0..50u32).map(|i| {
+        let app = &app;
+        async move {
+            let document = format!("{}", 40_000_000 + i);
+            app.login_from([10, 0, 0, 7], (&document, &document)).await
+        }
+    }))
+    .await;
+    let limited = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::TOO_MANY_REQUESTS)
+        .count();
+    assert_eq!(
+        limited,
+        50 - usize::from(crate::db::MAX_LOGIN_ATTEMPTS_PER_IP)
+    );
+}
+
+#[tokio::test]
+async fn a_correct_login_does_not_count_against_the_address() {
+    let app = TestApp::new().await;
+    for i in 0..crate::db::MAX_LOGIN_ATTEMPTS_PER_IP - 2 {
+        let document = format!("{}", 50_000_000 + u32::from(i));
+        app.login_from([10, 0, 0, 8], (&document, &document)).await;
+    }
+    assert_eq!(app.login_from([10, 0, 0, 8], TEACHER).await, StatusCode::OK);
+    app.login_from([10, 0, 0, 8], ("59999999", "59999999"))
+        .await;
+    assert_eq!(app.login_from([10, 0, 0, 8], TEACHER).await, StatusCode::OK);
 }
