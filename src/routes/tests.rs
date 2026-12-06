@@ -3580,19 +3580,16 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
     for body in [
         clear("estudiante", None),
         clear("docente", Some("9.876.543-2")),
+        clear("estudiante", Some("9.876.543-2")),
     ] {
         let (status, _) = app.post(&format!("/users/{former}"), &admin, body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
     let (status, cleared) = app
-        .post(
-            &format!("/users/{former}"),
-            &admin,
-            clear("estudiante", Some("9.876.543-2")),
-        )
+        .post(&format!("/users/{id}"), &admin, clear("estudiante", None))
         .await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
-    assert_eq!(cleared["username"], former.as_str());
+    assert_eq!(cleared["username"], id.as_str());
     let (status, _) = app
         .post(
             "/auth/first-login",

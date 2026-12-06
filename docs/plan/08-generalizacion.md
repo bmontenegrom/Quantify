@@ -180,7 +180,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      compatible (todas sus palabras están en el del ODS).
      El `username` de una cuenta importada es su id interno (no la cédula), para que la cédula no
      aparezca en las listas de miembros que ven otros alumnos. El admin puede editar un alumno sin
-     email (queda NULL).
+     email (queda NULL) solo mientras no completó el primer ingreso.
      **Grupo General (decidido en el review de #202, para toda la app):** un alumno inscripto está
      en General solo si no tiene otro grupo en el curso. Sumarlo a un grupo (a mano o importando)
      lo saca de General; quitarlo del último lo devuelve; reinscribirlo no lo vuelve a meter. Una
@@ -192,6 +192,10 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      `X-Forwarded-For`), y la clave inicial vence a los 30 días de importada
      (`users.initial_password_until`); después el admin resetea la clave. El nombre "General" queda
      reservado (no se crea otro ni se renombra).
+     **Pendiente:** el ODS es un zip y `calamine` descomprime `content.xml` entero en memoria; el
+     límite de 2 MB es sobre el archivo comprimido. Un archivo armado a propósito podría ocupar
+     gigas al leerlo. Solo lo puede subir un encargado de curso; limitar el tamaño descomprimido
+     antes de producción.
 
 ### Fase 4 — Expresión del resultado
 

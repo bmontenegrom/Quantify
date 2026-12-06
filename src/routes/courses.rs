@@ -94,6 +94,17 @@ pub(super) async fn update_user(
                 "una cuenta sin email necesita la cedula para poder entrar",
             ));
         }
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND must_change_password = 1)",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !pending {
+            return Err(AppError::bad_request(
+                "solo una cuenta que no completo el primer ingreso puede quedar sin email",
+            ));
+        }
     }
     if input.document.as_deref() == Some("") {
         let pending: bool = sqlx::query_scalar(
