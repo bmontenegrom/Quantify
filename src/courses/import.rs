@@ -249,12 +249,16 @@ pub async fn import_members(
     confirm: bool,
 ) -> anyhow::Result<ImportReport> {
     let sheet = read_sheet(bytes)?;
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut variants: HashMap<String, HashSet<(String, String)>> = HashMap::new();
     for row in &sheet {
         if let Some(document) = normalize_document(&row.document) {
-            *seen.entry(document).or_default() += 1;
+            variants
+                .entry(document)
+                .or_default()
+                .insert((fold(&row.name), group_key(&row.group)));
         }
     }
+    let mut first_line: HashMap<String, usize> = HashMap::new();
     let mut tx = crate::db::begin_write(pool).await?;
     let groups: Vec<(String, String)> =
         sqlx::query_as("SELECT name, id FROM lab_groups WHERE course_id = ?1")
@@ -290,9 +294,13 @@ pub async fn import_members(
             Some(_) if group_key(&group) == "general" => {
                 Some("el horario no puede llamarse General".to_string())
             }
-            Some(d) if seen.get(d).copied().unwrap_or(0) > 1 => {
+            Some(d) if variants.get(d).is_some_and(|v| v.len() > 1) => {
                 out.status = "aviso";
-                Some("la cédula aparece más de una vez en el archivo".to_string())
+                Some("la cédula aparece más de una vez en el archivo con otros datos".to_string())
+            }
+            Some(d) if first_line.contains_key(d) => {
+                out.status = "aviso";
+                Some(format!("fila repetida: se toma la fila {}", first_line[d]))
             }
             Some(_) => None,
         };
@@ -302,6 +310,7 @@ pub async fn import_members(
             continue;
         }
         let document = document.unwrap_or_default();
+        first_line.insert(document.clone(), row.line);
         let existing: Option<(String, String)> =
             sqlx::query_as("SELECT id, role FROM users WHERE document = ?1")
                 .bind(&document)

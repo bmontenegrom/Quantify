@@ -160,7 +160,8 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      ODS. Casos que van a la vista previa como aviso, sin tocar nada:
      - la cédula ya es de un usuario que no es estudiante;
      - el email coincide con una cuenta, pero la cédula es otra;
-     - la misma cédula aparece dos veces en el archivo;
+     - la misma cédula aparece dos veces en el archivo con otro nombre u horario (si las filas
+       coinciden, se importa la primera y las demás quedan como aviso de fila repetida);
      - el alumno ya está en otro grupo de ese curso. Se informa y el docente decide si lo mueve.
    - Tests con un ODS sintético que cubra alumnos nuevos, existentes en otro curso, ya inscriptos
      (reimportar) y los conflictos de arriba.
@@ -252,6 +253,12 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     libreta del curso. Primero un spike del tamaño del binario y las fuentes.
 24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia
     grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
+25. **Pendiente (anotado en el review de #202): una cuenta docente en un curso y alumna en otro.**
+    Hoy el rol es de la cuenta: solo una cuenta `estudiante` se inscribe como alumno y la cédula
+    es única, así que esa persona necesita dos cuentas (o la importación avisa que la cédula es
+    de personal). Resolverlo pide el rol por curso (`course_members` vs `course_staff`) en
+    permisos, contexto, login y front. La clave inicial (la cédula) solo vale para cuentas
+    `estudiante`.
 
 ### Fase 9 — Calificación
 

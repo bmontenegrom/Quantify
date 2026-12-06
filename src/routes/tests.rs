@@ -3391,12 +3391,14 @@ async fn a_course_manager_imports_the_enrolment_ods() {
         ("Rodríguez, Juan", "nuevo"),
         ("O'Neill Silva, Ana", "nuevo"),
         ("López Da Silva, Pedro", "nuevo"),
-        ("Martínez, Lucía", "aviso"),
+        ("Martínez, Lucía", "nuevo"),
         ("Martínez, Lucía", "aviso"),
         ("Sin Cédula, Alguien", "error"),
         ("Estudiante, De Prueba", "inscribir"),
         ("Docente, De Prueba", "aviso"),
         ("Suárez, Carla", "nuevo"),
+        ("Rojas, Tomás", "aviso"),
+        ("Rojas, Tomás", "aviso"),
     ]
     .map(|(n, s)| (n.to_string(), s.to_string()));
     assert_eq!(import_statuses(&preview), expected);
@@ -3449,18 +3451,20 @@ async fn a_course_manager_imports_the_enrolment_ods() {
             "ya_inscripto",
             "ya_inscripto",
             "ya_inscripto",
-            "aviso",
+            "ya_inscripto",
             "aviso",
             "error",
             "ya_inscripto",
             "aviso",
-            "ya_inscripto"
+            "ya_inscripto",
+            "aviso",
+            "aviso"
         ]
     );
     assert_eq!(again["groups_to_create"], json!([]));
     assert_eq!(
         count("SELECT COUNT(*) FROM users WHERE document IS NOT NULL").await,
-        7
+        8
     );
     assert_eq!(
         count(
@@ -4091,4 +4095,26 @@ async fn a_student_keeps_the_group_of_a_report_after_leaving_it() {
         .map(|g| g["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["Grupo 1", "Grupo 2"]);
+}
+
+#[tokio::test]
+async fn only_a_student_enters_with_the_initial_password() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    app.import_ods(&teacher, &course, true).await;
+    assert_eq!(
+        app.login_from([10, 0, 0, 9], ("1.234.567-8", "1.234.567-8"))
+            .await,
+        StatusCode::OK
+    );
+    sqlx::query("UPDATE users SET role = 'docente' WHERE document = '12345678'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.login_from([10, 0, 0, 9], ("1.234.567-8", "1.234.567-8"))
+            .await,
+        StatusCode::UNAUTHORIZED
+    );
 }

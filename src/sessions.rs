@@ -62,7 +62,8 @@ pub async fn login(
         return Ok(None);
     };
 
-    let initial_password = user.must_change_password
+    let initial_password = user.role == crate::users::Role::Estudiante
+        && user.must_change_password
         && user.password_hash.is_empty()
         && user.document.is_some()
         && user
