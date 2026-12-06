@@ -21,6 +21,7 @@ pub use schema::migrate;
 pub(crate) use schema::DISPLAY_SYMBOL_TABLES;
 
 pub const MAX_LOGIN_ATTEMPTS: u8 = 5;
+pub const MAX_LOGIN_ATTEMPTS_PER_IP: u8 = 30;
 pub const LOGIN_BLOCK_MINUTES: i64 = 15;
 
 #[derive(Debug, Default)]
@@ -28,6 +29,7 @@ pub struct AttemptInfo {
     pub count: u8,
     pub blocked_until: Option<DateTime<Utc>>,
     pub last_seen: Option<DateTime<Utc>>,
+    pub window_start: Option<DateTime<Utc>>,
 }
 
 impl AttemptInfo {
@@ -75,9 +77,26 @@ impl AttemptInfo {
     /// assert!(info.blocked_until.is_some());
     /// ```
     pub fn register_failure(&mut self, now: DateTime<Utc>) {
+        self.register_failure_up_to(now, MAX_LOGIN_ATTEMPTS);
+    }
+
+    /// Registra un intento fallido y bloquea al llegar a `max`.
+    ///
+    /// ```
+    /// let now = chrono::Utc::now();
+    /// let mut info = quantify::db::AttemptInfo::default();
+    /// info.register_failure_up_to(now, 1);
+    /// assert!(info.blocked_until.is_some());
+    /// ```
+    pub fn register_failure_up_to(&mut self, now: DateTime<Utc>, max: u8) {
+        let window = chrono::Duration::minutes(LOGIN_BLOCK_MINUTES);
+        if self.window_start.is_none_or(|start| now - start >= window) {
+            self.window_start = Some(now);
+            self.count = 0;
+        }
         self.count = self.count.saturating_add(1);
         self.last_seen = Some(now);
-        if self.count >= MAX_LOGIN_ATTEMPTS {
+        if self.count >= max {
             self.blocked_until = Some(now + chrono::Duration::minutes(LOGIN_BLOCK_MINUTES));
         }
     }
@@ -96,12 +115,14 @@ impl AttemptInfo {
 ///     count: 1,
 ///     blocked_until: None,
 ///     last_seen: Some(now - Duration::minutes(20)),
+///     ..Default::default()
 /// });
 /// // Entrada con bloqueo vigente → se conserva.
 /// map.insert("bloqueado@x".to_string(), AttemptInfo {
 ///     count: 5,
 ///     blocked_until: Some(now + Duration::minutes(10)),
 ///     last_seen: Some(now - Duration::minutes(1)),
+///     ..Default::default()
 /// });
 /// purge_expired_attempts(&mut map, now);
 /// assert!(!map.contains_key("viejo@x"));
@@ -125,6 +146,7 @@ pub struct AppState {
     pub upload_dir: PathBuf,
     pub secret_key: String,
     pub secure_cookies: bool,
+    pub trust_proxy: bool,
     pub login_attempts: std::sync::Arc<Mutex<HashMap<String, AttemptInfo>>>,
 }
 
@@ -514,19 +536,7 @@ async fn enroll_test_student(conn: &mut sqlx::SqliteConnection) -> anyhow::Resul
     let Some(group_id) = test_group_id(conn).await? else {
         return Ok(());
     };
-    sqlx::query(
-        r#"
-        INSERT INTO group_members (group_id, user_id, created_at)
-        VALUES (?1, ?2, ?3)
-        ON CONFLICT(group_id, user_id) DO NOTHING
-        "#,
-    )
-    .bind(group_id)
-    .bind(student_id)
-    .bind(Utc::now())
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
+    crate::courses::join_group(conn, &group_id, &student_id).await
 }
 
 #[cfg(test)]
@@ -708,6 +718,7 @@ mod tests {
                 count: 2,
                 blocked_until: None,
                 last_seen: Some(now - Duration::minutes(LOGIN_BLOCK_MINUTES + 5)),
+                ..Default::default()
             },
         );
         map.insert(
@@ -716,6 +727,7 @@ mod tests {
                 count: 1,
                 blocked_until: None,
                 last_seen: Some(now - Duration::minutes(1)),
+                ..Default::default()
             },
         );
         map.insert(
@@ -724,6 +736,7 @@ mod tests {
                 count: MAX_LOGIN_ATTEMPTS,
                 blocked_until: Some(now + Duration::minutes(5)),
                 last_seen: Some(now - Duration::minutes(LOGIN_BLOCK_MINUTES + 5)),
+                ..Default::default()
             },
         );
         purge_expired_attempts(&mut map, now);
@@ -805,13 +818,26 @@ mod tests {
             .await
             .unwrap()
             .into_iter()
-            .find(|u| u.email == email)
+            .find(|u| u.email.as_deref() == Some(email))
             .unwrap()
     }
 
     const STUDENT: &str = "estudiante@quantify.local";
     const COURSE: &str = "fisica-experimental-i-2026";
     const GROUP: &str = "fisica-exp-i-grupo-1";
+
+    #[test]
+    fn failures_older_than_the_window_do_not_add_up() {
+        let start = Utc::now();
+        let mut info = AttemptInfo::default();
+        for i in 0..MAX_LOGIN_ATTEMPTS_PER_IP {
+            let at = start + Duration::minutes(i64::from(i) * LOGIN_BLOCK_MINUTES);
+            info.register_failure_up_to(at, 2);
+            assert!(info.blocked_until.is_none(), "falla {i}");
+        }
+        info.register_failure_up_to(start + Duration::minutes(LOGIN_BLOCK_MINUTES * 29 + 1), 2);
+        assert!(info.blocked_until.is_some());
+    }
 
     #[tokio::test]
     async fn migrate_is_idempotent() {
@@ -872,6 +898,85 @@ mod tests {
         );
         assert_eq!(
             count(&pool, "SELECT COUNT(*) FROM institute_staff").await,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn migrate_drops_general_for_students_with_a_group() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let general = "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id                        WHERE g.name = 'General' AND gm.user_id = ?1";
+        let in_general = |pool: SqlitePool, id: String| async move {
+            sqlx::query_scalar::<_, i64>(general)
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        assert_eq!(in_general(pool.clone(), student.id.clone()).await, 0);
+        let mut conn = pool.acquire().await.unwrap();
+        let general_id = crate::courses::ensure_default_group(&mut conn, TEST_COURSE_ID)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO group_members (group_id, user_id, created_at) VALUES (?1, ?2, '2026-01-01')")
+            .bind(&general_id)
+            .bind(&student.id)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO submissions (id, student_name, group_name, course, practice_id, file_name, \
+             csv_path, analysis_json, submitted_at, group_id) \
+             VALUES ('en-general', 'x', 'General', 'x', 'p1-estadistica', 'x', 'x', '{}', 'x', ?1)",
+        )
+        .bind(&general_id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+             VALUES ('en-general', ?1, 'member', 'pending', '2026-01-01')",
+        )
+        .bind(&student.id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO practice_subgroup_assignments (course_id, practice_id, group_id, user_id,              subgroup_number, report_id, created_at, updated_at)              VALUES (?1, 'p1-estadistica', ?2, ?3, 1, 'en-general', 'x', 'x')",
+        )
+        .bind(TEST_COURSE_ID)
+        .bind(&general_id)
+        .bind(&student.id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        drop(conn);
+        assert_eq!(in_general(pool.clone(), student.id.clone()).await, 1);
+        migrate(&pool).await.unwrap();
+        assert_eq!(in_general(pool.clone(), student.id.clone()).await, 0);
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM report_members WHERE submission_id = 'en-general'"
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM practice_subgroup_assignments WHERE report_id = 'en-general'"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM group_members WHERE group_id = 'fisica-exp-i-grupo-1'"
+            )
+            .await,
             1
         );
     }

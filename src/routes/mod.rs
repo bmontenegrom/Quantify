@@ -109,6 +109,7 @@ pub fn api_router(state: SharedState) -> Router {
         .route("/auth/me", get(me))
         .route("/auth/profile", post(update_profile))
         .route("/auth/password", post(change_password))
+        .route("/auth/first-login", post(first_login))
         .route("/users", get(users).post(create_user))
         .route("/users/{id}", post(update_user))
         .route("/users/{id}/password", post(reset_password))
@@ -136,6 +137,7 @@ pub fn api_router(state: SharedState) -> Router {
             post(disable_course_practice),
         )
         .route("/academic/courses/{id}/members", post(add_course_member))
+        .route("/academic/courses/{id}/import", post(import_course_members))
         .route("/academic/courses/{id}/staff", post(add_course_staff))
         .route(
             "/academic/courses/{id}/staff/remove",
@@ -425,11 +427,27 @@ async fn ensure_submission_member(
     Err(AppError::forbidden(forbidden))
 }
 
-async fn current_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+async fn session_user(
+    state: &SharedState,
+    headers: &HeaderMap,
+) -> Result<(db::AuthUser, bool), AppError> {
     let token = session_token(headers).ok_or_else(|| AppError::unauthorized("login requerido"))?;
-    db::user_by_session(&state.pool, &token)
+    db::session_user(&state.pool, &token)
         .await?
         .ok_or_else(|| AppError::unauthorized("sesion invalida o vencida"))
+}
+
+async fn current_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+    match session_user(state, headers).await? {
+        (_, true) => Err(AppError::forbidden(
+            "primero elegi tu clave y tu email (primer ingreso)",
+        )),
+        (user, false) => Ok(user),
+    }
+}
+
+async fn pending_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+    Ok(session_user(state, headers).await?.0)
 }
 
 fn found<T>(value: Option<T>, message: &str) -> Result<T, AppError> {

@@ -665,15 +665,29 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
             WHEN 'admin' THEN 'admin@quantify.local'
             WHEN 'docente' THEN 'docente@quantify.local'
             WHEN 'estudiante' THEN 'estudiante@quantify.local'
-            ELSE username
         END
-        WHERE email IS NULL OR email = ''
+        WHERE (email IS NULL OR email = '') AND username IN ('admin', 'docente', 'estudiante')
         "#,
     )
     .execute(pool)
     .await?;
 
+    sqlx::query("UPDATE users SET email = NULL WHERE email = ''")
+        .execute(pool)
+        .await?;
     sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(email)")
+        .execute(pool)
+        .await?;
+    add_column_if_missing(pool, "users", "document", "TEXT").await?;
+    add_column_if_missing(pool, "users", "initial_password_until", "TEXT").await?;
+    add_column_if_missing(
+        pool,
+        "users",
+        "must_change_password",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_document_unique ON users(document)")
         .execute(pool)
         .await?;
 
@@ -756,7 +770,32 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .await?;
     create_institutes(pool).await?;
-    assign_default_institute(pool).await
+    assign_default_institute(pool).await?;
+    leave_general_when_grouped(pool).await
+}
+
+async fn leave_general_when_grouped(pool: &SqlitePool) -> anyhow::Result<()> {
+    let redundant = "SELECT gm.group_id, gm.user_id FROM group_members gm \
+         JOIN lab_groups g ON g.id = gm.group_id AND g.name = 'General' \
+         WHERE EXISTS (SELECT 1 FROM group_members o JOIN lab_groups og ON og.id = o.group_id \
+                       WHERE o.user_id = gm.user_id AND og.course_id = g.course_id \
+                         AND og.name <> 'General')";
+    let mut tx = super::begin_write(pool).await?;
+    for sql in [
+        "DELETE FROM report_members WHERE status = 'pending' AND EXISTS ( \
+         SELECT 1 FROM submissions s WHERE s.id = report_members.submission_id \
+         AND (s.group_id, report_members.user_id) IN ({redundant}))",
+        "DELETE FROM practice_subgroup_assignments WHERE report_id IS NULL          AND (group_id, user_id) IN ({redundant})",
+        "UPDATE users SET default_group_id = NULL \
+         WHERE (default_group_id, id) IN ({redundant})",
+        "DELETE FROM group_members WHERE (group_id, user_id) IN ({redundant})",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql.replace("{redundant}", redundant)))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn create_institutes(pool: &SqlitePool) -> anyhow::Result<()> {

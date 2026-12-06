@@ -59,18 +59,22 @@ impl std::str::FromStr for Role {
 pub struct AuthUser {
     pub id: String,
     pub username: String,
-    pub email: String,
+    pub email: Option<String>,
     pub display_name: String,
     pub role: Role,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<String>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct MeUser {
     pub id: String,
     pub username: String,
-    pub email: String,
+    pub email: Option<String>,
     pub display_name: String,
     pub role: Role,
+    pub must_change_password: bool,
     pub default_group_id: Option<String>,
     pub default_subgroup_number: Option<i64>,
     #[sqlx(skip)]
@@ -105,12 +109,85 @@ pub struct UpdateUser {
     pub email: String,
     pub display_name: String,
     pub role: String,
+    #[serde(default)]
+    pub document: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ChangePassword {
     pub current_password: String,
     pub new_password: String,
+}
+
+/// La cédula con solo sus dígitos, si tiene entre 6 y 9 y fuera de ellos solo puntos, guiones o espacios.
+///
+/// ```
+/// assert_eq!(quantify::users::normalize_document("1.234.567-8").as_deref(), Some("12345678"));
+/// assert_eq!(quantify::users::normalize_document("12345678X"), None);
+/// ```
+pub fn normalize_document(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if !raw
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | ' '))
+    {
+        return None;
+    }
+    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
+    (6..=9).contains(&digits.len()).then_some(digits)
+}
+
+/// El nombre en minúsculas con mayúscula al inicio de cada palabra.
+///
+/// ```
+/// assert_eq!(quantify::users::title_case("PÉREZ  GONZÁLEZ, MARÍA"), "Pérez González, María");
+/// ```
+pub fn title_case(name: &str) -> String {
+    let mut out = String::new();
+    let mut start = true;
+    for c in name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+    {
+        if start {
+            out.extend(c.to_uppercase());
+        } else {
+            out.extend(c.to_lowercase());
+        }
+        start = !c.is_alphabetic();
+    }
+    out
+}
+
+pub async fn complete_first_login(
+    pool: &SqlitePool,
+    user_id: &str,
+    session_token: &str,
+    email: &str,
+    new_password: &str,
+) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let result = sqlx::query(
+        "UPDATE users SET username = ?2, email = ?2, password_hash = ?3, must_change_password = 0 \
+         WHERE id = ?1 AND must_change_password = 1",
+    )
+    .bind(user_id)
+    .bind(email.trim().to_lowercase())
+    .bind(hash_password(new_password))
+    .execute(&mut *tx)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Ok(false);
+    }
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?1 AND token <> ?2")
+        .bind(user_id)
+        .bind(session_token)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::Result<bool> {
@@ -131,7 +208,7 @@ pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::R
 
 pub async fn users(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(
-        "SELECT id, username, email, display_name, role FROM users ORDER BY role, display_name",
+        "SELECT id, username, email, display_name, role, document FROM users ORDER BY role, display_name",
     )
     .fetch_all(pool)
     .await?)
@@ -189,7 +266,7 @@ pub async fn students_for_staff(
 
 pub async fn students(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(
-        "SELECT id, username, email, display_name, role FROM users WHERE role = 'estudiante' ORDER BY display_name",
+        "SELECT id, username, email, display_name, role, document FROM users WHERE role = 'estudiante' ORDER BY display_name",
     )
     .fetch_all(pool)
     .await?)
@@ -264,10 +341,11 @@ pub async fn update_user(
     let result = sqlx::query(
         r#"
         UPDATE users
-        SET username = ?2,
-            email = ?2,
+        SET username = CASE WHEN ?2 = '' THEN id ELSE ?2 END,
+            email = NULLIF(?2, ''),
             display_name = ?3,
-            role = ?4
+            role = ?4,
+            document = CASE WHEN ?5 THEN NULLIF(?6, '') ELSE document END
         WHERE id = ?1
         "#,
     )
@@ -275,6 +353,8 @@ pub async fn update_user(
     .bind(&email)
     .bind(&display_name)
     .bind(&role)
+    .bind(input.document.is_some())
+    .bind(input.document.as_deref().unwrap_or_default())
     .execute(&mut *conn)
     .await?;
 
@@ -292,7 +372,7 @@ pub async fn update_user(
 
     Ok(Some(
         sqlx::query_as::<_, AuthUser>(
-            "SELECT id, username, email, display_name, role FROM users WHERE id = ?1",
+            "SELECT id, username, email, display_name, role, document FROM users WHERE id = ?1",
         )
         .bind(user_id)
         .fetch_one(&mut *conn)
@@ -374,7 +454,7 @@ async fn me_row(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<MeUse
     Ok(sqlx::query_as::<_, MeUser>(
         r#"
         SELECT u.id, u.username, u.email, u.display_name, u.role,
-               u.default_group_id,
+               u.must_change_password, u.default_group_id,
                gm.subgroup_number AS default_subgroup_number
         FROM users u
         LEFT JOIN group_members gm
@@ -527,7 +607,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(u.email, "upper@test.local");
+        assert_eq!(u.email.as_deref(), Some("upper@test.local"));
         assert_eq!(u.username, "upper@test.local");
     }
 
@@ -583,12 +663,13 @@ mod tests {
                 email: "nuevo@test.local".into(),
                 display_name: "Nuevo Nombre".into(),
                 role: "estudiante".into(),
+                document: None,
             },
         )
         .await
         .unwrap()
         .unwrap();
-        assert_eq!(updated.email, "nuevo@test.local");
+        assert_eq!(updated.email.as_deref(), Some("nuevo@test.local"));
         assert_eq!(updated.display_name, "Nuevo Nombre");
         assert_eq!(updated.role, Role::Estudiante);
 
@@ -599,6 +680,7 @@ mod tests {
                 email: "x@x.com".into(),
                 display_name: "X".into(),
                 role: "estudiante".into(),
+                document: None,
             },
         )
         .await
@@ -705,6 +787,6 @@ mod tests {
             "debe haber al menos un usuario no-estudiante en el seed"
         );
         assert_eq!(studs.len(), 1);
-        assert_eq!(studs[0].email, STUDENT);
+        assert_eq!(studs[0].email.as_deref(), Some(STUDENT));
     }
 }

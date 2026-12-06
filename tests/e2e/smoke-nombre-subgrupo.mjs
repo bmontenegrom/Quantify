@@ -1,4 +1,4 @@
-import { TEACHER, STUDENT, assert, step, withE2E } from "./lib.mjs";
+import { TEACHER, STUDENT, addStudentToSecondGroup, assert, step, withE2E } from "./lib.mjs";
 
 await withE2E({ port: process.env.E2E_PORT ?? "8199", dbName: "quantify-nombre-subgrupo.db" }, async ({ login }) => {
   step("docente: nombra el subgrupo 2 del grupo sembrado");
@@ -11,6 +11,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8199", dbName: "quantify-nombre-s
   await page.waitForFunction(() => document.querySelector("#group-subgroup-names-form")?.textContent.includes("Nombres guardados"));
   assert((await page.inputValue('#group-subgroup-names-form input[name="2"]')) === "Los Ohmios", "el docente debía ver el nombre guardado");
 
+  await addStudentToSecondGroup(login);
   step("estudiante: lo ve en el formulario de entrega");
   const { page: sp } = await login(STUDENT, "estudiante");
   await sp.click('#practice-nav-children .nav-child:has-text("Tratamiento estad")');
