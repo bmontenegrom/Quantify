@@ -3367,7 +3367,7 @@ async fn a_course_manager_imports_the_enrolment_ods() {
         .post(
             &format!("/academic/courses/{course}/groups"),
             &teacher,
-            json!({ "name": "grupo ñandú" }),
+            json!({ "name": "Grupo  Ñandu" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -3464,7 +3464,7 @@ async fn a_course_manager_imports_the_enrolment_ods() {
     );
     assert_eq!(
         count(
-            "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id              JOIN users u ON u.id = gm.user_id WHERE g.name = 'grupo ñandú' AND u.document = '89012345'"
+            "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id              JOIN users u ON u.id = gm.user_id WHERE g.name = 'Grupo  Ñandu' AND u.document = '89012345'"
         )
         .await,
         1
@@ -3491,6 +3491,20 @@ async fn a_course_manager_imports_the_enrolment_ods() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    let (_, both) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(both["rows"][7]["status"], "ya_inscripto");
+    let g1: String =
+        sqlx::query_scalar("SELECT id FROM lab_groups WHERE course_id = ?1 AND name = 'G1'")
+            .bind(&course)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    app.post(
+        &format!("/academic/groups/{g1}/members/remove"),
+        &teacher,
+        json!({ "user_id": student_id }),
+    )
+    .await;
     let (_, moved) = app.import_ods(&teacher, &course, false).await;
     let row = &moved["rows"][7];
     assert_eq!(row["status"], "aviso");

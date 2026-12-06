@@ -44,6 +44,10 @@ struct SheetRow {
     name: String,
 }
 
+fn group_key(name: &str) -> String {
+    fold(&name.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 fn fold(text: &str) -> String {
     text.trim()
         .to_lowercase()
@@ -114,7 +118,7 @@ impl Course<'_> {
         conn: &mut SqliteConnection,
         name: &str,
     ) -> anyhow::Result<String> {
-        if let Some(id) = self.groups.get(&name.to_lowercase()) {
+        if let Some(id) = self.groups.get(&group_key(name)) {
             return Ok(id.clone());
         }
         let group = insert_group(
@@ -127,7 +131,7 @@ impl Course<'_> {
             },
         )
         .await?;
-        self.groups.insert(name.to_lowercase(), group.id.clone());
+        self.groups.insert(group_key(name), group.id.clone());
         self.created.push(name.to_string());
         Ok(group.id)
     }
@@ -147,8 +151,11 @@ async fn other_group(
     .bind(user_id)
     .fetch_all(&mut *conn)
     .await?;
-    let group = group.to_lowercase();
-    Ok(names.into_iter().find(|name| name.to_lowercase() != group))
+    let group = group_key(group);
+    if names.iter().any(|name| group_key(name) == group) {
+        return Ok(None);
+    }
+    Ok(names.into_iter().next())
 }
 
 async fn in_group(
@@ -240,7 +247,7 @@ pub async fn import_members(
         id: course_id,
         groups: groups
             .into_iter()
-            .map(|(name, id)| (name.to_lowercase(), id))
+            .map(|(name, id)| (group_key(&name), id))
             .collect(),
         created: Vec::new(),
     };

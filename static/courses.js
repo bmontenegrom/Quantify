@@ -380,6 +380,7 @@ async function importMembers(course, form, confirm) {
       state.importReport = { courseId: course.id, report };
       await refreshAcademic("Inscriptos importados");
     } else {
+      state.importReport = null;
       box.innerHTML = renderImportReport(report);
       box.querySelector("#course-import-confirm")?.addEventListener("click", () => importMembers(course, form, true));
     }

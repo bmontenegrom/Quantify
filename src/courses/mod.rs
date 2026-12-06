@@ -577,8 +577,11 @@ async fn student_course_summaries(
     .bind(user_id)
     .fetch_all(pool)
     .await?;
-    let report_groups: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT s.group_id FROM submissions s          JOIN report_members rm ON rm.submission_id = s.id          WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.group_id IS NOT NULL",
+    let assigned_groups: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT s.group_id FROM submissions s \
+         JOIN report_members rm ON rm.submission_id = s.id \
+         WHERE rm.user_id = ?1 AND rm.status <> 'expired' AND s.group_id IS NOT NULL \
+         UNION SELECT group_id FROM practice_subgroup_assignments WHERE user_id = ?1",
     )
     .bind(user_id)
     .fetch_all(pool)
@@ -588,7 +591,7 @@ async fn student_course_summaries(
         hide_unpublished(summary);
         summary.staff.clear();
         summary.groups.retain(|group| {
-            group.members.iter().any(|m| m.id == user_id) || report_groups.contains(&group.id)
+            group.members.iter().any(|m| m.id == user_id) || assigned_groups.contains(&group.id)
         });
         for group in &mut summary.groups {
             group.member_subgroups.retain(|id, _| id == user_id);
