@@ -24,6 +24,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 calamine = { version = "0.39.0", default-features = false }
+zip = { version = "9.9", default-features = false }
 
 [dev-dependencies]
 futures-util = "0.3"

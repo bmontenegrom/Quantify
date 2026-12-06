@@ -47,7 +47,7 @@ pub struct CourseSummary {
 #[derive(Debug, Serialize, FromRow)]
 pub struct StaffMember {
     pub id: String,
-    pub email: String,
+    pub email: Option<String>,
     pub display_name: String,
     pub manager: bool,
 }

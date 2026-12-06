@@ -63,7 +63,25 @@ fn fold(text: &str) -> String {
         .collect()
 }
 
+const MAX_CONTENT_BYTES: u64 = 20 * 1024 * 1024;
+
+fn check_content_size(bytes: &[u8]) -> anyhow::Result<()> {
+    let mut zip =
+        zip::ZipArchive::new(Cursor::new(bytes)).context("el archivo no es un ODS válido")?;
+    let content = zip
+        .by_name("content.xml")
+        .context("el archivo no es un ODS válido")?;
+    let size = std::io::copy(
+        &mut std::io::Read::take(content, MAX_CONTENT_BYTES + 1),
+        &mut std::io::sink(),
+    )
+    .context("el archivo no es un ODS válido")?;
+    anyhow::ensure!(size <= MAX_CONTENT_BYTES, "el ODS es demasiado grande");
+    Ok(())
+}
+
 fn read_sheet(bytes: &[u8]) -> anyhow::Result<Vec<SheetRow>> {
+    check_content_size(bytes)?;
     let mut book = Ods::new(Cursor::new(bytes)).context("el archivo no es un ODS válido")?;
     let range = book
         .worksheet_range_at(0)
@@ -96,7 +114,7 @@ fn read_sheet(bytes: &[u8]) -> anyhow::Result<Vec<SheetRow>> {
         .iter()
         .enumerate()
         .skip(start + 1)
-        .filter(|(_, row)| row.iter().any(|c| !c.is_empty()))
+        .filter(|(_, row)| !cell(row, document).is_empty() || !cell(row, name).is_empty())
         .map(|(i, row)| SheetRow {
             line: first_row + i + 1,
             group: cell(row, group),
@@ -375,4 +393,22 @@ pub async fn import_members(
         groups_to_create: course.created,
         missing,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn an_ods_whose_content_inflates_past_the_limit_is_rejected() {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("content.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&vec![b' '; MAX_CONTENT_BYTES as usize + 1])
+            .unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let error = read_sheet(&bytes).err().unwrap().to_string();
+        assert_eq!(error, "el ODS es demasiado grande");
+    }
 }

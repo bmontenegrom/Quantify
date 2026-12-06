@@ -192,10 +192,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      `X-Forwarded-For`), y la clave inicial vence a los 30 días de importada
      (`users.initial_password_until`); después el admin resetea la clave. El nombre "General" queda
      reservado (no se crea otro ni se renombra).
-     **Pendiente:** el ODS es un zip y `calamine` descomprime `content.xml` entero en memoria; el
-     límite de 2 MB es sobre el archivo comprimido. Un archivo armado a propósito podría ocupar
-     gigas al leerlo. Solo lo puede subir un encargado de curso; limitar el tamaño descomprimido
-     antes de producción.
+     Antes de leer el ODS se descomprime `content.xml` hasta 20 MB y se rechaza si pasa (el límite
+     de 2 MB del cuerpo es sobre el archivo comprimido). Las filas sin cédula ni nombre, como un
+     total al pie, se saltean.
 
 ### Fase 4 — Expresión del resultado
 
