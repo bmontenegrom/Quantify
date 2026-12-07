@@ -201,7 +201,9 @@ pub(super) async fn edit_form_submission(
             .editable_until
             .map(|until| chrono::Utc::now() >= until)
             .unwrap_or(true);
-        let message = if expired {
+        let message = if !detail.course_active {
+            "El curso fue archivado: ya no podés modificar esta entrega."
+        } else if expired {
             "El plazo de edición venció: ya no podés modificar esta entrega."
         } else {
             "No podés editar una entrega que ya fue corregida."
@@ -249,7 +251,9 @@ pub(super) async fn cancel_submission(
             .editable_until
             .map(|until| chrono::Utc::now() >= until)
             .unwrap_or(true);
-        let message = if expired {
+        let message = if !detail.course_active {
+            "El curso fue archivado: ya no podés cancelar esta entrega."
+        } else if expired {
             "El plazo de edición venció: ya no podés cancelar esta entrega."
         } else {
             "No podés cancelar una entrega que ya fue corregida."
@@ -400,6 +404,11 @@ pub(super) async fn accept_invitation(
         db::AcceptOutcome::Expired => {
             return Err(AppError::bad_request(
                 "La ventana de aceptación venció. Pedile al docente que te agregue manualmente.",
+            ));
+        }
+        db::AcceptOutcome::CourseArchived => {
+            return Err(AppError::bad_request(
+                "El curso fue archivado: ya no podés sumarte a este informe.",
             ));
         }
     }
