@@ -4135,10 +4135,31 @@ async fn only_a_student_enters_with_the_initial_password() {
             .await,
         StatusCode::OK
     );
-    sqlx::query("UPDATE users SET role = 'docente' WHERE document = '12345678'")
-        .execute(&app.pool)
+    let admin = app.login(ADMIN).await;
+    let id: String = sqlx::query_scalar("SELECT id FROM users WHERE document = '12345678'")
+        .fetch_one(&app.pool)
         .await
         .unwrap();
+    let promote =
+        json!({ "email": "maria@quantify.local", "display_name": "María", "role": "docente" });
+    let (status, _) = app
+        .post(&format!("/users/{id}"), &admin, promote.clone())
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    app.post(
+        &format!("/users/{id}/password"),
+        &admin,
+        json!({ "password": "provisoria-1" }),
+    )
+    .await;
+    let (status, body) = app.post(&format!("/users/{id}"), &admin, promote).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query(
+        "UPDATE users SET role = 'docente', password_hash = '' WHERE document = '12345678'",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
     assert_eq!(
         app.login_from([10, 0, 0, 9], ("1.234.567-8", "1.234.567-8"))
             .await,

@@ -107,6 +107,19 @@ pub(super) async fn update_user(
             ));
         }
     }
+    if role != db::Role::Estudiante {
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND password_hash = '')",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if pending {
+            return Err(AppError::bad_request(
+                "resetea la clave antes de cambiarle el rol: la cedula solo sirve de clave a estudiantes",
+            ));
+        }
+    }
     if input.document.as_deref() == Some("") {
         let pending: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND must_change_password = 1)",

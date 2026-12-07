@@ -76,10 +76,13 @@ export APP_TRUST_PROXY="true"           # la IP del cliente sale de X-Forwarded-
   (excepto `login` y `logout`). El frontend lo manda en el header `X-CSRF-Token`.
 - **Rate-limiting de login**: 5 intentos fallidos consecutivos por email (o cédula) bloquean ese
   email durante 15 minutos; el contador se resetea con un login exitoso o al expirar el bloqueo.
-  Además, 30 intentos fallidos en 15 minutos desde una misma IP bloquean esa IP 15 minutos (un
-  login exitoso no lo resetea), para frenar el barrido de cédulas. Detrás de un proxy, definí
+  Además, 30 intentos fallidos en 15 minutos desde una misma IP bloquean esa IP 15 minutos (los
+  logins correctos no cuentan), para frenar el barrido de cédulas. Detrás de un proxy, definí
   `APP_TRUST_PROXY=true` para que la IP salga de la última entrada de `X-Forwarded-For`, la que
   agrega el proxy; sin proxy no lo definas, porque el encabezado lo podría inventar el cliente.
+  Supone un solo proxy adelante de la app: con dos (por ejemplo una CDN y nginx), la última entrada
+  es la de la CDN y todos los que pasan por el mismo nodo comparten el límite. En ese caso, que
+  nginx reemplace `X-Forwarded-For` por la IP real del cliente (`real_ip_header`).
 - **Clave inicial de los alumnos importados**: es su cédula y vale 30 días desde la importación.
   Después, el admin le resetea la clave y el alumno completa el primer ingreso con esa clave.
 - **Cookies**: `HttpOnly` + `SameSite=Lax` siempre; `Secure` cuando `APP_SECURE_COOKIES=true`.
