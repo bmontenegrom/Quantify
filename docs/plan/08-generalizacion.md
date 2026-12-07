@@ -351,8 +351,17 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       uno de sus cursos **o** es integrante de una entrega de esa práctica (para que siga viendo
       entregas viejas de prácticas que se deshabilitaron), con tests de los dos casos. Hecho:
       `db::student_practice_ids` (habilitada en un curso activo del alumno, o integrante aceptado
-      de una entrega de esa práctica; un invitado pendiente no abre la entrega, así que no cuenta) filtra `practices_for_user` y
-      `ensure_student_can_see` (definición, `analyze-preview` y `live-values`).
+      de una entrega de esa práctica; un invitado pendiente no abre la entrega, así que no cuenta) filtra `practices_for_user`;
+      `db::student_sees_practice` (la misma consulta, para una práctica) filtra
+      `ensure_student_can_see` (definición, `analyze-preview` y `live-values`). Cuando
+      `analyze-preview` o `live-values` traen `submission_id`, el permiso lo da el acceso a la
+      entrega y no el estado de la práctica: así se recalcula una entrega cuya práctica se archivó.
+      En la misma PR (#203), **archivar un curso lo congela**: nadie entrega en él (tampoco el
+      docente); el alumno ya no edita, cancela ni carga resultados, y sus invitaciones
+      desaparecen; el docente ya no agrega, quita ni mueve integrantes. Corregir y cargar el resultado
+      del alumno siguen permitidos al docente.
+      Pendiente: el chequeo de curso activo corre antes de la transacción de escritura, así que
+      archivar en ese mismo instante deja pasar el cambio (igual que el plazo de edición).
 
 ### Fase 10 — Cierre
 
