@@ -1085,6 +1085,24 @@ async fn an_archived_course_freezes_its_submissions() {
     assert!(body.to_string().contains("archivado"), "{body}");
     let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
     assert!(!invitations.to_string().contains(&id), "{invitations}");
+    for (uri, body) in [
+        (
+            "members",
+            json!({ "user_id": partner_id, "force_accept": true }),
+        ),
+        ("members/remove", json!({ "user_id": partner_id })),
+        ("report", json!({ "subgroup_number": 3 })),
+    ] {
+        let (status, body) = app
+            .post(&format!("/submissions/{id}/{uri}"), &teacher, body)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+        assert!(body.to_string().contains("archivado"), "{uri}: {body}");
+    }
+    let (status, _) = app
+        .get(&format!("/submissions/{id}/members"), Some(&teacher))
+        .await;
+    assert_eq!(status, StatusCode::OK);
     let (status, body) = app
         .post(&format!("/submissions/{id}/accept"), &partner, json!({}))
         .await;
