@@ -981,7 +981,24 @@ async fn a_student_submits_a_form_and_only_members_see_it() {
     let other = app.login(("otro@quantify.local", "clave-segura")).await;
     let (status, _) = app.get(&format!("/submissions/{id}"), Some(&other)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = app.submit_form(&other, &course_id, &group_id, 1).await;
+    let (status, _) = app
+        .get("/practices/p1-partes/definition", Some(&other))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = app
+        .post(
+            "/submissions/form",
+            &other,
+            json!({
+                "course_id": course_id,
+                "group_id": group_id,
+                "practice_id": "p1-partes",
+                "measurements": [],
+                "subgroup_number": 1,
+                "student_results": [],
+            }),
+        )
+        .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = app.get("/submissions/no-existe", Some(&teacher)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -4199,4 +4216,54 @@ async fn a_correct_login_does_not_count_against_the_address() {
     app.login_from([10, 0, 0, 8], ("59999999", "59999999"))
         .await;
     assert_eq!(app.login_from([10, 0, 0, 8], TEACHER).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_student_only_sees_the_practices_of_their_courses() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let listed = |practices: &Value| {
+        practices
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let (_, practices) = app.get("/practices", Some(&student)).await;
+    assert!(listed(&practices).contains(&"p1-partes".to_string()));
+    assert!(!listed(&practices).contains(&"p3-relajacion".to_string()));
+    let (_, context) = app.get("/academic/context", Some(&student)).await;
+    assert!(!listed(&context["practices"]).contains(&"p3-relajacion".to_string()));
+    let (status, _) = app
+        .get("/practices/p3-relajacion/definition", Some(&student))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = app
+        .post(
+            "/practices/p3-relajacion/analyze-preview",
+            &student,
+            json!({ "measurements": [] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/practices/remove"),
+            &teacher,
+            json!({ "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    assert_eq!(status, StatusCode::OK);
 }

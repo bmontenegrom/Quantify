@@ -253,13 +253,13 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     libreta del curso. Primero un spike del tamaño del binario y las fuentes.
 24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia
     grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
-25. **Pendiente (anotado en el review de #202): una cuenta docente en un curso y alumna en otro.**
+31. **Pendiente (anotado en el review de #202): una cuenta docente en un curso y alumna en otro.**
     Hoy el rol es de la cuenta: solo una cuenta `estudiante` se inscribe como alumno y la cédula
     es única, así que esa persona necesita dos cuentas (o la importación avisa que la cédula es
     de personal). Resolverlo pide el rol por curso (`course_members` vs `course_staff`) en
     permisos, contexto, login y front. La clave inicial (la cédula) solo vale para cuentas
     `estudiante`.
-26. **Pendiente (anotado en el review de #202): `feat(cursos): dar de baja a un alumno del curso`.**
+32. **Pendiente (anotado en el review de #202): `feat(cursos): dar de baja a un alumno del curso`.**
     Nunca hubo baja del curso: quitar de un grupo no borra `course_members`. Con la regla de
     General, quien queda sin grupo vuelve a General y General no se puede vaciar a mano, así que
     un ODS importado en el curso equivocado no se puede limpiar. La baja borra la inscripción, las
@@ -340,14 +340,17 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       instituto. No hay prácticas compartidas entre institutos: para eso están la biblioteca y
       exportar/importar. El nombre del instituto es único sin distinguir mayúsculas (`name_key`, en minúsculas Unicode). Las cuentas de docente las sigue creando solo el admin. Mover un curso o
       una práctica de instituto y borrar institutos quedan para cuando aparezca el caso.
-    - **Bug pendiente (PR aparte, del review de #201; existía antes de los institutos):** un
+    - **Bug (del review de #201; existía antes de los institutos), arreglado en una PR aparte:** un
       estudiante recibe en `/academic/context` y `GET /practices` todas las prácticas publicadas
       de todos los institutos, y `GET /practices/{id}/definition` le devuelve la definición de
       cualquier práctica publicada o archivada (`ensure_student_can_see` solo mira el estado).
       En pantalla no se ve (el menú usa las prácticas de sus cursos) y no puede entregar, pero
       lee prácticas de cursos y de institutos ajenos. Arreglo: la práctica está habilitada en
       uno de sus cursos **o** es integrante de una entrega de esa práctica (para que siga viendo
-      entregas viejas de prácticas que se deshabilitaron), con tests de los dos casos.
+      entregas viejas de prácticas que se deshabilitaron), con tests de los dos casos. Hecho:
+      `db::student_practice_ids` (habilitada en un curso activo del alumno, o integrante aceptado
+      o invitado de una entrega de esa práctica) filtra `practices_for_user` y
+      `ensure_student_can_see` (definición, `analyze-preview` y `live-values`).
 
 ### Fase 10 — Cierre
 
