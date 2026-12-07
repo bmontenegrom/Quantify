@@ -303,6 +303,7 @@ pub async fn reset_password(
     pool: &SqlitePool,
     user_id: &str,
     input: ResetPassword,
+    keep_session: &str,
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     let result = sqlx::query("UPDATE users SET password_hash = ?2 WHERE id = ?1")
@@ -310,8 +311,9 @@ pub async fn reset_password(
         .bind(hash_password(&input.password))
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM sessions WHERE user_id = ?1")
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?1 AND token <> ?2")
         .bind(user_id)
+        .bind(keep_session)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -627,6 +629,7 @@ mod tests {
             ResetPassword {
                 password: "nuevaclave".into(),
             },
+            "",
         )
         .await
         .unwrap();
@@ -649,6 +652,7 @@ mod tests {
             ResetPassword {
                 password: "x12345678".into(),
             },
+            "",
         )
         .await
         .unwrap();

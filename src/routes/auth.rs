@@ -81,21 +81,26 @@ pub(super) async fn login(
         }
     }
 
-    let result = db::login(&state.pool, request).await?;
+    let result = db::login(&state.pool, request).await;
 
     {
         let mut attempts = state
             .login_attempts
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if result.is_some() {
-            attempts.remove(&email_key);
+        if !matches!(result, Ok(None)) {
+            if result.is_ok() {
+                attempts.remove(&email_key);
+            } else if let Some(info) = attempts.get_mut(&email_key) {
+                info.release(db::MAX_LOGIN_ATTEMPTS);
+            }
             if let Some(info) = ip_key.as_ref().and_then(|key| attempts.get_mut(key)) {
                 info.release(db::MAX_LOGIN_ATTEMPTS_PER_IP);
             }
         }
         db::purge_expired_attempts(&mut attempts, now);
     }
+    let result = result?;
 
     let Some((token, auth_user)) = result else {
         return Err(AppError::unauthorized("email o contrasena invalidos"));

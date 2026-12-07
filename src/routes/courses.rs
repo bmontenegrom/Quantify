@@ -46,7 +46,8 @@ pub(super) async fn reset_password(
 ) -> Result<Json<Health>, AppError> {
     super::require_admin(&state, &headers).await?;
     validate_password(&input.password)?;
-    if !db::reset_password(&state.pool, &id, input).await? {
+    let token = super::session_token(&headers).unwrap_or_default();
+    if !db::reset_password(&state.pool, &id, input, &token).await? {
         return Err(AppError::not_found("usuario no encontrado"));
     }
     Ok(Json(Health { status: "ok" }))

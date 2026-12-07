@@ -4041,6 +4041,17 @@ async fn the_initial_password_expires_and_the_admin_resets_it() {
     let (status, _, body) = app.try_login(("1.234.567-8", "provisoria-1")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["user"]["must_change_password"], true);
+    let admin_id = app.user_id(&admin, ADMIN.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{admin_id}/password"),
+            &admin,
+            json!({ "password": "admin-nueva-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.get("/auth/me", Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
