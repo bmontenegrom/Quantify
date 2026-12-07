@@ -291,6 +291,9 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       "K parciales", "examen", "concepto"; editable después ítem por ítem.
     - Totales en `StudentGradeSummary`: puntos y % por categoría y sobre el total del curso.
       Tests de los cálculos (iguales, individuales, ítems sin nota).
+    - Borrar una nota en la libreta (dejar la celda vacía borra la fila de `grade_scores`). Del
+      review de #204: hoy una nota cargada por error no se puede quitar, y la baja de un alumno
+      se rechaza mientras tenga notas en el curso.
 26. **`feat(notas): informes calificados desde la revisión`**.
     - La revisión de una entrega pide puntos sobre el máximo del componente de informe de esa
       práctica (reemplaza el 0–100). Al guardar, se copia a los integrantes aceptados

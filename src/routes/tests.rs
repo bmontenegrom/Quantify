@@ -4044,22 +4044,42 @@ async fn a_course_manager_unenrolls_a_student_without_work() {
         .execute(&app.pool)
         .await
         .unwrap();
+    let (_, other_group) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo viejo" }),
+        )
+        .await;
+    sqlx::query(
+        "INSERT INTO practice_subgroup_assignments (course_id, practice_id, group_id, user_id, \
+         subgroup_number, self_assigned, created_at, updated_at) \
+         VALUES (?1, 'p1-partes', ?2, ?3, 1, TRUE, ?4, ?4)",
+    )
+    .bind(&course_id)
+    .bind(other_group["id"].as_str().unwrap())
+    .bind(&leaving)
+    .bind(chrono::Utc::now())
+    .execute(&app.pool)
+    .await
+    .unwrap();
     let (status, body) = app
         .post(&uri, &teacher, json!({ "user_id": leaving }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (enrolled, groups, invitations): (i64, i64, i64) = sqlx::query_as(
+    let (enrolled, groups, invitations, pins): (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT COUNT(*) FROM course_members WHERE course_id = ?1 AND user_id = ?2), \
          (SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
           WHERE g.course_id = ?1 AND gm.user_id = ?2), \
-         (SELECT COUNT(*) FROM report_members WHERE user_id = ?2)",
+         (SELECT COUNT(*) FROM report_members WHERE user_id = ?2), \
+         (SELECT COUNT(*) FROM practice_subgroup_assignments WHERE course_id = ?1 AND user_id = ?2)",
     )
     .bind(&course_id)
     .bind(&leaving)
     .fetch_one(&app.pool)
     .await
     .unwrap();
-    assert_eq!((enrolled, groups, invitations), (0, 0, 0));
+    assert_eq!((enrolled, groups, invitations, pins), (0, 0, 0, 0));
     let (status, _) = app
         .post(&uri, &teacher, json!({ "user_id": leaving }))
         .await;
@@ -4074,6 +4094,17 @@ async fn a_course_manager_unenrolls_a_student_without_work() {
         .unwrap();
     let (status, _) = app
         .post(&uri, &teacher, json!({ "user_id": helper_id }))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    sqlx::query("DELETE FROM course_members WHERE course_id = ?1 AND user_id = ?2")
+        .bind(&course_id)
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app
+        .post(&uri, &teacher, json!({ "user_id": student_id }))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
