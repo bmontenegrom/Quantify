@@ -4020,6 +4020,11 @@ async fn a_course_manager_unenrolls_a_student_without_work() {
     let (status, _) = app.post(&uri, &helper, json!({ "user_id": leaving })).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+        .bind(&submission)
+        .execute(&app.pool)
+        .await
+        .unwrap();
     let student_id = app.user_id(&admin, STUDENT.0).await;
     for user in [&student_id, &graded] {
         let (status, body) = app.post(&uri, &teacher, json!({ "user_id": user })).await;

@@ -120,7 +120,7 @@ export function renderStudentEnrollmentPanel(student) {
       <div>
         <strong>Cursos actuales</strong>
         <div class="chips">
-          ${currentCourses.map((course) => `<span class="chip">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span><button type="button" class="btn-danger manager-only" data-unenroll data-course-id="${escapeHtml(course.id)}">Dar de baja</button>`).join("") || `<span class="chip">Sin cursos</span>`}
+          ${currentCourses.map((course) => `<span class="chip">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span>${course.can_manage ? `<button type="button" class="btn-danger" data-unenroll data-course-id="${escapeHtml(course.id)}">Dar de baja</button>` : ""}`).join("") || `<span class="chip">Sin cursos</span>`}
         </div>
       </div>
 
@@ -299,12 +299,17 @@ export function renderStudentsPage() {
     button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, "student"));
   });
   studentWorkspace.querySelectorAll("[data-unenroll]").forEach((button) => {
-    button.addEventListener("click", () =>
-      unenrollStudent(button.dataset.courseId, student.id, student.display_name).catch((error) => {
+    button.addEventListener("click", async () => {
+      try {
+        if (!(await unenrollStudent(button.dataset.courseId, student.id, student.display_name))) return;
+      } catch (error) {
         state.studentActionStatus = error.message;
         renderStudentsPage();
-      }),
-    );
+        return;
+      }
+      state.studentActionStatus = "Estudiante dado de baja del curso";
+      await refreshAcademic("Estudiante dado de baja del curso");
+    });
   });
   studentWorkspace.querySelectorAll(".grade-input").forEach((input) => {
     input.addEventListener("change", () => saveGradeInput(input));

@@ -2,7 +2,7 @@ import { ADMIN, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
 
 const COURSE = "fisica-experimental-i-2026";
 
-await withE2E({ port: process.env.E2E_PORT ?? "8201", dbName: "quantify-baja-curso.db" }, async ({ login }) => {
+await withE2E({ port: process.env.E2E_PORT ?? "8205", dbName: "quantify-baja-curso.db" }, async ({ login }) => {
   step("admin: inscribe por error a un alumno nuevo");
   const { page: admin, context } = await login(ADMIN, "admin");
   const user = await apiPost(admin, "/api/users", {

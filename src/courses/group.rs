@@ -205,7 +205,9 @@ pub async fn unenroll_course_member(
     let mut tx = crate::db::begin_write(pool).await?;
     let (has_work,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM report_members rm JOIN submissions s ON s.id = rm.submission_id \
-                        WHERE s.course_id = ?1 AND rm.user_id = ?2 AND rm.status <> 'pending') \
+                        LEFT JOIN lab_groups g ON g.id = s.group_id \
+                        WHERE COALESCE(s.course_id, g.course_id) = ?1 AND rm.user_id = ?2 \
+                        AND rm.status <> 'pending') \
              OR EXISTS (SELECT 1 FROM grade_scores gs JOIN grade_components gc ON gc.id = gs.component_id \
                         WHERE gc.course_id = ?1 AND gs.student_id = ?2)",
     )

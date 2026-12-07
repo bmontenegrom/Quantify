@@ -339,7 +339,6 @@ export function closeGroupWorkspace() {
 export async function unenrollStudent(courseId, studentId, studentName) {
   if (!window.confirm(`¿Dar de baja a ${studentName} del curso? Sale de sus grupos y deja de ver el curso.`)) return false;
   await postJson(`/api/academic/courses/${courseId}/members/remove`, { user_id: studentId });
-  await refreshAcademic("Estudiante dado de baja del curso");
   return true;
 }
 

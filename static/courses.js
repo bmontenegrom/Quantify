@@ -260,13 +260,14 @@ export function renderCoursesPage() {
     if (!button) return;
     const { studentId, studentName } = button.dataset;
     try {
-      const report = state.importReport?.report;
       if (!(await unenrollStudent(course.id, studentId, studentName))) return;
-      if (report) report.missing = report.missing.filter((m) => m.id !== studentId);
-      renderCoursesPage();
     } catch (error) {
       button.replaceWith(Object.assign(document.createElement("span"), { className: "submission-meta", textContent: error.message }));
+      return;
     }
+    const report = state.importReport?.report;
+    if (report) report.missing = report.missing.filter((m) => m.id !== studentId);
+    await refreshAcademic("Estudiante dado de baja del curso");
   });
   courseWorkspace.querySelector('#course-import-form input[name="file"]')?.addEventListener("change", () => {
     state.importReport = null;
