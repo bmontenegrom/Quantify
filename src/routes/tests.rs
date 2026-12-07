@@ -4274,6 +4274,18 @@ async fn a_student_only_sees_the_practices_of_their_courses() {
         .form_submission(&student, &course_id, &group_id, 1)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let partner_id = app.new_student(&teacher, "invitado@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{}/members", body["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let partner = app.login(("invitado@quantify.local", "clave-segura")).await;
     let (status, _) = app
         .post(
             &format!("/academic/courses/{course_id}/practices/remove"),
@@ -4286,4 +4298,8 @@ async fn a_student_only_sees_the_practices_of_their_courses() {
         .get("/practices/p1-partes/definition", Some(&student))
         .await;
     assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .get("/practices/p1-partes/definition", Some(&partner))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

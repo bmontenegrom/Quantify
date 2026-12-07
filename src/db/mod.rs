@@ -697,7 +697,7 @@ pub async fn student_practice_ids(
          WHERE cm.user_id = ?1 AND cp.enabled = TRUE \
          UNION SELECT s.practice_id FROM submissions s \
          JOIN report_members rm ON rm.submission_id = s.id \
-         WHERE rm.user_id = ?1 AND rm.status <> 'expired'",
+         WHERE rm.user_id = ?1 AND rm.status = 'accepted'",
     )
     .bind(user_id)
     .fetch_all(pool)

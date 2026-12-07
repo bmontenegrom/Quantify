@@ -351,7 +351,7 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       uno de sus cursos **o** es integrante de una entrega de esa práctica (para que siga viendo
       entregas viejas de prácticas que se deshabilitaron), con tests de los dos casos. Hecho:
       `db::student_practice_ids` (habilitada en un curso activo del alumno, o integrante aceptado
-      o invitado de una entrega de esa práctica) filtra `practices_for_user` y
+      de una entrega de esa práctica; un invitado pendiente no abre la entrega, así que no cuenta) filtra `practices_for_user` y
       `ensure_student_can_see` (definición, `analyze-preview` y `live-values`).
 
 ### Fase 10 — Cierre
