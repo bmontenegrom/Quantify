@@ -253,17 +253,19 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     libreta del curso. Primero un spike del tamaño del binario y las fuentes.
 24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia
     grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
-31. **Pendiente (anotado en el review de #202): una cuenta docente en un curso y alumna en otro.**
-    Hoy el rol es de la cuenta: solo una cuenta `estudiante` se inscribe como alumno y la cédula
-    es única, así que esa persona necesita dos cuentas (o la importación avisa que la cédula es
-    de personal). Resolverlo pide el rol por curso (`course_members` vs `course_staff`) en
-    permisos, contexto, login y front. La clave inicial (la cédula) solo vale para cuentas
-    `estudiante`.
-32. **Pendiente (anotado en el review de #202): `feat(cursos): dar de baja a un alumno del curso`.**
-    Nunca hubo baja del curso: quitar de un grupo no borra `course_members`. Con la regla de
-    General, quien queda sin grupo vuelve a General y General no se puede vaciar a mano, así que
-    un ODS importado en el curso equivocado no se puede limpiar. La baja borra la inscripción, las
-    membresías de grupo y sus asignaciones sin informe, igual que `leave_group`.
+
+#### Pendientes (anotados en el review de #202, sin número de PR todavía)
+
+- **Una cuenta docente en un curso y alumna en otro.** Hoy el rol es de la cuenta: solo una
+  cuenta `estudiante` se inscribe como alumno y la cédula es única, así que esa persona necesita
+  dos cuentas (o la importación avisa que la cédula es de personal). Resolverlo pide el rol por
+  curso (`course_members` vs `course_staff`) en permisos, contexto, login y front. La clave
+  inicial (la cédula) solo vale para cuentas `estudiante`.
+- **`feat(cursos): dar de baja a un alumno del curso`.** Nunca hubo baja del curso: quitar de un
+  grupo no borra `course_members`. Con la regla de General, quien queda sin grupo vuelve a
+  General y General no se puede vaciar a mano, así que un ODS importado en el curso equivocado no
+  se puede limpiar. La baja borra la inscripción, las membresías de grupo y sus asignaciones sin
+  informe, igual que `leave_group`.
 
 ### Fase 9 — Calificación
 
