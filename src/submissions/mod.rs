@@ -219,6 +219,12 @@ async fn insert_csv_submission(
     submitted_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    crate::courses::ensure_student_enrolled(
+        &mut tx,
+        &submission.course_id,
+        &submission.submitted_by_user_id,
+    )
+    .await?;
     if has_report_for_practice(
         &mut tx,
         &submission.submitted_by_user_id,

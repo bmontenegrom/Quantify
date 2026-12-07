@@ -962,6 +962,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_dropped_student_is_stopped_at_write_time() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let teacher = find_user(&pool, TEACHER).await;
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(ensure_student_enrolled(&mut conn, COURSE, &student.id)
+            .await
+            .is_ok());
+        assert!(ensure_student_enrolled(&mut conn, COURSE, &teacher.id)
+            .await
+            .is_ok());
+        sqlx::query("DELETE FROM course_members WHERE course_id = ?1 AND user_id = ?2")
+            .bind(COURSE)
+            .bind(&student.id)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        assert!(ensure_student_enrolled(&mut conn, COURSE, &student.id)
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
     async fn add_and_remove_group_member() {
         let (pool, _dir) = seeded().await;
         let teacher = find_user(&pool, TEACHER).await;

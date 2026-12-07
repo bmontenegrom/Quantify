@@ -243,6 +243,25 @@ pub async fn unenroll_course_member(
     Ok(true)
 }
 
+pub(crate) async fn ensure_student_enrolled(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let dropped: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role = 'estudiante' \
+         AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2))",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if dropped {
+        anyhow::bail!("Ya no estás inscripto en el curso: no podés entregar.");
+    }
+    Ok(())
+}
+
 pub(crate) async fn enroll_in_course(
     conn: &mut sqlx::SqliteConnection,
     course_id: &str,

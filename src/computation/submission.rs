@@ -243,6 +243,7 @@ async fn write_submission(
     prepared: &Prepared,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    db::ensure_student_enrolled(&mut tx, row.course_id, row.user_id).await?;
     if db::has_report_for_practice(&mut tx, row.user_id, row.practice_id, row.course_id).await? {
         anyhow::bail!(
             "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo. \
