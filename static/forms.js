@@ -13,6 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
+  openCourses,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -43,7 +44,7 @@ export function quantityNameHtml(q) {
 }
 
 export function renderStudentSelectors() {
-  const courses = state.academic.courses;
+  const courses = openCourses(state.academic);
   courseSelect.innerHTML = courses.length
     ? courses
         .map((course) => `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})</option>`)

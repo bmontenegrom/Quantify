@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
-import { escapeHtml, allGroups, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
+import { escapeHtml, allGroups, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
@@ -10,7 +10,7 @@ import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
 export function renderGroupDirectory() {
   if (!groupDirectory || !state.academic) return;
-  const groups = allGroups(state.academic);
+  const groups = allGroups({ courses: openCourses(state.academic) });
 
   const rows = groups.map(
     (group) => `

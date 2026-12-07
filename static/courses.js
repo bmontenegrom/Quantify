@@ -188,8 +188,9 @@ export function renderCoursesPage() {
     <div class="workspace-head">
       <div>
         <button type="button" class="back-link" id="course-workspace-back">Volver al listado</button>
-        <h3>${escapeHtml(course.name)}</h3>
+        <h3>${escapeHtml(course.name)}${course.active === false ? ` <span class="chip">Archivado</span>` : ""}</h3>
         <p class="submission-meta">${escapeHtml(course.term)}</p>
+        ${course.active === false ? `<p class="submission-meta">Curso archivado: solo se puede corregir. Reactivalo para hacer cambios.</p>` : ""}
       </div>
       <div class="metrics compact-metrics">
         <div class="metric">
@@ -253,6 +254,7 @@ export function renderCoursesPage() {
   courseCatalog.closest(".panel")?.classList.add("hidden");
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
+  courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
   courseWorkspace.querySelector("#course-import-report")?.addEventListener("click", async (event) => {
@@ -299,13 +301,18 @@ export function renderCoursesPage() {
   });
 }
 
-export function renderCourseDirectory(courses) {
+export function renderCourseDirectory(allCourses) {
   if (!courseCatalog) return;
+  const archivedCount = allCourses.filter((course) => course.active === false).length;
+  const courses = state.showArchivedCourses ? allCourses : allCourses.filter((course) => course.active !== false);
+  const archivedToggle = archivedCount
+    ? `<label class="checkbox-field"><input type="checkbox" id="course-show-archived" ${state.showArchivedCourses ? "checked" : ""} /> Mostrar archivados (${archivedCount})</label>`
+    : "";
   const rows = courses.map(
     (course) => `
       <tr>
         <td class="directory-primary">
-          <strong>${escapeHtml(course.name)}</strong>
+          <strong>${escapeHtml(course.name)}</strong>${course.active === false ? ` <span class="chip">Archivado</span>` : ""}
           <div class="submission-meta">${escapeHtml(course.term)}</div>
         </td>
         <td><strong>${course.members.length}</strong></td>
@@ -318,7 +325,7 @@ export function renderCourseDirectory(courses) {
     `,
   );
 
-  courseCatalog.innerHTML = rows.length
+  courseCatalog.innerHTML = archivedToggle + (rows.length
     ? `
       <div class="data-table-wrap">
         <table class="data-table">
@@ -335,8 +342,12 @@ export function renderCourseDirectory(courses) {
         </table>
       </div>
     `
-    : `<p class="submission-meta">No hay cursos creados.</p>`;
+    : `<p class="submission-meta">No hay cursos creados.</p>`);
 
+  courseCatalog.querySelector("#course-show-archived")?.addEventListener("change", (event) => {
+    state.showArchivedCourses = event.currentTarget.checked;
+    renderCourseDirectory(allCourses);
+  });
   courseCatalog.querySelectorAll("[data-course-open]").forEach((button) => {
     button.addEventListener("click", () => openCourseWorkspace(button.dataset.courseId));
   });
@@ -424,10 +435,25 @@ function renderCourseProfileForm(course) {
       </label>
       <div class="detail-actions">
         <button type="submit">Guardar cambios</button>
+        <button type="button" id="course-archive-toggle" class="${course.active === false ? "" : "btn-danger"}">${course.active === false ? "Reactivar curso" : "Archivar curso"}</button>
         <span class="submission-meta">${escapeHtml(state.courseActionStatus)}</span>
       </div>
     </form>
   `;
+}
+
+async function toggleCourseArchived(course) {
+  const archive = course.active !== false;
+  if (archive && !window.confirm(`¿Archivar "${course.name}"? Queda congelado: nadie entrega ni cambia grupos, inscripciones, prácticas ni instrumentos; las entregas se pueden seguir corrigiendo.`)) return;
+  try {
+    state.courseActionStatus = "";
+    await postJson(`/api/academic/courses/${course.id}`, { name: course.name, term: course.term, active: !archive });
+    state.courseActionStatus = archive ? "Curso archivado" : "Curso reactivado";
+    await refreshAcademic(state.courseActionStatus);
+  } catch (error) {
+    state.courseActionStatus = error.message;
+    renderCoursesPage();
+  }
 }
 
 function renderCourseGroupForm(course) {

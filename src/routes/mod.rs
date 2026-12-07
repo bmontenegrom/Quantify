@@ -540,6 +540,33 @@ async fn require_course_manager(
     Ok(user)
 }
 
+async fn require_open_course(state: &SharedState, course_id: &str) -> Result<(), AppError> {
+    let active: Option<bool> = sqlx::query_scalar("SELECT active FROM courses WHERE id = ?1")
+        .bind(course_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    archived_course_error(active)
+}
+
+async fn require_open_group(state: &SharedState, group_id: &str) -> Result<(), AppError> {
+    let active: Option<bool> = sqlx::query_scalar(
+        "SELECT c.active FROM lab_groups g JOIN courses c ON c.id = g.course_id WHERE g.id = ?1",
+    )
+    .bind(group_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    archived_course_error(active)
+}
+
+fn archived_course_error(active: Option<bool>) -> Result<(), AppError> {
+    if active == Some(false) {
+        return Err(AppError::bad_request(
+            "El curso está archivado: reactivalo para hacer cambios.",
+        ));
+    }
+    Ok(())
+}
+
 async fn chosen_institute(
     state: &SharedState,
     requested: Option<String>,
@@ -630,6 +657,7 @@ async fn group_course(
     group_id: &str,
 ) -> Result<String, AppError> {
     require_staff(state, headers).await?;
+    require_open_group(state, group_id).await?;
     found(
         db::course_of_group(&state.pool, group_id).await?,
         "grupo no encontrado",

@@ -1,7 +1,8 @@
 use super::{
     chosen_institute, current_user, email_taken, found, group_course, is_valid_email, not_blank,
-    require_admin, require_course_manager, require_course_staff, require_manager, require_staff,
-    unique_name, validate_password, Health, SharedState,
+    require_admin, require_course_manager, require_course_staff, require_manager,
+    require_open_course, require_open_group, require_staff, unique_name, validate_password, Health,
+    SharedState,
 };
 use crate::{db, error::AppError};
 use axum::{
@@ -377,6 +378,7 @@ pub(super) async fn create_group(
     Json(input): Json<db::CreateGroup>,
 ) -> Result<Json<db::LabGroup>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
+    require_open_course(&state, &course_id).await?;
     not_blank(&input.name, "nombre de grupo es requerido")?;
     reserved_group_name(&input.name)?;
     if !valid_subgroup_count(input.subgroup_count.unwrap_or(4)) {
@@ -451,6 +453,7 @@ pub(super) async fn add_course_member(
     Json(input): Json<db::EnrollCourseMember>,
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
+    require_open_course(&state, &course_id).await?;
     db::add_course_member(&state.pool, &course_id, input)
         .await?
         .ok_or_else(|| AppError::not_found("estudiante no encontrado"))?;
@@ -464,6 +467,7 @@ pub(super) async fn remove_course_member(
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
+    require_open_course(&state, &course_id).await?;
     let removed = db::unenroll_course_member(&state.pool, &course_id, &input.user_id)
         .await
         .map_err(AppError::from_domain_or_db)?;
@@ -523,6 +527,7 @@ pub(super) async fn set_practice_subgroup(
     Json(input): Json<db::SetPracticeSubgroup>,
 ) -> Result<Json<Option<db::PracticeSubgroupAssignment>>, AppError> {
     let user = current_user(&state, &headers).await?;
+    require_open_group(&state, &group_id).await?;
     if input.practice_id.trim().is_empty() || !valid_subgroup_count(input.subgroup_number) {
         return Err(AppError::bad_request("datos de subgrupo invalidos"));
     }
@@ -579,6 +584,7 @@ pub(super) async fn set_subgroup_name(
     Json(input): Json<SubgroupNameInput>,
 ) -> Result<Json<Health>, AppError> {
     let user = current_user(&state, &headers).await?;
+    require_open_group(&state, &group_id).await?;
     let number: i64 = number
         .parse()
         .map_err(|_| AppError::bad_request("subgrupo no disponible para este grupo"))?;
@@ -614,6 +620,7 @@ pub(super) async fn enable_course_practice(
     Json(input): Json<db::SetCoursePractice>,
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
+    require_open_course(&state, &course_id).await?;
     let same_institute = matches!(
         (
             db::institute_of_practice(&state.pool, &input.practice_id).await?,
@@ -643,6 +650,7 @@ pub(super) async fn disable_course_practice(
     Json(input): Json<db::SetCoursePractice>,
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
+    require_open_course(&state, &course_id).await?;
     if !db::disable_course_practice(&state.pool, &course_id, &input.practice_id).await? {
         return Err(AppError::not_found("practica no habilitada en el curso"));
     }
@@ -738,6 +746,7 @@ pub(super) async fn import_course_members(
     mut multipart: Multipart,
 ) -> Result<Json<db::ImportReport>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
+    require_open_course(&state, &course_id).await?;
     let mut file = None;
     while let Some(field) = multipart
         .next_field()

@@ -597,6 +597,7 @@ async fn rewrite_submission(
     student_comment: Option<&str>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    db::ensure_submission_course_open(&mut tx, submission_id).await?;
     sqlx::query(
         "UPDATE submissions SET analysis_json = ?2, measurement_meta_json = ?3, \
          student_comment = ?4 WHERE id = ?1",

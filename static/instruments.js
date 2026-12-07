@@ -4,10 +4,10 @@ import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
-import { escapeHtml, format, scalePayload, downloadJson, readJsonFile } from "./lib.js";
+import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile } from "./lib.js";
 import { selectView } from "./navigation.js";
 
-const managedCourses = () => state.academic.courses.filter((c) => c.can_manage);
+const managedCourses = () => openCourses(state.academic).filter((c) => c.can_manage);
 
 export function renderInstrumentCourseOptions() {
   const options = managedCourses()

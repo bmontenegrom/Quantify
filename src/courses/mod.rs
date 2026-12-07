@@ -77,6 +77,8 @@ pub struct UpdateCourse {
     pub term: String,
     #[serde(default)]
     pub submission_edit_hours: Option<f64>,
+    #[serde(default)]
+    pub active: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -163,7 +165,8 @@ pub async fn update_course(
         UPDATE courses
         SET name = ?2,
             term = ?3,
-            submission_edit_hours = COALESCE(?4, submission_edit_hours)
+            submission_edit_hours = COALESCE(?4, submission_edit_hours),
+            active = COALESCE(?5, active)
         WHERE id = ?1
         "#,
     )
@@ -171,6 +174,7 @@ pub async fn update_course(
     .bind(input.name.trim())
     .bind(input.term.trim())
     .bind(edit_hours)
+    .bind(input.active)
     .execute(pool)
     .await?;
 
@@ -796,6 +800,7 @@ mod tests {
                 name: "Curso B".into(),
                 term: "2027".into(),
                 submission_edit_hours: Some(6.0),
+                active: Some(false),
             },
         )
         .await
@@ -804,6 +809,7 @@ mod tests {
         assert_eq!(updated.name, "Curso B");
         assert_eq!(updated.term, "2027");
         assert_eq!(updated.submission_edit_hours, 6.0);
+        assert!(!updated.active);
 
         assert!(update_course(
             &pool,
@@ -812,6 +818,7 @@ mod tests {
                 name: "n".into(),
                 term: "t".into(),
                 submission_edit_hours: None,
+                active: None,
             }
         )
         .await

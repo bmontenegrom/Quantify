@@ -1032,6 +1032,100 @@ async fn a_student_edits_and_cancels_a_submission() {
 }
 
 #[tokio::test]
+async fn a_manager_archives_a_course_and_its_structure_freezes() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let student_id = app.user_id(&admin, STUDENT.0).await;
+    let newcomer = app.new_student(&teacher, "nuevo@quantify.local").await;
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/staff"),
+            &teacher,
+            json!({ "user_id": helper_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let course_uri = format!("/academic/courses/{course_id}");
+    let archive = |active: bool| json!({ "name": "Física", "term": "2026", "active": active });
+
+    let (status, _) = app.post(&course_uri, &helper, archive(false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, course) = app.post(&course_uri, &teacher, archive(false)).await;
+    assert_eq!(status, StatusCode::OK, "{course}");
+    assert_eq!(course["active"], false);
+
+    let frozen = [
+        (format!("{course_uri}/groups"), json!({ "name": "G2" })),
+        (
+            format!("/academic/groups/{group_id}"),
+            json!({ "name": "G1", "subgroup_count": 4, "group_type": "practico" }),
+        ),
+        (
+            format!("/academic/groups/{group_id}/members/remove"),
+            json!({ "user_id": student_id }),
+        ),
+        (
+            format!("/academic/groups/{group_id}/subgroups"),
+            json!({ "assignments": [] }),
+        ),
+        (
+            format!("{course_uri}/practices/remove"),
+            json!({ "practice_id": "p1-partes" }),
+        ),
+        (
+            format!("{course_uri}/members"),
+            json!({ "user_id": newcomer }),
+        ),
+        (
+            format!("{course_uri}/members/remove"),
+            json!({ "user_id": student_id }),
+        ),
+        (
+            "/instruments".to_string(),
+            json!({ "course_id": course_id, "name": "Regla", "kind": "analogico", "quantity": "longitud", "unit": "cm" }),
+        ),
+    ];
+    for (uri, body) in &frozen {
+        let (status, body) = app.post(uri, &teacher, body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+        assert!(body.to_string().contains("archivado"), "{uri}: {body}");
+    }
+    for (uri, body) in [
+        (
+            format!("/academic/groups/{group_id}/practice-subgroup"),
+            json!({ "practice_id": "p1-partes", "subgroup_number": 2 }),
+        ),
+        (
+            format!("/academic/groups/{group_id}/subgroups/1/name"),
+            json!({ "name": "Los Ohmios" }),
+        ),
+    ] {
+        let (status, body) = app.post(&uri, &student, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+    }
+    let (status, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informe 1", "max_points": 10.0, "weight_points": 10.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{component}");
+
+    let (status, _) = app.post(&course_uri, &teacher, archive(true)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app.post(&frozen[0].0, &teacher, frozen[0].1.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
 async fn an_archived_course_freezes_its_submissions() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;

@@ -1,4 +1,7 @@
-use super::{current_user, found, require_course_manager, require_staff, Health, SharedState};
+use super::{
+    current_user, found, require_course_manager, require_open_course, require_staff, Health,
+    SharedState,
+};
 use crate::db;
 use crate::error::AppError;
 use crate::instruments::{self, CatalogExport, CreateInstrument, ScaleInput, UpdateInstrument};
@@ -44,6 +47,7 @@ pub(super) async fn create_instrument(
     Json(input): Json<CreateInstrument>,
 ) -> Result<Json<db::Instrument>, AppError> {
     require_course_manager(&state, &headers, &input.course_id).await?;
+    require_open_course(&state, &input.course_id).await?;
     validate_instrument(&input.kind, &input.name, &input.quantity, &input.unit)?;
     Ok(Json(
         instruments::create_instrument(&state.pool, input).await?,
@@ -132,6 +136,7 @@ pub(super) async fn import_instruments(
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &request.course_id).await?;
+    require_open_course(&state, &request.course_id).await?;
     validate_import(&request.instruments)?;
     instruments::import_course(
         &state.pool,
@@ -155,7 +160,7 @@ async fn manage_instrument(
         "instrumento no encontrado",
     )?;
     require_course_manager(state, headers, &course).await?;
-    Ok(())
+    require_open_course(state, &course).await
 }
 
 async fn manage_scale(

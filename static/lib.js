@@ -170,6 +170,10 @@ export function studentCourses(academic, studentId) {
   );
 }
 
+export function openCourses(academic) {
+  return (academic?.courses ?? []).filter((course) => course.active !== false);
+}
+
 export function allGroups(academic) {
   return academic.courses.flatMap((course) =>
     course.groups.map((group) => ({
@@ -192,7 +196,7 @@ export function studentGroups(academic, studentId) {
 
 export function availableCoursesForStudent(academic, studentId) {
   const currentCourses = new Set(studentCourses(academic, studentId).map((course) => course.id));
-  return academic.courses.filter((course) => course.can_manage && !currentCourses.has(course.id));
+  return openCourses(academic).filter((course) => course.can_manage && !currentCourses.has(course.id));
 }
 
 export function availableGroupsForStudent(academic, studentId) {
