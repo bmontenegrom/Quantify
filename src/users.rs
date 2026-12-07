@@ -304,11 +304,17 @@ pub async fn reset_password(
     user_id: &str,
     input: ResetPassword,
 ) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
     let result = sqlx::query("UPDATE users SET password_hash = ?2 WHERE id = ?1")
         .bind(user_id)
         .bind(hash_password(&input.password))
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(result.rows_affected() > 0)
 }
 

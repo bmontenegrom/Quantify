@@ -3616,6 +3616,7 @@ async fn an_imported_student_enters_with_the_document_and_picks_password_and_ema
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    let session = app.login(("12345678", "reseteada-1")).await;
     let (status, _) = app
         .post(
             &format!("/users/{id}"),
@@ -4008,6 +4009,7 @@ async fn the_initial_password_expires_and_the_admin_resets_it() {
     let teacher = app.login(TEACHER).await;
     let course = app.new_course(TEACHER.0).await;
     app.import_ods(&teacher, &course, true).await;
+    let intruder = app.login(("12345678", "12345678")).await;
     sqlx::query("UPDATE users SET initial_password_until = '2020-01-01T00:00:00Z' WHERE document = '12345678'")
         .execute(&app.pool)
         .await
@@ -4028,6 +4030,14 @@ async fn the_initial_password_expires_and_the_admin_resets_it() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            "/auth/first-login",
+            &intruder,
+            json!({ "email": "intruso@quantify.local", "new_password": "clave-intrusa-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, body) = app.try_login(("1.234.567-8", "provisoria-1")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["user"]["must_change_password"], true);
