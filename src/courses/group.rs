@@ -204,10 +204,11 @@ pub async fn unenroll_course_member(
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     let (has_work,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM report_members rm JOIN submissions s ON s.id = rm.submission_id \
+        "SELECT EXISTS (SELECT 1 FROM submissions s \
                         LEFT JOIN lab_groups g ON g.id = s.group_id \
-                        WHERE COALESCE(s.course_id, g.course_id) = ?1 AND rm.user_id = ?2 \
-                        AND rm.status <> 'pending') \
+                        LEFT JOIN report_members rm ON rm.submission_id = s.id AND rm.user_id = ?2 \
+                        WHERE COALESCE(s.course_id, g.course_id) = ?1 \
+                        AND (s.submitted_by_user_id = ?2 OR rm.status <> 'pending')) \
              OR EXISTS (SELECT 1 FROM grade_scores gs JOIN grade_components gc ON gc.id = gs.component_id \
                         WHERE gc.course_id = ?1 AND gs.student_id = ?2)",
     )
@@ -218,12 +219,15 @@ pub async fn unenroll_course_member(
     if has_work {
         anyhow::bail!("Tiene entregas o notas en el curso: no se puede dar de baja.");
     }
-    let removed = sqlx::query("DELETE FROM course_members WHERE course_id = ?1 AND user_id = ?2")
-        .bind(course_id)
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
+    let removed = sqlx::query(
+        "DELETE FROM course_members WHERE course_id = ?1 AND user_id = ?2 \
+         AND user_id IN (SELECT id FROM users WHERE role = 'estudiante')",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
         > 0;
     if !removed {
         return Ok(false);
@@ -253,23 +257,19 @@ pub async fn unenroll_course_member(
     Ok(true)
 }
 
-pub(crate) async fn ensure_student_enrolled(
+pub(crate) async fn is_unenrolled_student(
     conn: &mut sqlx::SqliteConnection,
     course_id: &str,
     user_id: &str,
-) -> anyhow::Result<()> {
-    let dropped: bool = sqlx::query_scalar(
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role = 'estudiante' \
          AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2))",
     )
     .bind(course_id)
     .bind(user_id)
     .fetch_one(&mut *conn)
-    .await?;
-    if dropped {
-        anyhow::bail!("Ya no estás inscripto en el curso: no podés entregar.");
-    }
-    Ok(())
+    .await?)
 }
 
 pub(crate) async fn enroll_in_course(

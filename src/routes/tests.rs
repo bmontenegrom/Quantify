@@ -4026,6 +4026,12 @@ async fn a_course_manager_unenrolls_a_student_without_work() {
         .await
         .unwrap();
     let student_id = app.user_id(&admin, STUDENT.0).await;
+    sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
+        .bind(&submission)
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
     for user in [&student_id, &graded] {
         let (status, body) = app.post(&uri, &teacher, json!({ "user_id": user })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -4056,6 +4062,18 @@ async fn a_course_manager_unenrolls_a_student_without_work() {
     assert_eq!((enrolled, groups, invitations), (0, 0, 0));
     let (status, _) = app
         .post(&uri, &teacher, json!({ "user_id": leaving }))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    sqlx::query("INSERT INTO course_members (course_id, user_id, created_at) VALUES (?1, ?2, ?3)")
+        .bind(&course_id)
+        .bind(&helper_id)
+        .bind(chrono::Utc::now())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app
+        .post(&uri, &teacher, json!({ "user_id": helper_id }))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
