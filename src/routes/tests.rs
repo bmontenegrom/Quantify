@@ -4249,6 +4249,26 @@ async fn a_student_only_sees_the_practices_of_their_courses() {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    let set_active = |active: bool| {
+        let pool = app.pool.clone();
+        let course_id = course_id.clone();
+        async move {
+            sqlx::query("UPDATE courses SET active = ?2 WHERE id = ?1")
+                .bind(course_id)
+                .bind(active)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    set_active(false).await;
+    let (_, practices) = app.get("/practices", Some(&student)).await;
+    assert!(!listed(&practices).contains(&"p1-partes".to_string()));
+    let (status, _) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    set_active(true).await;
 
     let (status, body) = app
         .form_submission(&student, &course_id, &group_id, 1)
