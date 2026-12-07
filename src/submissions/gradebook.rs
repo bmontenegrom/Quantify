@@ -119,10 +119,11 @@ pub async fn create_grade_component(
 }
 
 pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> anyhow::Result<()> {
+    let mut tx = crate::db::begin_write(pool).await?;
     let component: Option<(f64,)> =
         sqlx::query_as("SELECT max_points FROM grade_components WHERE id = ?1")
             .bind(&input.component_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
 
     let Some((max_points,)) = component else {
@@ -142,7 +143,7 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
     )
     .bind(&input.component_id)
     .bind(&input.student_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     if enrolled.is_none() {
         return Err(anyhow::anyhow!(
@@ -165,8 +166,9 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
     .bind(input.raw_points)
     .bind(input.comment)
     .bind(Utc::now())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 

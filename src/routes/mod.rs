@@ -137,6 +137,10 @@ pub fn api_router(state: SharedState) -> Router {
             post(disable_course_practice),
         )
         .route("/academic/courses/{id}/members", post(add_course_member))
+        .route(
+            "/academic/courses/{id}/members/remove",
+            post(remove_course_member),
+        )
         .route("/academic/courses/{id}/import", post(import_course_members))
         .route("/academic/courses/{id}/staff", post(add_course_staff))
         .route(

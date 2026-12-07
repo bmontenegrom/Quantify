@@ -5,7 +5,7 @@ import { postForm, postJson } from "./api.js";
 import { escapeHtml } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
-import { openGroupWorkspace } from "./groups.js";
+import { openGroupWorkspace, unenrollStudent } from "./groups.js";
 
 document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -255,6 +255,20 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
+  courseWorkspace.querySelector("#course-import-report")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-unenroll]");
+    if (!button) return;
+    const { studentId, studentName } = button.dataset;
+    try {
+      if (!(await unenrollStudent(course.id, studentId, studentName))) return;
+    } catch (error) {
+      button.replaceWith(Object.assign(document.createElement("span"), { className: "submission-meta", textContent: error.message }));
+      return;
+    }
+    const report = state.importReport?.report;
+    if (report) report.missing = report.missing.filter((m) => m.id !== studentId);
+    await refreshAcademic("Estudiante dado de baja del curso");
+  });
   courseWorkspace.querySelector('#course-import-form input[name="file"]')?.addEventListener("change", () => {
     state.importReport = null;
     courseWorkspace.querySelector("#course-import-report").innerHTML = "";
@@ -352,7 +366,10 @@ function renderImportReport(report) {
       </tr>`,
   );
   const missing = report.missing.length
-    ? `<p class="submission-meta">Inscriptos que no están en el archivo (no se quitan): ${report.missing.map((m) => escapeHtml(m.display_name)).join(", ")}</p>`
+    ? `<p class="submission-meta">Inscriptos que no están en el archivo (la importación no los quita; si se inscribieron por error, dalos de baja):</p>
+       <div class="chips">${report.missing
+         .map((m) => `<span class="chip">${escapeHtml(m.display_name)}</span>${report.applied ? `<button type="button" class="btn-danger" data-unenroll data-student-id="${escapeHtml(m.id)}" data-student-name="${escapeHtml(m.display_name)}">Dar de baja</button>` : ""}`)
+         .join("")}</div>`
     : "";
   const groups = report.groups_to_create.length
     ? `<p class="submission-meta">${report.applied ? "Grupos creados" : "Grupos a crear"}: ${report.groups_to_create.map(escapeHtml).join(", ")}</p>`

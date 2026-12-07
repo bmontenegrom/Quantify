@@ -457,6 +457,24 @@ pub(super) async fn add_course_member(
     Ok(Json(Health { status: "ok" }))
 }
 
+pub(super) async fn remove_course_member(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Json(input): Json<db::AddGroupMember>,
+) -> Result<Json<Health>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    let removed = db::unenroll_course_member(&state.pool, &course_id, &input.user_id)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    if !removed {
+        return Err(AppError::not_found(
+            "el alumno no está inscripto en el curso",
+        ));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
 pub(super) async fn remove_group_member(
     State(state): State<SharedState>,
     headers: HeaderMap,

@@ -219,6 +219,15 @@ async fn insert_csv_submission(
     submitted_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if crate::courses::is_unenrolled_student(
+        &mut tx,
+        &submission.course_id,
+        &submission.submitted_by_user_id,
+    )
+    .await?
+    {
+        anyhow::bail!("No estás inscripto en el curso: no podés entregar.");
+    }
     if has_report_for_practice(
         &mut tx,
         &submission.submitted_by_user_id,

@@ -266,6 +266,11 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
   General y General no se puede vaciar a mano, así que un ODS importado en el curso equivocado no
   se puede limpiar. La baja borra la inscripción, las membresías de grupo y sus asignaciones sin
   informe, igual que `leave_group`.
+  **Hecho:** `POST /academic/courses/{id}/members/remove` (solo quien administra el curso, como
+  inscribir) llama a `unenroll_course_member`: borra la inscripción, sale de todos los grupos del
+  curso (General incluido) y pierde sus invitaciones pendientes. Se rechaza si el alumno tiene
+  entregas o notas en el curso. Botón "Dar de baja" en la ficha del alumno y en los inscriptos
+  que no estaban en el ODS importado.
 
 ### Fase 9 — Calificación
 
@@ -286,6 +291,9 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       "K parciales", "examen", "concepto"; editable después ítem por ítem.
     - Totales en `StudentGradeSummary`: puntos y % por categoría y sobre el total del curso.
       Tests de los cálculos (iguales, individuales, ítems sin nota).
+    - Borrar una nota en la libreta (dejar la celda vacía borra la fila de `grade_scores`). Del
+      review de #204: hoy una nota cargada por error no se puede quitar, y la baja de un alumno
+      se rechaza mientras tenga notas en el curso.
 26. **`feat(notas): informes calificados desde la revisión`**.
     - La revisión de una entrega pide puntos sobre el máximo del componente de informe de esa
       práctica (reemplaza el 0–100). Al guardar, se copia a los integrantes aceptados

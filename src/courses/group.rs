@@ -197,6 +197,89 @@ pub async fn enroll_course_member(
     Ok(())
 }
 
+pub async fn unenroll_course_member(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let enrolled: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM course_members cm JOIN users u ON u.id = cm.user_id \
+         WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role = 'estudiante')",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !enrolled {
+        return Ok(false);
+    }
+    let (has_work,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM submissions s \
+                        LEFT JOIN lab_groups g ON g.id = s.group_id \
+                        LEFT JOIN report_members rm ON rm.submission_id = s.id AND rm.user_id = ?2 \
+                        WHERE COALESCE(s.course_id, g.course_id) = ?1 \
+                        AND (s.submitted_by_user_id = ?2 OR rm.status <> 'pending')) \
+             OR EXISTS (SELECT 1 FROM grade_scores gs JOIN grade_components gc ON gc.id = gs.component_id \
+                        WHERE gc.course_id = ?1 AND gs.student_id = ?2)",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_work {
+        anyhow::bail!("Tiene entregas o notas en el curso: no se puede dar de baja.");
+    }
+    sqlx::query("DELETE FROM course_members WHERE course_id = ?1 AND user_id = ?2")
+        .bind(course_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    let groups: Vec<String> = sqlx::query_scalar(
+        "SELECT g.id FROM lab_groups g JOIN group_members gm ON gm.group_id = g.id \
+         WHERE g.course_id = ?1 AND gm.user_id = ?2",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for group in groups {
+        leave_group(&mut tx, &group, user_id, false).await?;
+    }
+    for sql in [
+        "DELETE FROM report_members WHERE user_id = ?2 AND status = 'pending' \
+         AND submission_id IN (SELECT s.id FROM submissions s \
+                               LEFT JOIN lab_groups g ON g.id = s.group_id \
+                               WHERE COALESCE(s.course_id, g.course_id) = ?1)",
+        "DELETE FROM practice_subgroup_assignments WHERE course_id = ?1 AND user_id = ?2",
+        "UPDATE users SET default_group_id = NULL WHERE id = ?2 \
+         AND default_group_id IN (SELECT id FROM lab_groups WHERE course_id = ?1)",
+    ] {
+        sqlx::query(sql)
+            .bind(course_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+pub(crate) async fn is_unenrolled_student(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role = 'estudiante' \
+         AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2))",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
 pub(crate) async fn enroll_in_course(
     conn: &mut sqlx::SqliteConnection,
     course_id: &str,
@@ -365,6 +448,7 @@ pub async fn add_group_member(
     group_id: &str,
     input: AddGroupMember,
 ) -> anyhow::Result<Option<()>> {
+    let mut tx = crate::db::begin_write(pool).await?;
     let user = sqlx::query_as::<_, (String,)>(
         r#"
         SELECT u.id
@@ -376,14 +460,13 @@ pub async fn add_group_member(
     )
     .bind(input.user_id)
     .bind(group_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some((user_id,)) = user else {
         return Ok(None);
     };
 
-    let mut tx = crate::db::begin_write(pool).await?;
     let grouped_into_general: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM lab_groups t \
          JOIN group_members gm ON gm.user_id = ?2 \
