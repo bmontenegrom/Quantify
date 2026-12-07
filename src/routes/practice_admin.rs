@@ -1007,9 +1007,13 @@ async fn ensure_student_can_see(
     if user.role.is_staff() {
         return ensure_sees_practice(state, user, practice_id).await;
     }
-    let visible = db::student_practice_ids(&state.pool, &user.id).await?;
     match practices::practice(&state.pool, practice_id).await? {
-        Some(p) if allowed.contains(&p.status.as_str()) && visible.contains(practice_id) => Ok(()),
+        Some(p)
+            if allowed.contains(&p.status.as_str())
+                && db::student_sees_practice(&state.pool, &user.id, practice_id).await? =>
+        {
+            Ok(())
+        }
         _ => Err(AppError::not_found("practica no encontrada")),
     }
 }

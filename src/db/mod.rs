@@ -705,6 +705,26 @@ pub async fn student_practice_ids(
     Ok(ids.into_iter().collect())
 }
 
+pub async fn student_sees_practice(
+    pool: &SqlitePool,
+    user_id: &str,
+    practice_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM course_practices cp \
+         JOIN course_members cm ON cm.course_id = cp.course_id \
+         JOIN courses c ON c.id = cp.course_id AND c.active = 1 \
+         WHERE cm.user_id = ?1 AND cp.practice_id = ?2 AND cp.enabled = TRUE) \
+         OR EXISTS(SELECT 1 FROM submissions s \
+         JOIN report_members rm ON rm.submission_id = s.id \
+         WHERE rm.user_id = ?1 AND s.practice_id = ?2 AND rm.status = 'accepted')",
+    )
+    .bind(user_id)
+    .bind(practice_id)
+    .fetch_one(pool)
+    .await?)
+}
+
 pub(crate) fn clean_zero(value: f64) -> f64 {
     if value.abs() < 1e-9 {
         0.0
