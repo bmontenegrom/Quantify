@@ -981,7 +981,24 @@ async fn a_student_submits_a_form_and_only_members_see_it() {
     let other = app.login(("otro@quantify.local", "clave-segura")).await;
     let (status, _) = app.get(&format!("/submissions/{id}"), Some(&other)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = app.submit_form(&other, &course_id, &group_id, 1).await;
+    let (status, _) = app
+        .get("/practices/p1-partes/definition", Some(&other))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = app
+        .post(
+            "/submissions/form",
+            &other,
+            json!({
+                "course_id": course_id,
+                "group_id": group_id,
+                "practice_id": "p1-partes",
+                "measurements": [],
+                "subgroup_number": 1,
+                "student_results": [],
+            }),
+        )
+        .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = app.get("/submissions/no-existe", Some(&teacher)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -1012,6 +1029,120 @@ async fn a_student_edits_and_cancels_a_submission() {
     assert_eq!(app.delete(&uri, &student).await.0, StatusCode::OK);
     assert_eq!(app.get(&uri, Some(&teacher)).await.0, StatusCode::NOT_FOUND);
     assert_eq!(app.delete(&uri, &student).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_archived_course_freezes_its_submissions() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let student = app.login(STUDENT).await;
+    let partner = app
+        .login(("companero@quantify.local", "clave-segura"))
+        .await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{id}/members"),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+        .bind(&course_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(detail["can_edit"], false);
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": measurements_input(&created["measurements"]) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("archivado"), "{body}");
+    let (status, _) = app.delete(&format!("/submissions/{id}"), &student).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/student-results"),
+            &student,
+            json!({ "results": [] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("archivado"), "{body}");
+    let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
+    assert!(!invitations.to_string().contains(&id), "{invitations}");
+    for (uri, body) in [
+        (
+            "members",
+            json!({ "user_id": partner_id, "force_accept": true }),
+        ),
+        ("members/remove", json!({ "user_id": partner_id })),
+        ("report", json!({ "subgroup_number": 3 })),
+    ] {
+        let (status, body) = app
+            .post(&format!("/submissions/{id}/{uri}"), &teacher, body)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+        assert!(body.to_string().contains("archivado"), "{uri}: {body}");
+    }
+    let (status, _) = app
+        .get(&format!("/submissions/{id}/members"), Some(&teacher))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app
+        .post(&format!("/submissions/{id}/accept"), &partner, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("archivado"), "{body}");
+}
+
+#[tokio::test]
+async fn an_archived_practice_still_recalculates_the_student_submission() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let measurements = measurements_input(&created["measurements"]);
+    sqlx::query("UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    for uri in [
+        "/practices/p1-partes/analyze-preview",
+        "/practices/p1-partes/live-values",
+    ] {
+        let (status, body) = app
+            .post(
+                uri,
+                &student,
+                json!({ "measurements": measurements, "submission_id": id }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        let (status, _) = app
+            .post(uri, &student, json!({ "measurements": measurements }))
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
 }
 
 fn measurements_input(measurements: &Value) -> Value {
@@ -4199,4 +4330,90 @@ async fn a_correct_login_does_not_count_against_the_address() {
     app.login_from([10, 0, 0, 8], ("59999999", "59999999"))
         .await;
     assert_eq!(app.login_from([10, 0, 0, 8], TEACHER).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_student_only_sees_the_practices_of_their_courses() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let listed = |practices: &Value| {
+        practices
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let (_, practices) = app.get("/practices", Some(&student)).await;
+    assert!(listed(&practices).contains(&"p1-partes".to_string()));
+    assert!(!listed(&practices).contains(&"p3-relajacion".to_string()));
+    let (_, context) = app.get("/academic/context", Some(&student)).await;
+    assert!(!listed(&context["practices"]).contains(&"p3-relajacion".to_string()));
+    let (status, _) = app
+        .get("/practices/p3-relajacion/definition", Some(&student))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = app
+        .post(
+            "/practices/p3-relajacion/analyze-preview",
+            &student,
+            json!({ "measurements": [] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let set_active = |active: bool| {
+        let pool = app.pool.clone();
+        let course_id = course_id.clone();
+        async move {
+            sqlx::query("UPDATE courses SET active = ?2 WHERE id = ?1")
+                .bind(course_id)
+                .bind(active)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    set_active(false).await;
+    let (_, practices) = app.get("/practices", Some(&student)).await;
+    assert!(!listed(&practices).contains(&"p1-partes".to_string()));
+    let (status, _) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    set_active(true).await;
+
+    let (status, body) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let partner_id = app.new_student(&teacher, "invitado@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{}/members", body["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let partner = app.login(("invitado@quantify.local", "clave-segura")).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/practices/remove"),
+            &teacher,
+            json!({ "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .get("/practices/p1-partes/definition", Some(&partner))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

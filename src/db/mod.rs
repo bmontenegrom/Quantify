@@ -1,7 +1,12 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
-use std::{collections::HashMap, env, path::PathBuf, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    path::PathBuf,
+    sync::Mutex,
+};
 use uuid::Uuid;
 
 pub use crate::courses::*;
@@ -668,7 +673,8 @@ pub async fn practices_for_user(
 ) -> anyhow::Result<Vec<Practice>> {
     let mut all = practices(pool).await?;
     if !user.role.is_staff() {
-        all.retain(|p| p.status == "publicada");
+        let visible = student_practice_ids(pool, &user.id).await?;
+        all.retain(|p| p.status == "publicada" && visible.contains(&p.id));
     } else if user.role != crate::users::Role::Admin {
         let visible = crate::courses::visible_institutes(pool, user).await?;
         all.retain(|p| {
@@ -678,6 +684,45 @@ pub async fn practices_for_user(
         });
     }
     Ok(all)
+}
+
+macro_rules! student_practice_ids_sql {
+    () => {
+        "SELECT cp.practice_id FROM course_practices cp \
+         JOIN course_members cm ON cm.course_id = cp.course_id \
+         JOIN courses c ON c.id = cp.course_id AND c.active = 1 \
+         WHERE cm.user_id = ?1 AND cp.enabled = TRUE \
+         UNION SELECT s.practice_id FROM submissions s \
+         JOIN report_members rm ON rm.submission_id = s.id \
+         WHERE rm.user_id = ?1 AND rm.status = 'accepted'"
+    };
+}
+
+pub async fn student_practice_ids(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> anyhow::Result<HashSet<String>> {
+    let ids: Vec<String> = sqlx::query_scalar(student_practice_ids_sql!())
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
+    Ok(ids.into_iter().collect())
+}
+
+pub async fn student_sees_practice(
+    pool: &SqlitePool,
+    user_id: &str,
+    practice_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT EXISTS(SELECT 1 FROM (",
+        student_practice_ids_sql!(),
+        ") v WHERE v.practice_id = ?2)"
+    ))
+    .bind(user_id)
+    .bind(practice_id)
+    .fetch_one(pool)
+    .await?)
 }
 
 pub(crate) fn clean_zero(value: f64) -> f64 {

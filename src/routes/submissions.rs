@@ -201,7 +201,9 @@ pub(super) async fn edit_form_submission(
             .editable_until
             .map(|until| chrono::Utc::now() >= until)
             .unwrap_or(true);
-        let message = if expired {
+        let message = if !detail.course_active {
+            "El curso fue archivado: ya no podés modificar esta entrega."
+        } else if expired {
             "El plazo de edición venció: ya no podés modificar esta entrega."
         } else {
             "No podés editar una entrega que ya fue corregida."
@@ -249,7 +251,9 @@ pub(super) async fn cancel_submission(
             .editable_until
             .map(|until| chrono::Utc::now() >= until)
             .unwrap_or(true);
-        let message = if expired {
+        let message = if !detail.course_active {
+            "El curso fue archivado: ya no podés cancelar esta entrega."
+        } else if expired {
             "El plazo de edición venció: ya no podés cancelar esta entrega."
         } else {
             "No podés cancelar una entrega que ya fue corregida."
@@ -300,6 +304,11 @@ pub(super) async fn set_student_results(
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     let is_teacher = user.role.is_staff();
+    if !submission.course_active && !is_teacher {
+        return Err(AppError::bad_request(
+            "El curso fue archivado: ya no podés modificar esta entrega.",
+        ));
+    }
     if submission.results_visible_to_student && !is_teacher {
         return Err(AppError::bad_request(
             "no podes modificar tus calculos una vez que el docente habilito los resultados",
@@ -402,6 +411,11 @@ pub(super) async fn accept_invitation(
                 "La ventana de aceptación venció. Pedile al docente que te agregue manualmente.",
             ));
         }
+        db::AcceptOutcome::CourseArchived => {
+            return Err(AppError::bad_request(
+                "El curso fue archivado: ya no podés sumarte a este informe.",
+            ));
+        }
     }
     let submission = db::submission_detail(&state.pool, &id)
         .await?
@@ -423,6 +437,22 @@ pub(super) async fn decline_invitation(
     .execute(&state.pool)
     .await?;
     Ok(Json(Health { status: "ok" }))
+}
+
+async fn ensure_course_open(state: &SharedState, submission_id: &str) -> Result<(), AppError> {
+    let active: Option<bool> = sqlx::query_scalar(
+        "SELECT COALESCE(c.active, 1) FROM submissions s \
+         LEFT JOIN courses c ON c.id = s.course_id WHERE s.id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    if active == Some(false) {
+        return Err(AppError::bad_request(
+            "El curso fue archivado: ya no podés modificar esta entrega.",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) async fn submission_members(
@@ -449,6 +479,7 @@ pub(super) async fn add_submission_member(
     Json(body): Json<AddMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
     require_submission_staff(&state, &headers, &id).await?;
+    ensure_course_open(&state, &id).await?;
     let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept)
         .await
         .map_err(AppError::from_domain_or_db)?;
@@ -470,6 +501,7 @@ pub(super) async fn remove_submission_member(
     Json(body): Json<RemoveMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
     require_submission_staff(&state, &headers, &id).await?;
+    ensure_course_open(&state, &id).await?;
     let removed = db::remove_report_member(&state.pool, &id, &body.user_id).await?;
     if !removed {
         return Err(AppError::not_found("miembro no encontrado en este informe"));
@@ -490,6 +522,7 @@ pub(super) async fn update_report_meta(
     Json(body): Json<UpdateReportMeta>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
     let course = require_submission_staff(&state, &headers, &id).await?;
+    ensure_course_open(&state, &id).await?;
     if let (Some(group_id), Some(course)) = (body.group_id.as_deref(), course) {
         if db::course_of_group(&state.pool, group_id).await?.as_deref() != Some(&course) {
             return Err(AppError::bad_request(

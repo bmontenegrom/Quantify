@@ -41,6 +41,7 @@ pub enum AcceptOutcome {
     AlreadyAccepted,
     InAnotherReport,
     NotInGroup,
+    CourseArchived,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -84,6 +85,7 @@ pub struct SubmissionRecord {
     pub course_id: Option<String>,
     pub group_id: Option<String>,
     pub submission_edit_hours: f64,
+    pub course_active: bool,
     pub subgroup_number: Option<i64>,
     pub subgroup_name: Option<String>,
     pub student_comment: Option<String>,
@@ -112,6 +114,7 @@ pub struct SubmissionDetail {
     pub measurement_meta: Option<serde_json::Value>,
     pub editable_until: Option<DateTime<Utc>>,
     pub can_edit: bool,
+    pub course_active: bool,
     pub measurements: Vec<SubmissionMeasurement>,
     pub subgroup_number: Option<i64>,
     pub subgroup_name: Option<String>,
@@ -524,7 +527,7 @@ pub async fn pending_invitations_for(
         LEFT JOIN courses c ON c.id = s.course_id
         JOIN report_members rm_owner ON rm_owner.submission_id = s.id AND rm_owner.role = 'owner'
         JOIN users owner_u ON owner_u.id = rm_owner.user_id
-        WHERE rm.user_id = ?1 AND rm.status = 'pending'
+        WHERE rm.user_id = ?1 AND rm.status = 'pending' AND COALESCE(c.active, 1) = 1
         ORDER BY rm.invited_at DESC
         "#,
     )
@@ -566,12 +569,14 @@ pub async fn accept_report_invitation(
         status: String,
         invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
+        course_active: bool,
     }
     let mut tx = crate::db::begin_write(pool).await?;
     let row: Option<Row> = sqlx::query_as(
         r#"
         SELECT rm.status, rm.invited_at,
-               COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
+               COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
+               COALESCE(c.active, 1) AS course_active
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         LEFT JOIN courses c ON c.id = s.course_id
@@ -589,6 +594,9 @@ pub async fn accept_report_invitation(
 
     if row.status == "accepted" {
         return Ok(AcceptOutcome::AlreadyAccepted);
+    }
+    if !row.course_active {
+        return Ok(AcceptOutcome::CourseArchived);
     }
 
     let expires_at = row.invited_at
@@ -1045,6 +1053,7 @@ pub async fn submission_detail(
             s.course_id,
             s.group_id,
             COALESCE(c.submission_edit_hours, 4.0) AS submission_edit_hours,
+            COALESCE(c.active, 1) AS course_active,
             s.subgroup_number,
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             s.student_comment
@@ -1092,6 +1101,7 @@ pub async fn submission_detail(
     let can_edit = row.entry_mode == "form"
         && row.status == "pendiente"
         && !row.results_visible_to_student
+        && row.course_active
         && Utc::now() < editable_until;
     let display_symbols = crate::practices::submission_display_symbols(pool, &row.id).await?;
     let comparisons = crate::practices::submission_comparisons(pool, &row.id).await?;
@@ -1119,6 +1129,7 @@ pub async fn submission_detail(
         measurement_meta,
         editable_until: Some(editable_until),
         can_edit,
+        course_active: row.course_active,
         measurements,
         subgroup_number: row.subgroup_number,
         subgroup_name: row.subgroup_name,

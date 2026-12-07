@@ -80,7 +80,8 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     const reviewForm = target.querySelector(".review-form");
     if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id, definition));
     const studentForm = target.querySelector(".student-results-form");
-    if (studentForm && (isTeacher || !submission.results_visible_to_student)) {
+    const studentLocked = submission.results_visible_to_student || submission.course_active === false;
+    if (studentForm && (isTeacher || !studentLocked)) {
       studentForm.addEventListener("submit", (event) => saveStudentResults(event, submission.id));
     }
     wireMembersEditor(target, submission.id);
@@ -381,7 +382,8 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
     ...finalAggregates,
   ];
   if (!measurands.length) return "";
-  const locked = submission.results_visible_to_student && !isTeacher;
+  const archived = submission.course_active === false;
+  const locked = (submission.results_visible_to_student || archived) && !isTeacher;
   const saved = new Map((submission.student_results ?? []).map((s) => [s.symbol, s]));
   const rows = measurands
     .map((m) => {
@@ -403,7 +405,9 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
   const title = isTeacher ? "Resultado final entregado" : "Resultado final";
   const helpText = isTeacher
     ? "Cargá o corregí el valor final que el alumno entregó (por ejemplo, en papel la semana siguiente)."
-    : locked
+    : archived
+      ? "El curso fue archivado; tu resultado final quedó congelado."
+      : locked
       ? "El docente habilitó los resultados; tu resultado final quedó congelado."
       : "Opcional: ingresá tu valor y tu U (podés hacerlo ahora o el docente lo carga más adelante). Editable hasta que el docente habilite los resultados.";
   return `
