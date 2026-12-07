@@ -297,6 +297,7 @@ pub async fn user_can_submit(
         r#"
         SELECT 1
         FROM course_members cm
+        JOIN courses c ON c.id = cm.course_id AND c.active = 1
         JOIN lab_groups g ON g.course_id = cm.course_id
         JOIN course_practices cp ON cp.course_id = g.course_id
         JOIN practices p ON p.id = cp.practice_id AND p.status = 'publicada'
@@ -1188,6 +1189,17 @@ mod tests {
         );
         assert!(
             !user_can_submit(&pool, &student, COURSE, GROUP, "p9-inexistente")
+                .await
+                .unwrap()
+        );
+
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            !user_can_submit(&pool, &student, COURSE, GROUP, "p1-estadistica")
                 .await
                 .unwrap()
         );
