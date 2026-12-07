@@ -430,6 +430,7 @@ pub async fn add_group_member(
     group_id: &str,
     input: AddGroupMember,
 ) -> anyhow::Result<Option<()>> {
+    let mut tx = crate::db::begin_write(pool).await?;
     let user = sqlx::query_as::<_, (String,)>(
         r#"
         SELECT u.id
@@ -441,14 +442,13 @@ pub async fn add_group_member(
     )
     .bind(input.user_id)
     .bind(group_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some((user_id,)) = user else {
         return Ok(None);
     };
 
-    let mut tx = crate::db::begin_write(pool).await?;
     let grouped_into_general: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM lab_groups t \
          JOIN group_members gm ON gm.user_id = ?2 \
