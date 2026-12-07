@@ -239,6 +239,16 @@ pub async fn unenroll_course_member(
     for group in groups {
         leave_group(&mut tx, &group, user_id, false).await?;
     }
+    sqlx::query(
+        "DELETE FROM report_members WHERE user_id = ?2 AND status = 'pending' \
+         AND submission_id IN (SELECT s.id FROM submissions s \
+                               LEFT JOIN lab_groups g ON g.id = s.group_id \
+                               WHERE COALESCE(s.course_id, g.course_id) = ?1)",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(true)
 }

@@ -4032,6 +4032,12 @@ async fn a_course_manager_unenrolls_a_student_without_work() {
         assert!(body.to_string().contains("entregas o notas"), "{body}");
     }
 
+    sqlx::query("UPDATE submissions SET course_id = ?2, group_id = NULL WHERE id = ?1")
+        .bind(&submission)
+        .bind(&course_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
     let (status, body) = app
         .post(&uri, &teacher, json!({ "user_id": leaving }))
         .await;
