@@ -686,22 +686,26 @@ pub async fn practices_for_user(
     Ok(all)
 }
 
-pub async fn student_practice_ids(
-    pool: &SqlitePool,
-    user_id: &str,
-) -> anyhow::Result<HashSet<String>> {
-    let ids: Vec<String> = sqlx::query_scalar(
+macro_rules! student_practice_ids_sql {
+    () => {
         "SELECT cp.practice_id FROM course_practices cp \
          JOIN course_members cm ON cm.course_id = cp.course_id \
          JOIN courses c ON c.id = cp.course_id AND c.active = 1 \
          WHERE cm.user_id = ?1 AND cp.enabled = TRUE \
          UNION SELECT s.practice_id FROM submissions s \
          JOIN report_members rm ON rm.submission_id = s.id \
-         WHERE rm.user_id = ?1 AND rm.status = 'accepted'",
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
+         WHERE rm.user_id = ?1 AND rm.status = 'accepted'"
+    };
+}
+
+pub async fn student_practice_ids(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> anyhow::Result<HashSet<String>> {
+    let ids: Vec<String> = sqlx::query_scalar(student_practice_ids_sql!())
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
     Ok(ids.into_iter().collect())
 }
 
@@ -710,15 +714,11 @@ pub async fn student_sees_practice(
     user_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM course_practices cp \
-         JOIN course_members cm ON cm.course_id = cp.course_id \
-         JOIN courses c ON c.id = cp.course_id AND c.active = 1 \
-         WHERE cm.user_id = ?1 AND cp.practice_id = ?2 AND cp.enabled = TRUE) \
-         OR EXISTS(SELECT 1 FROM submissions s \
-         JOIN report_members rm ON rm.submission_id = s.id \
-         WHERE rm.user_id = ?1 AND s.practice_id = ?2 AND rm.status = 'accepted')",
-    )
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT EXISTS(SELECT 1 FROM (",
+        student_practice_ids_sql!(),
+        ") v WHERE v.practice_id = ?2)"
+    ))
     .bind(user_id)
     .bind(practice_id)
     .fetch_one(pool)
