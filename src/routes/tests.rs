@@ -3965,6 +3965,91 @@ async fn documents_stay_with_the_admin_and_never_shadow_a_username() {
 }
 
 #[tokio::test]
+async fn a_course_manager_unenrolls_a_student_without_work() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let leaving = app.new_student(&teacher, "baja@quantify.local").await;
+    let graded = app.new_student(&teacher, "nota@quantify.local").await;
+    for user in [&leaving, &graded] {
+        app.enroll(&teacher, &course_id, &group_id, user).await;
+    }
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let submission = created["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{submission}/members"),
+            &teacher,
+            json!({ "user_id": leaving }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informe 1", "max_points": 10.0, "weight_points": 10.0 }),
+        )
+        .await;
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": component["id"], "student_id": graded, "raw_points": 7.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let uri = format!("/academic/courses/{course_id}/members/remove");
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/staff"),
+            &teacher,
+            json!({ "user_id": helper_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let (status, _) = app.post(&uri, &helper, json!({ "user_id": leaving })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let student_id = app.user_id(&admin, STUDENT.0).await;
+    for user in [&student_id, &graded] {
+        let (status, body) = app.post(&uri, &teacher, json!({ "user_id": user })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.to_string().contains("entregas o notas"), "{body}");
+    }
+
+    let (status, body) = app
+        .post(&uri, &teacher, json!({ "user_id": leaving }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (enrolled, groups, invitations): (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM course_members WHERE course_id = ?1 AND user_id = ?2), \
+         (SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
+          WHERE g.course_id = ?1 AND gm.user_id = ?2), \
+         (SELECT COUNT(*) FROM report_members WHERE user_id = ?2)",
+    )
+    .bind(&course_id)
+    .bind(&leaving)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!((enrolled, groups, invitations), (0, 0, 0));
+    let (status, _) = app
+        .post(&uri, &teacher, json!({ "user_id": leaving }))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn general_holds_only_students_without_another_group() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;

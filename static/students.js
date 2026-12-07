@@ -10,7 +10,7 @@ import { refreshAcademic } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeField } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
-import { removeGroupMember } from "./groups.js";
+import { removeGroupMember, unenrollStudent } from "./groups.js";
 
 export function renderStudentPoints(totals) {
   if (!totals) return `<span class="submission-meta">Sin notas cargadas</span>`;
@@ -120,7 +120,7 @@ export function renderStudentEnrollmentPanel(student) {
       <div>
         <strong>Cursos actuales</strong>
         <div class="chips">
-          ${currentCourses.map((course) => `<span class="chip">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span>`).join("") || `<span class="chip">Sin cursos</span>`}
+          ${currentCourses.map((course) => `<span class="chip">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span><button type="button" class="btn-danger manager-only" data-unenroll data-course-id="${escapeHtml(course.id)}">Dar de baja</button>`).join("") || `<span class="chip">Sin cursos</span>`}
         </div>
       </div>
 
@@ -297,6 +297,14 @@ export function renderStudentsPage() {
   studentWorkspace.querySelector("#student-group-form")?.addEventListener("submit", saveStudentGroup);
   studentWorkspace.querySelectorAll("[data-remove-group-member]").forEach((button) => {
     button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, "student"));
+  });
+  studentWorkspace.querySelectorAll("[data-unenroll]").forEach((button) => {
+    button.addEventListener("click", () =>
+      unenrollStudent(button.dataset.courseId, student.id, student.display_name).catch((error) => {
+        state.studentActionStatus = error.message;
+        renderStudentsPage();
+      }),
+    );
   });
   studentWorkspace.querySelectorAll(".grade-input").forEach((input) => {
     input.addEventListener("change", () => saveGradeInput(input));

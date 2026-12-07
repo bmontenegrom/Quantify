@@ -266,6 +266,11 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
   General y General no se puede vaciar a mano, así que un ODS importado en el curso equivocado no
   se puede limpiar. La baja borra la inscripción, las membresías de grupo y sus asignaciones sin
   informe, igual que `leave_group`.
+  **Hecho:** `POST /academic/courses/{id}/members/remove` (solo quien administra el curso, como
+  inscribir) llama a `unenroll_course_member`: borra la inscripción, sale de todos los grupos del
+  curso (General incluido) y pierde sus invitaciones pendientes. Se rechaza si el alumno tiene
+  entregas o notas en el curso. Botón "Dar de baja" en la ficha del alumno y en los inscriptos
+  que no estaban en el ODS importado.
 
 ### Fase 9 — Calificación
 
