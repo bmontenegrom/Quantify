@@ -304,6 +304,11 @@ pub(super) async fn set_student_results(
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     let is_teacher = user.role.is_staff();
+    if !submission.course_active && !is_teacher {
+        return Err(AppError::bad_request(
+            "El curso fue archivado: ya no podés modificar esta entrega.",
+        ));
+    }
     if submission.results_visible_to_student && !is_teacher {
         return Err(AppError::bad_request(
             "no podes modificar tus calculos una vez que el docente habilito los resultados",

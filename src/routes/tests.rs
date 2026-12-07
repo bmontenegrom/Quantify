@@ -1075,6 +1075,17 @@ async fn an_archived_course_freezes_its_submissions() {
     let (status, _) = app.delete(&format!("/submissions/{id}"), &student).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/student-results"),
+            &student,
+            json!({ "results": [] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("archivado"), "{body}");
+    let (_, invitations) = app.get("/submissions/invitations", Some(&partner)).await;
+    assert!(!invitations.to_string().contains(&id), "{invitations}");
+    let (status, body) = app
         .post(&format!("/submissions/{id}/accept"), &partner, json!({}))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

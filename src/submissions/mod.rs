@@ -527,7 +527,7 @@ pub async fn pending_invitations_for(
         LEFT JOIN courses c ON c.id = s.course_id
         JOIN report_members rm_owner ON rm_owner.submission_id = s.id AND rm_owner.role = 'owner'
         JOIN users owner_u ON owner_u.id = rm_owner.user_id
-        WHERE rm.user_id = ?1 AND rm.status = 'pending'
+        WHERE rm.user_id = ?1 AND rm.status = 'pending' AND COALESCE(c.active, 1) = 1
         ORDER BY rm.invited_at DESC
         "#,
     )
