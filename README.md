@@ -57,6 +57,10 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - Cursos, grupos, subgrupos (con nombre opcional, que ponen sus integrantes o el docente; el docente los asigna en un tablero por grupo, con arrastrar, "Repartir" y excepciones por práctica), estudiantes y prácticas habilitadas por curso.
 - Mover un informe a otro grupo o subgrupo desde la entrega: sus integrantes se mueven con él para esa práctica y se invita al subgrupo de destino. Un estudiante que ya entregó una práctica queda en el subgrupo de ese informe aunque el docente le cambie el habitual. Cada estudiante integra un solo informe por práctica en el curso.
 - Roles admin, docente y estudiante.
+- Importación de inscriptos desde el ODS de bedelía: vista previa (cuentas nuevas, alumnos que ya
+  tienen cuenta, avisos y errores) y confirmación; cada horario es un grupo y reimportar no duplica.
+  Los alumnos nuevos entran con su cédula como usuario y clave, y en el primer ingreso eligen su
+  clave y cargan su email. Se puede entrar con email o con cédula.
 - Institutos o cátedras: cada curso y cada práctica pertenecen a un instituto. El admin crea los
   institutos y nombra a quién los administra; quien administra un instituto crea sus cursos, suma
   docentes al instituto y administra todos sus cursos. El catálogo de prácticas es por instituto

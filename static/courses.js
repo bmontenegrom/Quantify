@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
-import { postJson } from "./api.js";
+import { postForm, postJson } from "./api.js";
 import { escapeHtml } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -223,6 +223,21 @@ export function renderCoursesPage() {
       ${renderCourseStaffPanel(course)}
     </section>
 
+    <section class="panel workspace-panel manager-only">
+      <h3>Importar inscriptos</h3>
+      <p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
+      <form id="course-import-form" class="detail-form compact">
+        <label>
+          Archivo
+          <input name="file" type="file" accept=".ods,application/vnd.oasis.opendocument.spreadsheet" required />
+        </label>
+        <div class="detail-actions">
+          <button type="submit">Vista previa</button>
+        </div>
+      </form>
+      <div id="course-import-report">${renderImportReport(state.importReport?.courseId === course.id ? state.importReport.report : null)}</div>
+    </section>
+
     <section class="panel workspace-panel group-profile-panel">
       <h3>Practicas habilitadas</h3>
       ${renderCoursePracticesPanel(course)}
@@ -240,6 +255,14 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
+  courseWorkspace.querySelector('#course-import-form input[name="file"]')?.addEventListener("change", () => {
+    state.importReport = null;
+    courseWorkspace.querySelector("#course-import-report").innerHTML = "";
+  });
+  courseWorkspace.querySelector("#course-import-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    importMembers(course, event.currentTarget, false);
+  });
   courseWorkspace.querySelector("#course-staff-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -303,6 +326,67 @@ export function renderCourseDirectory(courses) {
   courseCatalog.querySelectorAll("[data-course-open]").forEach((button) => {
     button.addEventListener("click", () => openCourseWorkspace(button.dataset.courseId));
   });
+}
+
+const IMPORT_STATUS = {
+  nuevo: "Cuenta nueva",
+  inscribir: "Se inscribe",
+  ya_inscripto: "Ya inscripto",
+  aviso: "Aviso",
+  error: "Error",
+};
+
+function renderImportReport(report) {
+  if (!report) return "";
+  const count = (status) => report.rows.filter((row) => row.status === status).length;
+  const summary = Object.entries(IMPORT_STATUS)
+    .map(([status, label]) => `<span class="chip">${label}: ${count(status)}</span>`)
+    .join(" ");
+  const rows = report.rows.map(
+    (row) => `
+      <tr>
+        <td>${row.line}</td>
+        <td class="directory-primary"><strong>${escapeHtml(row.name)}</strong> <span class="submission-meta">${escapeHtml(row.document)}</span></td>
+        <td>${escapeHtml(row.group)}</td>
+        <td><span class="chip">${IMPORT_STATUS[row.status] ?? escapeHtml(row.status)}</span> <span class="submission-meta">${escapeHtml(row.message)}</span></td>
+      </tr>`,
+  );
+  const missing = report.missing.length
+    ? `<p class="submission-meta">Inscriptos que no están en el archivo (no se quitan): ${report.missing.map((m) => escapeHtml(m.display_name)).join(", ")}</p>`
+    : "";
+  const groups = report.groups_to_create.length
+    ? `<p class="submission-meta">${report.applied ? "Grupos creados" : "Grupos a crear"}: ${report.groups_to_create.map(escapeHtml).join(", ")}</p>`
+    : "";
+  return `
+    <p>${report.applied ? "Importación hecha." : "Vista previa: todavía no se cambió nada."} ${summary}</p>
+    ${groups}
+    ${missing}
+    <div class="data-table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Fila</th><th>Alumno</th><th>Horario</th><th>Estado</th></tr></thead>
+        <tbody>${rows.join("")}</tbody>
+      </table>
+    </div>
+    ${report.applied ? "" : `<div class="detail-actions"><button type="button" id="course-import-confirm">Confirmar importación</button></div>`}
+  `;
+}
+
+async function importMembers(course, form, confirm) {
+  const box = courseWorkspace.querySelector("#course-import-report");
+  try {
+    box.textContent = confirm ? "Importando..." : "Leyendo el archivo...";
+    const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, new FormData(form));
+    if (confirm) {
+      state.importReport = { courseId: course.id, report };
+      await refreshAcademic("Inscriptos importados");
+    } else {
+      state.importReport = null;
+      box.innerHTML = renderImportReport(report);
+      box.querySelector("#course-import-confirm")?.addEventListener("click", () => importMembers(course, form, true));
+    }
+  } catch (error) {
+    box.textContent = error.message;
+  }
 }
 
 function renderCourseProfileForm(course) {

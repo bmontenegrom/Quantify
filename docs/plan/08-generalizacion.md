@@ -160,10 +160,42 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      ODS. Casos que van a la vista previa como aviso, sin tocar nada:
      - la cédula ya es de un usuario que no es estudiante;
      - el email coincide con una cuenta, pero la cédula es otra;
-     - la misma cédula aparece dos veces en el archivo;
+     - la misma cédula aparece dos veces en el archivo con otro nombre u horario (si las filas
+       coinciden, se importa la primera y las demás quedan como aviso de fila repetida);
      - el alumno ya está en otro grupo de ese curso. Se informa y el docente decide si lo mueve.
    - Tests con un ODS sintético que cubra alumnos nuevos, existentes en otro curso, ya inscriptos
      (reimportar) y los conflictos de arriba.
+   - **Hecho:** `users.document` (cédula normalizada, única) y `users.must_change_password`. El
+     email es opcional (NULL hasta el primer ingreso; la migración vieja que copiaba el usuario al
+     email quedó solo para las tres cuentas sembradas). Login por email, usuario o cédula (con o
+     sin puntos y guion). Los nombres se guardan en formato título. La vista previa corre la misma
+     importación en una transacción que se descarta; confirmar reenvía el archivo. No se busca por
+     email (el ODS no lo trae), y los inscriptos que no están en el archivo solo se informan. El
+     fixture `tests/fixtures/inscriptos.ods` sale de `tests/fixtures/inscriptos_ods.py`.
+     Las cuentas importadas no guardan hash: hasta el primer ingreso la clave se valida contra
+     `document` (1000 alumnos se importan en ~0,2 s; con argon2 eran ~18 s con la base trabada).
+     Mientras no completen el primer ingreso, la sesión solo puede usar `/auth/me`,
+     `/auth/first-login` y `/auth/logout`. El límite de intentos de login cuenta por la cédula
+     normalizada. Para no duplicar cuentas viejas sin cédula, el admin puede cargarla en la ficha
+     del alumno y la importación avisa (no crea) cuando una cuenta sin cédula tiene un nombre
+     compatible (todas sus palabras están en el del ODS).
+     El `username` de una cuenta importada es su id interno (no la cédula), para que la cédula no
+     aparezca en las listas de miembros que ven otros alumnos. El admin puede editar un alumno sin
+     email (queda NULL) solo mientras no completó el primer ingreso.
+     **Grupo General (decidido en el review de #202, para toda la app):** un alumno inscripto está
+     en General solo si no tiene otro grupo en el curso. Sumarlo a un grupo (a mano o importando)
+     lo saca de General; quitarlo del último lo devuelve; reinscribirlo no lo vuelve a meter. Una
+     migración idempotente limpia las membresías redundantes que ya existían. Un estudiante recibe
+     en el contexto solo los grupos donde es integrante (el formulario de entrega elegía el primer
+     grupo del curso aunque no fuera suyo).
+     **Barrido de cédulas (decidido en el review de #202):** además del límite por usuario, 30
+     intentos fallidos desde una IP la bloquean 15 minutos (`APP_TRUST_PROXY` para tomarla de
+     `X-Forwarded-For`), y la clave inicial vence a los 30 días de importada
+     (`users.initial_password_until`); después el admin resetea la clave. El nombre "General" queda
+     reservado (no se crea otro ni se renombra).
+     Antes de leer el ODS se descomprime `content.xml` hasta 20 MB y se rechaza si pasa (el límite
+     de 2 MB del cuerpo es sobre el archivo comprimido). Las filas sin cédula ni nombre, como un
+     total al pie, se saltean.
 
 ### Fase 4 — Expresión del resultado
 
@@ -221,6 +253,17 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     libreta del curso. Primero un spike del tamaño del binario y las fuentes.
 24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia
     grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
+25. **Pendiente (anotado en el review de #202): una cuenta docente en un curso y alumna en otro.**
+    Hoy el rol es de la cuenta: solo una cuenta `estudiante` se inscribe como alumno y la cédula
+    es única, así que esa persona necesita dos cuentas (o la importación avisa que la cédula es
+    de personal). Resolverlo pide el rol por curso (`course_members` vs `course_staff`) en
+    permisos, contexto, login y front. La clave inicial (la cédula) solo vale para cuentas
+    `estudiante`.
+26. **Pendiente (anotado en el review de #202): `feat(cursos): dar de baja a un alumno del curso`.**
+    Nunca hubo baja del curso: quitar de un grupo no borra `course_members`. Con la regla de
+    General, quien queda sin grupo vuelve a General y General no se puede vaciar a mano, así que
+    un ODS importado en el curso equivocado no se puede limpiar. La baja borra la inscripción, las
+    membresías de grupo y sus asignaciones sin informe, igual que `leave_group`.
 
 ### Fase 9 — Calificación
 

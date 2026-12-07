@@ -10,6 +10,7 @@ pub(crate) fn test_state(pool: sqlx::SqlitePool, dir: &TempDir) -> SharedState {
         upload_dir: dir.path().to_path_buf(),
         secret_key: "secreto".into(),
         secure_cookies: false,
+        trust_proxy: false,
         login_attempts: Default::default(),
     })
 }
@@ -3302,4 +3303,900 @@ async fn a_practice_without_institute_is_only_for_the_admin() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+impl TestApp {
+    async fn import_ods(
+        &self,
+        session: &Session,
+        course: &str,
+        confirm: bool,
+    ) -> (StatusCode, Value) {
+        let boundary = "quantify-boundary";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"inscriptos.ods\"\r\n\
+             Content-Type: application/vnd.oasis.opendocument.spreadsheet\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(include_bytes!("../../tests/fixtures/inscriptos.ods"));
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let request = axum::http::Request::post(format!(
+            "/academic/courses/{course}/import?confirm={confirm}"
+        ))
+        .header(header::COOKIE, &session.cookie)
+        .header("x-csrf-token", &session.csrf)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+}
+
+fn import_statuses(report: &Value) -> Vec<(String, String)> {
+    report["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["name"].as_str().unwrap().to_string(),
+                r["status"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_course_manager_imports_the_enrolment_ods() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let course = app.new_course(TEACHER.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &teacher,
+            json!({ "name": "Grupo  Ñandu" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    for (email, document) in [(STUDENT.0, "67890123"), (TEACHER.0, "78901234")] {
+        sqlx::query("UPDATE users SET document = ?2 WHERE email = ?1")
+            .bind(email)
+            .bind(document)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+
+    let student = app.login(STUDENT).await;
+    let (status, _) = app.import_ods(&student, &course, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, preview) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let expected = [
+        ("Pérez González, María", "nuevo"),
+        ("Rodríguez, Juan", "nuevo"),
+        ("O'Neill Silva, Ana", "nuevo"),
+        ("López Da Silva, Pedro", "nuevo"),
+        ("Martínez, Lucía", "nuevo"),
+        ("Martínez, Lucía", "aviso"),
+        ("Sin Cédula, Alguien", "error"),
+        ("Estudiante, De Prueba", "inscribir"),
+        ("Docente, De Prueba", "aviso"),
+        ("Suárez, Carla", "nuevo"),
+        ("Rojas, Tomás", "aviso"),
+        ("Rojas, Tomás", "aviso"),
+        ("Docente, De Prueba", "aviso"),
+    ]
+    .map(|(n, s)| (n.to_string(), s.to_string()));
+    assert_eq!(import_statuses(&preview), expected);
+    assert!(preview["rows"][12]["message"]
+        .as_str()
+        .unwrap()
+        .contains("personal"));
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["groups_to_create"], json!(["G1", "G2", "GX"]));
+    let count = |sql: &'static str| {
+        let pool = app.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM users WHERE document = '12345678'").await,
+        0
+    );
+
+    let (status, applied) = app.import_ods(&teacher, &course, true).await;
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    assert_eq!(import_statuses(&applied), expected);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM lab_groups WHERE name IN ('G1', 'G2', 'GX')").await,
+        3
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM users WHERE document = '12345678' AND email IS NULL AND must_change_password = 1").await,
+        1
+    );
+    let general: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM lab_groups WHERE course_id = ?1 AND name = 'General'",
+    )
+    .bind(&course)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(general, 0);
+    app.login(STUDENT).await;
+
+    let (_, again) = app.import_ods(&teacher, &course, true).await;
+    let statuses: Vec<String> = import_statuses(&again)
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            "ya_inscripto",
+            "ya_inscripto",
+            "ya_inscripto",
+            "ya_inscripto",
+            "ya_inscripto",
+            "aviso",
+            "error",
+            "ya_inscripto",
+            "aviso",
+            "ya_inscripto",
+            "aviso",
+            "aviso",
+            "aviso"
+        ]
+    );
+    assert_eq!(again["groups_to_create"], json!([]));
+    assert_eq!(
+        count("SELECT COUNT(*) FROM users WHERE document IS NOT NULL").await,
+        8
+    );
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id              JOIN users u ON u.id = gm.user_id WHERE g.name = 'Grupo  Ñandu' AND u.document = '89012345'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM users WHERE username = document").await,
+        0
+    );
+
+    let (status, group) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &teacher,
+            json!({ "name": "G9" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{group}");
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{}/members", group["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "user_id": student_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, both) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(both["rows"][7]["status"], "ya_inscripto");
+    let g1: String =
+        sqlx::query_scalar("SELECT id FROM lab_groups WHERE course_id = ?1 AND name = 'G1'")
+            .bind(&course)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    app.post(
+        &format!("/academic/groups/{g1}/members/remove"),
+        &teacher,
+        json!({ "user_id": student_id }),
+    )
+    .await;
+    let (_, moved) = app.import_ods(&teacher, &course, false).await;
+    let row = &moved["rows"][7];
+    assert_eq!(row["status"], "aviso");
+    assert!(row["message"].as_str().unwrap().contains("G9"), "{row}");
+}
+
+#[tokio::test]
+async fn an_imported_student_enters_with_the_document_and_picks_password_and_email() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    let (status, _) = app.import_ods(&teacher, &course, true).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = app.try_login(("1.234.567-8", "12345678")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["user"]["must_change_password"], true);
+    assert_eq!(body["user"]["email"], Value::Null);
+    let admin = app.login(ADMIN).await;
+    let id: String = sqlx::query_scalar("SELECT id FROM users WHERE document = '12345678'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (status, edited) = app
+        .post(
+            &format!("/users/{id}"),
+            &admin,
+            json!({
+                "email": "",
+                "display_name": "Pérez González, María José",
+                "role": "estudiante",
+                "document": "1.234.567-8",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["email"], Value::Null);
+    assert_eq!(edited["username"], id.as_str());
+    let (status, _) = app
+        .post(
+            &format!("/users/{id}"),
+            &admin,
+            json!({
+                "email": "",
+                "display_name": "Pérez González, María José",
+                "role": "estudiante",
+                "document": "",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let session = app.login(("12345678", "12345678")).await;
+    let hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE document = '12345678'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(hash, "");
+    let (status, _) = app.get("/academic/context", Some(&session)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app.get("/auth/me", Some(&session)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let first = |email: &str, password: &str| json!({ "email": email, "new_password": password });
+    let former = app.new_student(&admin, "antes@quantify.local").await;
+    let clear = |role: &str, document: Option<&str>| {
+        let mut body = json!({ "email": "", "display_name": "Antes", "role": role });
+        if let Some(document) = document {
+            body["document"] = json!(document);
+        }
+        body
+    };
+    for body in [
+        clear("estudiante", None),
+        clear("docente", Some("9.876.543-2")),
+        clear("estudiante", Some("9.876.543-2")),
+    ] {
+        let (status, _) = app.post(&format!("/users/{former}"), &admin, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, cleared) = app
+        .post(&format!("/users/{id}"), &admin, clear("estudiante", None))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["username"], id.as_str());
+    let (status, _) = app
+        .post(
+            "/auth/first-login",
+            &session,
+            first(TEACHER.0, "clave-nueva-1"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = app
+        .post(
+            &format!("/users/{id}/password"),
+            &admin,
+            json!({ "password": "reseteada-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let session = app.login(("12345678", "reseteada-1")).await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{id}"),
+            &admin,
+            json!({ "email": "", "display_name": "X", "role": "estudiante", "document": "" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for password in ["corta", "12345678", "1.234.567-8"] {
+        let (status, _) = app
+            .post(
+                "/auth/first-login",
+                &session,
+                first("maria@quantify.local", password),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{password}");
+    }
+    let (status, me) = app
+        .post(
+            "/auth/first-login",
+            &session,
+            first("maria@quantify.local", "clave-nueva-1"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["must_change_password"], false);
+    let (status, _) = app
+        .post(
+            "/auth/password",
+            &session,
+            json!({ "current_password": "clave-nueva-1", "new_password": "1.234.567-8" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post(
+            "/auth/first-login",
+            &session,
+            first("otra@quantify.local", "clave-nueva-2"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = app.get("/academic/context", Some(&session)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = app.try_login(("12345678", "12345678")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    app.login(("1.234.567-8", "clave-nueva-1")).await;
+    app.login(("maria@quantify.local", "clave-nueva-1")).await;
+}
+
+#[tokio::test]
+async fn document_logins_share_the_attempt_limit() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    app.import_ods(&teacher, &course, true).await;
+    let formats = [
+        "12345678",
+        "1.234.567-8",
+        "1234567-8",
+        "1 234 567 8",
+        "1.234.5678",
+    ];
+    for (i, login) in formats
+        .iter()
+        .cycle()
+        .take(crate::db::MAX_LOGIN_ATTEMPTS as usize)
+        .enumerate()
+    {
+        let (status, _, _) = app.try_login((login, &format!("mala-{i}"))).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _, _) = app.try_login(("12.345.678", "12345678")).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn an_account_without_document_is_not_duplicated_by_the_import() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    let maria = app.new_student(&admin, "maria@quantify.local").await;
+    let edit = |document: &str| {
+        json!({
+            "email": "maria@quantify.local",
+            "display_name": "Maria Perez",
+            "role": "estudiante",
+            "document": document,
+        })
+    };
+    let (status, _) = app.post(&format!("/users/{maria}"), &admin, edit("")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let colleague = app
+        .new_user(&admin, "ana.silva@quantify.local", "docente")
+        .await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{colleague}"),
+            &admin,
+            json!({ "email": "ana.silva@quantify.local", "display_name": "Ana Silva", "role": "docente" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, preview) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(preview["rows"][0]["status"], "aviso");
+    assert_eq!(preview["rows"][2]["status"], "nuevo", "{preview}");
+    assert!(
+        preview["rows"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("maria@quantify.local"),
+        "{preview}"
+    );
+
+    let (status, _) = app
+        .post(&format!("/users/{maria}"), &admin, edit("12"))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, user) = app
+        .post(&format!("/users/{maria}"), &admin, edit("1.234.567-8"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{user}");
+    assert_eq!(user["document"], "12345678");
+    let other = app.new_student(&admin, "otra@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{other}"),
+            &admin,
+            json!({
+                "email": "otra@quantify.local",
+                "display_name": "Otra",
+                "role": "estudiante",
+                "document": "12345678",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (_, preview) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(preview["rows"][0]["status"], "inscribir");
+}
+
+#[tokio::test]
+async fn documents_stay_with_the_admin_and_never_shadow_a_username() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    app.import_ods(&teacher, &course, true).await;
+
+    let documents = |context: &Value| {
+        context["students"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s.get("document").is_some())
+            .count()
+    };
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert_eq!(documents(&context), 0);
+    let (_, context) = app.get("/academic/context", Some(&admin)).await;
+    assert!(documents(&context) > 0);
+
+    let legacy = app.new_student(&admin, "legado@quantify.local").await;
+    sqlx::query("UPDATE users SET username = '99887766' WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let other = app.new_student(&admin, "otro@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{other}"),
+            &admin,
+            json!({
+                "email": "otro@quantify.local",
+                "display_name": "Otro",
+                "role": "estudiante",
+                "document": "9.988.776-6",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    sqlx::query("UPDATE users SET username = '23456789' WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM users WHERE document = '23456789'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, preview) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(preview["rows"][1]["status"], "aviso");
+    assert!(
+        preview["rows"][1]["message"]
+            .as_str()
+            .unwrap()
+            .contains("usuario de otra cuenta"),
+        "{preview}"
+    );
+
+    sqlx::query("UPDATE users SET document = '23456789' WHERE email = 'otro@quantify.local'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _, body) = app.try_login(("23456789", "clave-segura")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["user"]["id"], legacy.as_str());
+}
+
+#[tokio::test]
+async fn general_holds_only_students_without_another_group() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    let (_, group) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &teacher,
+            json!({ "name": "G1" }),
+        )
+        .await;
+    let group = group["id"].as_str().unwrap().to_string();
+    let student = app.new_student(&teacher, "solo@quantify.local").await;
+    let groups_of = |user: &str| {
+        let pool = app.pool.clone();
+        let user = user.to_string();
+        let course = course.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT g.name FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
+                 WHERE g.course_id = ?1 AND gm.user_id = ?2 ORDER BY g.name",
+            )
+            .bind(course)
+            .bind(user)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let member = json!({ "user_id": student });
+    app.post(
+        &format!("/academic/courses/{course}/members"),
+        &teacher,
+        member.clone(),
+    )
+    .await;
+    assert_eq!(groups_of(&student).await, ["General"]);
+    app.post(
+        &format!("/academic/groups/{group}/members"),
+        &teacher,
+        member.clone(),
+    )
+    .await;
+    assert_eq!(groups_of(&student).await, ["G1"]);
+    let general_id: String =
+        sqlx::query_scalar("SELECT id FROM lab_groups WHERE course_id = ?1 AND name = 'General'")
+            .bind(&course)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{general_id}/members"),
+            &teacher,
+            member.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(groups_of(&student).await, ["G1"]);
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &teacher,
+            json!({ "name": " GENERÁL " }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{general_id}"),
+            &teacher,
+            json!({ "name": "General", "subgroup_count": 6, "group_type": "regular" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (id, name) in [(&general_id, "Sin grupo"), (&group, "General")] {
+        let (status, _) = app
+            .post(
+                &format!("/academic/groups/{id}"),
+                &teacher,
+                json!({ "name": name, "subgroup_count": 4, "group_type": "regular" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
+    }
+    app.post(
+        &format!("/academic/courses/{course}/members"),
+        &teacher,
+        member.clone(),
+    )
+    .await;
+    assert_eq!(groups_of(&student).await, ["G1"]);
+    app.post(
+        &format!("/academic/groups/{group}/members/remove"),
+        &teacher,
+        member,
+    )
+    .await;
+    assert_eq!(groups_of(&student).await, ["General"]);
+    let general: String =
+        sqlx::query_scalar("SELECT id FROM lab_groups WHERE course_id = ?1 AND name = 'General'")
+            .bind(&course)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{general}/members/remove"),
+            &teacher,
+            json!({ "user_id": student }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(groups_of(&student).await, ["General"]);
+
+    app.import_ods(&teacher, &course, true).await;
+    let maria: String = sqlx::query_scalar("SELECT id FROM users WHERE document = '12345678'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(groups_of(&maria).await, ["G1"]);
+
+    let solo = app.login(("solo@quantify.local", "clave-segura")).await;
+    let (_, context) = app.get("/academic/context", Some(&solo)).await;
+    let names: Vec<&str> = context["courses"][0]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["General"]);
+}
+
+impl TestApp {
+    async fn login_from(&self, ip: [u8; 4], (email, password): (&str, &str)) -> StatusCode {
+        let mut request = axum::http::Request::post("/auth/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "email": email, "password": password }).to_string(),
+            ))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                ip, 4000,
+            ))));
+        self.app.clone().oneshot(request).await.unwrap().status()
+    }
+}
+
+#[tokio::test]
+async fn one_address_cannot_sweep_documents() {
+    let app = TestApp::new().await;
+    for i in 0..crate::db::MAX_LOGIN_ATTEMPTS_PER_IP {
+        let document = format!("{}", 30_000_000 + u32::from(i));
+        let status = app.login_from([10, 0, 0, 1], (&document, &document)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(
+        app.login_from([10, 0, 0, 1], TEACHER).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(app.login_from([10, 0, 0, 2], TEACHER).await, StatusCode::OK);
+    for _ in 0..crate::db::MAX_LOGIN_ATTEMPTS {
+        app.login_from([10, 0, 0, 2], ("ip:10.0.0.3", "x")).await;
+    }
+    assert_eq!(app.login_from([10, 0, 0, 3], TEACHER).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_initial_password_expires_and_the_admin_resets_it() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    app.import_ods(&teacher, &course, true).await;
+    let intruder = app.login(("12345678", "12345678")).await;
+    sqlx::query("UPDATE users SET initial_password_until = '2020-01-01T00:00:00Z' WHERE document = '12345678'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _, _) = app.try_login(("12345678", "12345678")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let admin = app.login(ADMIN).await;
+    let id: String = sqlx::query_scalar("SELECT id FROM users WHERE document = '12345678'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app
+        .post(
+            &format!("/users/{id}/password"),
+            &admin,
+            json!({ "password": "provisoria-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            "/auth/first-login",
+            &intruder,
+            json!({ "email": "intruso@quantify.local", "new_password": "clave-intrusa-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, body) = app.try_login(("1.234.567-8", "provisoria-1")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["user"]["must_change_password"], true);
+    let admin_id = app.user_id(&admin, ADMIN.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/users/{admin_id}/password"),
+            &admin,
+            json!({ "password": "admin-nueva-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.get("/auth/me", Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_client_ip_comes_from_the_trusted_proxy_or_the_socket() {
+    let state = |trust_proxy: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+        let mut app = (*test_state(pool, &dir)).clone();
+        app.trust_proxy = trust_proxy;
+        Arc::new(app)
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert("x-forwarded-for", "1.1.1.1, 9.9.9.9".parse().unwrap());
+    let socket = || {
+        Some(axum::Extension(axum::extract::ConnectInfo(
+            std::net::SocketAddr::from(([10, 0, 0, 7], 4000)),
+        )))
+    };
+    let ip = |trust, headers: &HeaderMap| super::auth::client_ip(&state(trust), headers, socket());
+    assert_eq!(ip(true, &headers).as_deref(), Some("9.9.9.9"));
+    assert_eq!(ip(false, &headers).as_deref(), Some("10.0.0.7"));
+    assert_eq!(ip(true, &HeaderMap::new()).as_deref(), Some("10.0.0.7"));
+}
+
+#[tokio::test]
+async fn a_student_keeps_the_group_of_a_report_after_leaving_it() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (status, body) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, other) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo 2" }),
+        )
+        .await;
+    let member = json!({ "user_id": app.user_id(&teacher, STUDENT.0).await });
+    app.post(
+        &format!("/academic/groups/{}/members", other["id"].as_str().unwrap()),
+        &teacher,
+        member.clone(),
+    )
+    .await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{group_id}/members/remove"),
+            &teacher,
+            member,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&student)).await;
+    let course = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == course_id.as_str())
+        .unwrap();
+    let names: Vec<&str> = course["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Grupo 1", "Grupo 2"]);
+}
+
+#[tokio::test]
+async fn only_a_student_enters_with_the_initial_password() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    app.import_ods(&teacher, &course, true).await;
+    assert_eq!(
+        app.login_from([10, 0, 0, 9], ("1.234.567-8", "1.234.567-8"))
+            .await,
+        StatusCode::OK
+    );
+    let admin = app.login(ADMIN).await;
+    let id: String = sqlx::query_scalar("SELECT id FROM users WHERE document = '12345678'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let promote =
+        json!({ "email": "maria@quantify.local", "display_name": "María", "role": "docente" });
+    let (status, _) = app
+        .post(&format!("/users/{id}"), &admin, promote.clone())
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    app.post(
+        &format!("/users/{id}/password"),
+        &admin,
+        json!({ "password": "provisoria-1" }),
+    )
+    .await;
+    let (status, body) = app.post(&format!("/users/{id}"), &admin, promote).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query(
+        "UPDATE users SET role = 'docente', password_hash = '' WHERE document = '12345678'",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        app.login_from([10, 0, 0, 9], ("1.234.567-8", "1.234.567-8"))
+            .await,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn parallel_logins_count_before_the_password_check() {
+    let app = TestApp::new().await;
+    let statuses = futures_util::future::join_all((0..50u32).map(|i| {
+        let app = &app;
+        async move {
+            let document = format!("{}", 40_000_000 + i);
+            app.login_from([10, 0, 0, 7], (&document, &document)).await
+        }
+    }))
+    .await;
+    let limited = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::TOO_MANY_REQUESTS)
+        .count();
+    assert_eq!(
+        limited,
+        50 - usize::from(crate::db::MAX_LOGIN_ATTEMPTS_PER_IP)
+    );
+}
+
+#[tokio::test]
+async fn a_correct_login_does_not_count_against_the_address() {
+    let app = TestApp::new().await;
+    for i in 0..crate::db::MAX_LOGIN_ATTEMPTS_PER_IP - 2 {
+        let document = format!("{}", 50_000_000 + u32::from(i));
+        app.login_from([10, 0, 0, 8], (&document, &document)).await;
+    }
+    assert_eq!(app.login_from([10, 0, 0, 8], TEACHER).await, StatusCode::OK);
+    app.login_from([10, 0, 0, 8], ("59999999", "59999999"))
+        .await;
+    assert_eq!(app.login_from([10, 0, 0, 8], TEACHER).await, StatusCode::OK);
 }

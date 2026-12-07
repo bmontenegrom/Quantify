@@ -1,9 +1,10 @@
-import { STUDENT, assert, step, withE2E } from "./lib.mjs";
+import { STUDENT, addStudentToSecondGroup, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8197";
 const L_VALUE = '.measurement-row--given:has-text("Longitud") .measure-given-value';
 
 await withE2E({ port: PORT, dbName: "quantify-borrador-por-grupo.db" }, async ({ login }) => {
+  await addStudentToSecondGroup(login);
   const { page } = await login(STUDENT, "estudiante");
   const openForm = async () => {
     await page.click('#practice-nav-children .nav-child:has-text("Tratamiento estad")');

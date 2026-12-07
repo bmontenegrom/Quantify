@@ -7,10 +7,12 @@ use crate::db::Practice;
 use crate::users::{AuthUser, Role};
 
 mod group;
+mod import;
 mod institute;
 mod subgroup;
 
 pub use group::*;
+pub use import::*;
 pub use institute::*;
 pub use subgroup::*;
 
@@ -45,7 +47,7 @@ pub struct CourseSummary {
 #[derive(Debug, Serialize, FromRow)]
 pub struct StaffMember {
     pub id: String,
-    pub email: String,
+    pub email: Option<String>,
     pub display_name: String,
     pub manager: bool,
 }
@@ -103,8 +105,12 @@ pub async fn academic_context(
         institutes: institute_summaries(pool, user).await?,
         courses,
         practices: crate::db::practices_for_user(pool, user).await?,
-        students: if can_manage {
+        students: if user.role == Role::Admin {
             crate::users::students(pool).await?
+        } else if can_manage {
+            let mut students = crate::users::students(pool).await?;
+            students.iter_mut().for_each(|s| s.document = None);
+            students
         } else if user.role.is_staff() {
             crate::users::students_for_staff(pool, user, false).await?
         } else {
@@ -571,10 +577,22 @@ async fn student_course_summaries(
     .bind(user_id)
     .fetch_all(pool)
     .await?;
+    let assigned_groups: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT s.group_id FROM submissions s \
+         JOIN report_members rm ON rm.submission_id = s.id \
+         WHERE rm.user_id = ?1 AND rm.status <> 'expired' AND s.group_id IS NOT NULL \
+         UNION SELECT group_id FROM practice_subgroup_assignments WHERE user_id = ?1",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
     let mut summaries = course_summaries(pool, courses).await?;
     summaries.iter_mut().for_each(|summary| {
         hide_unpublished(summary);
         summary.staff.clear();
+        summary.groups.retain(|group| {
+            group.members.iter().any(|m| m.id == user_id) || assigned_groups.contains(&group.id)
+        });
         for group in &mut summary.groups {
             group.member_subgroups.retain(|id, _| id == user_id);
         }

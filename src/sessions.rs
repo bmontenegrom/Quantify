@@ -10,10 +10,13 @@ use crate::users::{AuthUser, MeUser};
 struct UserWithPassword {
     pub id: String,
     pub username: String,
-    pub email: String,
+    pub email: Option<String>,
     pub display_name: String,
     pub role: crate::users::Role,
     pub password_hash: String,
+    pub document: Option<String>,
+    pub must_change_password: bool,
+    pub initial_password_until: Option<chrono::DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,12 +45,16 @@ pub async fn login(
 
     let user = sqlx::query_as::<_, UserWithPassword>(
         r#"
-        SELECT id, username, email, display_name, role, password_hash
+        SELECT id, username, email, display_name, role, password_hash, document,
+               must_change_password, initial_password_until
         FROM users
-        WHERE lower(email) = ?1 OR lower(username) = ?1
+        WHERE lower(email) = ?1 OR lower(username) = ?1 OR document = ?2
+        ORDER BY lower(email) = ?1 OR lower(username) = ?1 DESC
+        LIMIT 1
         "#,
     )
-    .bind(login)
+    .bind(&login)
+    .bind(crate::users::normalize_document(&login))
     .fetch_optional(pool)
     .await?;
 
@@ -55,7 +62,16 @@ pub async fn login(
         return Ok(None);
     };
 
+    let initial_password = user.role == crate::users::Role::Estudiante
+        && user.must_change_password
+        && user.password_hash.is_empty()
+        && user.document.is_some()
+        && user
+            .initial_password_until
+            .is_some_and(|until| until > Utc::now())
+        && crate::users::normalize_document(&request.password) == user.document;
     let new_hash = match verify_password(&request.password, &user.password_hash) {
+        _ if initial_password => None,
         VerifyResult::Invalid => return Ok(None),
         VerifyResult::Valid => None,
         VerifyResult::ValidNeedsRehash(h) => Some(h),
@@ -94,14 +110,30 @@ pub async fn login(
             email: user.email,
             display_name: user.display_name,
             role: user.role,
+            document: user.document,
         },
     )))
 }
 
 pub async fn user_by_session(pool: &SqlitePool, token: &str) -> anyhow::Result<Option<AuthUser>> {
-    let user = sqlx::query_as::<_, AuthUser>(
+    Ok(session_user(pool, token).await?.map(|(user, _)| user))
+}
+
+#[derive(FromRow)]
+struct SessionUser {
+    #[sqlx(flatten)]
+    user: AuthUser,
+    must_change_password: bool,
+}
+
+pub async fn session_user(
+    pool: &SqlitePool,
+    token: &str,
+) -> anyhow::Result<Option<(AuthUser, bool)>> {
+    let user = sqlx::query_as::<_, SessionUser>(
         r#"
-        SELECT u.id, u.username, u.email, u.display_name, u.role
+        SELECT u.id, u.username, u.email, u.display_name, u.role, u.document,
+               u.must_change_password
         FROM sessions s
         JOIN users u ON u.id = s.user_id
         WHERE s.token = ?1 AND s.expires_at > ?2
@@ -112,7 +144,7 @@ pub async fn user_by_session(pool: &SqlitePool, token: &str) -> anyhow::Result<O
     .fetch_optional(pool)
     .await?;
 
-    Ok(user)
+    Ok(user.map(|row| (row.user, row.must_change_password)))
 }
 
 pub async fn logout(pool: &SqlitePool, token: &str) -> anyhow::Result<()> {

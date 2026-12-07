@@ -87,7 +87,11 @@ export function renderStudentProfileForm(student) {
       </label>
       <label>
         Email
-        <input name="email" type="email" value="${escapeHtml(student.email)}" required />
+        <input name="email" type="email" value="${escapeHtml(student.email)}" />
+      </label>
+      <label>
+        Cédula
+        <input name="document" value="${escapeHtml(student.document)}" placeholder="1.234.567-8" />
       </label>
       <label>
         Rol
@@ -109,7 +113,7 @@ export function renderStudentEnrollmentPanel(student) {
   const currentCourses = studentCourses(state.academic, student.id);
   const availableCourses = availableCoursesForStudent(state.academic, student.id);
   const currentGroups = studentGroups(state.academic, student.id);
-  const groupOptions = availableGroupsForStudent(state.academic, student.id);
+  const groupOptions = availableGroupsForStudent(state.academic, student.id).filter((group) => group.name !== "General");
 
   return `
     <div class="stack-form">
@@ -147,7 +151,7 @@ export function renderStudentEnrollmentPanel(student) {
                     (group) => `
                       <div class="inline-row">
                         <span class="chip">${escapeHtml(group.courseName)} - ${escapeHtml(group.name)}</span>
-                        <button type="button" class="btn-danger" data-remove-group-member data-group-id="${escapeHtml(group.id)}" data-student-id="${escapeHtml(student.id)}">Quitar</button>
+                        ${group.name === "General" ? "" : `<button type="button" class="btn-danger" data-remove-group-member data-group-id="${escapeHtml(group.id)}" data-student-id="${escapeHtml(student.id)}">Quitar</button>`}
                       </div>
                     `,
                   )
@@ -335,6 +339,7 @@ async function saveStudentEdit(event) {
       display_name: payload.display_name,
       email: payload.email,
       role: payload.role,
+      document: payload.document,
     });
     state.studentActionStatus = "Cambios guardados";
     await refreshAcademic("Estudiante actualizado");

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{db, error::AppError};
 use axum::{
-    extract::{Path, State},
+    extract::{Multipart, Path, Query, State},
     http::HeaderMap,
     Json,
 };
@@ -28,7 +28,7 @@ pub(super) async fn create_user(
     Json(input): Json<db::CreateUser>,
 ) -> Result<Json<db::AuthUser>, AppError> {
     let user = require_manager(&state, &headers).await?;
-    let role = valid_user_input(&input.email, &input.display_name, &input.role)?;
+    let role = valid_user_input(Some(&input.email), &input.display_name, &input.role)?;
     only_students_unless_admin(&user, role)?;
     validate_password(&input.password)?;
     Ok(Json(
@@ -46,7 +46,8 @@ pub(super) async fn reset_password(
 ) -> Result<Json<Health>, AppError> {
     super::require_admin(&state, &headers).await?;
     validate_password(&input.password)?;
-    if !db::reset_password(&state.pool, &id, input).await? {
+    let token = super::session_token(&headers).unwrap_or_default();
+    if !db::reset_password(&state.pool, &id, input, &token).await? {
         return Err(AppError::not_found("usuario no encontrado"));
     }
     Ok(Json(Health { status: "ok" }))
@@ -56,11 +57,94 @@ pub(super) async fn update_user(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(input): Json<db::UpdateUser>,
+    Json(mut input): Json<db::UpdateUser>,
 ) -> Result<Json<db::AuthUser>, AppError> {
     super::require_admin(&state, &headers).await?;
-    let role = valid_user_input(&input.email, &input.display_name, &input.role)?;
+    let role = valid_user_input(
+        Some(input.email.trim()).filter(|e| !e.is_empty()),
+        &input.display_name,
+        &input.role,
+    )?;
+    input.document = match input.document.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(String::new()),
+        Some(raw) => Some(
+            db::normalize_document(raw)
+                .ok_or_else(|| AppError::bad_request("la cedula no es valida"))?,
+        ),
+    };
     let mut tx = db::begin_write(&state.pool).await?;
+    if input.email.trim().is_empty() {
+        if role != db::Role::Estudiante {
+            return Err(AppError::bad_request(
+                "solo un estudiante puede quedar sin email",
+            ));
+        }
+        let has_document =
+            match input.document.as_deref() {
+                Some(document) => !document.is_empty(),
+                None => sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND document IS NOT NULL)",
+                )
+                .bind(&id)
+                .fetch_one(&mut *tx)
+                .await?,
+            };
+        if !has_document {
+            return Err(AppError::bad_request(
+                "una cuenta sin email necesita la cedula para poder entrar",
+            ));
+        }
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND must_change_password = 1)",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !pending {
+            return Err(AppError::bad_request(
+                "solo una cuenta que no completo el primer ingreso puede quedar sin email",
+            ));
+        }
+    }
+    if role != db::Role::Estudiante {
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND password_hash = '')",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if pending {
+            return Err(AppError::bad_request(
+                "resetea la clave antes de cambiarle el rol: la cedula solo sirve de clave a estudiantes",
+            ));
+        }
+    }
+    if input.document.as_deref() == Some("") {
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND must_change_password = 1)",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if pending {
+            return Err(AppError::bad_request(
+                "no se puede quitar la cedula de una cuenta que no completo el primer ingreso",
+            ));
+        }
+    }
+    if let Some(document) = input.document.as_deref().filter(|d| !d.is_empty()) {
+        let taken: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE username = ?1 AND id <> ?2)",
+        )
+        .bind(document)
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if taken {
+            return Err(AppError::conflict("la cedula es el usuario de otra cuenta"));
+        }
+    }
     if role != db::Role::Admin && db::is_last_admin(&mut tx, &id).await? {
         return Err(AppError::bad_request(
             "no se puede quitar el rol al unico administrador",
@@ -68,15 +152,30 @@ pub(super) async fn update_user(
     }
     let updated = db::update_user(&mut tx, &id, input)
         .await
-        .map_err(email_taken)?
+        .map_err(email_or_document_taken)?
         .ok_or_else(|| AppError::not_found("usuario no encontrado"))?;
     tx.commit().await?;
     Ok(Json(updated))
 }
 
-fn valid_user_input(email: &str, display_name: &str, role: &str) -> Result<db::Role, AppError> {
+fn email_or_document_taken(err: anyhow::Error) -> AppError {
+    let document = err
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .is_some_and(|db| db.message().contains("users.document"));
+    if document {
+        return AppError::conflict("ya existe una cuenta con esa cedula");
+    }
+    email_taken(err)
+}
+
+fn valid_user_input(
+    email: Option<&str>,
+    display_name: &str,
+    role: &str,
+) -> Result<db::Role, AppError> {
     let invalid = || AppError::bad_request("datos de usuario invalidos");
-    if !is_valid_email(email) || display_name.trim().is_empty() {
+    if !email.is_none_or(is_valid_email) || display_name.trim().is_empty() {
         return Err(invalid());
     }
     role.parse().map_err(|()| invalid())
@@ -262,6 +361,15 @@ pub(super) async fn update_course(
     Ok(Json(updated))
 }
 
+fn reserved_group_name(name: &str) -> Result<(), AppError> {
+    if crate::courses::group_key(name) == "general" {
+        return Err(AppError::bad_request(
+            "General es el grupo de quienes no tienen otro: elegí otro nombre",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn create_group(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -270,6 +378,7 @@ pub(super) async fn create_group(
 ) -> Result<Json<db::LabGroup>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
     not_blank(&input.name, "nombre de grupo es requerido")?;
+    reserved_group_name(&input.name)?;
     if !valid_subgroup_count(input.subgroup_count.unwrap_or(4)) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
@@ -291,6 +400,13 @@ pub(super) async fn update_group(
     )
     .await?;
     not_blank(&input.name, "nombre de grupo es requerido")?;
+    let current: Option<String> = sqlx::query_scalar("SELECT name FROM lab_groups WHERE id = ?1")
+        .bind(&group_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if current.as_deref() != Some("General") {
+        reserved_group_name(&input.name)?;
+    }
     if !valid_subgroup_count(input.subgroup_count) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
@@ -319,7 +435,8 @@ pub(super) async fn add_group_member(
     .await?;
     let user_id = input.user_id.clone();
     if db::add_group_member(&state.pool, &group_id, input)
-        .await?
+        .await
+        .map_err(AppError::from_domain_or_db)?
         .is_none()
     {
         return Err(super::student_not_added(&state, &user_id).await);
@@ -352,7 +469,9 @@ pub(super) async fn remove_group_member(
         &group_course(&state, &headers, &group_id).await?,
     )
     .await?;
-    let removed = db::remove_group_member(&state.pool, &group_id, &input.user_id).await?;
+    let removed = db::remove_group_member(&state.pool, &group_id, &input.user_id)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     if !removed {
         return Err(AppError::not_found("miembro de grupo no encontrado"));
     }
@@ -370,7 +489,9 @@ pub(super) async fn remove_group_member_path(
         &group_course(&state, &headers, &group_id).await?,
     )
     .await?;
-    let removed = db::remove_group_member(&state.pool, &group_id, &user_id).await?;
+    let removed = db::remove_group_member(&state.pool, &group_id, &user_id)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     if !removed {
         return Err(AppError::not_found("miembro de grupo no encontrado"));
     }
@@ -583,6 +704,43 @@ pub(super) async fn remove_course_staff(
             "el docente no es del personal del curso",
         )),
     }
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ImportQuery {
+    #[serde(default)]
+    confirm: bool,
+}
+
+pub(super) async fn import_course_members(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Query(query): Query<ImportQuery>,
+    mut multipart: Multipart,
+) -> Result<Json<db::ImportReport>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    let mut file = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| AppError::bad_request("el formulario enviado no es valido"))?
+    {
+        if field.name() == Some("file") {
+            file = Some(
+                field
+                    .bytes()
+                    .await
+                    .map_err(|_| AppError::bad_request("no se pudo leer el archivo"))?,
+            );
+        }
+    }
+    let file = file.ok_or_else(|| AppError::bad_request("falta el archivo"))?;
+    Ok(Json(
+        db::import_members(&state.pool, &course_id, &file, query.confirm)
+            .await
+            .map_err(AppError::from_domain_or_db)?,
+    ))
 }
 
 #[cfg(test)]

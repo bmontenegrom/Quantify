@@ -1844,9 +1844,10 @@ async fn only_published_practices_reach_courses_and_students() {
         let user = db::AuthUser {
             id: id.into(),
             username: String::new(),
-            email: String::new(),
+            email: None,
             display_name: String::new(),
             role,
+            document: None,
         };
         async move { db::practices_for_user(&pool, &user).await.unwrap() }
     };
