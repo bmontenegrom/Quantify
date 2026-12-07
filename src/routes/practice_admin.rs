@@ -1032,7 +1032,9 @@ async fn preview_definition(
     body: &AnalyzePreviewBody,
 ) -> Result<practices::PracticeDefinition, AppError> {
     let user = current_user(state, headers).await?;
-    ensure_student_can_see(state, &user, id, &["publicada"]).await?;
+    if body.draft || body.submission_id.is_none() {
+        ensure_student_can_see(state, &user, id, &["publicada"]).await?;
+    }
     if body.draft {
         require_staff(state, headers).await?;
     }

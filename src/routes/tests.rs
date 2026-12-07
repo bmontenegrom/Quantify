@@ -1031,6 +1031,41 @@ async fn a_student_edits_and_cancels_a_submission() {
     assert_eq!(app.delete(&uri, &student).await.0, StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn an_archived_practice_still_recalculates_the_student_submission() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let measurements = measurements_input(&created["measurements"]);
+    sqlx::query("UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    for uri in [
+        "/practices/p1-partes/analyze-preview",
+        "/practices/p1-partes/live-values",
+    ] {
+        let (status, body) = app
+            .post(
+                uri,
+                &student,
+                json!({ "measurements": measurements, "submission_id": id }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        let (status, _) = app
+            .post(uri, &student, json!({ "measurements": measurements }))
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
 fn measurements_input(measurements: &Value) -> Value {
     let ids: std::collections::BTreeSet<String> = measurements
         .as_array()
