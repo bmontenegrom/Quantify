@@ -49,7 +49,7 @@ pub async fn duplicate_course(
 
     sqlx::query(
         "INSERT INTO course_practices (course_id, practice_id, enabled, created_at) \
-         SELECT ?2, practice_id, enabled, ?3 FROM course_practices WHERE course_id = ?1",
+         SELECT ?2, cp.practice_id, cp.enabled, ?3 FROM course_practices cp          JOIN practices p ON p.id = cp.practice_id          WHERE cp.course_id = ?1 AND p.status = 'publicada'",
     )
     .bind(source_id)
     .bind(&id)

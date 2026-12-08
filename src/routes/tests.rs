@@ -4740,6 +4740,15 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     let (status, submission) = app.form_submission(&student, &source, &group, 1).await;
     assert_eq!(status, StatusCode::OK, "{submission}");
     exec("UPDATE course_practices SET enabled = 0").await;
+    exec("INSERT INTO practices (id, name, description, status) VALUES ('vieja', 'Vieja', '', 'archivada')")
+        .await;
+    sqlx::query(
+        "INSERT INTO course_practices (course_id, practice_id, enabled, created_at)          VALUES (?1, 'vieja', 1, 'x')",
+    )
+    .bind(&source)
+    .execute(pool)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO grade_components (id, course_id, kind, name, max_points, weight_points, created_at) \
          VALUES ('nota', ?1, 'parcial', 'P1', 10, 10, 'x')",
@@ -4766,6 +4775,14 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
         .await;
     let plain = app.login(("plano@quantify.local", "clave-segura")).await;
     let (status, _) = app.post(&url, &plain, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(
+            "/academic/courses/no-existe/duplicate",
+            &plain,
+            body.clone(),
+        )
+        .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = app.post(&url, &student, body.clone()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
