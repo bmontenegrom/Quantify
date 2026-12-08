@@ -5019,6 +5019,32 @@ async fn duplicating_rechecks_the_institute_manager_inside_the_transaction() {
 }
 
 #[tokio::test]
+async fn an_admin_duplicating_a_missing_course_gets_nothing() {
+    let app = TestApp::new().await;
+    let admin = db::AuthUser {
+        id: "admin".into(),
+        username: "admin".into(),
+        email: None,
+        display_name: "Admin".into(),
+        role: db::Role::Admin,
+        document: None,
+    };
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM courses")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let copy = db::duplicate_course(&app.pool, &admin, "no-existe", "Copia", "2027")
+        .await
+        .unwrap();
+    assert!(copy.is_none());
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM courses")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
 async fn duplicating_a_course_without_general_creates_it_once() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;

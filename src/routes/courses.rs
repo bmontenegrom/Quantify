@@ -285,6 +285,7 @@ pub(super) async fn duplicate_course(
     not_blank(&input.term, "periodo es requerido")?;
     match db::duplicate_course(&state.pool, &user, &id, &input.name, &input.term).await? {
         Some(course) => Ok(Json(course)),
+        None if admin => Err(AppError::not_found("curso no encontrado")),
         None => Err(forbidden()),
     }
 }

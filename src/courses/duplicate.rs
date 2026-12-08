@@ -18,7 +18,7 @@ pub async fn duplicate_course(
     }
     let id = Uuid::new_v4().to_string();
     let now = Utc::now();
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO courses (id, name, term, active, created_at, institute_id, \
          submission_edit_hours, acceptance_window_hours) \
          SELECT ?2, ?3, ?4, 1, ?5, institute_id, submission_edit_hours, acceptance_window_hours \
@@ -31,6 +31,9 @@ pub async fn duplicate_course(
     .bind(now)
     .execute(&mut *tx)
     .await?;
+    if inserted.rows_affected() == 0 {
+        return Ok(None);
+    }
 
     for group in ids(
         &mut tx,

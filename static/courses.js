@@ -256,9 +256,10 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));
-  courseWorkspace.querySelector("#course-duplicate")?.addEventListener("click", () =>
-    courseWorkspace.querySelector("#course-duplicate-form")?.classList.toggle("hidden"),
-  );
+  courseWorkspace.querySelector("#course-duplicate")?.addEventListener("click", () => toggleDuplicateForm(course));
+  courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("input", (event) => {
+    if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate[event.target.name] = event.target.value;
+  });
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("submit", (event) => duplicateCourse(event, course));
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
@@ -461,7 +462,7 @@ function renderCourseDuplicateForm(course) {
         <input name="term" value="${escapeHtml(draft?.term ?? course.term)}" required />
       </label>
       <div class="detail-actions">
-        <button type="submit" ${draft?.pending ? "disabled" : ""}>Duplicar</button>
+        <button type="submit" ${state.courseDuplicatePending === course.id ? "disabled" : ""}>Duplicar</button>
       </div>
     </form>`;
 }
@@ -470,23 +471,51 @@ function canDuplicate(course) {
   return state.user?.role === "admin" || managedInstitutes().some((institute) => institute.id === course.institute_id);
 }
 
+function toggleDuplicateForm(course) {
+  const form = courseWorkspace.querySelector("#course-duplicate-form");
+  if (state.courseDuplicate?.courseId === course.id) {
+    state.courseDuplicate = null;
+    form.reset();
+    form.classList.add("hidden");
+    return;
+  }
+  state.courseDuplicate = { courseId: course.id, ...Object.fromEntries(new FormData(form).entries()) };
+  form.classList.remove("hidden");
+}
+
 async function duplicateCourse(event, course) {
   event.preventDefault();
-  if (state.courseDuplicate?.pending) return;
+  if (state.courseDuplicatePending) {
+    state.courseActionStatus = "Ya hay una duplicación en curso";
+    renderCoursesPage();
+    return;
+  }
   const input = Object.fromEntries(new FormData(event.currentTarget).entries());
-  state.courseDuplicate = { courseId: course.id, ...input, pending: true };
+  state.courseDuplicate = { courseId: course.id, ...input };
+  state.courseDuplicatePending = course.id;
   event.currentTarget.querySelector('button[type="submit"]').disabled = true;
+  state.courseActionStatus = "";
+  let copy;
   try {
-    state.courseActionStatus = "";
-    const copy = await postJson(`/api/academic/courses/${course.id}/duplicate`, input);
-    state.courseDuplicate = null;
+    copy = await postJson(`/api/academic/courses/${course.id}/duplicate`, input);
+  } catch (error) {
+    state.courseDuplicatePending = null;
+    if (state.activeCourseId === course.id) {
+      state.courseActionStatus = error.message;
+      renderCoursesPage();
+    }
+    return;
+  }
+  state.courseDuplicatePending = null;
+  if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate = null;
+  if (state.activeCourseId === course.id) {
     state.activeCourseId = copy.id;
     state.courseActionStatus = "Curso duplicado";
+  }
+  try {
     await refreshAcademic("Curso duplicado");
   } catch (error) {
-    state.courseDuplicate = { courseId: course.id, ...input, pending: false };
-    state.courseActionStatus = error.message;
-    renderCoursesPage();
+    adminStatus.textContent = `Curso duplicado, pero no se pudo actualizar la vista: ${error.message}`;
   }
 }
 
@@ -677,7 +706,7 @@ export function openCourseWorkspace(courseId) {
   if (!canLeaveBoard(null)) return;
   state.activeCourseId = courseId;
   state.courseActionStatus = "";
-  if (!state.courseDuplicate?.pending) state.courseDuplicate = null;
+  if (state.courseDuplicate?.courseId !== courseId) state.courseDuplicate = null;
   state.courseStaffStatus = "";
   renderCoursesPage();
   selectView("courses");
@@ -686,7 +715,6 @@ export function openCourseWorkspace(courseId) {
 export function closeCourseWorkspace() {
   state.activeCourseId = null;
   state.courseActionStatus = "";
-  if (!state.courseDuplicate?.pending) state.courseDuplicate = null;
   state.courseStaffStatus = "";
   renderCoursesPage();
 }
