@@ -445,24 +445,25 @@ function renderCourseProfileForm(course) {
         <span class="submission-meta">${escapeHtml(state.courseActionStatus)}</span>
       </div>
     </form>
-    ${
-      canDuplicate(course)
-        ? `<form id="course-duplicate-form" class="detail-form detail-form-grid hidden">
+    ${canDuplicate(course) ? renderCourseDuplicateForm(course) : ""}
+  `;
+}
+
+function renderCourseDuplicateForm(course) {
+  const draft = state.courseDuplicate?.courseId === course.id ? state.courseDuplicate : null;
+  return `<form id="course-duplicate-form" class="detail-form detail-form-grid${draft ? "" : " hidden"}">
       <label>
         Nombre
-        <input name="name" value="${escapeHtml(`${course.name} (copia)`)}" required />
+        <input name="name" value="${escapeHtml(draft?.name ?? `${course.name} (copia)`)}" required />
       </label>
       <label>
         Periodo
-        <input name="term" value="${escapeHtml(course.term)}" required />
+        <input name="term" value="${escapeHtml(draft?.term ?? course.term)}" required />
       </label>
       <div class="detail-actions">
-        <button type="submit">Duplicar</button>
+        <button type="submit" ${draft?.pending ? "disabled" : ""}>Duplicar</button>
       </div>
-    </form>`
-        : ""
-    }
-  `;
+    </form>`;
 }
 
 function canDuplicate(course) {
@@ -471,16 +472,19 @@ function canDuplicate(course) {
 
 async function duplicateCourse(event, course) {
   event.preventDefault();
-  const form = event.currentTarget;
-  const submit = form.querySelector('button[type="submit"]');
-  submit.disabled = true;
+  if (state.courseDuplicate?.pending) return;
+  const input = Object.fromEntries(new FormData(event.currentTarget).entries());
+  state.courseDuplicate = { courseId: course.id, ...input, pending: true };
+  event.currentTarget.querySelector('button[type="submit"]').disabled = true;
   try {
     state.courseActionStatus = "";
-    const copy = await postJson(`/api/academic/courses/${course.id}/duplicate`, Object.fromEntries(new FormData(form).entries()));
+    const copy = await postJson(`/api/academic/courses/${course.id}/duplicate`, input);
+    state.courseDuplicate = null;
     state.activeCourseId = copy.id;
     state.courseActionStatus = "Curso duplicado";
     await refreshAcademic("Curso duplicado");
   } catch (error) {
+    state.courseDuplicate = { courseId: course.id, ...input, pending: false };
     state.courseActionStatus = error.message;
     renderCoursesPage();
   }
@@ -673,6 +677,7 @@ export function openCourseWorkspace(courseId) {
   if (!canLeaveBoard(null)) return;
   state.activeCourseId = courseId;
   state.courseActionStatus = "";
+  if (!state.courseDuplicate?.pending) state.courseDuplicate = null;
   state.courseStaffStatus = "";
   renderCoursesPage();
   selectView("courses");
@@ -681,6 +686,7 @@ export function openCourseWorkspace(courseId) {
 export function closeCourseWorkspace() {
   state.activeCourseId = null;
   state.courseActionStatus = "";
+  if (!state.courseDuplicate?.pending) state.courseDuplicate = null;
   state.courseStaffStatus = "";
   renderCoursesPage();
 }

@@ -16,6 +16,7 @@ export const state = {
   subgroupNameStatus: "",
   activeCourseId: null,
   courseActionStatus: "",
+  courseDuplicate: null,
   showArchivedCourses: false,
   courseStaffStatus: "",
   highlightedStudentId: null,
