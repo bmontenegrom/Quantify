@@ -153,9 +153,10 @@ pub async fn create_form_submission(
     };
     write_submission(pool, &row, &prepared).await?;
 
-    db::submission_detail(pool, &id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+    db::submission_detail(pool, &id).await?.ok_or_else(|| {
+        anyhow::Error::from(sqlx::Error::RowNotFound)
+            .context("no se pudo leer la entrega recien creada")
+    })
 }
 
 async fn resolve_subgroup(
@@ -592,7 +593,10 @@ pub async fn update_form_submission(
 
     db::submission_detail(pool, submission_id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega editada"))
+        .ok_or_else(|| {
+            anyhow::Error::from(sqlx::Error::RowNotFound)
+                .context("no se pudo leer la entrega editada")
+        })
 }
 
 async fn rewrite_submission(

@@ -1737,7 +1737,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
     )
     .await
     .unwrap_err();
-    assert_eq!(err.to_string(), db::ARCHIVED_COURSE);
+    assert_eq!(err.to_string(), db::ARCHIVED_COURSE_STUDENT);
     sqlx::query("UPDATE courses SET active = 1 WHERE id = ?1")
         .bind(&course.id)
         .execute(&pool)

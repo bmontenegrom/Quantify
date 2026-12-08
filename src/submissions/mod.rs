@@ -207,7 +207,10 @@ pub async fn create_submission(
     submission_detail(pool, &id)
         .await?
         .map(Some)
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+        .ok_or_else(|| {
+            anyhow::Error::from(sqlx::Error::RowNotFound)
+                .context("no se pudo leer la entrega recien creada")
+        })
 }
 
 async fn insert_csv_submission(
@@ -273,7 +276,8 @@ async fn insert_csv_submission(
     .await?
     .rows_affected();
     if inserted == 0 {
-        anyhow::bail!("no se pudo crear la entrega {id}");
+        return Err(anyhow::Error::from(sqlx::Error::RowNotFound)
+            .context(format!("no se pudo crear la entrega {id}")));
     }
     sqlx::query(
         "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \

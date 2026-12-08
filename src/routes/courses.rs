@@ -599,7 +599,14 @@ pub(super) async fn set_subgroup_name(
             "solo los integrantes del subgrupo o el docente pueden ponerle nombre",
         ));
     }
-    require_open_group(&state, &group_id).await?;
+    if user.role.is_staff() {
+        require_open_group(&state, &group_id).await?;
+    } else {
+        let mut conn = state.pool.acquire().await?;
+        crate::courses::ensure_group_open_for_student(&mut conn, &group_id)
+            .await
+            .map_err(AppError::from_domain_or_db)?;
+    }
     if input.name.trim().chars().count() > 40 {
         return Err(AppError::bad_request(
             "el nombre del subgrupo puede tener hasta 40 caracteres",

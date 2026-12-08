@@ -26,7 +26,7 @@ pub async fn set_practice_subgroup_assignment(
 ) -> anyhow::Result<Option<PracticeSubgroupAssignment>> {
     let mut tx = crate::db::begin_write(pool).await?;
     if super::import::in_group(&mut tx, group_id, user_id).await? {
-        super::ensure_group_course_open(&mut tx, group_id).await?;
+        super::ensure_group_open_for_student(&mut tx, group_id).await?;
     }
     let before = invites_in_own_subgroup(&mut tx, group_id, user_id).await?;
     let inserted = sqlx::query(

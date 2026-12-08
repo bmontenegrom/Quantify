@@ -235,18 +235,38 @@ pub(crate) async fn ensure_course_open(
     Ok(())
 }
 
-pub(crate) async fn ensure_group_course_open(
+pub(crate) const ARCHIVED_COURSE_STUDENT: &str =
+    "El curso está archivado: ya no se pueden hacer cambios.";
+
+async fn group_course_archived(
     conn: &mut sqlx::SqliteConnection,
     group_id: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let active: Option<bool> = sqlx::query_scalar(
         "SELECT c.active FROM lab_groups g JOIN courses c ON c.id = g.course_id WHERE g.id = ?1",
     )
     .bind(group_id)
     .fetch_optional(&mut *conn)
     .await?;
-    if active == Some(false) {
+    Ok(active == Some(false))
+}
+
+pub(crate) async fn ensure_group_course_open(
+    conn: &mut sqlx::SqliteConnection,
+    group_id: &str,
+) -> anyhow::Result<()> {
+    if group_course_archived(conn, group_id).await? {
         anyhow::bail!(ARCHIVED_COURSE);
+    }
+    Ok(())
+}
+
+pub(crate) async fn ensure_group_open_for_student(
+    conn: &mut sqlx::SqliteConnection,
+    group_id: &str,
+) -> anyhow::Result<()> {
+    if group_course_archived(conn, group_id).await? {
+        anyhow::bail!(ARCHIVED_COURSE_STUDENT);
     }
     Ok(())
 }

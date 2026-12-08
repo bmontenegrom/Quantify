@@ -1129,21 +1129,23 @@ async fn a_manager_archives_a_course_and_its_structure_freezes() {
     let (status, body) = app.import_ods(&teacher, &course_id, false).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("archivado"), "{body}");
-    for (uri, body, allowed) in [
+    for (uri, body, allowed, message) in [
         (
             format!("/academic/groups/{group_id}/practice-subgroup"),
             json!({ "practice_id": "p1-partes", "subgroup_number": 2 }),
             &student,
+            crate::courses::ARCHIVED_COURSE_STUDENT,
         ),
         (
             format!("/academic/groups/{group_id}/subgroups/1/name"),
             json!({ "name": "Los Ohmios" }),
             &teacher,
+            crate::courses::ARCHIVED_COURSE,
         ),
     ] {
         let (status, answer) = app.post(&uri, allowed, body.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {answer}");
-        assert!(answer.to_string().contains("archivado"), "{uri}: {answer}");
+        assert_eq!(answer["error"], message, "{uri}");
         let (status, answer) = app.post(&uri, &outsider, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
     }

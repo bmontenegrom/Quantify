@@ -10,7 +10,7 @@ import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
 export function renderGroupDirectory() {
   if (!groupDirectory || !state.academic) return;
-  const archivedCount = allGroups(state.academic).filter((group) => !group.courseActive).length;
+  const archivedCount = state.academic.courses.filter((course) => course.active === false && course.groups.length).length;
   const groups = allGroups(state.showArchivedCourses ? state.academic : { courses: openCourses(state.academic) });
   const archivedToggle = archivedCount
     ? `<label class="checkbox-field"><input type="checkbox" id="group-show-archived" ${state.showArchivedCourses ? "checked" : ""} /> Mostrar archivados (${archivedCount})</label>`

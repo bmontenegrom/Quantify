@@ -450,6 +450,7 @@ async function toggleCourseArchived(course) {
     state.courseActionStatus = "";
     const unsaved = [...new FormData(courseWorkspace.querySelector("#course-profile-form")).entries()];
     await postJson(`/api/academic/courses/${course.id}`, { name: course.name, term: course.term, active: !archive });
+    course.active = !archive;
     state.courseActionStatus = archive ? "Curso archivado" : "Curso reactivado";
     await refreshAcademic(state.courseActionStatus);
     const form = courseWorkspace.querySelector("#course-profile-form");
