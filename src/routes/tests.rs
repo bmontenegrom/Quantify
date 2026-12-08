@@ -4729,11 +4729,16 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     .await
     .unwrap();
     exec(
-        "INSERT INTO instrument_scales (id, instrument_id, label, full_scale, step, b_model, \
-         u_cal_pct, u_cal_fixed, unit, position, created_at) \
-         VALUES ('esc-orig', 'inst-orig', '20 V', 20, 0.01, 'fabricante', 0.5, 0.02, 'V', 3, 'x')",
+        "INSERT INTO instruments (id, course_id, name, kind, quantity, unit, created_at)          SELECT 'inst-2', course_id, 'Regla', 'analogico', 'L', 'mm', 'x' FROM instruments          WHERE id = 'inst-orig'",
     )
     .await;
+    exec(
+        "INSERT INTO instrument_scales (id, instrument_id, label, full_scale, step, appreciation,          internal_res, internal_res_u, b_model, spec_pct_reading, spec_step_coeff, spec_fixed,          u_cal_pct, u_cal_fixed, unit, position, created_at) VALUES          ('esc-1', 'inst-orig', '20 V', 20, 0.01, NULL, 10000000, 1000, 'fabricante', 0.5, 2, 0.003, 0.5, 0.02, 'V', 0, 'x'),          ('esc-2', 'inst-orig', '200 V', 200, 0.1, NULL, 10000000, NULL, 'fabricante', 0.8, 3, NULL, 0.1, 0, 'V', 1, 'x'),          ('esc-3', 'inst-2', '30 cm', 300, 1, 0.5, NULL, NULL, 'apreciacion', NULL, NULL, NULL, 0, 0.25, 'mm', 0, 'x')",
+    )
+    .await;
+    let student = app.login(STUDENT).await;
+    let (status, submission) = app.form_submission(&student, &source, &group, 1).await;
+    assert_eq!(status, StatusCode::OK, "{submission}");
     exec("UPDATE course_practices SET enabled = 0").await;
     sqlx::query(
         "INSERT INTO grade_components (id, course_id, kind, name, max_points, weight_points, created_at) \
@@ -4743,6 +4748,10 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     .execute(pool)
     .await
     .unwrap();
+    exec(
+        "INSERT INTO grade_scores (component_id, student_id, raw_points, updated_at)          SELECT 'nota', user_id, 8, 'x' FROM course_members",
+    )
+    .await;
     sqlx::query("UPDATE courses SET active = 0, submission_edit_hours = 7, acceptance_window_hours = 9 WHERE id = ?1")
         .bind(&source)
         .execute(pool)
@@ -4758,7 +4767,6 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     let plain = app.login(("plano@quantify.local", "clave-segura")).await;
     let (status, _) = app.post(&url, &plain, body.clone()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let student = app.login(STUDENT).await;
     let (status, _) = app.post(&url, &student, body.clone()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = app
@@ -4810,38 +4818,25 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     assert_eq!(copied_staff, rows(staff, source.clone()).await);
     assert!(copied_staff.iter().any(|s| s.1 == 1));
 
-    let scales =
-        "SELECT i.id, i.name, s.id, s.label, s.full_scale, s.step, s.b_model, s.u_cal_pct, \
-                  s.u_cal_fixed, s.unit, s.position FROM instruments i \
-                  JOIN instrument_scales s ON s.instrument_id = i.id WHERE i.course_id = ?1";
-    type Scale = (
-        String,
-        String,
-        String,
-        String,
-        f64,
-        f64,
-        String,
-        f64,
-        f64,
-        String,
-        i64,
-    );
-    let scale = |course: String| async move {
-        sqlx::query_as::<_, Scale>(scales)
-            .bind(course)
-            .fetch_all(pool)
-            .await
-            .unwrap()
+    let catalog = |course: String| async move {
+        sqlx::query_as::<_, (String, String, String)>(
+            "SELECT i.id, s.id, json_object('instrument', json_object('name', i.name,              'kind', i.kind, 'quantity', i.quantity, 'unit', i.unit), 'label', s.label,              'full_scale', s.full_scale, 'step', s.step, 'appreciation', s.appreciation,              'internal_res', s.internal_res, 'internal_res_u', s.internal_res_u,              'b_model', s.b_model, 'spec_pct_reading', s.spec_pct_reading,              'spec_step_coeff', s.spec_step_coeff, 'spec_fixed', s.spec_fixed,              'u_cal_pct', s.u_cal_pct, 'u_cal_fixed', s.u_cal_fixed, 'unit', s.unit,              'position', s.position) AS data FROM instruments i              JOIN instrument_scales s ON s.instrument_id = i.id WHERE i.course_id = ?1              ORDER BY data",
+        )
+        .bind(course)
+        .fetch_all(pool)
+        .await
+        .unwrap()
     };
-    let (original, copied) = (scale(source.clone()).await, scale(copy.clone()).await);
-    assert_eq!(copied.len(), 1);
-    let (o, c) = (&original[0], &copied[0]);
-    assert!(o.0 != c.0 && o.2 != c.2);
-    assert_eq!(
-        (&o.1, &o.3, o.4, o.5, &o.6, o.7, o.8, &o.9, o.10),
-        (&c.1, &c.3, c.4, c.5, &c.6, c.7, c.8, &c.9, c.10)
-    );
+    let (original, copied) = (catalog(source.clone()).await, catalog(copy.clone()).await);
+    assert_eq!(original.len(), 3);
+    let data =
+        |rows: &[(String, String, String)]| rows.iter().map(|r| r.2.clone()).collect::<Vec<_>>();
+    assert_eq!(data(&copied), data(&original));
+    assert!(copied
+        .iter()
+        .all(|c| original.iter().all(|o| o.0 != c.0 && o.1 != c.1)));
+    let copied_instruments: std::collections::HashSet<_> = copied.iter().map(|c| &c.0).collect();
+    assert_eq!(copied_instruments.len(), 2);
 
     let count = |sql: &'static str| {
         let copy = copy.clone();
@@ -4873,6 +4868,32 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
         count("SELECT COUNT(*) FROM practice_subgroup_assignments WHERE course_id = ?1").await,
         0
     );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM submissions WHERE course_id = ?1").await,
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM grade_scores s JOIN grade_components c ON c.id = s.component_id WHERE c.course_id = ?1").await,
+        0
+    );
+    let source_count = |sql: &'static str| {
+        let source = source.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .bind(source)
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        }
+    };
+    for sql in [
+        "SELECT COUNT(*) FROM practice_subgroup_assignments WHERE course_id = ?1",
+        "SELECT COUNT(*) FROM submissions WHERE course_id = ?1",
+        "SELECT COUNT(*) FROM grade_scores s JOIN grade_components c ON c.id = s.component_id WHERE c.course_id = ?1",
+        "SELECT COUNT(*) FROM course_members WHERE course_id = ?1",
+    ] {
+        assert!(source_count(sql).await > 0, "{sql}");
+    }
 
     let manager_id = app.user_id(&admin, "plano@quantify.local").await;
     let (status, _) = app
