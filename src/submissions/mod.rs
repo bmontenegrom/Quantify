@@ -1488,6 +1488,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_archived_course_stays_in_the_student_gradebook() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let books = gradebook_for_user(&pool, &student).await.unwrap();
+        let book = books.into_iter().find(|b| b.course.id == COURSE).unwrap();
+        assert!(!book.course.active);
+    }
+
+    #[tokio::test]
     async fn a_csv_submission_is_pinned_to_the_current_version() {
         let (pool, dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;

@@ -212,15 +212,49 @@ pub async fn add_course_member(
     Ok(Some(()))
 }
 
+pub(crate) const ARCHIVED_COURSE: &str = "El curso está archivado: reactivalo para hacer cambios.";
+
+pub(crate) async fn ensure_course_open(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+) -> anyhow::Result<()> {
+    let active: Option<bool> = sqlx::query_scalar("SELECT active FROM courses WHERE id = ?1")
+        .bind(course_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if active == Some(false) {
+        anyhow::bail!(ARCHIVED_COURSE);
+    }
+    Ok(())
+}
+
+pub(crate) async fn ensure_group_course_open(
+    conn: &mut sqlx::SqliteConnection,
+    group_id: &str,
+) -> anyhow::Result<()> {
+    let active: Option<bool> = sqlx::query_scalar(
+        "SELECT c.active FROM lab_groups g JOIN courses c ON c.id = g.course_id WHERE g.id = ?1",
+    )
+    .bind(group_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if active == Some(false) {
+        anyhow::bail!(ARCHIVED_COURSE);
+    }
+    Ok(())
+}
+
 pub async fn enable_course_practice(
     pool: &SqlitePool,
     course_id: &str,
     input: SetCoursePractice,
 ) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    ensure_course_open(&mut tx, course_id).await?;
     let published: Option<(i64,)> =
         sqlx::query_as("SELECT 1 FROM practices WHERE id = ?1 AND status = 'publicada'")
             .bind(&input.practice_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
     if published.is_none() {
         return Ok(false);
@@ -235,8 +269,9 @@ pub async fn enable_course_practice(
     .bind(course_id)
     .bind(input.practice_id)
     .bind(Utc::now())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(true)
 }
 
@@ -245,14 +280,17 @@ pub async fn disable_course_practice(
     course_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    ensure_course_open(&mut tx, course_id).await?;
     let result = sqlx::query(
         "UPDATE course_practices SET enabled = FALSE \
          WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE",
     )
     .bind(course_id)
     .bind(practice_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(result.rows_affected() > 0)
 }
 
@@ -941,6 +979,58 @@ mod tests {
         .await
         .unwrap()
         .is_none());
+    }
+
+    #[tokio::test]
+    async fn structural_writes_recheck_the_archive_inside_the_transaction() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let archived = |err: anyhow::Error| assert_eq!(err.to_string(), ARCHIVED_COURSE);
+        let group = CreateGroup {
+            name: "Nuevo".into(),
+            subgroup_count: None,
+            group_type: None,
+        };
+        archived(create_group(&pool, COURSE, group).await.unwrap_err());
+        let update = UpdateGroup {
+            name: "Otro".into(),
+            subgroup_count: 4,
+            group_type: "regular".into(),
+        };
+        archived(update_group(&pool, GROUP, update).await.unwrap_err());
+        archived(
+            enroll_course_member(&pool, COURSE, &student.id)
+                .await
+                .unwrap_err(),
+        );
+        archived(
+            unenroll_course_member(&pool, COURSE, &student.id)
+                .await
+                .unwrap_err(),
+        );
+        archived(
+            remove_group_member(&pool, GROUP, &student.id)
+                .await
+                .unwrap_err(),
+        );
+        archived(
+            disable_course_practice(&pool, COURSE, "p1-estadistica")
+                .await
+                .unwrap_err(),
+        );
+        let practice = SetCoursePractice {
+            practice_id: "p1-estadistica".into(),
+        };
+        archived(
+            enable_course_practice(&pool, COURSE, practice)
+                .await
+                .unwrap_err(),
+        );
     }
 
     #[tokio::test]

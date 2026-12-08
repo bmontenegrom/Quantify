@@ -54,8 +54,11 @@ pub async fn create_group(
     course_id: &str,
     input: CreateGroup,
 ) -> anyhow::Result<LabGroup> {
-    let mut conn = pool.acquire().await?;
-    insert_group(&mut conn, course_id, input).await
+    let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_course_open(&mut tx, course_id).await?;
+    let group = insert_group(&mut tx, course_id, input).await?;
+    tx.commit().await?;
+    Ok(group)
 }
 
 pub(crate) async fn insert_group(
@@ -103,6 +106,7 @@ pub async fn update_group(
 ) -> anyhow::Result<Option<LabGroup>> {
     let subgroup_count = input.subgroup_count.clamp(1, 24);
     let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_group_course_open(&mut tx, group_id).await?;
     let course: Option<(String, i64)> =
         sqlx::query_as("SELECT course_id, subgroup_count FROM lab_groups WHERE id = ?1")
             .bind(group_id)
@@ -192,6 +196,7 @@ pub async fn enroll_course_member(
     user_id: &str,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_course_open(&mut tx, course_id).await?;
     enroll_in_course(&mut tx, course_id, user_id).await?;
     tx.commit().await?;
     Ok(())
@@ -203,6 +208,7 @@ pub async fn unenroll_course_member(
     user_id: &str,
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_course_open(&mut tx, course_id).await?;
     let enrolled: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM course_members cm JOIN users u ON u.id = cm.user_id \
          WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role = 'estudiante')",
@@ -449,6 +455,7 @@ pub async fn add_group_member(
     input: AddGroupMember,
 ) -> anyhow::Result<Option<()>> {
     let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_group_course_open(&mut tx, group_id).await?;
     let user = sqlx::query_as::<_, (String,)>(
         r#"
         SELECT u.id
@@ -493,6 +500,7 @@ pub async fn remove_group_member(
     user_id: &str,
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_group_course_open(&mut tx, group_id).await?;
     let general: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM lab_groups WHERE id = ?1 AND name = 'General')",
     )

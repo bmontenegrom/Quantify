@@ -260,6 +260,7 @@ pub async fn import_members(
     }
     let mut first_line: HashMap<String, usize> = HashMap::new();
     let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_course_open(&mut tx, course_id).await?;
     let groups: Vec<(String, String)> =
         sqlx::query_as("SELECT name, id FROM lab_groups WHERE course_id = ?1")
             .bind(course_id)

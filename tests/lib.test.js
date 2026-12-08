@@ -323,6 +323,8 @@ test("availableGroupsForStudent ofrece grupos no asignados dentro de sus cursos"
     availableGroupsForStudent(academic, "s1").map((g) => g.id),
     ["g2"],
   );
+  academic.courses[0].active = false;
+  assert.deepEqual(availableGroupsForStudent(academic, "s1"), []);
 });
 
 test("studentGradebooks proyecta solo las libretas con resumen del estudiante", () => {

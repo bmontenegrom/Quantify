@@ -201,7 +201,7 @@ export function availableCoursesForStudent(academic, studentId) {
 
 export function availableGroupsForStudent(academic, studentId) {
   const currentGroups = new Set(studentGroups(academic, studentId).map((group) => group.id));
-  return studentCourses(academic, studentId).flatMap((course) =>
+  return studentCourses(academic, studentId).filter((course) => course.active !== false).flatMap((course) =>
     course.groups
       .filter((group) => !currentGroups.has(group.id))
       .map((group) => ({ ...group, courseName: course.name, courseTerm: course.term })),

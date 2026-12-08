@@ -560,9 +560,7 @@ async fn require_open_group(state: &SharedState, group_id: &str) -> Result<(), A
 
 fn archived_course_error(active: Option<bool>) -> Result<(), AppError> {
     if active == Some(false) {
-        return Err(AppError::bad_request(
-            "El curso está archivado: reactivalo para hacer cambios.",
-        ));
+        return Err(AppError::bad_request(crate::courses::ARCHIVED_COURSE));
     }
     Ok(())
 }

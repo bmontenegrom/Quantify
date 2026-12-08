@@ -145,7 +145,8 @@ pub(super) async fn import_instruments(
             instruments: request.instruments,
         },
     )
-    .await?;
+    .await
+    .map_err(AppError::from_domain_or_db)?;
     Ok(Json(Health { status: "ok" }))
 }
 

@@ -385,7 +385,9 @@ pub(super) async fn create_group(
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
     Ok(Json(
-        db::create_group(&state.pool, &course_id, input).await?,
+        db::create_group(&state.pool, &course_id, input)
+            .await
+            .map_err(AppError::from_domain_or_db)?,
     ))
 }
 
@@ -455,7 +457,8 @@ pub(super) async fn add_course_member(
     require_course_manager(&state, &headers, &course_id).await?;
     require_open_course(&state, &course_id).await?;
     db::add_course_member(&state.pool, &course_id, input)
-        .await?
+        .await
+        .map_err(AppError::from_domain_or_db)?
         .ok_or_else(|| AppError::not_found("estudiante no encontrado"))?;
     Ok(Json(Health { status: "ok" }))
 }
@@ -534,7 +537,9 @@ pub(super) async fn set_practice_subgroup(
     let practice_id = input.practice_id.clone();
     let requested = input.subgroup_number;
     if let Some(assignment) =
-        db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input).await?
+        db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input)
+            .await
+            .map_err(AppError::from_domain_or_db)?
     {
         return Ok(Json(Some(assignment)));
     }
@@ -635,7 +640,10 @@ pub(super) async fn enable_course_practice(
     {
         return Err(AppError::bad_request("la practica es de otro instituto"));
     }
-    if !db::enable_course_practice(&state.pool, &course_id, input).await? {
+    if !db::enable_course_practice(&state.pool, &course_id, input)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
         return Err(AppError::bad_request(
             "Solo se puede habilitar una practica publicada (no un borrador ni una archivada).",
         ));
@@ -651,7 +659,10 @@ pub(super) async fn disable_course_practice(
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
     require_open_course(&state, &course_id).await?;
-    if !db::disable_course_practice(&state.pool, &course_id, &input.practice_id).await? {
+    if !db::disable_course_practice(&state.pool, &course_id, &input.practice_id)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
         return Err(AppError::not_found("practica no habilitada en el curso"));
     }
     Ok(Json(Health { status: "ok" }))
