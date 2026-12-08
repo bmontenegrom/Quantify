@@ -1063,7 +1063,7 @@ function showDraftPreviewChrome(active) {
 export async function openDraftPreview(practiceId) {
   if (!canLeaveBoard(null)) return;
   state.draftPreviewPracticeId = practiceId;
-  const course = state.academic?.courses.find((c) => c.practices.some((p) => p.id === practiceId));
+  const course = openCourses(state.academic).find((c) => c.practices.some((p) => p.id === practiceId));
   if (course) courseSelect.value = course.id;
   selectDraftPreviewPractice();
   showDraftPreviewChrome(true);

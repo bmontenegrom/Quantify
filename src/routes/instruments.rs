@@ -136,7 +136,6 @@ pub(super) async fn import_instruments(
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &request.course_id).await?;
-    require_open_course(&state, &request.course_id).await?;
     validate_import(&request.instruments)?;
     instruments::import_course(
         &state.pool,

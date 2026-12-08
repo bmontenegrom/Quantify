@@ -255,10 +255,13 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
     **Archivar (hecho):** quien administra el curso lo archiva o reactiva desde "Datos del curso"
     (`active` en `UpdateCourse`). Archivado, se congelan grupos, integrantes, subgrupos,
-    inscripción, baja, importación, prácticas habilitadas e instrumentos (`require_open_course` /
-    `require_open_group` en las rutas), además de las entregas (#203). Las escrituras de entregas
-    vuelven a mirar el curso dentro de su transacción (`ensure_submission_course_open`), así que
-    archivar en el mismo instante ya no deja pasar el cambio. Siguen permitidos el personal, las
+    inscripción, baja, importación, prácticas habilitadas e instrumentos, además de las entregas
+    (#203). Las entregas y los cambios de grupos, integrantes, subgrupos, inscripción, importación
+    y prácticas vuelven a mirar el curso dentro de su transacción (`ensure_course_open`,
+    `ensure_group_course_open`, `ensure_submission_course_open`), así que archivar en el mismo
+    instante no los deja pasar. El nombre de un subgrupo y el alta, edición y baja de instrumentos
+    y escalas solo se chequean en la ruta, antes de escribir: un cambio que coincida con el
+    archivado no toca datos de alumnos y se revierte reactivando. Siguen permitidos el personal, las
     notas, la revisión y editar los datos del curso. El docente ve los archivados con la marca
     "Archivado" y el filtro "Mostrar archivados"; salen de los selectores (entrega, grupos,
     instrumentos, inscripción) y siguen en la libreta. Duplicar queda para la PR siguiente.

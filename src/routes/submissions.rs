@@ -133,7 +133,11 @@ pub(super) async fn create_submission(
     };
 
     let created = db::create_submission(&state.pool, &state.upload_dir, submission)
-        .await?
+        .await
+        .map_err(|err| match err.downcast_ref::<std::io::Error>() {
+            Some(_) => AppError::from(err),
+            None => AppError::from_domain_or_db(err),
+        })?
         .ok_or_else(|| {
             AppError::bad_request(
                 "La práctica todavía no tiene una versión publicada: publicala para recibir entregas.",

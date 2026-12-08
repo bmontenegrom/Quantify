@@ -44,6 +44,8 @@ export async function refreshInstruments() {
 
 export function renderInstrumentsPage() {
   ensureMagnitudesList();
+  const archived = managedCourses().find((c) => c.id === state.instrumentCourseId)?.active === false;
+  document.querySelector("#instruments-view")?.toggleAttribute("data-archived", archived);
   renderInstrumentDirectory();
   if (!instrumentWorkspace) return;
 
@@ -75,7 +77,7 @@ export function renderInstrumentsPage() {
         <h3>Datos del instrumento</h3>
         ${renderInstrumentProfileForm(item)}
       </section>
-      <section class="panel workspace-panel">
+      <section class="panel workspace-panel open-only">
         <h3>Nueva escala</h3>
         ${renderScaleForm(null, item.id)}
       </section>
@@ -132,7 +134,7 @@ function renderInstrumentDirectory() {
       <td><strong>${item.scales.length}</strong></td>
       <td class="directory-actions">
         <button type="button" data-instrument-open data-instrument-id="${escapeHtml(item.id)}">Editar</button>
-        <button type="button" class="btn-danger" data-instrument-delete data-instrument-id="${escapeHtml(item.id)}">Eliminar</button>
+        <button type="button" class="btn-danger open-only" data-instrument-delete data-instrument-id="${escapeHtml(item.id)}">Eliminar</button>
       </td>
     </tr>
   `);
@@ -141,11 +143,11 @@ function renderInstrumentDirectory() {
   const exportImportBar = `
     <div class="detail-actions instrument-toolbar">
       <button type="button" id="instrument-export-btn">Exportar JSON</button>
-      <button type="button" id="instrument-import-btn">Importar JSON</button>
+      <button type="button" id="instrument-import-btn" class="open-only">Importar JSON</button>
       <input type="file" id="instrument-import-file" accept=".json,application/json" class="hidden" />
       <span id="instrument-import-status" class="submission-meta"></span>
     </div>
-    <div class="panel instrument-new-panel">
+    <div class="panel instrument-new-panel open-only">
       <h3>Nuevo instrumento</h3>
       <form id="new-instrument-form" class="detail-form detail-form-grid">
         <input name="course_id" type="hidden" value="${escapeHtml(courseId)}" />
@@ -213,7 +215,7 @@ function renderInstrumentProfileForm(item) {
       <label>Magnitud <input name="quantity" value="${escapeHtml(item.quantity)}" required list="${MAGNITUDES_LIST}" /></label>
       <label>Unidad <input name="unit" value="${escapeHtml(item.unit)}" required /></label>
       <div class="detail-actions">
-        <button type="submit">Guardar cambios</button>
+        <button type="submit" class="open-only">Guardar cambios</button>
         <span class="submission-meta">${escapeHtml(state.instrumentActionStatus)}</span>
       </div>
     </form>
@@ -283,8 +285,8 @@ function renderScalesList(item) {
         <td>${scale.full_scale != null ? format(scale.full_scale) : "-"}</td>
         <td>${escapeHtml(scale.unit)}</td>
         <td class="directory-actions">
-          <button type="button" data-edit-scale data-scale-id="${escapeHtml(scale.id)}">${state.editingScaleId === scale.id ? "Cerrar" : "Editar"}</button>
-          <button type="button" class="btn-danger" data-delete-scale data-scale-id="${escapeHtml(scale.id)}">Eliminar</button>
+          <button type="button" class="open-only" data-edit-scale data-scale-id="${escapeHtml(scale.id)}">${state.editingScaleId === scale.id ? "Cerrar" : "Editar"}</button>
+          <button type="button" class="btn-danger open-only" data-delete-scale data-scale-id="${escapeHtml(scale.id)}">Eliminar</button>
         </td>
       </tr>
     `;

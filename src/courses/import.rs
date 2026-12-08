@@ -176,7 +176,7 @@ async fn other_group(
     Ok(names.into_iter().next())
 }
 
-async fn in_group(
+pub(super) async fn in_group(
     conn: &mut SqliteConnection,
     group_id: &str,
     user_id: &str,

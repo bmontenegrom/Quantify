@@ -644,7 +644,6 @@ async fn group_course(
     group_id: &str,
 ) -> Result<String, AppError> {
     require_staff(state, headers).await?;
-    require_open_group(state, group_id).await?;
     found(
         db::course_of_group(&state.pool, group_id).await?,
         "grupo no encontrado",

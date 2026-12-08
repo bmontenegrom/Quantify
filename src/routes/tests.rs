@@ -1040,6 +1040,7 @@ async fn a_manager_archives_a_course_and_its_structure_freezes() {
     let student = app.login(STUDENT).await;
     let student_id = app.user_id(&admin, STUDENT.0).await;
     let newcomer = app.new_student(&teacher, "nuevo@quantify.local").await;
+    let outsider = app.login(("nuevo@quantify.local", "clave-segura")).await;
     app.new_user(&admin, "ayudante@quantify.local", "docente")
         .await;
     let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
@@ -1097,18 +1098,23 @@ async fn a_manager_archives_a_course_and_its_structure_freezes() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
         assert!(body.to_string().contains("archivado"), "{uri}: {body}");
     }
-    for (uri, body) in [
+    for (uri, body, allowed) in [
         (
             format!("/academic/groups/{group_id}/practice-subgroup"),
             json!({ "practice_id": "p1-partes", "subgroup_number": 2 }),
+            &student,
         ),
         (
             format!("/academic/groups/{group_id}/subgroups/1/name"),
             json!({ "name": "Los Ohmios" }),
+            &teacher,
         ),
     ] {
-        let (status, body) = app.post(&uri, &student, body).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+        let (status, answer) = app.post(&uri, allowed, body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {answer}");
+        assert!(answer.to_string().contains("archivado"), "{uri}: {answer}");
+        let (status, answer) = app.post(&uri, &outsider, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
     }
     let (status, component) = app
         .post(

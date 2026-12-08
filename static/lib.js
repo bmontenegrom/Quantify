@@ -180,6 +180,7 @@ export function allGroups(academic) {
       ...group,
       courseId: course.id,
       courseCanManage: course.can_manage,
+      courseActive: course.active !== false,
       courseName: course.name,
       courseTerm: course.term,
     })),
@@ -190,7 +191,7 @@ export function studentGroups(academic, studentId) {
   return academic.courses.flatMap((course) =>
     course.groups
       .filter((group) => group.members.some((member) => member.id === studentId))
-      .map((group) => ({ ...group, courseName: course.name, courseTerm: course.term })),
+      .map((group) => ({ ...group, courseActive: course.active !== false, courseName: course.name, courseTerm: course.term })),
   );
 }
 

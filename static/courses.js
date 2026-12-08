@@ -448,7 +448,8 @@ async function toggleCourseArchived(course) {
   if (archive && !window.confirm(`¿Archivar "${course.name}"? Queda congelado: nadie entrega ni cambia grupos, inscripciones, prácticas ni instrumentos; las entregas se pueden seguir corrigiendo.`)) return;
   try {
     state.courseActionStatus = "";
-    await postJson(`/api/academic/courses/${course.id}`, { name: course.name, term: course.term, active: !archive });
+    const form = new FormData(courseWorkspace.querySelector("#course-profile-form"));
+    await postJson(`/api/academic/courses/${course.id}`, { name: form.get("name"), term: form.get("term"), active: !archive });
     state.courseActionStatus = archive ? "Curso archivado" : "Curso reactivado";
     await refreshAcademic(state.courseActionStatus);
   } catch (error) {
