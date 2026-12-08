@@ -3,14 +3,19 @@ use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use super::{ensure_default_group, Course};
+use crate::users::{AuthUser, Role};
 
 pub async fn duplicate_course(
     pool: &SqlitePool,
+    user: &AuthUser,
     source_id: &str,
     name: &str,
     term: &str,
-) -> anyhow::Result<Course> {
+) -> anyhow::Result<Option<Course>> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if !manages_source_institute(&mut tx, user, source_id).await? {
+        return Ok(None);
+    }
     let id = Uuid::new_v4().to_string();
     let now = Utc::now();
     sqlx::query(
@@ -118,7 +123,28 @@ pub async fn duplicate_course(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(course)
+    Ok(Some(course))
+}
+
+async fn manages_source_institute(
+    conn: &mut SqliteConnection,
+    user: &AuthUser,
+    course_id: &str,
+) -> anyhow::Result<bool> {
+    match user.role {
+        Role::Admin => return Ok(true),
+        Role::Estudiante => return Ok(false),
+        Role::Docente => {}
+    }
+    let row: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM courses c JOIN institute_staff s ON s.institute_id = c.institute_id \
+         WHERE c.id = ?1 AND s.user_id = ?2 AND s.manager = 1",
+    )
+    .bind(course_id)
+    .bind(&user.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.is_some())
 }
 
 async fn ids(

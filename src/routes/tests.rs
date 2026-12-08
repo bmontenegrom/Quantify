@@ -4976,6 +4976,49 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
 }
 
 #[tokio::test]
+async fn duplicating_rechecks_the_institute_manager_inside_the_transaction() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let source = app.new_course(TEACHER.0).await;
+    let manager_id = app.new_user(&admin, "jefe@quantify.local", "docente").await;
+    sqlx::query("UPDATE institute_staff SET manager = 1 WHERE user_id = ?1")
+        .bind(&manager_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let manager = db::AuthUser {
+        id: manager_id.clone(),
+        username: "jefe".into(),
+        email: None,
+        display_name: "Jefe".into(),
+        role: db::Role::Docente,
+        document: None,
+    };
+    let copy = db::duplicate_course(&app.pool, &manager, &source, "Copia", "2027")
+        .await
+        .unwrap();
+    assert!(copy.is_some());
+    sqlx::query("UPDATE institute_staff SET manager = 0 WHERE user_id = ?1")
+        .bind(&manager_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM courses")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let denied = db::duplicate_course(&app.pool, &manager, &source, "Copia", "2028")
+        .await
+        .unwrap();
+    assert!(denied.is_none());
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM courses")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
 async fn duplicating_a_course_without_general_creates_it_once() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;

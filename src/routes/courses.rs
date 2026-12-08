@@ -283,9 +283,10 @@ pub(super) async fn duplicate_course(
     }
     not_blank(&input.name, "nombre es requerido")?;
     not_blank(&input.term, "periodo es requerido")?;
-    Ok(Json(
-        db::duplicate_course(&state.pool, &id, &input.name, &input.term).await?,
-    ))
+    match db::duplicate_course(&state.pool, &user, &id, &input.name, &input.term).await? {
+        Some(course) => Ok(Json(course)),
+        None => Err(forbidden()),
+    }
 }
 
 const INSTITUTE_TAKEN: &str = "ya existe un instituto con ese nombre";
