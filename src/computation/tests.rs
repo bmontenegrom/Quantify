@@ -1724,6 +1724,25 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
             "No tenés un subgrupo asignado para esta práctica. Pedile al docente que te asigne un subgrupo."
         );
     }
+    sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+        .bind(&course.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let err = db::set_user_default_subgroup(
+        &mut pool.acquire().await.unwrap(),
+        &student.id,
+        &group.id,
+        Some(4),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.to_string(), db::ARCHIVED_COURSE_STUDENT);
+    sqlx::query("UPDATE courses SET active = 1 WHERE id = ?1")
+        .bind(&course.id)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         db::set_user_default_subgroup(
             &mut pool.acquire().await.unwrap(),
@@ -1742,6 +1761,21 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
         err.to_string(),
         "Tu subgrupo asignado para esta práctica es el 4, no el 3. Revisá el subgrupo del formulario y volvé a entregar: lo que cargaste queda guardado como borrador."
     );
+    let set_active = |active: bool| {
+        sqlx::query("UPDATE courses SET active = ?1 WHERE id = ?2")
+            .bind(active)
+            .bind(course.id.clone())
+            .execute(&pool)
+    };
+    set_active(false).await.unwrap();
+    let err = create_form_submission(&pool, &student, mk(Some(4)))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().starts_with("El curso está archivado"),
+        "{err}"
+    );
+    set_active(true).await.unwrap();
     let partner = db::create_user(
         &pool,
         db::CreateUser {

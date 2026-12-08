@@ -1,7 +1,7 @@
 use super::{
     chosen_institute, current_user, email_taken, found, group_course, is_valid_email, not_blank,
-    require_admin, require_course_manager, require_course_staff, require_manager, require_staff,
-    unique_name, validate_password, Health, SharedState,
+    require_admin, require_course_manager, require_course_staff, require_manager,
+    require_open_group, require_staff, unique_name, validate_password, Health, SharedState,
 };
 use crate::{db, error::AppError};
 use axum::{
@@ -383,7 +383,9 @@ pub(super) async fn create_group(
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
     Ok(Json(
-        db::create_group(&state.pool, &course_id, input).await?,
+        db::create_group(&state.pool, &course_id, input)
+            .await
+            .map_err(AppError::from_domain_or_db)?,
     ))
 }
 
@@ -452,7 +454,8 @@ pub(super) async fn add_course_member(
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
     db::add_course_member(&state.pool, &course_id, input)
-        .await?
+        .await
+        .map_err(AppError::from_domain_or_db)?
         .ok_or_else(|| AppError::not_found("estudiante no encontrado"))?;
     Ok(Json(Health { status: "ok" }))
 }
@@ -529,7 +532,9 @@ pub(super) async fn set_practice_subgroup(
     let practice_id = input.practice_id.clone();
     let requested = input.subgroup_number;
     if let Some(assignment) =
-        db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input).await?
+        db::set_practice_subgroup_assignment(&state.pool, &group_id, &user.id, input)
+            .await
+            .map_err(AppError::from_domain_or_db)?
     {
         return Ok(Json(Some(assignment)));
     }
@@ -594,6 +599,14 @@ pub(super) async fn set_subgroup_name(
             "solo los integrantes del subgrupo o el docente pueden ponerle nombre",
         ));
     }
+    if user.role.is_staff() {
+        require_open_group(&state, &group_id).await?;
+    } else {
+        let mut conn = state.pool.acquire().await?;
+        crate::courses::ensure_group_open_for_student(&mut conn, &group_id)
+            .await
+            .map_err(AppError::from_domain_or_db)?;
+    }
     if input.name.trim().chars().count() > 40 {
         return Err(AppError::bad_request(
             "el nombre del subgrupo puede tener hasta 40 caracteres",
@@ -628,7 +641,10 @@ pub(super) async fn enable_course_practice(
     {
         return Err(AppError::bad_request("la practica es de otro instituto"));
     }
-    if !db::enable_course_practice(&state.pool, &course_id, input).await? {
+    if !db::enable_course_practice(&state.pool, &course_id, input)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
         return Err(AppError::bad_request(
             "Solo se puede habilitar una practica publicada (no un borrador ni una archivada).",
         ));
@@ -643,7 +659,10 @@ pub(super) async fn disable_course_practice(
     Json(input): Json<db::SetCoursePractice>,
 ) -> Result<Json<Health>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
-    if !db::disable_course_practice(&state.pool, &course_id, &input.practice_id).await? {
+    if !db::disable_course_practice(&state.pool, &course_id, &input.practice_id)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
         return Err(AppError::not_found("practica no habilitada en el curso"));
     }
     Ok(Json(Health { status: "ok" }))

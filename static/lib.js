@@ -170,12 +170,17 @@ export function studentCourses(academic, studentId) {
   );
 }
 
+export function openCourses(academic) {
+  return (academic?.courses ?? []).filter((course) => course.active !== false);
+}
+
 export function allGroups(academic) {
   return academic.courses.flatMap((course) =>
     course.groups.map((group) => ({
       ...group,
       courseId: course.id,
       courseCanManage: course.can_manage,
+      courseActive: course.active !== false,
       courseName: course.name,
       courseTerm: course.term,
     })),
@@ -186,18 +191,18 @@ export function studentGroups(academic, studentId) {
   return academic.courses.flatMap((course) =>
     course.groups
       .filter((group) => group.members.some((member) => member.id === studentId))
-      .map((group) => ({ ...group, courseName: course.name, courseTerm: course.term })),
+      .map((group) => ({ ...group, courseActive: course.active !== false, courseName: course.name, courseTerm: course.term })),
   );
 }
 
 export function availableCoursesForStudent(academic, studentId) {
   const currentCourses = new Set(studentCourses(academic, studentId).map((course) => course.id));
-  return academic.courses.filter((course) => course.can_manage && !currentCourses.has(course.id));
+  return openCourses(academic).filter((course) => course.can_manage && !currentCourses.has(course.id));
 }
 
 export function availableGroupsForStudent(academic, studentId) {
   const currentGroups = new Set(studentGroups(academic, studentId).map((group) => group.id));
-  return studentCourses(academic, studentId).flatMap((course) =>
+  return studentCourses(academic, studentId).filter((course) => course.active !== false).flatMap((course) =>
     course.groups
       .filter((group) => !currentGroups.has(group.id))
       .map((group) => ({ ...group, courseName: course.name, courseTerm: course.term })),

@@ -120,7 +120,7 @@ export function renderStudentEnrollmentPanel(student) {
       <div>
         <strong>Cursos actuales</strong>
         <div class="chips">
-          ${currentCourses.map((course) => `<span class="chip">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span>${course.can_manage ? `<button type="button" class="btn-danger" data-unenroll data-course-id="${escapeHtml(course.id)}">Dar de baja</button>` : ""}`).join("") || `<span class="chip">Sin cursos</span>`}
+          ${currentCourses.map((course) => `<span class="chip">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span>${course.can_manage && course.active !== false ? `<button type="button" class="btn-danger" data-unenroll data-course-id="${escapeHtml(course.id)}">Dar de baja</button>` : ""}`).join("") || `<span class="chip">Sin cursos</span>`}
         </div>
       </div>
 
@@ -151,7 +151,7 @@ export function renderStudentEnrollmentPanel(student) {
                     (group) => `
                       <div class="inline-row">
                         <span class="chip">${escapeHtml(group.courseName)} - ${escapeHtml(group.name)}</span>
-                        ${group.name === "General" ? "" : `<button type="button" class="btn-danger" data-remove-group-member data-group-id="${escapeHtml(group.id)}" data-student-id="${escapeHtml(student.id)}">Quitar</button>`}
+                        ${group.name === "General" || !group.courseActive ? "" : `<button type="button" class="btn-danger" data-remove-group-member data-group-id="${escapeHtml(group.id)}" data-student-id="${escapeHtml(student.id)}">Quitar</button>`}
                       </div>
                     `,
                   )

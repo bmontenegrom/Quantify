@@ -153,9 +153,10 @@ pub async fn create_form_submission(
     };
     write_submission(pool, &row, &prepared).await?;
 
-    db::submission_detail(pool, &id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+    db::submission_detail(pool, &id).await?.ok_or_else(|| {
+        anyhow::Error::from(sqlx::Error::RowNotFound)
+            .context("no se pudo leer la entrega recien creada")
+    })
 }
 
 async fn resolve_subgroup(
@@ -243,6 +244,12 @@ async fn write_submission(
     prepared: &Prepared,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if db::course_archived(&mut tx, row.course_id).await? {
+        anyhow::bail!(
+            "El curso está archivado: ya no se aceptan entregas. \
+             Lo que cargaste queda guardado como borrador."
+        );
+    }
     if db::is_unenrolled_student(&mut tx, row.course_id, row.user_id).await? {
         anyhow::bail!(
             "No estás inscripto en el curso: no podés entregar. \
@@ -586,7 +593,10 @@ pub async fn update_form_submission(
 
     db::submission_detail(pool, submission_id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega editada"))
+        .ok_or_else(|| {
+            anyhow::Error::from(sqlx::Error::RowNotFound)
+                .context("no se pudo leer la entrega editada")
+        })
 }
 
 async fn rewrite_submission(
@@ -597,6 +607,7 @@ async fn rewrite_submission(
     student_comment: Option<&str>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    db::ensure_submission_course_open(&mut tx, submission_id).await?;
     sqlx::query(
         "UPDATE submissions SET analysis_json = ?2, measurement_meta_json = ?3, \
          student_comment = ?4 WHERE id = ?1",

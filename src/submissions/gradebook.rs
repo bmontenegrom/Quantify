@@ -201,7 +201,7 @@ pub async fn gradebook_for_user(
             FROM courses c
             JOIN lab_groups g ON g.course_id = c.id
             JOIN group_members gm ON gm.group_id = g.id
-            WHERE gm.user_id = ?1 AND c.active = 1
+            WHERE gm.user_id = ?1
             ORDER BY c.term DESC, c.name
             "#,
         )

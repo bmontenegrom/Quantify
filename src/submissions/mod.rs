@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use std::collections::HashMap;
 use std::path::Path;
 use uuid::Uuid;
@@ -207,7 +207,10 @@ pub async fn create_submission(
     submission_detail(pool, &id)
         .await?
         .map(Some)
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+        .ok_or_else(|| {
+            anyhow::Error::from(sqlx::Error::RowNotFound)
+                .context("no se pudo leer la entrega recien creada")
+        })
 }
 
 async fn insert_csv_submission(
@@ -219,6 +222,9 @@ async fn insert_csv_submission(
     submitted_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if crate::courses::course_archived(&mut tx, &submission.course_id).await? {
+        anyhow::bail!("El curso está archivado: ya no se aceptan entregas.");
+    }
     if crate::courses::is_unenrolled_student(
         &mut tx,
         &submission.course_id,
@@ -270,7 +276,8 @@ async fn insert_csv_submission(
     .await?
     .rows_affected();
     if inserted == 0 {
-        anyhow::bail!("no se pudo crear la entrega {id}");
+        return Err(anyhow::Error::from(sqlx::Error::RowNotFound)
+            .context(format!("no se pudo crear la entrega {id}")));
     }
     sqlx::query(
         "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
@@ -735,6 +742,25 @@ pub async fn has_report_for_practice(
     Ok(row.is_some())
 }
 
+pub(crate) async fn ensure_submission_course_open(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+) -> anyhow::Result<()> {
+    let active: Option<bool> = sqlx::query_scalar(
+        "SELECT c.active FROM submissions s \
+         LEFT JOIN lab_groups g ON g.id = s.group_id \
+         JOIN courses c ON c.id = COALESCE(s.course_id, g.course_id) \
+         WHERE s.id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if active == Some(false) {
+        anyhow::bail!("El curso fue archivado: ya no podés modificar esta entrega.");
+    }
+    Ok(())
+}
+
 pub async fn add_report_member(
     pool: &SqlitePool,
     submission_id: &str,
@@ -742,6 +768,7 @@ pub async fn add_report_member(
     force_accept: bool,
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
+    ensure_submission_course_open(&mut tx, submission_id).await?;
     let exists: Option<(i64,)> = sqlx::query_as(
         r#"
         SELECT 1
@@ -809,6 +836,7 @@ pub async fn remove_report_member(
     user_id: &str,
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
+    ensure_submission_course_open(&mut tx, submission_id).await?;
     let removed =
         sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
             .bind(submission_id)
@@ -859,6 +887,7 @@ pub async fn update_report_meta(
     subgroup_number: Option<i64>,
 ) -> anyhow::Result<Option<SubmissionDetail>> {
     let mut tx = crate::db::begin_write(pool).await?;
+    ensure_submission_course_open(&mut tx, submission_id).await?;
     let current: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
         "SELECT practice_id, group_id, subgroup_number FROM submissions WHERE id = ?1",
     )
@@ -1180,8 +1209,12 @@ pub async fn save_student_results(
     pool: &SqlitePool,
     submission_id: &str,
     results: &[StudentResultInput],
+    by_student: bool,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if by_student {
+        ensure_submission_course_open(&mut tx, submission_id).await?;
+    }
     save_student_results_in(&mut tx, submission_id, results).await?;
     tx.commit().await?;
     Ok(())
@@ -1222,6 +1255,7 @@ pub async fn save_student_results_in(
 
 pub async fn delete_submission(pool: &SqlitePool, id: &str) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
+    ensure_submission_course_open(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
         .execute(&mut *tx)
@@ -1461,6 +1495,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_archived_course_rejects_a_csv_submission_at_write_time() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let csv = "x,y\n1,2\n2,4\n3,6\n";
+        let err = create_submission(
+            &pool,
+            dir.path(),
+            NewSubmission {
+                submitted_by_user_id: student.id.clone(),
+                course_id: COURSE.into(),
+                group_id: GROUP.into(),
+                practice_id: "p1-estadistica".into(),
+                file_name: "medidas.csv".into(),
+                csv_content: csv.into(),
+                analysis: crate::analysis::analyze_csv(csv).unwrap(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "El curso está archivado: ya no se aceptan entregas."
+        );
+    }
+
+    #[tokio::test]
+    async fn an_archived_course_stays_in_the_student_gradebook() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let books = gradebook_for_user(&pool, &student).await.unwrap();
+        let book = books.into_iter().find(|b| b.course.id == COURSE).unwrap();
+        assert!(!book.course.active);
+    }
+
+    #[tokio::test]
     async fn a_csv_submission_is_pinned_to_the_current_version() {
         let (pool, dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
@@ -1593,6 +1672,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn writes_recheck_the_course_inside_their_transaction() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let teacher = find_user(&pool, TEACHER).await;
+        let id = make_submission(&pool, dir.path(), &student.id).await;
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let archived = |result: anyhow::Result<()>| {
+            assert!(result.unwrap_err().to_string().contains("archivado"));
+        };
+
+        archived(save_student_results(&pool, &id, &[], true).await);
+        archived(delete_submission(&pool, &id).await.map(drop));
+        archived(
+            add_report_member(&pool, &id, &teacher.id, false)
+                .await
+                .map(drop),
+        );
+        archived(
+            remove_report_member(&pool, &id, &student.id)
+                .await
+                .map(drop),
+        );
+        archived(
+            update_report_meta(&pool, &id, None, Some(2))
+                .await
+                .map(drop),
+        );
+        save_student_results(&pool, &id, &[], false).await.unwrap();
+        assert!(submission_detail(&pool, &id).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
     async fn student_results_save_read_and_replace() {
         let (pool, dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
@@ -1620,6 +1735,7 @@ mod tests {
                     u_expanded: None,
                 },
             ],
+            true,
         )
         .await
         .unwrap();
@@ -1643,6 +1759,7 @@ mod tests {
                 value: 12.0,
                 u_expanded: Some(0.7),
             }],
+            true,
         )
         .await
         .unwrap();
@@ -1666,6 +1783,7 @@ mod tests {
                     u_expanded: Some(0.1),
                 },
             ],
+            true,
         )
         .await
         .unwrap();
@@ -1692,6 +1810,7 @@ mod tests {
                 value: 1.0,
                 u_expanded: None,
             }],
+            true,
         )
         .await
         .unwrap();

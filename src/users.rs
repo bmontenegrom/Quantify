@@ -528,6 +528,7 @@ pub async fn set_user_default_subgroup(
         Some((None,)) if subgroup_number.is_none() => return Ok(SubgroupChoice::Saved),
         Some((None,)) => {}
     }
+    crate::courses::ensure_group_open_for_student(conn, group_id).await?;
     let updated = sqlx::query(
         r#"
         UPDATE group_members SET subgroup_number = ?3

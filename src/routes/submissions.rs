@@ -133,7 +133,14 @@ pub(super) async fn create_submission(
     };
 
     let created = db::create_submission(&state.pool, &state.upload_dir, submission)
-        .await?
+        .await
+        .map_err(|err| {
+            if err.is::<std::io::Error>() || err.is::<serde_json::Error>() {
+                AppError::from(err)
+            } else {
+                AppError::from_domain_or_db(err)
+            }
+        })?
         .ok_or_else(|| {
             AppError::bad_request(
                 "La práctica todavía no tiene una versión publicada: publicala para recibir entregas.",
@@ -261,7 +268,9 @@ pub(super) async fn cancel_submission(
         return Err(AppError::bad_request(message));
     }
 
-    db::delete_submission(&state.pool, &id).await?;
+    db::delete_submission(&state.pool, &id)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -319,7 +328,9 @@ pub(super) async fn set_student_results(
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     computation::check_student_result_symbols(&definition, &body.results)
         .map_err(AppError::bad_request)?;
-    db::save_student_results(&state.pool, &id, &body.results).await?;
+    db::save_student_results(&state.pool, &id, &body.results, !is_teacher)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     let updated = db::submission_detail(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
@@ -440,19 +451,10 @@ pub(super) async fn decline_invitation(
 }
 
 async fn ensure_course_open(state: &SharedState, submission_id: &str) -> Result<(), AppError> {
-    let active: Option<bool> = sqlx::query_scalar(
-        "SELECT COALESCE(c.active, 1) FROM submissions s \
-         LEFT JOIN courses c ON c.id = s.course_id WHERE s.id = ?1",
-    )
-    .bind(submission_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    if active == Some(false) {
-        return Err(AppError::bad_request(
-            "El curso fue archivado: ya no podés modificar esta entrega.",
-        ));
-    }
-    Ok(())
+    let mut conn = state.pool.acquire().await?;
+    db::ensure_submission_course_open(&mut conn, submission_id)
+        .await
+        .map_err(AppError::from_domain_or_db)
 }
 
 pub(super) async fn submission_members(
@@ -502,7 +504,9 @@ pub(super) async fn remove_submission_member(
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
     require_submission_staff(&state, &headers, &id).await?;
     ensure_course_open(&state, &id).await?;
-    let removed = db::remove_report_member(&state.pool, &id, &body.user_id).await?;
+    let removed = db::remove_report_member(&state.pool, &id, &body.user_id)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     if !removed {
         return Err(AppError::not_found("miembro no encontrado en este informe"));
     }

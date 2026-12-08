@@ -540,6 +540,20 @@ async fn require_course_manager(
     Ok(user)
 }
 
+async fn require_open_course(state: &SharedState, course_id: &str) -> Result<(), AppError> {
+    let mut conn = state.pool.acquire().await?;
+    crate::courses::ensure_course_open(&mut conn, course_id)
+        .await
+        .map_err(AppError::from_domain_or_db)
+}
+
+async fn require_open_group(state: &SharedState, group_id: &str) -> Result<(), AppError> {
+    let mut conn = state.pool.acquire().await?;
+    crate::courses::ensure_group_course_open(&mut conn, group_id)
+        .await
+        .map_err(AppError::from_domain_or_db)
+}
+
 async fn chosen_institute(
     state: &SharedState,
     requested: Option<String>,

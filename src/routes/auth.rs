@@ -228,7 +228,8 @@ pub(super) async fn update_profile(
                 group_id,
                 input.default_subgroup_number,
             )
-            .await?
+            .await
+            .map_err(AppError::from_domain_or_db)?
             {
                 db::SubgroupChoice::Saved => {}
                 db::SubgroupChoice::Unavailable => {

@@ -134,6 +134,9 @@ impl AppError {
     /// assert_eq!(domain.message(), "la practica no existe");
     /// let db = AppError::from_domain_or_db(sqlx::Error::RowNotFound.into());
     /// assert_eq!(db.into_response().status().as_u16(), 500);
+    /// let wrapped = anyhow::Error::from(sqlx::Error::RowNotFound).context("entrega perdida");
+    /// let wrapped = AppError::from_domain_or_db(wrapped);
+    /// assert_eq!(wrapped.into_response().status().as_u16(), 500);
     /// ```
     pub fn from_domain_or_db(err: anyhow::Error) -> Self {
         if err.downcast_ref::<sqlx::Error>().is_some() {
