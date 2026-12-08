@@ -1055,6 +1055,17 @@ async fn a_manager_archives_a_course_and_its_structure_freezes() {
     let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
     let course_uri = format!("/academic/courses/{course_id}");
     let archive = |active: bool| json!({ "name": "Física", "term": "2026", "active": active });
+    let instrument = json!({ "course_id": course_id, "name": "Regla", "kind": "analogico", "quantity": "longitud", "unit": "cm" });
+    let scale = json!({ "label": "1 mm", "step": 1.0, "b_model": "resolucion", "unit": "mm" });
+    let (_, created) = app.post("/instruments", &teacher, instrument.clone()).await;
+    let instrument_uri = format!("/instruments/{}", created["id"].as_str().unwrap());
+    let (_, created) = app
+        .post(&format!("{instrument_uri}/scales"), &teacher, scale.clone())
+        .await;
+    let scale_uri = format!(
+        "{instrument_uri}/scales/{}",
+        created["id"].as_str().unwrap()
+    );
 
     let (status, _) = app.post(&course_uri, &helper, archive(false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -1089,15 +1100,35 @@ async fn a_manager_archives_a_course_and_its_structure_freezes() {
             json!({ "user_id": student_id }),
         ),
         (
-            "/instruments".to_string(),
-            json!({ "course_id": course_id, "name": "Regla", "kind": "analogico", "quantity": "longitud", "unit": "cm" }),
+            format!("/academic/groups/{group_id}/members"),
+            json!({ "user_id": newcomer }),
         ),
+        (
+            format!("/academic/groups/{group_id}/subgroups"),
+            json!({ "assignments": [{ "user_id": student_id, "subgroup_number": 2 }] }),
+        ),
+        ("/instruments".to_string(), instrument.clone()),
+        (instrument_uri.clone(), instrument),
+        (
+            "/instruments/import".to_string(),
+            json!({ "course_id": course_id, "instruments": [] }),
+        ),
+        (format!("{instrument_uri}/scales"), scale.clone()),
+        (scale_uri.clone(), scale),
     ];
     for (uri, body) in &frozen {
         let (status, body) = app.post(uri, &teacher, body.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
         assert!(body.to_string().contains("archivado"), "{uri}: {body}");
     }
+    for uri in [&scale_uri, &instrument_uri] {
+        let (status, body) = app.delete(uri, &teacher).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+        assert!(body.to_string().contains("archivado"), "{uri}: {body}");
+    }
+    let (status, body) = app.import_ods(&teacher, &course_id, false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("archivado"), "{body}");
     for (uri, body, allowed) in [
         (
             format!("/academic/groups/{group_id}/practice-subgroup"),

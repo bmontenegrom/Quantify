@@ -10,7 +10,11 @@ import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
 export function renderGroupDirectory() {
   if (!groupDirectory || !state.academic) return;
-  const groups = allGroups({ courses: openCourses(state.academic) });
+  const archivedCount = allGroups(state.academic).filter((group) => !group.courseActive).length;
+  const groups = allGroups(state.showArchivedCourses ? state.academic : { courses: openCourses(state.academic) });
+  const archivedToggle = archivedCount
+    ? `<label class="checkbox-field"><input type="checkbox" id="group-show-archived" ${state.showArchivedCourses ? "checked" : ""} /> Mostrar archivados (${archivedCount})</label>`
+    : "";
 
   const rows = groups.map(
     (group) => `
@@ -19,7 +23,7 @@ export function renderGroupDirectory() {
           <strong>${escapeHtml(group.name)}</strong>
         </td>
         <td>
-          <strong>${escapeHtml(group.courseName)}</strong>
+          <strong>${escapeHtml(group.courseName)}</strong>${group.courseActive ? "" : ` <span class="chip">Archivado</span>`}
           <div class="submission-meta">${escapeHtml(group.courseTerm)}</div>
         </td>
         <td>
@@ -41,7 +45,7 @@ export function renderGroupDirectory() {
       </tr>`,
   );
 
-  groupDirectory.innerHTML = rows.length
+  groupDirectory.innerHTML = archivedToggle + (rows.length
     ? `
         <div class="data-table-wrap">
           <table class="data-table">
@@ -61,7 +65,12 @@ export function renderGroupDirectory() {
           </table>
         </div>
       `
-    : `<p class="submission-meta">No hay grupos creados.</p>`;
+    : `<p class="submission-meta">${archivedCount ? "Todos los grupos son de cursos archivados." : "No hay grupos creados."}</p>`);
+
+  groupDirectory.querySelector("#group-show-archived")?.addEventListener("change", (event) => {
+    state.showArchivedCourses = event.currentTarget.checked;
+    renderGroupDirectory();
+  });
 
   groupDirectory.querySelectorAll("[data-group-open]").forEach((button) => {
     button.addEventListener("click", () => openGroupWorkspace(button.dataset.groupId));
@@ -116,7 +125,7 @@ export function renderGroupsPage() {
       ${renderGroupSubgroupsPanel(group)}
     </section>
 
-    <section class="panel workspace-panel open-only" id="group-board">
+    <section class="panel workspace-panel" id="group-board">
       ${renderGroupBoard(group)}
     </section>
 

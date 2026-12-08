@@ -65,6 +65,7 @@ function currentSubgroup(course, group, userId) {
 export function renderGroupBoard(group) {
   const b = boardFor(group);
   const course = courseOf(group);
+  const frozen = course?.active === false;
   const count = group.subgroup_count ?? 0;
   const names = group.subgroup_names ?? {};
   const practices = course?.practices ?? [];
@@ -77,9 +78,9 @@ export function renderGroupBoard(group) {
     const isException = b.practiceId && now != null && now !== usual;
     const pending = b.moves.has(member.id);
     return `
-      <article class="board-card${pending ? " pending" : ""}" draggable="${!b.saving}" data-board-user="${escapeHtml(member.id)}">
+      <article class="board-card${pending ? " pending" : ""}" draggable="${!b.saving && !frozen}" data-board-user="${escapeHtml(member.id)}">
         <label>
-          <input type="checkbox" data-board-select="${escapeHtml(member.id)}" ${b.selected.has(member.id) ? "checked" : ""} />
+          <input type="checkbox" class="open-only" data-board-select="${escapeHtml(member.id)}" ${b.selected.has(member.id) ? "checked" : ""} />
           ${escapeHtml(member.display_name)}
         </label>
         ${isException ? `<span class="chip">excepción</span>` : ""}
@@ -95,7 +96,7 @@ export function renderGroupBoard(group) {
         <header>
           <strong>${title}</strong>
           <span class="submission-meta">${members.length}</span>
-          <button type="button" data-board-target="${n ?? ""}" ${b.saving ? "disabled" : ""}>Mover acá</button>
+          <button type="button" class="open-only" data-board-target="${n ?? ""}" ${b.saving ? "disabled" : ""}>Mover acá</button>
         </header>
         ${members.map(card).join("") || `<p class="submission-meta">—</p>`}
       </section>`;
@@ -113,18 +114,18 @@ export function renderGroupBoard(group) {
             .join("")}
         </select>
       </label>
-      <button type="button" data-board-distribute ${b.practiceId || b.saving ? "disabled" : ""}>Repartir</button>
-      <button type="button" data-board-save ${b.moves.size && !b.saving ? "" : "disabled"}>Guardar cambios</button>
-      <button type="button" data-board-discard ${b.moves.size && !b.saving ? "" : "disabled"}>Descartar</button>
+      <button type="button" class="open-only" data-board-distribute ${b.practiceId || b.saving ? "disabled" : ""}>Repartir</button>
+      <button type="button" class="open-only" data-board-save ${b.moves.size && !b.saving ? "" : "disabled"}>Guardar cambios</button>
+      <button type="button" class="open-only" data-board-discard ${b.moves.size && !b.saving ? "" : "disabled"}>Descartar</button>
       <span class="submission-meta" data-board-status>${escapeHtml(b.status)}</span>
     </div>
-    <p class="submission-meta">Marcá estudiantes y apretá "Mover acá" en el subgrupo de destino, o arrastralos.${
+    <p class="submission-meta open-only">Marcá estudiantes y apretá "Mover acá" en el subgrupo de destino, o arrastralos.${
       b.practiceId ? " En esta práctica, llevar a alguien a su subgrupo habitual o a «Sin asignar» quita la excepción." : ""
     }</p>
     <div class="board-columns">${columns.map(column).join("")}</div>
     ${
       outside.length
-        ? `<div class="board-add">
+        ? `<div class="board-add open-only">
             <label>
               Agregar estudiantes del curso
               <select multiple size="${Math.min(6, outside.length)}" data-board-add-select>

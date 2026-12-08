@@ -1724,6 +1724,25 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
             "No tenés un subgrupo asignado para esta práctica. Pedile al docente que te asigne un subgrupo."
         );
     }
+    sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+        .bind(&course.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let err = db::set_user_default_subgroup(
+        &mut pool.acquire().await.unwrap(),
+        &student.id,
+        &group.id,
+        Some(4),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.to_string(), db::ARCHIVED_COURSE);
+    sqlx::query("UPDATE courses SET active = 1 WHERE id = ?1")
+        .bind(&course.id)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         db::set_user_default_subgroup(
             &mut pool.acquire().await.unwrap(),
