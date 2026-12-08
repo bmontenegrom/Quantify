@@ -6,11 +6,13 @@ use uuid::Uuid;
 use crate::db::Practice;
 use crate::users::{AuthUser, Role};
 
+mod duplicate;
 mod group;
 mod import;
 mod institute;
 mod subgroup;
 
+pub use duplicate::*;
 pub use group::*;
 pub use import::*;
 pub use institute::*;

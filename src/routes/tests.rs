@@ -4695,3 +4695,228 @@ async fn a_student_only_sees_the_practices_of_their_courses() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn an_institute_manager_duplicates_a_course_without_its_students() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (source, group) = app.course_with_student(&teacher).await;
+    let pool = &app.pool;
+    let exec = |sql: &'static str| async move {
+        sqlx::query(sql).execute(pool).await.unwrap();
+    };
+    sqlx::query(
+        "UPDATE lab_groups SET subgroup_count = 6, group_type = 'recuperatorio' WHERE id = ?1",
+    )
+    .bind(&group)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO subgroup_names (group_id, number, name, updated_at) VALUES (?1, 1, 'Mesa A', 'x')",
+    )
+    .bind(&group)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO instruments (id, course_id, name, kind, quantity, unit, created_at) \
+         VALUES ('inst-orig', ?1, 'Tester', 'digital', 'V', 'V', 'x')",
+    )
+    .bind(&source)
+    .execute(pool)
+    .await
+    .unwrap();
+    exec(
+        "INSERT INTO instrument_scales (id, instrument_id, label, full_scale, step, b_model, \
+         u_cal_pct, u_cal_fixed, unit, position, created_at) \
+         VALUES ('esc-orig', 'inst-orig', '20 V', 20, 0.01, 'fabricante', 0.5, 0.02, 'V', 3, 'x')",
+    )
+    .await;
+    exec("UPDATE course_practices SET enabled = 0").await;
+    sqlx::query(
+        "INSERT INTO grade_components (id, course_id, kind, name, max_points, weight_points, created_at) \
+         VALUES ('nota', ?1, 'parcial', 'P1', 10, 10, 'x')",
+    )
+    .bind(&source)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE courses SET active = 0, submission_edit_hours = 7, acceptance_window_hours = 9 WHERE id = ?1")
+        .bind(&source)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let url = format!("/academic/courses/{source}/duplicate");
+    let body = json!({ "name": " Física ", "term": " 2027 " });
+    let (status, _) = app.post(&url, &teacher, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    app.new_user(&admin, "plano@quantify.local", "docente")
+        .await;
+    let plain = app.login(("plano@quantify.local", "clave-segura")).await;
+    let (status, _) = app.post(&url, &plain, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let student = app.login(STUDENT).await;
+    let (status, _) = app.post(&url, &student, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(
+            "/academic/courses/no-existe/duplicate",
+            &admin,
+            body.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for blank in [
+        json!({ "name": " ", "term": "2027" }),
+        json!({ "name": "F", "term": "" }),
+    ] {
+        let (status, _) = app.post(&url, &admin, blank).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    let (status, copy) = app.post(&url, &admin, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    assert_eq!(copy["name"], "Física");
+    assert_eq!(copy["term"], "2027");
+    assert_eq!(copy["active"], true);
+    assert_eq!(copy["submission_edit_hours"], 7.0);
+    assert_eq!(copy["acceptance_window_hours"], 9.0);
+    assert_eq!(copy["institute_id"], "instituto");
+    let copy = copy["id"].as_str().unwrap().to_string();
+
+    let rows = |sql: &'static str, course: String| async move {
+        sqlx::query_as::<_, (String, i64, String)>(sql)
+            .bind(course)
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    };
+    let groups = "SELECT name, subgroup_count, group_type FROM lab_groups WHERE course_id = ?1 ORDER BY name";
+    let copied = rows(groups, copy.clone()).await;
+    assert_eq!(copied, rows(groups, source.clone()).await);
+    assert_eq!(copied.iter().filter(|g| g.0 == "General").count(), 1);
+    assert!(copied.contains(&("Grupo 1".into(), 6, "recuperatorio".into())));
+    let practices = "SELECT practice_id, enabled, '' FROM course_practices WHERE course_id = ?1";
+    assert_eq!(
+        rows(practices, copy.clone()).await,
+        vec![("p1-partes".into(), 0, "".into())]
+    );
+    let staff =
+        "SELECT user_id, manager, '' FROM course_staff WHERE course_id = ?1 ORDER BY user_id";
+    let copied_staff = rows(staff, copy.clone()).await;
+    assert_eq!(copied_staff, rows(staff, source.clone()).await);
+    assert!(copied_staff.iter().any(|s| s.1 == 1));
+
+    let scales =
+        "SELECT i.id, i.name, s.id, s.label, s.full_scale, s.step, s.b_model, s.u_cal_pct, \
+                  s.u_cal_fixed, s.unit, s.position FROM instruments i \
+                  JOIN instrument_scales s ON s.instrument_id = i.id WHERE i.course_id = ?1";
+    type Scale = (
+        String,
+        String,
+        String,
+        String,
+        f64,
+        f64,
+        String,
+        f64,
+        f64,
+        String,
+        i64,
+    );
+    let scale = |course: String| async move {
+        sqlx::query_as::<_, Scale>(scales)
+            .bind(course)
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    };
+    let (original, copied) = (scale(source.clone()).await, scale(copy.clone()).await);
+    assert_eq!(copied.len(), 1);
+    let (o, c) = (&original[0], &copied[0]);
+    assert!(o.0 != c.0 && o.2 != c.2);
+    assert_eq!(
+        (&o.1, &o.3, o.4, o.5, &o.6, o.7, o.8, &o.9, o.10),
+        (&c.1, &c.3, c.4, c.5, &c.6, c.7, c.8, &c.9, c.10)
+    );
+
+    let count = |sql: &'static str| {
+        let copy = copy.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .bind(copy)
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM course_members WHERE course_id = ?1").await,
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM group_members m JOIN lab_groups g ON g.id = m.group_id WHERE g.course_id = ?1").await,
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM subgroup_names n JOIN lab_groups g ON g.id = n.group_id WHERE g.course_id = ?1").await,
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM grade_components WHERE course_id = ?1").await,
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM practice_subgroup_assignments WHERE course_id = ?1").await,
+        0
+    );
+
+    let manager_id = app.user_id(&admin, "plano@quantify.local").await;
+    let (status, _) = app
+        .post(
+            "/academic/institutes/instituto/staff",
+            &admin,
+            json!({ "user_id": manager_id, "manager": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, again) = app.post(&url, &plain, body).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+}
+
+#[tokio::test]
+async fn duplicating_a_course_without_general_creates_it_once() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let (status, course) = app
+        .post(
+            "/academic/courses",
+            &admin,
+            json!({ "name": "Vacío", "term": "2026", "institute_id": "instituto" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{course}");
+    let source = course["id"].as_str().unwrap();
+    sqlx::query("DELETE FROM lab_groups WHERE course_id = ?1")
+        .bind(source)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, copy) = app
+        .post(
+            &format!("/academic/courses/{source}/duplicate"),
+            &admin,
+            json!({ "name": "Vacío", "term": "2027" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM lab_groups WHERE course_id = ?1")
+        .bind(copy["id"].as_str().unwrap())
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(names, vec!["General".to_string()]);
+}

@@ -255,6 +255,38 @@ pub(super) async fn create_course(
     Ok(Json(db::create_course(&state.pool, input).await?))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct DuplicateCourse {
+    name: String,
+    term: String,
+}
+
+pub(super) async fn duplicate_course(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<DuplicateCourse>,
+) -> Result<Json<db::Course>, AppError> {
+    let user = require_staff(&state, &headers).await?;
+    if !db::course_exists(&state.pool, &id).await? {
+        return Err(AppError::not_found("curso no encontrado"));
+    }
+    if user.role != crate::users::Role::Admin {
+        let institute = db::institute_of_course(&state.pool, &id).await?;
+        let managed = db::managed_institutes(&state.pool, &user).await?;
+        if !institute.is_some_and(|i| managed.contains(&i)) {
+            return Err(AppError::forbidden(
+                "solo quien administra el instituto duplica el curso",
+            ));
+        }
+    }
+    not_blank(&input.name, "nombre es requerido")?;
+    not_blank(&input.term, "periodo es requerido")?;
+    Ok(Json(
+        db::duplicate_course(&state.pool, &id, &input.name, &input.term).await?,
+    ))
+}
+
 const INSTITUTE_TAKEN: &str = "ya existe un instituto con ese nombre";
 
 pub(super) async fn create_institute(
