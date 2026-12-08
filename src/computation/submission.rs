@@ -243,6 +243,12 @@ async fn write_submission(
     prepared: &Prepared,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if db::course_archived(&mut tx, row.course_id).await? {
+        anyhow::bail!(
+            "El curso está archivado: ya no se aceptan entregas. \
+             Lo que cargaste queda guardado como borrador."
+        );
+    }
     if db::is_unenrolled_student(&mut tx, row.course_id, row.user_id).await? {
         anyhow::bail!(
             "No estás inscripto en el curso: no podés entregar. \

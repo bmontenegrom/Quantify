@@ -444,19 +444,10 @@ pub(super) async fn decline_invitation(
 }
 
 async fn ensure_course_open(state: &SharedState, submission_id: &str) -> Result<(), AppError> {
-    let active: Option<bool> = sqlx::query_scalar(
-        "SELECT COALESCE(c.active, 1) FROM submissions s \
-         LEFT JOIN courses c ON c.id = s.course_id WHERE s.id = ?1",
-    )
-    .bind(submission_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    if active == Some(false) {
-        return Err(AppError::bad_request(
-            "El curso fue archivado: ya no podés modificar esta entrega.",
-        ));
-    }
-    Ok(())
+    let mut conn = state.pool.acquire().await?;
+    db::ensure_submission_course_open(&mut conn, submission_id)
+        .await
+        .map_err(AppError::from_domain_or_db)
 }
 
 pub(super) async fn submission_members(

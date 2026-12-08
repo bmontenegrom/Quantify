@@ -214,15 +214,22 @@ pub async fn add_course_member(
 
 pub(crate) const ARCHIVED_COURSE: &str = "El curso está archivado: reactivalo para hacer cambios.";
 
-pub(crate) async fn ensure_course_open(
+pub(crate) async fn course_archived(
     conn: &mut sqlx::SqliteConnection,
     course_id: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let active: Option<bool> = sqlx::query_scalar("SELECT active FROM courses WHERE id = ?1")
         .bind(course_id)
         .fetch_optional(&mut *conn)
         .await?;
-    if active == Some(false) {
+    Ok(active == Some(false))
+}
+
+pub(crate) async fn ensure_course_open(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+) -> anyhow::Result<()> {
+    if course_archived(conn, course_id).await? {
         anyhow::bail!(ARCHIVED_COURSE);
     }
     Ok(())

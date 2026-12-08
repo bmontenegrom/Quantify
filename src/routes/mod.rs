@@ -541,28 +541,17 @@ async fn require_course_manager(
 }
 
 async fn require_open_course(state: &SharedState, course_id: &str) -> Result<(), AppError> {
-    let active: Option<bool> = sqlx::query_scalar("SELECT active FROM courses WHERE id = ?1")
-        .bind(course_id)
-        .fetch_optional(&state.pool)
-        .await?;
-    archived_course_error(active)
+    let mut conn = state.pool.acquire().await?;
+    crate::courses::ensure_course_open(&mut conn, course_id)
+        .await
+        .map_err(AppError::from_domain_or_db)
 }
 
 async fn require_open_group(state: &SharedState, group_id: &str) -> Result<(), AppError> {
-    let active: Option<bool> = sqlx::query_scalar(
-        "SELECT c.active FROM lab_groups g JOIN courses c ON c.id = g.course_id WHERE g.id = ?1",
-    )
-    .bind(group_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    archived_course_error(active)
-}
-
-fn archived_course_error(active: Option<bool>) -> Result<(), AppError> {
-    if active == Some(false) {
-        return Err(AppError::bad_request(crate::courses::ARCHIVED_COURSE));
-    }
-    Ok(())
+    let mut conn = state.pool.acquire().await?;
+    crate::courses::ensure_group_course_open(&mut conn, group_id)
+        .await
+        .map_err(AppError::from_domain_or_db)
 }
 
 async fn chosen_institute(

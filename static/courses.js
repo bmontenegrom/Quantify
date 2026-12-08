@@ -184,6 +184,7 @@ export function renderCoursesPage() {
   }
 
   courseWorkspace.toggleAttribute("data-can-manage", Boolean(course.can_manage));
+  courseWorkspace.toggleAttribute("data-archived", course.active === false);
   courseWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>
@@ -213,7 +214,7 @@ export function renderCoursesPage() {
         <h3>Datos del curso</h3>
         ${renderCourseProfileForm(course)}
       </section>
-      <section class="panel workspace-panel">
+      <section class="panel workspace-panel open-only">
         <h3>Nuevo grupo</h3>
         ${renderCourseGroupForm(course)}
       </section>
@@ -224,7 +225,7 @@ export function renderCoursesPage() {
       ${renderCourseStaffPanel(course)}
     </section>
 
-    <section class="panel workspace-panel manager-only">
+    <section class="panel workspace-panel manager-only open-only">
       <h3>Importar inscriptos</h3>
       <p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
       <form id="course-import-form" class="detail-form compact">
@@ -342,7 +343,7 @@ export function renderCourseDirectory(allCourses) {
         </table>
       </div>
     `
-    : `<p class="submission-meta">No hay cursos creados.</p>`);
+    : `<p class="submission-meta">${archivedCount ? "Todos los cursos están archivados." : "No hay cursos creados."}</p>`);
 
   courseCatalog.querySelector("#course-show-archived")?.addEventListener("change", (event) => {
     state.showArchivedCourses = event.currentTarget.checked;
@@ -495,7 +496,7 @@ function renderCoursePracticesPanel(course) {
           ${practice.status === "archivada" ? '<span class="practice-state practice-state--archivada" title="No admite entregas ni la ven los estudiantes; se restaura desde Prácticas">Archivada</span>' : ""}
         </td>
         <td class="directory-actions">
-          <button type="button" class="btn-danger manager-only" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
+          <button type="button" class="btn-danger manager-only open-only" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
         </td>
       </tr>
     `,
@@ -506,7 +507,7 @@ function renderCoursePracticesPanel(course) {
         ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
         : `<p class="submission-meta">No hay practicas habilitadas.</p>`
     }
-    <form id="course-practice-form" class="detail-form compact manager-only">
+    <form id="course-practice-form" class="detail-form compact manager-only open-only">
       <input name="course_id" type="hidden" value="${escapeHtml(course.id)}" />
       <label>
         Habilitar practica

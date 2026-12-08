@@ -219,6 +219,9 @@ async fn insert_csv_submission(
     submitted_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if crate::courses::course_archived(&mut tx, &submission.course_id).await? {
+        anyhow::bail!("El curso está archivado: ya no se aceptan entregas.");
+    }
     if crate::courses::is_unenrolled_student(
         &mut tx,
         &submission.course_id,
@@ -1485,6 +1488,37 @@ mod tests {
             .find(|s| s.student.id == student.id)
             .unwrap();
         assert!((summary.total_points - 4.0).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn an_archived_course_rejects_a_csv_submission_at_write_time() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let csv = "x,y\n1,2\n2,4\n3,6\n";
+        let err = create_submission(
+            &pool,
+            dir.path(),
+            NewSubmission {
+                submitted_by_user_id: student.id.clone(),
+                course_id: COURSE.into(),
+                group_id: GROUP.into(),
+                practice_id: "p1-estadistica".into(),
+                file_name: "medidas.csv".into(),
+                csv_content: csv.into(),
+                analysis: crate::analysis::analyze_csv(csv).unwrap(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "El curso está archivado: ya no se aceptan entregas."
+        );
     }
 
     #[tokio::test]

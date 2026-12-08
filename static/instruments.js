@@ -7,11 +7,15 @@ import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
 import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile } from "./lib.js";
 import { selectView } from "./navigation.js";
 
-const managedCourses = () => openCourses(state.academic).filter((c) => c.can_manage);
+const managedCourses = () => {
+  const managed = (state.academic?.courses ?? []).filter((c) => c.can_manage);
+  const open = openCourses({ courses: managed });
+  return [...open, ...managed.filter((c) => !open.includes(c))];
+};
 
 export function renderInstrumentCourseOptions() {
   const options = managedCourses()
-    .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${escapeHtml(c.term)})</option>`)
+    .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${escapeHtml(c.term)})${c.active === false ? " (archivado)" : ""}</option>`)
     .join("");
   instrumentCourseFilter.innerHTML = options;
   if (!managedCourses().some((c) => c.id === state.instrumentCourseId)) {

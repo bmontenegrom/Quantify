@@ -10,6 +10,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8206", dbName: "quantify-archivar
   await page.click(`[data-course-open][data-course-id="${COURSE}"]`);
   await page.click("#course-archive-toggle");
   await page.waitForFunction(() => document.querySelector("#course-archive-toggle")?.textContent === "Reactivar curso");
+  assert(!(await page.locator("#course-group-form").isVisible()), "el curso archivado no debía ofrecer Nuevo grupo");
+  assert(!(await page.locator("#course-import-form").isVisible()), "el curso archivado no debía ofrecer importar inscriptos");
 
   step("docente: el curso sale de la lista y vuelve con Mostrar archivados");
   await page.click("#course-workspace-back");

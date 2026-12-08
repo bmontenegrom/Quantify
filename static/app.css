@@ -2144,7 +2144,8 @@ button.back-link {
 
 :root:not([data-can-manage]) .manager-only,
 [data-course-scope]:not([data-can-manage]) .manager-only,
-:root:not([data-is-admin]) .admin-only {
+:root:not([data-is-admin]) .admin-only,
+[data-archived] .open-only {
   display: none !important;
 }
 
