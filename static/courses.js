@@ -475,7 +475,8 @@ function toggleDuplicateForm(course) {
   const form = courseWorkspace.querySelector("#course-duplicate-form");
   if (state.courseDuplicate?.courseId === course.id) {
     state.courseDuplicate = null;
-    form.reset();
+    form.elements.name.value = `${course.name} (copia)`;
+    form.elements.term.value = course.term;
     form.classList.add("hidden");
     return;
   }
@@ -503,6 +504,8 @@ async function duplicateCourse(event, course) {
     if (state.activeCourseId === course.id) {
       state.courseActionStatus = error.message;
       renderCoursesPage();
+    } else {
+      adminStatus.textContent = `No se pudo duplicar "${course.name}": ${error.message}`;
     }
     return;
   }
@@ -516,6 +519,7 @@ async function duplicateCourse(event, course) {
     await refreshAcademic("Curso duplicado");
   } catch (error) {
     adminStatus.textContent = `Curso duplicado, pero no se pudo actualizar la vista: ${error.message}`;
+    renderCoursesPage();
   }
 }
 

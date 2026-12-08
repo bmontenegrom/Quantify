@@ -1,6 +1,6 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::db::Practice;
@@ -409,18 +409,29 @@ pub async fn is_course_staff(
             .bind(&user.id)
             .fetch_optional(pool)
             .await?;
-    Ok(row.is_some() || manages_course_institute(pool, user, course_id).await?)
+    Ok(row.is_some()
+        || manages_course_institute(&mut *pool.acquire().await?, user, course_id).await?)
 }
 
-async fn manages_course_institute(
-    pool: &SqlitePool,
+pub async fn manages_course_institute(
+    conn: &mut SqliteConnection,
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    match institute_of_course(pool, course_id).await? {
-        Some(institute) => is_institute_manager(pool, user, &institute).await,
-        None => Ok(false),
+    match user.role {
+        Role::Admin => return Ok(true),
+        Role::Estudiante => return Ok(false),
+        Role::Docente => {}
     }
+    let row: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM courses c JOIN institute_staff s ON s.institute_id = c.institute_id \
+         WHERE c.id = ?1 AND s.user_id = ?2 AND s.manager = 1",
+    )
+    .bind(course_id)
+    .bind(&user.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.is_some())
 }
 
 pub async fn is_course_manager(
@@ -433,7 +444,7 @@ pub async fn is_course_manager(
     }
     Ok(user.role == crate::users::Role::Docente
         && (staff_manager_flag(pool, course_id, &user.id).await? == Some(true)
-            || manages_course_institute(pool, user, course_id).await?))
+            || manages_course_institute(&mut *pool.acquire().await?, user, course_id).await?))
 }
 
 async fn course_id_of(

@@ -275,9 +275,7 @@ pub(super) async fn duplicate_course(
             return Err(AppError::not_found("curso no encontrado"));
         }
     } else {
-        let institute = db::institute_of_course(&state.pool, &id).await?;
-        let managed = db::managed_institutes(&state.pool, &user).await?;
-        if !institute.is_some_and(|i| managed.contains(&i)) {
+        if !db::manages_course_institute(&mut *state.pool.acquire().await?, &user, &id).await? {
             return Err(forbidden());
         }
     }

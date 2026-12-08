@@ -269,9 +269,10 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     "Datos del curso" (`POST /academic/courses/{id}/duplicate`); el permiso se revalida dentro de la
     transacción. Se piden nombre y periodo. Se puede duplicar un curso archivado y el nuevo nace
     activo, con las mismas horas de edición y ventana de aceptación. Se copian los grupos (nombre,
-    cantidad de subgrupos y tipo; General no se duplica), las prácticas publicadas del curso con su
-    estado habilitada o deshabilitada (las archivadas o en borrador no), los instrumentos con todas
-    sus escalas y el personal con su marca de administrador. No se copian alumnos, integrantes,
+    cantidad de subgrupos y tipo; General se copia como cualquier otro y nunca queda repetido), las
+    prácticas publicadas del curso con su estado habilitada o deshabilitada (las archivadas o en
+    borrador no), los instrumentos con todas sus escalas y el personal con su marca de
+    administrador. No se copian alumnos, integrantes,
     nombres de subgrupo, asignaciones, entregas ni notas (los componentes de nota quedan para la
     PR 25).
 
