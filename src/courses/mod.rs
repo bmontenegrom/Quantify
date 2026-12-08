@@ -419,7 +419,13 @@ pub async fn manages_course_institute(
     course_id: &str,
 ) -> anyhow::Result<bool> {
     match user.role {
-        Role::Admin => return Ok(true),
+        Role::Admin => {
+            let row: Option<i64> = sqlx::query_scalar("SELECT 1 FROM courses WHERE id = ?1")
+                .bind(course_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+            return Ok(row.is_some());
+        }
         Role::Estudiante => return Ok(false),
         Role::Docente => {}
     }

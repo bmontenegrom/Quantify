@@ -514,6 +514,7 @@ async function duplicateCourse(event, course) {
   if (state.activeCourseId === course.id) {
     state.activeCourseId = copy.id;
     state.courseActionStatus = "Curso duplicado";
+    state.courseStaffStatus = "";
   }
   try {
     await refreshAcademic("Curso duplicado");

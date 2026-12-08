@@ -4976,7 +4976,7 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
 }
 
 #[tokio::test]
-async fn duplicating_rechecks_the_institute_manager_inside_the_transaction() {
+async fn duplicate_course_rejects_a_former_institute_manager() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
     let source = app.new_course(TEACHER.0).await;

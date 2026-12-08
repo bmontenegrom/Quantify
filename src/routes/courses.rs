@@ -270,15 +270,6 @@ pub(super) async fn duplicate_course(
     let user = require_staff(&state, &headers).await?;
     let forbidden = || AppError::forbidden("solo quien administra el instituto duplica el curso");
     let admin = user.role == crate::users::Role::Admin;
-    if admin {
-        if !db::course_exists(&state.pool, &id).await? {
-            return Err(AppError::not_found("curso no encontrado"));
-        }
-    } else {
-        if !db::manages_course_institute(&mut *state.pool.acquire().await?, &user, &id).await? {
-            return Err(forbidden());
-        }
-    }
     not_blank(&input.name, "nombre es requerido")?;
     not_blank(&input.term, "periodo es requerido")?;
     match db::duplicate_course(&state.pool, &user, &id, &input.name, &input.term).await? {
