@@ -7102,30 +7102,32 @@ fn the_changes_compare_the_effective_k_and_name_the_part() {
             vec!["Cambia el factor de cobertura k".to_string()]
         )
     );
-    let own = def(None, vec![part("a", Some(1.5)), part("b", None)]);
-    assert_eq!(
-        compare(&base, &own),
-        (
-            DraftChangeKind::Structural,
-            vec!["Cambia el factor de cobertura k de la parte Parte a".to_string()]
-        )
-    );
-    let in_a = |k: Option<f64>, b: Option<f64>| PracticeDefinition {
+    let empty_a = def(None, vec![part("a", Some(1.5)), part("b", None)]);
+    assert_eq!(compare(&base, &empty_a), (DraftChangeKind::None, vec![]));
+    let in_a = |k: Option<f64>, a: Option<f64>, b: Option<f64>| PracticeDefinition {
         sections: vec![crate::practices::PracticeSection {
             id: "s".into(),
             part_id: Some("a".into()),
             quantities: vec!["x".into()],
             ..Default::default()
         }],
-        ..def(k, vec![part("a", Some(1.5)), part("b", b)])
+        ..def(k, vec![part("a", a), part("b", b)])
     };
-    let unused = compare(&in_a(None, Some(3.0)), &in_a(Some(3.0), Some(3.0)));
+    assert_eq!(
+        compare(&in_a(None, None, None), &in_a(None, Some(1.5), None)),
+        (
+            DraftChangeKind::Structural,
+            vec!["Cambia el factor de cobertura k de la parte Parte a".to_string()]
+        )
+    );
+    let a = Some(1.5);
+    let unused = compare(&in_a(None, a, Some(3.0)), &in_a(Some(3.0), a, Some(3.0)));
     assert_eq!(unused, (DraftChangeKind::None, vec![]));
-    let empty_b = compare(&in_a(None, None), &in_a(Some(3.0), None));
+    let empty_b = compare(&in_a(None, a, None), &in_a(Some(3.0), a, None));
     assert_eq!(empty_b, (DraftChangeKind::None, vec![]));
     let shared = compare(
-        &def(None, vec![part("a", Some(1.5))]),
-        &def(Some(3.0), vec![part("a", Some(1.5))]),
+        &def(None, vec![part("a", a)]),
+        &def(Some(3.0), vec![part("a", a)]),
     );
     assert_eq!(shared.0, DraftChangeKind::Structural);
 }

@@ -128,7 +128,7 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
             q.given_k = crate::uncertainty::DEFAULT_K;
         }
     }
-    let filled = |p: &&super::PracticePart| has_content(&definition.part_view(p));
+    let filled = |p: &&super::PracticePart| definition.part_has_content(p);
     let inherited = definition
         .parts
         .iter()
