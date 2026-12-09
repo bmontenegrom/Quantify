@@ -983,6 +983,7 @@ async fn seeded_p3_formulas_compute() {
         &Default::default(),
         &m3,
         None,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let tau_t = a3
@@ -1172,6 +1173,7 @@ async fn seeded_fluidos2_populates_and_computes() {
         def.x_formula.as_deref().unwrap(),
         def.y_formula.as_deref().unwrap(),
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
 

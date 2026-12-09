@@ -234,6 +234,7 @@ fn check_student_result_symbols_accepts_finals_and_per_run() {
         display_symbols: Default::default(),
         current_version: None,
         determinations: None,
+        expansion: None,
     };
     let sr = |symbol: &str| db::StudentResultInput {
         symbol: symbol.into(),
@@ -305,6 +306,7 @@ fn reg(
         x,
         y,
         measurements,
+        crate::uncertainty::DEFAULT_K,
     )
 }
 
@@ -348,7 +350,15 @@ fn type_b_in(scale: &InstrumentScale, unit: &str, value: f64) -> (f64, Vec<Strin
         ..measurement("x", &[value])
     };
     let scales = HashMap::from([("s1".to_string(), scale.clone())]);
-    let analysis = compute(&[q], &[], &scales, &[m], None).unwrap();
+    let analysis = compute(
+        &[q],
+        &[],
+        &scales,
+        &[m],
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
     (analysis.quantities[0].result.u_b, analysis.warnings)
 }
 
@@ -446,6 +456,7 @@ fn the_type_b_is_converted_to_the_unit_of_the_quantity() {
             ..measurement("x", &[])
         }],
         None,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(
@@ -525,7 +536,15 @@ fn compute_propagates_q_l_a_b() {
         measurement("a", &[3.0]),
         measurement("b", &[4.0]),
     ];
-    let analysis = compute(&quantities, &results, &HashMap::new(), &measurements, None).unwrap();
+    let analysis = compute(
+        &quantities,
+        &results,
+        &HashMap::new(),
+        &measurements,
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
     assert_eq!(analysis.quantities.len(), 3);
     let q_l = &analysis.quantities[0];
     assert_eq!(q_l.symbol, "l");
@@ -557,7 +576,15 @@ fn compute_propagates_uncertainty_to_measurand() {
         measurement("a", &[2.0]),
         measurement("b", &[3.0]),
     ];
-    let analysis = compute(&quantities, &results, &HashMap::new(), &measurements, None).unwrap();
+    let analysis = compute(
+        &quantities,
+        &results,
+        &HashMap::new(),
+        &measurements,
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
     let q_l = &analysis.quantities[0];
     assert!(close(q_l.result.u_a, 1.0, 1e-12));
     let q = &analysis.derived[0];
@@ -569,7 +596,15 @@ fn compute_propagates_uncertainty_to_measurand() {
 #[test]
 fn compute_warns_on_missing_readings() {
     let quantities = vec![quantity("l")];
-    let analysis = compute(&quantities, &[], &HashMap::new(), &[], None).unwrap();
+    let analysis = compute(
+        &quantities,
+        &[],
+        &HashMap::new(),
+        &[],
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
     assert_eq!(analysis.warnings.len(), 1);
     assert!(analysis.warnings[0].contains("no tiene lecturas"));
 }
@@ -2219,6 +2254,7 @@ fn compute_regresion_uses_pi_and_sqrt_in_axis_formulas() {
         "2*pi*f",
         "math::sqrt(a)",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let reg = analysis.regression.unwrap();
@@ -2268,6 +2304,7 @@ fn compute_regresion_shared_scalar_measurand_and_point_result() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(close(
@@ -2319,6 +2356,7 @@ fn compute_regresion_aggregates_use_endpoints_measurands_and_chain() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let val = |sym: &str| {
@@ -2362,6 +2400,7 @@ fn compute_regresion_aggregate_non_finite_warns() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(!a.aggregates[0].value.is_finite());
@@ -2409,6 +2448,7 @@ fn compute_regresion_aggregate_endpoints_use_own_series_not_contexts() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let val = |sym: &str| {
@@ -2466,6 +2506,7 @@ fn compute_regresion_aggregate_endpoint_misalignment_warns_only_if_referenced() 
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(
@@ -2506,6 +2547,7 @@ fn intermediate_can_use_shared_scalar_across_points() {
         "D",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert_eq!(a.regression.unwrap().points, vec![(0.1, 1.0), (0.2, 2.0)]);
@@ -2542,6 +2584,7 @@ fn shared_scalar_with_multiple_readings_collapses_to_one_value() {
         "D",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap()
     .regression
@@ -3383,7 +3426,15 @@ fn compute_skips_a_result_it_cannot_evaluate_and_keeps_the_rest() {
     let quantities = vec![quantity("l"), quantity("a")];
     let results = vec![result("ok", "l*a"), result("roto", "l*zzz")];
     let measurements = vec![measurement("l", &[2.0]), measurement("a", &[3.0])];
-    let analysis = compute(&quantities, &results, &HashMap::new(), &measurements, None).unwrap();
+    let analysis = compute(
+        &quantities,
+        &results,
+        &HashMap::new(),
+        &measurements,
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
     let symbols: Vec<&str> = analysis.derived.iter().map(|d| d.symbol.as_str()).collect();
     assert_eq!(symbols, ["ok"]);
     assert!(analysis
@@ -3419,6 +3470,7 @@ fn a_point_result_that_uses_a_skipped_result_is_skipped_too() {
         "f",
         "a",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(analysis.derived.is_empty());
@@ -3448,6 +3500,7 @@ fn chained_results_propagate_against_the_inputs() {
         &HashMap::new(),
         &[measurement("x", &[1.0, 2.0, 3.0])],
         None,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let by = |s: &str| a.derived.iter().find(|d| d.symbol == s).unwrap();
@@ -3476,6 +3529,7 @@ fn a_cycle_skips_its_results_with_a_warning() {
         &HashMap::new(),
         &[measurement("x", &[1.0, 2.0])],
         None,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let symbols: Vec<&str> = a.derived.iter().map(|d| d.symbol.as_str()).collect();
@@ -4112,6 +4166,7 @@ fn determinations_match_separate_symbols_and_a_hand_written_average() {
         &HashMap::new(),
         &measurements,
         Some(&d),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
 
@@ -4132,6 +4187,7 @@ fn determinations_match_separate_symbols_and_a_hand_written_average() {
         &HashMap::new(),
         &separate_measurements,
         None,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let by_symbol = |list: &[DerivedComputation], symbol: &str| {
@@ -4179,6 +4235,7 @@ fn determinations_match_separate_symbols_and_a_hand_written_average() {
         &HashMap::new(),
         &measurements,
         Some(&determinations(false)),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(!without_average
@@ -4208,6 +4265,7 @@ fn an_empty_determination_warns_with_its_label() {
             count: 12,
             ..determinations(false)
         }),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(
@@ -4244,6 +4302,7 @@ fn determination_warnings_are_grouped_and_the_average_is_not_blamed_on_one() {
         &HashMap::new(),
         &measurements,
         Some(&determinations(true)),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let about = |needle: &str| -> Vec<&String> {
@@ -4286,6 +4345,7 @@ fn a_quantity_missing_in_every_determination_warns_once() {
             ..measurement("T", &[])
         }],
         Some(&determinations(false)),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let missing: Vec<_> = a
@@ -4315,6 +4375,7 @@ fn an_average_named_after_one_determination_is_not_blamed_on_it() {
             ..measurement("T", &[])
         }],
         Some(&determinations(true)),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let average: Vec<_> = a
@@ -4349,6 +4410,7 @@ fn a_result_named_like_a_generated_symbol_keeps_its_name_and_determination() {
             ..measurement("T", &[])
         }],
         Some(&determinations(false)),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let not_finite: Vec<_> = a
@@ -4376,6 +4438,7 @@ fn a_formula_quoted_in_a_compile_error_shows_the_original_symbols() {
             ..measurement("T", &[])
         }],
         Some(&determinations(false)),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let skipped: Vec<_> = a
@@ -4402,6 +4465,7 @@ fn a_result_named_like_a_generated_symbol_does_not_crash() {
             ..measurement("T", &[])
         }],
         Some(&determinations(false)),
+        crate::uncertainty::DEFAULT_K,
     );
     assert!(analysis.is_ok());
 }
@@ -4439,6 +4503,7 @@ fn a_common_result_can_use_an_average() {
         &HashMap::new(),
         &measurements,
         def.determinations.as_ref(),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let find = |s: &str| a.derived.iter().find(|d| d.symbol == s).unwrap();
@@ -4626,7 +4691,7 @@ async fn a_submission_stores_and_computes_the_fixed_value_not_the_sent_one() {
         .find(|q| q["symbol"] == "L")
         .unwrap();
     assert_eq!(l["result"]["mean"], 1.0);
-    assert_eq!(l["result"]["u_c"], 0.002 / crate::uncertainty::EXPANSION_K);
+    assert_eq!(l["result"]["u_c"], 0.002 / crate::uncertainty::DEFAULT_K);
     let stored: (f64, Option<f64>) = sqlx::query_as(
         "SELECT value, value_u FROM submission_measurements WHERE submission_id = ?1 AND quantity_id = ?2",
     )
@@ -4668,6 +4733,7 @@ fn regression_with(
         "px",
         "py",
         measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap()
 }
@@ -4973,6 +5039,7 @@ fn aggregates_carry_their_uncertainty_against_the_inputs() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let u = |s: &str| a.aggregates.iter().find(|g| g.symbol == s).unwrap().u;
@@ -5021,6 +5088,7 @@ fn an_aggregate_without_uncertainty_is_exact_for_the_next_ones() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let by = |s: &str| a.aggregates.iter().find(|g| g.symbol == s).unwrap();
@@ -5055,6 +5123,7 @@ fn endpoints_that_name_the_same_point_share_their_uncertainty() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     for g in &a.aggregates {
@@ -5098,6 +5167,7 @@ fn intermediate_endpoints_propagate_from_the_point_of_their_run() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let by = |s: &str| a.aggregates.iter().find(|g| g.symbol == s).unwrap();
@@ -5142,6 +5212,7 @@ fn an_aggregate_endpoint_of_an_intermediate_keeps_a_shared_quantity_as_its_mean(
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let zl = &a.aggregates[0];
@@ -5177,6 +5248,7 @@ fn only_an_aggregate_on_a_kink_with_uncertainty_warns_about_the_kink() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(a.aggregates.iter().all(|g| g.u > 0.0));
@@ -5206,6 +5278,7 @@ fn a_result_named_like_an_endpoint_is_not_read_as_a_series() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let g = a.derived.iter().find(|d| d.symbol == "g_first").unwrap();
@@ -5591,6 +5664,7 @@ fn an_axis_takes_the_u_of_its_intermediate() {
         "Q",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let q = intermediate_u(&a, "Q");
@@ -5631,6 +5705,7 @@ fn an_axis_of_magnitudes_propagates_like_a_textbook() {
         "px",
         "a*c",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let u_c = 0.1;
@@ -5797,6 +5872,7 @@ fn an_axis_that_is_not_derivable_names_the_axis() {
         "math::sqrt(px - 1)",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(
@@ -5828,6 +5904,7 @@ fn a_failing_intermediate_warns_once() {
         "Q",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let failing: Vec<&String> = a
@@ -5856,6 +5933,7 @@ fn with_aggregates(
         "px",
         "py",
         measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap()
 }
@@ -5987,6 +6065,7 @@ fn an_endpoint_with_a_single_reading_matches_the_point_result() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let p = a.point_results[0].u[0];
@@ -6051,6 +6130,7 @@ fn an_endpoint_past_a_short_series_pairs_like_the_point_result() {
         "px",
         "py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let p = a.point_results[0].u[2];
@@ -6127,6 +6207,7 @@ fn a_shared_quantity_on_an_axis_cancels_in_the_slope() {
         "px",
         "py*rho",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let reg = a.regression.as_ref().unwrap();
@@ -6155,6 +6236,7 @@ fn a_shared_quantity_on_an_axis_reaches_a_result_through_the_slope() {
         "px",
         "dx*py",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let reg = a.regression.as_ref().unwrap();
@@ -6214,6 +6296,7 @@ fn the_line_moves_with_a_shared_quantity_inside_a_per_replica_intermediate() {
         "px",
         "v",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let reg = a.regression.as_ref().unwrap();
@@ -6244,6 +6327,7 @@ fn a_shared_quantity_the_line_cannot_follow_warns() {
         "px",
         "math::sqrt(py - m)",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(
@@ -6273,6 +6357,7 @@ fn a_shared_quantity_at_a_kink_of_an_axis_warns() {
         "px",
         "math::abs(py - m)",
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(
@@ -6430,6 +6515,7 @@ fn a_warning_in_every_determination_has_no_label() {
         &HashMap::new(),
         &measurements,
         Some(&determinations(false)),
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert!(
@@ -6490,6 +6576,7 @@ fn a_kink_without_uncertainty_does_not_warn() {
             ..measurement("a", &[0.0])
         }],
         None,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert_eq!(analysis.derived[0].u, 0.0);
@@ -6498,4 +6585,208 @@ fn a_kink_without_uncertainty_does_not_warn() {
         "{:?}",
         analysis.warnings
     );
+}
+
+async fn p1_partes_measurements(pool: &SqlitePool) -> Vec<MeasurementInput> {
+    let def = crate::practices::definition(pool, "p1-partes")
+        .await
+        .unwrap()
+        .unwrap();
+    let id = |s: &str| {
+        def.quantities
+            .iter()
+            .find(|q| q.symbol == s)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let m = |s: &str, values: Vec<f64>, given_u| MeasurementInput {
+        quantity_id: id(s),
+        values,
+        given_u,
+        ..Default::default()
+    };
+    vec![
+        m("L", vec![1.0], Some(2.0)),
+        m("t_med", vec![30.0], None),
+        m("T1", vec![2.0, 2.1, 1.9], None),
+        m("T2", vec![2.0, 2.2, 1.9], None),
+    ]
+}
+
+fn expansion(k: f64) -> crate::practices::Expansion {
+    crate::practices::Expansion {
+        mode: "k".into(),
+        k,
+    }
+}
+
+#[tokio::test]
+async fn a_part_with_its_own_k_uses_it_and_the_others_use_the_practice_k() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    let measurements = p1_partes_measurements(&pool).await;
+    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(3.0)))
+        .await
+        .unwrap();
+    let own = Some(&expansion(1.5));
+    assert!(crate::practices::set_config(
+        &pool,
+        "p1-partes",
+        Some("p1-partes-op1"),
+        "expansion",
+        own
+    )
+    .await
+    .unwrap());
+    let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
+    assert_eq!(analysis.k, 3.0);
+    let derived = |k: f64, part: &PartAnalysis| {
+        assert_eq!(part.analysis.k, k, "{}", part.title);
+        assert!(!part.analysis.derived.is_empty());
+        for d in &part.analysis.derived {
+            assert!(close(d.u_expanded, k * d.u, 1e-12), "{}", d.symbol);
+        }
+        for q in &part.analysis.quantities {
+            assert!(
+                close(q.result.u_expanded, k * q.result.u_c, 1e-12),
+                "{}",
+                q.symbol
+            );
+        }
+    };
+    let part = |title: &str| analysis.parts.iter().find(|p| p.title == title).unwrap();
+    derived(1.5, part("Operador 1"));
+    derived(3.0, part("Operador 2"));
+    let gamma = analysis
+        .derived
+        .iter()
+        .find(|d| d.symbol == "gamma")
+        .unwrap();
+    assert!(close(gamma.u_expanded, 3.0 * gamma.u, 1e-12));
+}
+
+#[tokio::test]
+async fn a_given_quantity_turns_its_u_into_u_c_with_its_own_k() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    drop_parts(&pool, "p1-partes").await;
+    let measurements = p1_partes_measurements(&pool).await;
+    let l = |analysis: &FormAnalysis| {
+        let l = analysis
+            .quantities
+            .iter()
+            .find(|q| q.symbol == "L")
+            .unwrap();
+        (l.result.u_c, l.result.u_expanded)
+    };
+    let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
+    assert_eq!(l(&analysis), (1.0, 2.0));
+    sqlx::query("UPDATE practice_quantities SET given_k = 1 WHERE practice_id = 'p1-partes' AND symbol = 'L'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(3.0)))
+        .await
+        .unwrap();
+    let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
+    assert_eq!(l(&analysis), (2.0, 2.0));
+    let g1 = analysis.derived.iter().find(|d| d.symbol == "g1").unwrap();
+    assert!(close(g1.u_expanded, 3.0 * g1.u, 1e-12));
+}
+
+#[tokio::test]
+async fn the_expansion_is_parsed_validated_and_kept_beside_the_determinations() {
+    use crate::practices::PracticeConfig;
+    let parsed = PracticeConfig::parse(r#"{"expansion":{"mode":"k","k":1.96}}"#);
+    assert_eq!(parsed.expansion, Some(expansion(1.96)));
+    assert!(PracticeConfig::parse("{}").expansion.is_none());
+    for k in [1.0, 2.0, 4.0] {
+        assert!(expansion(k).validate().is_ok(), "{k}");
+    }
+    for k in [0.99, 4.01, f64::NAN, f64::INFINITY, -2.0] {
+        assert!(expansion(k).validate().is_err(), "{k}");
+    }
+    let other_mode = crate::practices::Expansion {
+        mode: "t".into(),
+        ..expansion(2.0)
+    };
+    assert!(other_mode.validate().is_err());
+
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    drop_parts(&pool, "p1-partes").await;
+    let determinations = crate::practices::Determinations {
+        count: 3,
+        label: "Medida".into(),
+        average: false,
+        display: Default::default(),
+    };
+    crate::practices::set_determinations(&pool, "p1-partes", None, Some(&determinations))
+        .await
+        .unwrap();
+    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(2.5)))
+        .await
+        .unwrap();
+    let def = crate::practices::definition(&pool, "p1-partes")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((def.k(), def.determinations), (2.5, Some(determinations)));
+    crate::practices::set_config(&pool, "p1-partes", None, "expansion", None::<&()>)
+        .await
+        .unwrap();
+    let def = crate::practices::definition(&pool, "p1-partes")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(def.determinations.is_some() && def.expansion.is_none() && def.k() == 2.0);
+}
+
+#[tokio::test]
+async fn export_and_import_keep_the_k_of_the_practice_parts_and_given_quantities() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(3.0)))
+        .await
+        .unwrap();
+    let own = Some(&expansion(1.5));
+    crate::practices::set_config(&pool, "p1-partes", Some("p1-partes-op1"), "expansion", own)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE practice_quantities SET given_k = 1.5 WHERE practice_id = 'p1-partes' AND symbol = 'L'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut template = crate::practices::export_template(
+        &pool,
+        "p1-partes",
+        crate::practices::ExportSource::Borrador,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    template.name = "Copia".into();
+    let copy = crate::practices::import_template(&pool, &template, "u1")
+        .await
+        .unwrap();
+    let def = crate::practices::definition(&pool, &copy.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(def.k(), 3.0);
+    let ks: Vec<Option<f64>> = def
+        .parts
+        .iter()
+        .map(|p| p.expansion.as_ref().map(|e| e.k))
+        .collect();
+    assert_eq!(ks, [Some(1.5), None, None]);
+    let given_k = |s: &str| {
+        def.quantities
+            .iter()
+            .find(|q| q.symbol == s)
+            .unwrap()
+            .given_k
+    };
+    assert_eq!((given_k("L"), given_k("t_med")), (1.5, 2.0));
 }

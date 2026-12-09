@@ -225,6 +225,9 @@ fn list_changes(
     if published.determinations != draft.determinations {
         changes.push("Cambian las determinaciones".to_string());
     }
+    if published.expansion != draft.expansion {
+        changes.push("Cambia el factor de cobertura k".to_string());
+    }
     diff_items(
         "la parte",
         None,

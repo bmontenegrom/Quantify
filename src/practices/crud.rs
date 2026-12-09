@@ -40,6 +40,7 @@ pub async fn definition_in(
     let Some(row) = row else {
         return Ok(None);
     };
+    let config = super::PracticeConfig::parse(&row.config_json);
     let quantities = quantities_for(conn, practice_id).await?;
     let results = results_for(conn, practice_id).await?;
     let curves = curves_for(conn, practice_id).await?;
@@ -67,7 +68,8 @@ pub async fn definition_in(
             sections,
             display_symbols,
             current_version: row.current_version,
-            determinations: super::PracticeConfig::parse(&row.config_json).determinations,
+            determinations: config.determinations,
+            expansion: config.expansion,
         }
         .with_effective_kinds(),
     ))
@@ -726,7 +728,8 @@ pub async fn update_quantity(
              input_widget = CASE WHEN ?6 = 'tiempo' AND NOT ?7 \
                  THEN COALESCE(?17, input_widget) ELSE 'teclado' END, \
              per_determination = ?18, fixed = ?19, \
-             default_u = CASE WHEN ?20 THEN ?21 ELSE default_u END \
+             default_u = CASE WHEN ?20 THEN ?21 ELSE default_u END, \
+             given_k = COALESCE(?22, given_k) \
          WHERE id = ?1 AND removed = 0",
     )
     .bind(quantity_id)
@@ -750,6 +753,7 @@ pub async fn update_quantity(
     .bind(input.fixed)
     .bind(input.default_u.is_some())
     .bind(input.default_u.flatten())
+    .bind(input.given_k)
     .execute(&mut *tx)
     .await?;
     if result.rows_affected() == 0 {
@@ -914,29 +918,33 @@ pub async fn set_determinations(
     part_id: Option<&str>,
     determinations: Option<&super::Determinations>,
 ) -> anyhow::Result<bool> {
-    let json = super::PracticeConfig {
-        determinations: determinations.cloned(),
-    }
-    .to_json();
-    let result = match part_id {
-        Some(part_id) => {
-            sqlx::query(
-                "UPDATE practice_parts SET config_json = ?3 WHERE id = ?2 AND practice_id = ?1",
-            )
-            .bind(practice_id)
-            .bind(part_id)
-            .bind(&json)
-            .execute(pool)
-            .await?
-        }
-        None => {
-            sqlx::query("UPDATE practices SET config_json = ?2 WHERE id = ?1")
-                .bind(practice_id)
-                .bind(&json)
-                .execute(pool)
-                .await?
-        }
+    set_config(pool, practice_id, part_id, "determinations", determinations).await
+}
+
+pub async fn set_config(
+    pool: &SqlitePool,
+    practice_id: &str,
+    part_id: Option<&str>,
+    key: &str,
+    value: Option<&impl serde::Serialize>,
+) -> anyhow::Result<bool> {
+    let value = value.map(serde_json::to_string).transpose()?;
+    let (table, id, owner) = match part_id {
+        Some(part_id) => ("practice_parts", part_id, "practice_id"),
+        None => ("practices", practice_id, "id"),
     };
+    let result = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {table} SET config_json = CASE WHEN ?4 IS NULL \
+             THEN json_remove(config_json, '$.' || ?3) \
+             ELSE json_set(config_json, '$.' || ?3, json(?4)) END \
+         WHERE id = ?2 AND {owner} = ?1"
+    )))
+    .bind(practice_id)
+    .bind(id)
+    .bind(key)
+    .bind(value)
+    .execute(pool)
+    .await?;
     Ok(result.rows_affected() > 0)
 }
 
@@ -987,7 +995,7 @@ async fn quantities_for(
     Ok(sqlx::query_as::<_, PracticeQuantity>(
         "SELECT id, practice_id, symbol, name, unit, repeated, quantity, position, is_given, \
          replicas_per_point, per_point, has_uncertainty, optional, default_value, slot_count, \
-         label_mode, input_widget, per_determination, fixed, default_u \
+         label_mode, input_widget, per_determination, fixed, default_u, given_k \
          FROM practice_quantities WHERE practice_id = ?1 AND removed = 0 ORDER BY position, symbol",
     )
     .bind(practice_id)
@@ -1012,7 +1020,7 @@ async fn fetch_quantity(pool: &SqlitePool, id: &str) -> anyhow::Result<PracticeQ
     Ok(sqlx::query_as::<_, PracticeQuantity>(
         "SELECT id, practice_id, symbol, name, unit, repeated, quantity, position, is_given, \
          replicas_per_point, per_point, has_uncertainty, optional, default_value, slot_count, \
-         label_mode, input_widget, per_determination, fixed, default_u \
+         label_mode, input_widget, per_determination, fixed, default_u, given_k \
          FROM practice_quantities WHERE id = ?1",
     )
     .bind(id)
@@ -1041,9 +1049,9 @@ pub(super) async fn insert_quantity(
         "INSERT INTO practice_quantities \
          (id, practice_id, symbol, name, unit, repeated, quantity, position, is_given, \
           replicas_per_point, per_point, has_uncertainty, optional, default_value, slot_count, \
-          display_symbol, label_mode, input_widget, per_determination, fixed, default_u) \
+          display_symbol, label_mode, input_widget, per_determination, fixed, default_u, given_k) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
-                 ?20, ?21)",
+                 ?20, ?21, ?22)",
     )
     .bind(&id)
     .bind(practice_id)
@@ -1066,6 +1074,7 @@ pub(super) async fn insert_quantity(
     .bind(input.per_determination)
     .bind(input.fixed)
     .bind(input.default_u.flatten())
+    .bind(input.given_k.unwrap_or(crate::uncertainty::DEFAULT_K))
     .execute(&mut *conn)
     .await?;
     Ok(id)

@@ -51,6 +51,8 @@ pub struct QuantityInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub default_u: Option<Option<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_k: Option<f64>,
 }
 
 impl QuantityInput {
@@ -75,6 +77,9 @@ impl QuantityInput {
         let default_u = self.default_u.flatten();
         if default_u.is_some_and(|u| !(u.is_finite() && u >= 0.0)) {
             return Some("La U fija tiene que ser cero o positiva.");
+        }
+        if self.given_k.is_some_and(|k| !valid_k(k)) {
+            return Some(K_RANGE);
         }
         if !self.fixed {
             return None;
@@ -136,6 +141,7 @@ impl Default for QuantityInput {
             per_determination: false,
             fixed: false,
             default_u: None,
+            given_k: None,
         }
     }
 }
@@ -198,6 +204,54 @@ pub struct PracticeDefinition {
     pub current_version: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
+}
+
+const K_RANGE: &str = "El factor de cobertura k tiene que ser un número de 1 a 4.";
+
+fn valid_k(k: f64) -> bool {
+    (1.0..=4.0).contains(&k)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Expansion {
+    pub mode: String,
+    pub k: f64,
+}
+
+impl Expansion {
+    /// Revisa que sea `{"mode": "k"}` con 1 ≤ k ≤ 4.
+    ///
+    /// ```
+    /// let e = |mode: &str, k| quantify::practices::Expansion { mode: mode.into(), k };
+    /// assert!(e("k", 1.96).validate().is_ok() && e("k", 4.5).validate().is_err() && e("t", 2.0).validate().is_err());
+    /// ```
+    pub fn validate(&self) -> Result<(), String> {
+        if self.mode != "k" {
+            return Err("La incertidumbre expandida solo se configura con un factor k.".into());
+        }
+        if !valid_k(self.k) {
+            return Err(K_RANGE.into());
+        }
+        Ok(())
+    }
+}
+
+impl PracticeDefinition {
+    /// El k con que se expanden las incertidumbres: el configurado o 2.
+    ///
+    /// ```
+    /// use quantify::practices::{Expansion, PracticeDefinition};
+    /// let expansion = Some(Expansion { mode: "k".into(), k: 3.0 });
+    /// assert_eq!(PracticeDefinition::default().k(), 2.0);
+    /// assert_eq!(PracticeDefinition { expansion, ..Default::default() }.k(), 3.0);
+    /// ```
+    pub fn k(&self) -> f64 {
+        self.expansion
+            .as_ref()
+            .map_or(crate::uncertainty::DEFAULT_K, |e| e.k)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,14 +301,16 @@ impl Determinations {
 pub struct PracticeConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
 }
 
 impl PracticeConfig {
     /// Lee el `config_json` guardado; uno vacío o ilegible queda sin configuración.
     ///
     /// ```
-    /// let c = quantify::practices::PracticeConfig::parse(r#"{"determinations":{"count":3,"label":"Medida"}}"#);
-    /// assert_eq!(c.determinations.unwrap().count, 3);
+    /// let c = quantify::practices::PracticeConfig::parse(r#"{"determinations":{"count":3,"label":"Medida"},"expansion":{"mode":"k","k":3}}"#);
+    /// assert_eq!((c.determinations.unwrap().count, c.expansion.unwrap().k), (3, 3.0));
     /// ```
     pub fn parse(json: &str) -> Self {
         serde_json::from_str(json).unwrap_or_default()
@@ -284,6 +340,9 @@ pub struct PracticePart {
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, sqlx::FromRow)]

@@ -187,7 +187,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 #[serde(default)]
 pub struct PracticeQuantity {
     pub id: String,
@@ -218,6 +218,46 @@ pub struct PracticeQuantity {
     pub fixed: bool,
     #[sqlx(default)]
     pub default_u: Option<f64>,
+    #[serde(default = "default_k")]
+    pub given_k: f64,
+}
+
+fn default_k() -> f64 {
+    crate::uncertainty::DEFAULT_K
+}
+
+impl Default for PracticeQuantity {
+    /// Como el derive, con la U dada expandida con k = 2.
+    ///
+    /// ```
+    /// let q = quantify::db::PracticeQuantity::default();
+    /// assert!(q.given_k == 2.0 && !q.has_uncertainty);
+    /// ```
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            practice_id: String::new(),
+            symbol: String::new(),
+            name: String::new(),
+            unit: String::new(),
+            repeated: false,
+            quantity: None,
+            position: 0,
+            is_given: false,
+            replicas_per_point: None,
+            per_point: false,
+            has_uncertainty: false,
+            optional: false,
+            default_value: None,
+            slot_count: None,
+            label_mode: String::new(),
+            input_widget: String::new(),
+            per_determination: false,
+            fixed: false,
+            default_u: None,
+            given_k: default_k(),
+        }
+    }
 }
 
 impl PracticeQuantity {

@@ -1276,6 +1276,7 @@ fn with_updated_quantity(
     q.fixed = input.fixed;
     q.default_value = input.default_value.unwrap_or(q.default_value);
     q.default_u = input.default_u.unwrap_or(q.default_u);
+    q.given_k = input.given_k.unwrap_or(q.given_k);
     if let Some(mode) = &input.label_mode {
         q.label_mode.clone_from(mode);
     }
@@ -1907,6 +1908,7 @@ fn quantity_problems(def: &practices::PracticeDefinition) -> Vec<ElementProblem>
                 per_determination: q.per_determination,
                 fixed: q.fixed,
                 default_u: Some(q.default_u),
+                given_k: Some(q.given_k),
             };
             let error = validate_quantity(&input).err()?;
             Some(ElementProblem {
@@ -3296,6 +3298,7 @@ mod tests {
             display_symbols: Default::default(),
             current_version: None,
             determinations: None,
+            expansion: None,
         };
         let input = |symbol: &str, formula: &str| IntermediateInput {
             display_symbol: None,
@@ -3388,6 +3391,7 @@ mod tests {
             display_symbols: Default::default(),
             current_version: None,
             determinations: None,
+            expansion: None,
         };
         let input = |symbol: &str, formula: &str| AggregateInput {
             display_symbol: None,
@@ -3879,6 +3883,7 @@ mod tests {
             display_symbols: Default::default(),
             current_version: None,
             determinations: None,
+            expansion: None,
         };
         let r = |unit: &str| ResultInput {
             display_symbol: None,

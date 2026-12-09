@@ -765,6 +765,13 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     add_column_if_missing(pool, "practice_quantities", "default_u", "REAL").await?;
     add_column_if_missing(
         pool,
+        "practice_quantities",
+        "given_k",
+        "REAL NOT NULL DEFAULT 2",
+    )
+    .await?;
+    add_column_if_missing(
+        pool,
         "practice_subgroup_assignments",
         "self_assigned",
         "BOOLEAN NOT NULL DEFAULT FALSE",
