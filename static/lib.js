@@ -255,11 +255,11 @@ export function compatibleInstruments(instruments, magnitude) {
   return list.filter((instrument) => instrument.quantity === magnitude);
 }
 
-const DEFAULT_RESULT_FORMAT = { u_sig_figs: "auto", notation: "auto" };
-let resultFormat = DEFAULT_RESULT_FORMAT;
+const resolvedFormat = (rule) => ({ u_sig_figs: rule?.u_sig_figs ?? "auto", notation: rule?.notation ?? "auto" });
+let resultFormat = resolvedFormat();
 
 export function setResultFormat(rule) {
-  resultFormat = { ...DEFAULT_RESULT_FORMAT, ...rule };
+  resultFormat = resolvedFormat(rule);
 }
 
 const exponentOf = (x) => Number(Math.abs(x).toExponential().split("e")[1]);
@@ -291,7 +291,7 @@ const unrounded = (v, U, notation) => joined({ value: withoutRule(v, notation), 
 
 export function measureParts(value, U, rule = resultFormat) {
   const v = Number(value);
-  const { u_sig_figs, notation } = { ...DEFAULT_RESULT_FORMAT, ...rule };
+  const { u_sig_figs, notation } = resolvedFormat(rule);
   if (!Number.isFinite(v)) return { value: format(v), u: null, text: format(v) };
   if (U == null || !Number.isFinite(U) || U <= 0) {
     const text = withoutRule(v, notation);

@@ -160,7 +160,10 @@ function previewBody(measurements) {
   };
 }
 
+let regressionPreviewRequest = 0;
+
 async function updateRegressionPreview() {
+  const request = ++regressionPreviewRequest;
   const container = measurementFields.querySelector(".series-preview");
   if (!container) return;
   const measurements = collectMeasurements();
@@ -170,7 +173,9 @@ async function updateRegressionPreview() {
   }
   try {
     const full = await postJson(previewUrl("analyze-preview"), previewBody(measurements));
+    if (request !== regressionPreviewRequest) return;
     const { regressionMarkup, scatterMarkup, derivedBlockMarkup } = await import("./analysis.js");
+    if (request !== regressionPreviewRequest) return;
     setDisplaySymbols(state.practiceForm?.definition?.display_symbols);
     applyFormResultFormat();
     const analysis = analysisSections(full)
@@ -197,6 +202,7 @@ async function updateRegressionPreview() {
       container.innerHTML = "";
     }
   } catch (error) {
+    if (request !== regressionPreviewRequest) return;
     const stale = error.message?.includes("recargá");
     container.innerHTML = `<p class="submission-meta">${stale ? escapeHtml(error.message) : "No se pudo calcular la vista previa con los datos actuales."}</p>`;
   }
