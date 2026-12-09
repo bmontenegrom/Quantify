@@ -273,9 +273,14 @@ const times10 = (e) => ` × 10${sup(String(e))}`;
 
 function uFigures(U, setting) {
   if (setting === "1" || setting === "2") return Number(setting);
-  const twoFigures = roundAt(U, exponentOf(U) - 1);
-  return twoFigures.toExponential()[0] <= "2" ? 2 : 1;
+  return U.toExponential()[0] <= "2" ? 2 : 1;
 }
+
+const scientificNoU = (v) => {
+  const [mantissa, exponent] = v.toExponential(4).split("e");
+  return mantissa.replace(".", ",") + times10(Number(exponent));
+};
+const beyondThreshold = (x) => x >= 1e6 || x < 1e-4;
 
 const unrounded = (v, U) => ({ value: format(v), u: format(U), text: `${format(v)} ± ${format(U)}` });
 
@@ -284,8 +289,7 @@ export function measureParts(value, U, rule = resultFormat) {
   const { u_sig_figs, notation } = { ...DEFAULT_RESULT_FORMAT, ...rule };
   if (U == null || !Number.isFinite(U) || U <= 0) {
     if (notation !== "cientifica") return { value: format(v), u: null, text: format(v) };
-    const [mantissa, exponent] = v.toExponential(4).split("e");
-    const text = mantissa.replace(".", ",") + times10(Number(exponent));
+    const text = scientificNoU(v);
     return { value: text, u: null, text };
   }
   const n = uFigures(U, u_sig_figs);
@@ -293,12 +297,20 @@ export function measureParts(value, U, rule = resultFormat) {
   const d = exponentOf(uRounded) - (n - 1);
   const rounded = roundAt(v, d);
   if (![rounded, uRounded].every(Number.isFinite)) return unrounded(v, U);
+  if (rounded !== 0 && exponentOf(rounded) - d + 1 > 15) {
+    const sciValue = notation === "cientifica" || (notation === "auto" && beyondThreshold(Math.abs(v)));
+    const parts = {
+      value: sciValue ? scientificNoU(v) : format(v),
+      u: fixed(shift(uRounded, -exponentOf(uRounded)), n - 1) + times10(exponentOf(uRounded)),
+    };
+    return { ...parts, text: `${parts.value} ± ${parts.u}` };
+  }
   const places = Math.max(0, -d);
   const scientific =
     notation === "cientifica" ||
     places > 100 ||
     Math.max(Math.abs(rounded), uRounded) >= 1e21 ||
-    (notation === "auto" && v !== 0 && (Math.abs(v) >= 1e6 || Math.abs(v) < 1e-4));
+    (notation === "auto" && beyondThreshold(Math.max(Math.abs(v), U)));
   if (!scientific) {
     const parts = { value: fixed(rounded, places), u: fixed(uRounded, places) };
     return { ...parts, text: `${parts.value} ± ${parts.u}` };
