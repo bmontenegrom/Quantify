@@ -35,7 +35,7 @@ test("plainMeasureText muestra lo ingresado sin la regla ni separador de miles",
 });
 
 test("measureText sin U aplica los umbrales de auto", () => {
-  assert.equal(measureText(6.022e23, null), "6,0220 × 10²³");
+  assert.equal(measureText(6.022e23, null), "6,022 × 10²³");
   assert.equal(measureText(1234.56, null), "1234,6");
 });
 

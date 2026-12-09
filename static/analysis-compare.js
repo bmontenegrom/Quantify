@@ -101,7 +101,7 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
         const auto = p.values[k];
         const s = byStudent.get(`${p.symbol}#${k}`);
         const sv = s ? s.value : null;
-        const pct = sv != null && auto ? ((sv - auto) / auto) * 100 : null;
+        const pct = sv != null && auto != null && auto !== 0 ? ((sv - auto) / auto) * 100 : null;
         const u = p.u_expanded?.[k];
         const missingU = Array.isArray(p.u_expanded) && (u == null || !Number.isFinite(u));
         const autoText =

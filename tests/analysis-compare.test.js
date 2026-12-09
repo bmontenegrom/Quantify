@@ -46,3 +46,13 @@ test("medido vs teórico: factor negativo conserva U y un valor faltante muestra
   assert.ok(html.includes("<td>-2,00 ± 0,10</td>"), html);
   assert.match(html, /<td>—<\/td>\s*<td>1,00 ± 0,10<\/td>/);
 });
+
+test("la comparación por corrida calcula Δ % salvo con automático 0", () => {
+  const analysis = { point_results: [{ symbol: "v", values: [2, 0], u_expanded: [0, 0] }] };
+  const html = pointResultsComparisonMarkup(analysis, [
+    { symbol: "v#0", value: 2.2 },
+    { symbol: "v#1", value: 0.1 },
+  ]);
+  assert.match(html, /<td>2,2<\/td><td>10 %<\/td>/);
+  assert.match(html, /<td>0,1<\/td><td>—<\/td>/);
+});

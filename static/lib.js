@@ -278,7 +278,7 @@ function uFigures(U, setting) {
 
 const scientificNoU = (v) => {
   const [mantissa, exponent] = v.toExponential(4).split("e");
-  return mantissa.replace(".", ",") + times10(Number(exponent));
+  return format(Number(mantissa)) + times10(Number(exponent));
 };
 const beyondThreshold = (x) => x >= 1e6 || x < 1e-4;
 
