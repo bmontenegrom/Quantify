@@ -263,12 +263,18 @@ export function setResultFormat(rule) {
 }
 
 const exponentOf = (x) => Number(Math.abs(x).toExponential().split("e")[1]);
-const fixed = (x, places) => (Number(x.toFixed(places)) + 0).toFixed(places).replace(".", ",");
+const shift = (x, k) => {
+  const [mantissa, exponent] = x.toExponential().split("e");
+  return Number(`${mantissa}e${Number(exponent) + k}`);
+};
+const roundAt = (x, d) => Math.sign(x) * shift(Math.round(shift(Math.abs(x), -d)), d) + 0;
+const fixed = (x, places) => x.toFixed(Math.min(places, 100)).replace(".", ",");
 const times10 = (e) => ` × 10${sup(String(e))}`;
 
 function uFigures(U, setting) {
   if (setting === "1" || setting === "2") return Number(setting);
-  return Number(U.toPrecision(2)).toExponential()[0] <= "2" ? 2 : 1;
+  const twoFigures = roundAt(U, exponentOf(U) - 1);
+  return twoFigures.toExponential()[0] <= "2" ? 2 : 1;
 }
 
 export function measureParts(value, U, rule = resultFormat) {
@@ -276,26 +282,28 @@ export function measureParts(value, U, rule = resultFormat) {
   const { u_sig_figs, notation } = { ...DEFAULT_RESULT_FORMAT, ...rule };
   if (U == null || !Number.isFinite(U) || U <= 0) {
     if (notation !== "cientifica") return { value: format(v), u: null, text: format(v) };
-    const e = v === 0 ? 0 : Number(v.toExponential(4).split("e")[1]);
-    const text = format(v / 10 ** e) + times10(e);
+    const [mantissa, exponent] = v.toExponential(4).split("e");
+    const text = mantissa.replace(".", ",") + times10(Number(exponent));
     return { value: text, u: null, text };
   }
   const n = uFigures(U, u_sig_figs);
-  const uRounded = Number(U.toPrecision(n));
+  const uRounded = roundAt(U, exponentOf(U) - (n - 1));
   const d = exponentOf(uRounded) - (n - 1);
-  const rounded = d > 0 ? Math.round(v / 10 ** d) * 10 ** d : Number(v.toFixed(-d)) + 0;
+  const rounded = roundAt(v, d);
+  const places = Math.max(0, -d);
   const scientific =
     notation === "cientifica" ||
-    (notation === "auto" && rounded !== 0 && (Math.abs(rounded) >= 1e6 || Math.abs(rounded) < 1e-4));
+    places > 100 ||
+    Math.max(Math.abs(rounded), uRounded) >= 1e21 ||
+    (notation === "auto" && v !== 0 && (Math.abs(v) >= 1e6 || Math.abs(v) < 1e-4));
   if (!scientific) {
-    const places = Math.max(0, -d);
     const parts = { value: fixed(rounded, places), u: fixed(uRounded, places) };
     return { ...parts, text: `${parts.value} ± ${parts.u}` };
   }
   const e = rounded === 0 ? exponentOf(uRounded) : exponentOf(rounded);
-  const places = Math.max(0, e - d);
-  const mantissa = fixed(rounded / 10 ** e, places);
-  const uMantissa = fixed(uRounded / 10 ** e, places);
+  const mantissaPlaces = Math.max(0, e - d);
+  const mantissa = fixed(shift(rounded, -e), mantissaPlaces);
+  const uMantissa = fixed(shift(uRounded, -e), mantissaPlaces);
   return {
     value: mantissa + times10(e),
     u: uMantissa + times10(e),
