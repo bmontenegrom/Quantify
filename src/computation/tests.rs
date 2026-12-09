@@ -6790,3 +6790,112 @@ async fn export_and_import_keep_the_k_of_the_practice_parts_and_given_quantities
     };
     assert_eq!((given_k("L"), given_k("t_med")), (1.5, 2.0));
 }
+
+#[tokio::test]
+async fn a_published_k_change_leaves_old_submissions_with_the_k_of_their_version() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    let course = db::create_course(
+        &pool,
+        db::CreateCourse {
+            name: "Curso".into(),
+            term: "2026".into(),
+            institute_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let group = db::create_group(
+        &pool,
+        &course.id,
+        db::CreateGroup {
+            name: "Grupo 1".into(),
+            subgroup_count: Some(4),
+            group_type: None,
+        },
+    )
+    .await
+    .unwrap();
+    let user = db::users(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
+        .unwrap();
+    let measurements = p1_partes_measurements(&pool).await;
+    let mk = || FormSubmissionInput {
+        course_id: course.id.clone(),
+        group_id: group.id.clone(),
+        practice_id: "p1-partes".into(),
+        measurements: measurements.clone(),
+        meta: None,
+        subgroup_number: None,
+        student_results: vec![],
+        student_comment: None,
+        practice_version: None,
+    };
+    let ks = |analysis: &serde_json::Value| {
+        let part = |title: &str| {
+            analysis["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["title"] == title)
+                .unwrap()["analysis"]["k"]
+                .as_f64()
+                .unwrap()
+        };
+        let l = analysis["quantities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["symbol"] == "L")
+            .unwrap()["result"]["u_c"]
+            .as_f64()
+            .unwrap();
+        (
+            analysis["k"].as_f64().unwrap(),
+            part("Operador 1"),
+            part("Operador 2"),
+            l,
+        )
+    };
+    let old = create_form_submission(&pool, &user, mk()).await.unwrap();
+    assert_eq!(ks(&old.analysis), (2.0, 2.0, 2.0, 1.0));
+
+    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(3.0)))
+        .await
+        .unwrap();
+    let own = Some(&expansion(1.5));
+    crate::practices::set_config(&pool, "p1-partes", Some("p1-partes-op1"), "expansion", own)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE practice_quantities SET given_k = 1 WHERE practice_id = 'p1-partes' AND symbol = 'L'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let pending = crate::practices::draft_changes(&pool, "p1-partes")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.kind, crate::practices::DraftChangeKind::Structural);
+    assert!(
+        pending
+            .changes
+            .iter()
+            .any(|c| c.contains("factor de cobertura k")),
+        "{:?}",
+        pending.changes
+    );
+    crate::practices::publish_version(&pool, "p1-partes", None)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let edited = update_form_submission(&pool, &old.id, &measurements, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(ks(&edited.analysis), (2.0, 2.0, 2.0, 1.0));
+    let new = create_form_submission(&pool, &user, mk()).await.unwrap();
+    assert_eq!(ks(&new.analysis), (3.0, 1.5, 3.0, 2.0));
+}
