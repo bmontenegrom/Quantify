@@ -708,7 +708,7 @@ export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Ma
     const mean = q.result?.mean;
     const u = q.result?.u_expanded;
     const ev = mean == null ? null : mean * factor;
-    const eu = u == null ? null : u * factor;
+    const eu = u == null ? null : u * Math.abs(factor);
     rows.push({
       symbol: q.symbol,
       theoreticalSymbol: d.symbol,

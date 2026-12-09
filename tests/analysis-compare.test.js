@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { pointResultsComparisonMarkup, quantitiesTableMarkup } from "../static/analysis-compare.js";
+import { measuredVsTheoreticalMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup } from "../static/analysis-compare.js";
 
 test("la comparación por corrida aplica la regla al automático y muestra lo cargado tal cual", () => {
   const analysis = { point_results: [{ symbol: "v", values: [9.81234, 2.5], u_expanded: [0.0345, null] }] };
@@ -10,7 +10,8 @@ test("la comparación por corrida aplica la regla al automático y muestra lo ca
     { symbol: "v#1", value: 2.512345 },
   ]);
   assert.ok(html.includes("<td>9,81 ± 0,03</td><td>9,812345</td>"), html);
-  assert.ok(html.includes("<td>2,5</td><td>2,512345</td>"), html);
+  assert.ok(html.includes("<td>2,5 ± ?</td><td>2,512345</td>"), html);
+  assert.ok(html.includes("auto (± U (k = 2))</th>"), html);
 });
 
 test("la tabla de magnitudes muestra — como U de una magnitud sin incertidumbre", () => {
@@ -23,4 +24,22 @@ test("la tabla de magnitudes muestra — como U de una magnitud sin incertidumbr
   assert.ok(html.includes("<td>1,5</td>\n                <td>0,1</td>"), html);
   assert.match(html, /<td>0,05<\/td>\s*<td>—<\/td>\s*<\/tr>/);
   assert.match(html, /<td>1,50<\/td>[\s\S]*<td>0,12<\/td>\s*<\/tr>/);
+});
+
+test("medido vs teórico: factor negativo conserva U y un valor faltante muestra —", () => {
+  const quantities = [
+    { symbol: "I", name: "I", unit: "A", result: { mean: 2, u_expanded: 0.1 } },
+    { symbol: "J", name: "J", unit: "A", result: { mean: null, u_expanded: null } },
+  ];
+  const derived = [
+    { symbol: "I_t", unit: "A", value: -2.1, u_expanded: 0.2 },
+    { symbol: "J_t", unit: "A", value: 1, u_expanded: 0.1 },
+  ];
+  const pairs = new Map([
+    ["I_t", { with: "I", factor: -1 }],
+    ["J_t", { with: "J", factor: 1 }],
+  ]);
+  const html = measuredVsTheoreticalMarkup(quantities, derived, pairs);
+  assert.ok(html.includes("<td>-2,00 ± 0,10</td>"), html);
+  assert.match(html, /<td>—<\/td>\s*<td>1,00 ± 0,10<\/td>/);
 });
