@@ -933,10 +933,11 @@ pub async fn set_config(
         Some(part_id) => ("practice_parts", part_id, "practice_id"),
         None => ("practices", practice_id, "id"),
     };
+    let valid = "CASE WHEN json_valid(config_json) THEN config_json ELSE '{}' END";
     let result = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {table} SET config_json = CASE WHEN ?4 IS NULL \
-             THEN json_remove(config_json, '$.' || ?3) \
-             ELSE json_set(config_json, '$.' || ?3, json(?4)) END \
+             THEN json_remove({valid}, '$.' || ?3) \
+             ELSE json_set({valid}, '$.' || ?3, json(?4)) END \
          WHERE id = ?2 AND {owner} = ?1"
     )))
     .bind(practice_id)

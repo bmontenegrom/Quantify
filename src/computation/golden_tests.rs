@@ -429,7 +429,6 @@ fn scaled_u(
     path: &str,
     scaled: &Value,
     base: &Value,
-    given: &[String],
     hits: &mut std::collections::BTreeSet<String>,
 ) {
     let close = |a: &Value, b: &Value| match (a.as_f64(), b.as_f64()) {
@@ -438,17 +437,6 @@ fn scaled_u(
     };
     match (scaled, base) {
         (Value::Object(s), Value::Object(b)) => {
-            let is_given = s
-                .get("symbol")
-                .and_then(Value::as_str)
-                .is_some_and(|sym| given.iter().any(|g| g == sym));
-            if is_given && s.contains_key("result") {
-                assert_eq!(
-                    scaled, base,
-                    "{path}: la U dada no depende del k de la práctica"
-                );
-                return;
-            }
             assert_eq!(s.len(), b.len(), "{path}");
             for (key, value) in s {
                 let path = format!("{path}.{key}");
@@ -477,14 +465,14 @@ fn scaled_u(
                         kind.unwrap_or("").to_string()
                     });
                 } else {
-                    scaled_u(&path, value, &b[key], given, hits);
+                    scaled_u(&path, value, &b[key], hits);
                 }
             }
         }
         (Value::Array(s), Value::Array(b)) => {
             assert_eq!(s.len(), b.len(), "{path}");
             for (i, (s, b)) in s.iter().zip(b).enumerate() {
-                scaled_u(&format!("{path}.{i}"), s, b, given, hits);
+                scaled_u(&format!("{path}.{i}"), s, b, hits);
             }
         }
         _ => assert_eq!(scaled, base, "{path}"),
@@ -505,7 +493,7 @@ fn strip_k(analysis: &mut Value, k: f64) {
 }
 
 #[tokio::test]
-async fn the_practice_k_expands_every_uncertainty_but_the_given_ones() {
+async fn the_practice_k_expands_every_uncertainty() {
     let (pool, _dir, scales) = golden_setup().await;
     let k3 = crate::practices::Expansion {
         mode: "k".into(),
@@ -525,17 +513,11 @@ async fn the_practice_k_expands_every_uncertainty_but_the_given_ones() {
             .unwrap()
             .unwrap();
         assert_eq!(def.k(), 3.0);
-        let given: Vec<String> = def
-            .quantities
-            .iter()
-            .filter(|q| q.is_given)
-            .map(|q| q.symbol.clone())
-            .collect();
         let analysis = analyze(&pool, id, &measurements).await.unwrap();
         let mut scaled = serde_json::to_value(&analysis).unwrap();
         strip_ids(&mut scaled);
         strip_k(&mut scaled, 3.0);
-        scaled_u(id, &scaled, &base, &given, &mut hits);
+        scaled_u(id, &scaled, &base, &mut hits);
     }
     for kind in [
         "quantities",

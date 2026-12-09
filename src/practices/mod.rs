@@ -210,7 +210,7 @@ pub struct PracticeDefinition {
 
 const K_RANGE: &str = "El factor de cobertura k tiene que ser un número de 1 a 4.";
 
-fn valid_k(k: f64) -> bool {
+pub(crate) fn valid_k(k: f64) -> bool {
     (1.0..=4.0).contains(&k)
 }
 
@@ -227,6 +227,10 @@ impl Expansion {
     /// let e = |mode: &str, k| quantify::practices::Expansion { mode: mode.into(), k };
     /// assert!(e("k", 1.96).validate().is_ok() && e("k", 4.5).validate().is_err() && e("t", 2.0).validate().is_err());
     /// ```
+    pub fn is_valid(&self) -> bool {
+        self.validate().is_ok()
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.mode != "k" {
             return Err("La incertidumbre expandida solo se configura con un factor k.".into());
@@ -239,17 +243,18 @@ impl Expansion {
 }
 
 impl PracticeDefinition {
-    /// El k con que se expanden las incertidumbres: el configurado o 2.
+    /// El k con que se expanden las incertidumbres: el configurado si es válido, o 2.
     ///
     /// ```
     /// use quantify::practices::{Expansion, PracticeDefinition};
-    /// let expansion = Some(Expansion { mode: "k".into(), k: 3.0 });
-    /// assert_eq!(PracticeDefinition::default().k(), 2.0);
-    /// assert_eq!(PracticeDefinition { expansion, ..Default::default() }.k(), 3.0);
+    /// let k = |mode: &str, k| PracticeDefinition { expansion: Some(Expansion { mode: mode.into(), k }), ..Default::default() }.k();
+    /// assert_eq!((PracticeDefinition::default().k(), k("k", 3.0)), (2.0, 3.0));
+    /// assert_eq!((k("k", 9.0), k("t", 3.0), k("k", f64::NAN)), (2.0, 2.0, 2.0));
     /// ```
     pub fn k(&self) -> f64 {
         self.expansion
             .as_ref()
+            .filter(|e| e.is_valid())
             .map_or(crate::uncertainty::DEFAULT_K, |e| e.k)
     }
 }
@@ -306,14 +311,24 @@ pub struct PracticeConfig {
 }
 
 impl PracticeConfig {
-    /// Lee el `config_json` guardado; uno vacío o ilegible queda sin configuración.
+    /// Lee el `config_json` guardado, cada clave por separado; una vacía o ilegible queda sin configurar.
     ///
     /// ```
     /// let c = quantify::practices::PracticeConfig::parse(r#"{"determinations":{"count":3,"label":"Medida"},"expansion":{"mode":"k","k":3}}"#);
     /// assert_eq!((c.determinations.unwrap().count, c.expansion.unwrap().k), (3, 3.0));
     /// ```
     pub fn parse(json: &str) -> Self {
-        serde_json::from_str(json).unwrap_or_default()
+        let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+        fn field<T: serde::de::DeserializeOwned>(
+            value: &serde_json::Value,
+            key: &str,
+        ) -> Option<T> {
+            serde_json::from_value(value[key].clone()).ok().flatten()
+        }
+        Self {
+            determinations: field(&value, "determinations"),
+            expansion: field(&value, "expansion"),
+        }
     }
 
     /// Lo escribe como `config_json`; sin configuración queda `{}`.

@@ -511,7 +511,11 @@ impl PracticeDefinition {
                 .determinations
                 .clone()
                 .filter(|_| self.part_kind(part) == "estadistico"),
-            expansion: part.expansion.clone().or_else(|| self.expansion.clone()),
+            expansion: part
+                .expansion
+                .clone()
+                .filter(super::Expansion::is_valid)
+                .or_else(|| self.expansion.clone()),
             quantities: self
                 .quantities
                 .iter()

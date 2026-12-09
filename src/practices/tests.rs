@@ -1311,6 +1311,7 @@ async fn seeded_filtros_populates_and_computes() {
         &def.intermediates,
         &curves,
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert_eq!(analysis.scatters.len(), 2);

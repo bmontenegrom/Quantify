@@ -564,7 +564,7 @@ fn compute_quantities(
         let instrument = measurement.map_or((None, None), |m| m.instrument_for(operator));
         let values = quantity_values(measurement, operator);
         let result = if quantity.is_given {
-            given_result(quantity, measurement, values, warnings)
+            given_result(quantity, measurement, values, coverage, warnings)
         } else {
             measured_result(quantity, instrument.1, values, scales, coverage, warnings)?
         };
@@ -598,6 +598,7 @@ fn given_result(
     quantity: &PracticeQuantity,
     measurement: Option<&MeasurementInput>,
     values: &[f64],
+    coverage: f64,
     warnings: &mut Vec<String>,
 ) -> uncertainty::QuantityResult {
     let value = values.first().copied().unwrap_or(f64::NAN);
@@ -612,7 +613,14 @@ fn given_result(
             quantity.name, quantity.symbol
         ));
     }
-    uncertainty::measured_given(value, u_exp, quantity.given_k)
+    let given_k = Some(quantity.given_k)
+        .filter(|&k| crate::practices::valid_k(k))
+        .unwrap_or(uncertainty::DEFAULT_K);
+    let result = uncertainty::measured_given(value, u_exp, given_k);
+    uncertainty::QuantityResult {
+        u_expanded: uncertainty::expand(result.u_c, coverage),
+        ..result
+    }
 }
 
 fn measured_result(
@@ -2384,7 +2392,7 @@ pub fn compute_regresion(
 /// let curve = CurveSpec { x_formula: "R", y_formula: "I*I*R", x_log: false };
 /// let (analysis, _) = compute_curva(
 ///     &[q("R"), q("I")], &[], &[curve],
-///     &[m("R", vec![1.0, 2.0]), m("I", vec![1.0, 0.5])],
+///     &[m("R", vec![1.0, 2.0]), m("I", vec![1.0, 0.5])], 2.0,
 /// )
 /// .unwrap();
 /// assert_eq!(analysis.scatters[0].points, vec![(1.0, 1.0), (2.0, 0.5)]);
@@ -2394,6 +2402,7 @@ pub fn compute_curva(
     intermediates: &[PracticeIntermediate],
     curves: &[CurveSpec],
     measurements: &[MeasurementInput],
+    coverage: f64,
 ) -> anyhow::Result<(FormAnalysis, Vec<PointContext>)> {
     let mut scatters = Vec::with_capacity(curves.len());
     let mut warnings = Vec::new();
@@ -2429,7 +2438,7 @@ pub fn compute_curva(
     }
 
     let analysis = FormAnalysis {
-        k: uncertainty::DEFAULT_K,
+        k: coverage,
         quantities: Vec::new(),
         regression: None,
         scatters,
@@ -2988,9 +2997,9 @@ fn run_curva(
         &definition.intermediates,
         &curves,
         measurements,
+        definition.k(),
     )?;
-    let coverage = definition.k();
-    analysis.k = coverage;
+    let coverage = analysis.k;
     let scalar_qtys: Vec<&PracticeQuantity> = definition
         .quantities
         .iter()

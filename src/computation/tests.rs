@@ -2608,8 +2608,14 @@ fn compute_curva_builds_scatter_without_fit() {
         measurement("px", &[1.0, 2.0, 3.0]),
         measurement("py", &[4.0, 9.0, 16.0]),
     ];
-    let (a, contexts) =
-        compute_curva(&quantities, &[], &[curve("px", "py", false)], &measurements).unwrap();
+    let (a, contexts) = compute_curva(
+        &quantities,
+        &[],
+        &[curve("px", "py", false)],
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
     assert_eq!(contexts.len(), 3);
     assert!(a.regression.is_none());
     assert!(a.derived.is_empty());
@@ -2633,6 +2639,7 @@ fn compute_curva_builds_one_scatter_per_curve() {
         &[],
         &[curve("px", "py", false), curve("py", "px", false)],
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert_eq!(a.scatters.len(), 2);
@@ -2652,7 +2659,14 @@ fn compute_curva_builds_one_scatter_per_curve() {
 fn compute_curva_needs_at_least_two_points() {
     let quantities = vec![quantity("px"), quantity("py")];
     let measurements = vec![measurement("px", &[1.0]), measurement("py", &[2.0])];
-    assert!(compute_curva(&quantities, &[], &[curve("px", "py", false)], &measurements).is_err());
+    assert!(compute_curva(
+        &quantities,
+        &[],
+        &[curve("px", "py", false)],
+        &measurements,
+        crate::uncertainty::DEFAULT_K
+    )
+    .is_err());
 }
 
 #[test]
@@ -2662,7 +2676,14 @@ fn compute_curva_rejects_non_positive_x_when_log() {
         measurement("px", &[0.0, 10.0]),
         measurement("py", &[1.0, 2.0]),
     ];
-    assert!(compute_curva(&quantities, &[], &[curve("px", "py", true)], &measurements).is_err());
+    assert!(compute_curva(
+        &quantities,
+        &[],
+        &[curve("px", "py", true)],
+        &measurements,
+        crate::uncertainty::DEFAULT_K
+    )
+    .is_err());
 }
 
 #[test]
@@ -2672,8 +2693,14 @@ fn build_points_ignores_quantities_not_in_axes() {
         measurement("px", &[1.0, 2.0, 3.0]),
         measurement("py", &[4.0, 5.0, 6.0]),
     ];
-    let (a, _) =
-        compute_curva(&quantities, &[], &[curve("px", "py", false)], &measurements).unwrap();
+    let (a, _) = compute_curva(
+        &quantities,
+        &[],
+        &[curve("px", "py", false)],
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
     assert_eq!(
         a.scatters[0].points,
         vec![(1.0, 4.0), (2.0, 5.0), (3.0, 6.0)]
@@ -6690,7 +6717,17 @@ async fn a_given_quantity_turns_its_u_into_u_c_with_its_own_k() {
         .await
         .unwrap();
     let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
-    assert_eq!(l(&analysis), (2.0, 2.0));
+    assert_eq!(l(&analysis), (2.0, 6.0));
+    for invalid in ["0.5", "5", "-1"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE practice_quantities SET given_k = {invalid} WHERE practice_id = 'p1-partes' AND symbol = 'L'"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
+        assert_eq!(l(&analysis), (1.0, 3.0), "{invalid}");
+    }
     let g1 = analysis.derived.iter().find(|d| d.symbol == "g1").unwrap();
     assert!(close(g1.u_expanded, 3.0 * g1.u, 1e-12));
 }
@@ -6898,4 +6935,105 @@ async fn a_published_k_change_leaves_old_submissions_with_the_k_of_their_version
     assert_eq!(ks(&edited.analysis), (2.0, 2.0, 2.0, 1.0));
     let new = create_form_submission(&pool, &user, mk()).await.unwrap();
     assert_eq!(ks(&new.analysis), (3.0, 1.5, 3.0, 2.0));
+}
+
+#[tokio::test]
+async fn set_config_starts_over_an_empty_or_unreadable_config() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    for (table, id) in [
+        ("practices", "p1-partes"),
+        ("practice_parts", "p1-partes-op1"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET config_json = '' WHERE id = ?1"
+        )))
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let k = Some(&expansion(3.0));
+    assert!(
+        crate::practices::set_config(&pool, "p1-partes", None, "expansion", k)
+            .await
+            .unwrap()
+    );
+    let own = Some(&expansion(1.5));
+    assert!(crate::practices::set_config(
+        &pool,
+        "p1-partes",
+        Some("p1-partes-op1"),
+        "expansion",
+        own
+    )
+    .await
+    .unwrap());
+    let def = crate::practices::definition(&pool, "p1-partes")
+        .await
+        .unwrap()
+        .unwrap();
+    let part = def.parts.iter().find(|p| p.id == "p1-partes-op1").unwrap();
+    assert_eq!(
+        (def.k(), part.expansion.clone()),
+        (3.0, Some(expansion(1.5)))
+    );
+}
+
+#[tokio::test]
+async fn an_invalid_k_falls_back_to_the_practice_one_or_to_two() {
+    use crate::practices::PracticeConfig;
+    let d = r#""determinations":{"count":3,"label":"Medida"}"#;
+    let parsed = PracticeConfig::parse(&format!(r#"{{{d},"expansion":{{"mode":"t"}}}}"#));
+    assert_eq!(parsed.determinations.map(|d| d.count), Some(3));
+    assert!(parsed.expansion.is_none());
+    let parsed = PracticeConfig::parse(r#"{"determinations":7,"expansion":{"mode":"k","k":3}}"#);
+    assert!(parsed.determinations.is_none() && parsed.expansion == Some(expansion(3.0)));
+
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    let measurements = p1_partes_measurements(&pool).await;
+    let set = |table: &'static str, id: &'static str, json: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {table} SET config_json = ?2 WHERE id = ?1"
+            )))
+            .bind(id)
+            .bind(json)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    set(
+        "practices",
+        "p1-partes",
+        r#"{"expansion":{"mode":"k","k":3}}"#,
+    )
+    .await;
+    set(
+        "practice_parts",
+        "p1-partes-op1",
+        r#"{"expansion":{"mode":"k","k":9}}"#,
+    )
+    .await;
+    set(
+        "practice_parts",
+        "p1-partes-op2",
+        r#"{"expansion":{"mode":"t","k":1.5}}"#,
+    )
+    .await;
+    let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
+    let ks: Vec<f64> = analysis.parts.iter().map(|p| p.analysis.k).collect();
+    assert_eq!((analysis.k, ks), (3.0, vec![3.0; 3]));
+    set(
+        "practices",
+        "p1-partes",
+        r#"{"expansion":{"mode":"k","k":0.5}}"#,
+    )
+    .await;
+    let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
+    let ks: Vec<f64> = analysis.parts.iter().map(|p| p.analysis.k).collect();
+    assert_eq!((analysis.k, ks), (2.0, vec![2.0; 3]));
 }
