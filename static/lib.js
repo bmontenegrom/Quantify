@@ -110,7 +110,7 @@ export const EXPANSION_K = 2;
 export const U_LABEL = `U (k = ${EXPANSION_K})`;
 
 export function format(value) {
-  return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5 });
+  return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5, useGrouping: false });
 }
 
 export function num(value) {
@@ -255,10 +255,93 @@ export function compatibleInstruments(instruments, magnitude) {
   return list.filter((instrument) => instrument.quantity === magnitude);
 }
 
+const resolvedFormat = (rule) => ({ u_sig_figs: rule?.u_sig_figs ?? "auto", notation: rule?.notation ?? "auto" });
+let resultFormat = resolvedFormat();
+
+export function setResultFormat(rule) {
+  resultFormat = resolvedFormat(rule);
+}
+
+const exponentOf = (x) => Number(Math.abs(x).toExponential().split("e")[1]);
+const shift = (x, k) => {
+  const [mantissa, exponent] = x.toExponential().split("e");
+  return Number(`${mantissa}e${Number(exponent) + k}`);
+};
+const roundAt = (x, d) => Math.sign(x) * shift(Math.round(shift(Math.abs(x), -d)), d) + 0;
+const fixed = (x, places) => x.toFixed(Math.min(places, 100)).replace(".", ",");
+const times10 = (e) => ` × 10${sup(String(e))}`;
+
+function uFigures(U, setting) {
+  if (setting === "1" || setting === "2") return Number(setting);
+  return U.toExponential()[0] <= "2" ? 2 : 1;
+}
+
+const scientificNoU = (v) => {
+  const [mantissa, exponent] = v.toExponential(4).split("e");
+  return format(Number(mantissa)) + times10(Number(exponent));
+};
+const beyondThreshold = (x) => x >= 1e6 || x < 1e-4;
+
+const withoutRule = (x, notation) =>
+  notation === "cientifica" || (notation === "auto" && x !== 0 && beyondThreshold(Math.abs(x)))
+    ? scientificNoU(x)
+    : format(x);
+const joined = (parts) => ({ ...parts, text: `${parts.value} ± ${parts.u}` });
+const unrounded = (v, U, notation) => joined({ value: withoutRule(v, notation), u: withoutRule(U, notation) });
+
+export function measureParts(value, U, rule = resultFormat) {
+  if (value == null) return { value: "—", u: null, text: "—" };
+  const v = Number(value);
+  const { u_sig_figs, notation } = resolvedFormat(rule);
+  if (!Number.isFinite(v)) return { value: format(v), u: null, text: format(v) };
+  if (U == null || !Number.isFinite(U) || U <= 0) {
+    const text = withoutRule(v, notation);
+    return { value: text, u: null, text };
+  }
+  let n = uFigures(U, u_sig_figs);
+  const uRounded = roundAt(U, exponentOf(U) - (n - 1));
+  if (u_sig_figs !== "1" && u_sig_figs !== "2" && n === 1 && uRounded.toExponential()[0] === "1") n = 2;
+  const d = exponentOf(uRounded) - (n - 1);
+  const rounded = roundAt(v, d);
+  if (![rounded, uRounded].every(Number.isFinite)) return unrounded(v, U, notation);
+  if (rounded !== 0 && exponentOf(rounded) - d + 1 > 15) {
+    const decimalU = notation === "decimal" && -d <= 100;
+    return joined({
+      value: withoutRule(v, notation),
+      u: decimalU
+        ? fixed(uRounded, Math.max(0, -d))
+        : fixed(shift(uRounded, -exponentOf(uRounded)), n - 1) + times10(exponentOf(uRounded)),
+    });
+  }
+  const places = Math.max(0, -d);
+  const scientific =
+    notation === "cientifica" ||
+    places > 100 ||
+    Math.max(Math.abs(rounded), uRounded) >= 1e21 ||
+    (notation === "auto" && beyondThreshold(Math.max(Math.abs(v), U)));
+  if (!scientific) {
+    const parts = { value: fixed(rounded, places), u: fixed(uRounded, places) };
+    return { ...parts, text: `${parts.value} ± ${parts.u}` };
+  }
+  const e = exponentOf(Math.max(Math.abs(rounded), uRounded));
+  const mantissaPlaces = Math.max(0, e - d);
+  const [vScaled, uScaled] = [shift(rounded, -e), shift(uRounded, -e)];
+  if (![vScaled, uScaled].every(Number.isFinite)) return unrounded(v, U, notation);
+  const mantissa = fixed(vScaled, mantissaPlaces);
+  const uMantissa = fixed(uScaled, mantissaPlaces);
+  return {
+    value: mantissa + times10(e),
+    u: uMantissa + times10(e),
+    text: `(${mantissa} ± ${uMantissa})${times10(e)}`,
+  };
+}
+
 export function measureText(value, u) {
-  const base = format(value);
-  if (u == null || !Number.isFinite(u) || u <= 0) return base;
-  return `${base} ± ${format(u)}`;
+  return measureParts(value, u).text;
+}
+
+export function plainMeasureText(value, u) {
+  return u == null || !Number.isFinite(u) || u <= 0 ? exactNumber(value) : `${exactNumber(value)} ± ${exactNumber(u)}`;
 }
 
 export function regressionPlot(points, slope, intercept, { uPoints = [], width = 320, height = 220, pad = 32 } = {}) {
@@ -626,7 +709,7 @@ export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Ma
     const mean = q.result?.mean;
     const u = q.result?.u_expanded;
     const ev = mean == null ? null : mean * factor;
-    const eu = u == null ? null : u * factor;
+    const eu = u == null ? null : u * Math.abs(factor);
     rows.push({
       symbol: q.symbol,
       theoreticalSymbol: d.symbol,

@@ -1,9 +1,9 @@
 import { state } from "./state.js";
-import { U_LABEL, escapeHtml, symbolHtml, setDisplaySymbols, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { U_LABEL, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
-import { measuredVsTheoreticalMarkup, comparisonMarkup, pointResultsComparisonMarkup } from "./analysis-compare.js";
+import { measuredVsTheoreticalMarkup, comparisonMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
 export { regressionMarkup, scatterMarkup };
@@ -11,6 +11,7 @@ export { regressionMarkup, scatterMarkup };
 export function renderAnalysis(target, submission, includeReview = false, definition = null) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
   setDisplaySymbols(submission.display_symbols);
+  setResultFormat({ u_sig_figs: submission.u_sig_figs, notation: submission.notation });
   target.classList.remove("detail-empty");
 
   if (submission.entry_mode === "form") {
@@ -191,35 +192,6 @@ function measurementMetaMarkup(submission, definition) {
     .join("");
   if (!blocks) return "";
   return `<section class="panel meta-panel"><h4>Depuración de series</h4>${blocks}</section>`;
-}
-
-function quantitiesTableMarkup(quantities) {
-  if (!quantities.length) return `<p class="submission-meta">Sin magnitudes cargadas.</p>`;
-  return `
-    <div class="data-table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${U_LABEL}</th></tr>
-        </thead>
-        <tbody>
-          ${quantities
-            .map(
-              (q) => `
-              <tr>
-                <td class="directory-primary"><strong>${symbolHtml(q.symbol)}</strong> <span class="submission-meta">${unitHtml(q.unit)}</span></td>
-                <td>${q.result.n}</td>
-                <td>${format(q.result.mean)}</td>
-                <td>${format(q.result.s)}</td>
-                <td>${format(q.result.u_a)}</td>
-                <td>${format(q.result.u_b)}</td>
-                <td>${format(q.result.u_c)}</td>
-                <td>${format(q.result.u_expanded)}</td>
-              </tr>`,
-            )
-            .join("")}
-        </tbody>
-      </table>
-    </div>`;
 }
 
 export function derivedBlockMarkup(derived, heading = "Mensurandos") {

@@ -423,6 +423,23 @@ async function importMembers(course, form, confirm) {
   }
 }
 
+const U_SIG_FIGS_OPTIONS = [
+  ["auto", "Automático: 2 si empieza con 1 o 2"],
+  ["1", "1 cifra"],
+  ["2", "2 cifras"],
+];
+const NOTATION_OPTIONS = [
+  ["auto", "Automática"],
+  ["decimal", "Decimal"],
+  ["cientifica", "Científica"],
+];
+
+function optionsHtml(options, current = "auto") {
+  return options
+    .map(([value, label]) => `<option value="${value}"${value === current ? " selected" : ""}>${escapeHtml(label)}</option>`)
+    .join("");
+}
+
 function renderCourseProfileForm(course) {
   return `
     <form id="course-profile-form" class="detail-form detail-form-grid">
@@ -438,6 +455,14 @@ function renderCourseProfileForm(course) {
       <label>
         Horas de edición de entregas
         <input name="submission_edit_hours" type="number" min="0" max="72" step="0.5" value="${escapeHtml(String(course.submission_edit_hours ?? 4))}" required />
+      </label>
+      <label>
+        Cifras de U
+        <select name="u_sig_figs">${optionsHtml(U_SIG_FIGS_OPTIONS, course.u_sig_figs)}</select>
+      </label>
+      <label>
+        Notación
+        <select name="notation">${optionsHtml(NOTATION_OPTIONS, course.notation)}</select>
       </label>
       <div class="detail-actions">
         <button type="submit">Guardar cambios</button>
@@ -739,6 +764,8 @@ async function saveCourseEdit(event) {
       term: payload.term,
       submission_edit_hours:
         payload.submission_edit_hours === "" ? null : Number(payload.submission_edit_hours),
+      u_sig_figs: payload.u_sig_figs,
+      notation: payload.notation,
     });
     state.courseActionStatus = "Cambios guardados";
     await refreshAcademic("Curso actualizado");

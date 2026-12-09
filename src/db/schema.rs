@@ -610,6 +610,14 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         "REAL NOT NULL DEFAULT 4",
     )
     .await?;
+    add_column_if_missing(
+        pool,
+        "courses",
+        "u_sig_figs",
+        "TEXT NOT NULL DEFAULT 'auto'",
+    )
+    .await?;
+    add_column_if_missing(pool, "courses", "notation", "TEXT NOT NULL DEFAULT 'auto'").await?;
 
     sqlx::query(
         r#"

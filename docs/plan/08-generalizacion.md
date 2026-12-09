@@ -204,6 +204,15 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
    - JS: `measureText` usa la regla (extiende `exactNumber`); Rust: `format_measure` para el PDF.
      Fixture `tests/fixtures/formato.json` probado por `node --test` y `cargo test`.
    - Aplica a resultados, agregados, regresión y tabla de magnitudes (mean/u/U).
+   **Hecho:** `courses.u_sig_figs` (`auto` | `1` | `2`) y `courses.notation` (`auto` | `decimal` |
+   `cientifica`), ambos `auto` por defecto; se editan en "Datos del curso", archivar no los pisa y
+   duplicar los copia. En `lib.js`, `measureParts`/`measureText` aplican la regla vigente, que fija
+   `setResultFormat` con el curso de la entrega (o el elegido en el formulario; `auto`/`auto` en
+   las vistas previas del editor). Aplica a resultados, agregados, regresión, comparaciones y, en
+   la tabla de magnitudes, a la media y U; s, u_A, u_B y u_c siguen con 5 cifras. Lo que carga el
+   estudiante se muestra tal cual (`plainMeasureText`) y la app no usa separador de miles. Fixture
+   `tests/fixtures/formato.json` probado por `node --test`. `format_measure` en Rust queda para la
+   PR 23, que lo prueba contra el mismo fixture.
 
 ### Fase 5 — Incertidumbres y comparación
 

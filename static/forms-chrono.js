@@ -231,7 +231,7 @@ function renderSeriesDebug(row, quantityId, readings) {
   container.innerHTML = `
     <div class="series-debug-head">
       <strong>Depuración de la serie</strong>
-      <span class="submission-meta">n=${stats.n} · x̄=${Number.isFinite(stats.mean) ? stats.mean.toLocaleString("es-UY", { maximumSignificantDigits: 10 }) : "—"} s · s=${Number.isFinite(stats.std) ? stats.std.toLocaleString("es-UY", { maximumSignificantDigits: 10 }) : "—"} s · s/√n=${Number.isFinite(stats.stdMean) ? stats.stdMean.toLocaleString("es-UY", { maximumSignificantDigits: 10 }) : "—"} s</span>
+      <span class="submission-meta">n=${stats.n} · x̄=${Number.isFinite(stats.mean) ? stats.mean.toLocaleString("es-UY", { maximumSignificantDigits: 10, useGrouping: false }) : "—"} s · s=${Number.isFinite(stats.std) ? stats.std.toLocaleString("es-UY", { maximumSignificantDigits: 10, useGrouping: false }) : "—"} s · s/√n=${Number.isFinite(stats.stdMean) ? stats.stdMean.toLocaleString("es-UY", { maximumSignificantDigits: 10, useGrouping: false }) : "—"} s</span>
     </div>
     <div class="series-debug-grid">
       <div class="series-hist">

@@ -212,8 +212,8 @@ test("cssEscape cae al escape de comillas sin window (Node)", () => {
   assert.equal(cssEscape("simple"), "simple");
 });
 
-test("format usa locale es-UY con 5 cifras significativas", () => {
-  assert.equal(format(1234.5678), "1.234,6");
+test("format usa locale es-UY con 5 cifras significativas y sin separador de miles", () => {
+  assert.equal(format(1234.5678), "1234,6");
   assert.equal(format(0), "0");
   assert.equal(format(0.000123456), "0,00012346");
 });
@@ -382,7 +382,7 @@ test("compatibleInstruments filtra estrictamente por magnitud (sin fallback)", (
 
 test("measureText formatea 'valor ± U' y omite U inválida", () => {
   assert.equal(measureText(50, 5), "50 ± 5");
-  assert.equal(measureText(1234.5, 0), "1.234,5");
+  assert.equal(measureText(1234.5, 0), "1234,5");
   assert.equal(measureText(10, null), "10");
   assert.equal(measureText(10, NaN), "10");
   assert.equal(measureText(10, -1), "10");

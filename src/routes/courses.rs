@@ -379,6 +379,22 @@ pub(super) async fn update_course(
     require_course_manager(&state, &headers, &course_id).await?;
     not_blank(&input.name, "nombre es requerido")?;
     not_blank(&input.term, "periodo es requerido")?;
+    if input
+        .u_sig_figs
+        .as_deref()
+        .is_some_and(|v| !db::U_SIG_FIGS.contains(&v))
+    {
+        return Err(AppError::bad_request(
+            "cifras de la incertidumbre inválidas",
+        ));
+    }
+    if input
+        .notation
+        .as_deref()
+        .is_some_and(|v| !db::NOTATIONS.contains(&v))
+    {
+        return Err(AppError::bad_request("notación inválida"));
+    }
     let updated = db::update_course(&state.pool, &course_id, input)
         .await?
         .ok_or_else(|| AppError::not_found("curso no encontrado"))?;

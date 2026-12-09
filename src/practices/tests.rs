@@ -1811,6 +1811,8 @@ async fn only_published_practices_reach_courses_and_students() {
         active: true,
         submission_edit_hours: 0.0,
         acceptance_window_hours: 0.0,
+        u_sig_figs: "auto".into(),
+        notation: "auto".into(),
         institute_id: None,
         members: vec![],
         staff: vec![],

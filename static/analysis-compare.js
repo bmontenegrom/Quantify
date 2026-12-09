@@ -1,4 +1,4 @@
-import { U_LABEL, escapeHtml, symbolHtml, unitHtml, measureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
+import { U_LABEL, escapeHtml, symbolHtml, unitHtml, measureText, measureParts, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
 
 export function measuredVsTheoreticalMarkup(quantities, derived, pairs) {
   const rows = compareMeasuredVsTheoretical(quantities, derived, pairs);
@@ -69,7 +69,7 @@ export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, t
             <tr>
               <td class="directory-primary"><strong>${symbolHtml(r.symbol)}</strong> <span class="submission-meta">${unitHtml(r.unit)}</span></td>
               <td>${escapeHtml(measureText(r.auto.value, r.hasUncertainty ? r.auto.u : null))}</td>
-              <td>${r.student ? escapeHtml(measureText(r.student.value, r.hasUncertainty ? r.student.u : null)) : "—"}</td>
+              <td>${r.student ? escapeHtml(plainMeasureText(r.student.value, r.hasUncertainty ? r.student.u : null)) : "—"}</td>
               <td>${num(r.dValue)}</td>
               <td>${pct(r.dValuePct)}</td>
               <td>${num(r.dU)}</td>
@@ -93,7 +93,7 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
   if (!hasAny) return "";
   const num = (v) => (v == null || !Number.isFinite(v) ? "—" : escapeHtml(format(v)));
   const headCells = pointResults
-    .map((p) => `<th>${symbolHtml(p.symbol)} auto</th><th>tuyo</th><th>Δ %</th>`)
+    .map((p) => `<th>${symbolHtml(p.symbol)} auto${p.u_expanded?.some((u) => u > 0) ? ` (± ${U_LABEL})` : ""}</th><th>tuyo</th><th>Δ %</th>`)
     .join("");
   const rows = Array.from({ length: n }, (_, k) => {
     const cells = pointResults
@@ -101,8 +101,13 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
         const auto = p.values[k];
         const s = byStudent.get(`${p.symbol}#${k}`);
         const sv = s ? s.value : null;
-        const pct = sv != null && auto ? ((sv - auto) / auto) * 100 : null;
-        return `<td>${num(auto)}</td><td>${num(sv)}</td><td>${pct == null ? "—" : `${num(pct)} %`}</td>`;
+        const pct = sv != null && auto != null && auto !== 0 ? ((sv - auto) / auto) * 100 : null;
+        const u = p.u_expanded?.[k];
+        const missingU = Array.isArray(p.u_expanded) && (u == null || !Number.isFinite(u));
+        const autoText =
+          auto == null || !Number.isFinite(auto) ? "—" : escapeHtml(missingU ? `${measureText(auto, null)} ± ?` : measureText(auto, u));
+        const studentText = sv == null ? "—" : escapeHtml(plainMeasureText(sv, null));
+        return `<td>${autoText}</td><td>${studentText}</td><td>${pct == null ? "—" : `${num(pct)} %`}</td>`;
       })
       .join("");
     return `<tr><td class="directory-primary">Corrida ${k + 1}</td>${cells}</tr>`;
@@ -113,6 +118,35 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
       <table class="data-table compare-table">
         <thead><tr><th>Corrida</th>${headCells}</tr></thead>
         <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+export function quantitiesTableMarkup(quantities) {
+  if (!quantities.length) return `<p class="submission-meta">Sin magnitudes cargadas.</p>`;
+  return `
+    <div class="data-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${U_LABEL}</th></tr>
+        </thead>
+        <tbody>
+          ${quantities
+            .map(
+              (q) => `
+              <tr>
+                <td class="directory-primary"><strong>${symbolHtml(q.symbol)}</strong> <span class="submission-meta">${unitHtml(q.unit)}</span></td>
+                <td>${q.result.n}</td>
+                <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).value)}</td>
+                <td>${format(q.result.s)}</td>
+                <td>${format(q.result.u_a)}</td>
+                <td>${format(q.result.u_b)}</td>
+                <td>${format(q.result.u_c)}</td>
+                <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).u ?? "—")}</td>
+              </tr>`,
+            )
+            .join("")}
+        </tbody>
       </table>
     </div>`;
 }
