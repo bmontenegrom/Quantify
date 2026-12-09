@@ -109,7 +109,7 @@ export function exactNumber(value, uncertainty = null) {
 export const kOf = (k) => (Number.isFinite(k) ? k : 2);
 
 export function uLabel(k) {
-  return `U (k = ${format(kOf(k))})`;
+  return `U (k = ${exactNumber(kOf(k))})`;
 }
 
 export function definitionK(definition, partId = null) {

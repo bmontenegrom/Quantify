@@ -1190,6 +1190,7 @@ test("exactNumber: todos los dígitos, coma decimal y potencia de 10 si es muy g
 test("uLabel muestra el k con coma decimal y cae a 2 si falta", () => {
   assert.equal(uLabel(2), "U (k = 2)");
   assert.equal(uLabel(1.96), "U (k = 1,96)");
+  assert.equal(uLabel(1.234567), "U (k = 1,234567)");
   assert.equal(uLabel(undefined), "U (k = 2)");
   assert.equal(uLabel(NaN), "U (k = 2)");
 });

@@ -368,7 +368,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
       const u = s && s.u_expanded != null ? escapeHtml(String(s.u_expanded)) : "";
       const dis = locked ? "disabled" : "";
       const uCell = hasUncertainty(m)
-        ? `<td><input class="student-u" data-symbol="${escapeHtml(m.symbol)}" type="number" step="any" value="${u}" ${dis} placeholder="${ks.size > 1 ? uLabel(kFor(m)) : "U"}" /></td>`
+        ? `<td><input class="student-u" data-symbol="${escapeHtml(m.symbol)}" type="number" step="any" value="${u}" ${dis} placeholder="U" />${ks.size > 1 ? ` <span class="submission-meta">${uLabel(kFor(m))}</span>` : ""}</td>`
         : `<td class="submission-meta">sin U</td>`;
       return `
         <tr>
