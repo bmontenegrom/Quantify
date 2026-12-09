@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { U_LABEL, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, measureParts, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { U_LABEL, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, num, canReview, measureText, measureParts, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
@@ -214,7 +214,7 @@ function quantitiesTableMarkup(quantities) {
                 <td>${format(q.result.u_a)}</td>
                 <td>${format(q.result.u_b)}</td>
                 <td>${format(q.result.u_c)}</td>
-                <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).u ?? format(q.result.u_expanded))}</td>
+                <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).u ?? num(q.result.u_expanded))}</td>
               </tr>`,
             )
             .join("")}

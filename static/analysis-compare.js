@@ -102,7 +102,9 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
         const s = byStudent.get(`${p.symbol}#${k}`);
         const sv = s ? s.value : null;
         const pct = sv != null && auto ? ((sv - auto) / auto) * 100 : null;
-        return `<td>${num(auto)}</td><td>${num(sv)}</td><td>${pct == null ? "—" : `${num(pct)} %`}</td>`;
+        const autoText = auto == null || !Number.isFinite(auto) ? "—" : escapeHtml(measureText(auto, p.u_expanded?.[k] ?? null));
+        const studentText = sv == null ? "—" : escapeHtml(plainMeasureText(sv, null));
+        return `<td>${autoText}</td><td>${studentText}</td><td>${pct == null ? "—" : `${num(pct)} %`}</td>`;
       })
       .join("");
     return `<tr><td class="directory-primary">Corrida ${k + 1}</td>${cells}</tr>`;
