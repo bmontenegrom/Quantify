@@ -5172,7 +5172,12 @@ async fn a_manager_sets_the_k_of_the_practice_its_parts_and_given_quantities() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
     let teacher = app.login(TEACHER).await;
-    app.course_with_student(&teacher).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (status, old) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{old}");
     app.new_user(&admin, "ayudante@quantify.local", "docente")
         .await;
     let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
@@ -5247,6 +5252,53 @@ async fn a_manager_sets_the_k_of_the_practice_its_parts_and_given_quantities() {
         .await;
     assert!(definition["parts"][0]["expansion"].is_null());
 
+    let (status, body) = app.post(&part_uri, &teacher, k(1.5)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, draft) = app
+        .get("/practices/p1-partes/draft-changes", Some(&teacher))
+        .await;
+    let (status, body) = app
+        .post(
+            "/practices/p1-partes/versions",
+            &teacher,
+            json!({ "expected_fingerprint": draft["fingerprint"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["new_version"], json!(true), "{body}");
+    let other_id = app.new_student(&teacher, "otro@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &other_id).await;
+    let other = app.login(("otro@quantify.local", "clave-segura")).await;
+    let (status, new) = app.form_submission(&other, &course_id, &group_id, 2).await;
+    assert_eq!(status, StatusCode::OK, "{new}");
+    let part_id = part["id"].as_str().unwrap();
+    let ks = |submission: Value, session: Session| {
+        let app = &app;
+        async move {
+            let (status, analysis) = app
+                .post(
+                    "/practices/p1-partes/analyze-preview",
+                    &session,
+                    json!({
+                        "measurements": measurements_input(&submission["measurements"]),
+                        "submission_id": submission["id"],
+                    }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{analysis}");
+            let part = analysis["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["part_id"] == part_id)
+                .unwrap()
+                .clone();
+            (analysis["k"].clone(), part["analysis"]["k"].clone())
+        }
+    };
+    assert_eq!(ks(old, student).await, (json!(2.0), json!(2.0)));
+    assert_eq!(ks(new, other).await, (json!(3.0), json!(1.5)));
+
     let mut length = definition["quantities"]
         .as_array()
         .unwrap()
@@ -5291,4 +5343,37 @@ async fn a_manager_sets_the_k_of_the_practice_its_parts_and_given_quantities() {
         ),
         (json!(2.0), json!(6.0))
     );
+
+    let given = |given_k: f64| {
+        json!({
+            "symbol": "D", "name": "Diámetro", "unit": "m", "repeated": false, "quantity": null, "is_given": true,
+            "has_uncertainty": true, "given_k": given_k,
+        })
+    };
+    let (status, _) = app
+        .post("/practices/p1-partes/quantities", &teacher, given(5.0))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, created) = app
+        .post("/practices/p1-partes/quantities", &teacher, given(1.5))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["given_k"], json!(1.5));
+    let (_, analysis) = app
+        .post(
+            "/practices/p1-partes/analyze-preview",
+            &teacher,
+            json!({
+                "draft": true,
+                "measurements": [{ "quantity_id": created["id"], "values": [1.0], "given_u": 3.0 }],
+            }),
+        )
+        .await;
+    let d = analysis["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "D")
+        .unwrap();
+    assert_eq!(d["result"]["u_c"], json!(2.0), "{d}");
 }
