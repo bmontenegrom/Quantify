@@ -290,6 +290,7 @@ const joined = (parts) => ({ ...parts, text: `${parts.value} ± ${parts.u}` });
 const unrounded = (v, U, notation) => joined({ value: withoutRule(v, notation), u: withoutRule(U, notation) });
 
 export function measureParts(value, U, rule = resultFormat) {
+  if (value == null) return { value: "—", u: null, text: "—" };
   const v = Number(value);
   const { u_sig_figs, notation } = resolvedFormat(rule);
   if (!Number.isFinite(v)) return { value: format(v), u: null, text: format(v) };

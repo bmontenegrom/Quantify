@@ -21,8 +21,8 @@ export function measuredVsTheoreticalMarkup(quantities, derived, pairs) {
               (r) => `
             <tr>
               <td class="directory-primary"><strong>${symbolHtml(r.symbol)}</strong> <span class="submission-meta">${unitHtml(r.unit)}</span></td>
-              <td>${r.exp.value == null ? "—" : escapeHtml(measureText(r.exp.value, r.exp.u))}</td>
-              <td>${r.teo.value == null ? "—" : escapeHtml(measureText(r.teo.value, r.teo.u))}</td>
+              <td>${escapeHtml(measureText(r.exp.value, r.exp.u))}</td>
+              <td>${escapeHtml(measureText(r.teo.value, r.teo.u))}</td>
               <td>${num(r.dValue)}</td>
               <td>${pct(r.dValuePct)}</td>
               <td>${num(r.dU)}</td>
@@ -93,7 +93,7 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
   if (!hasAny) return "";
   const num = (v) => (v == null || !Number.isFinite(v) ? "—" : escapeHtml(format(v)));
   const headCells = pointResults
-    .map((p) => `<th>${symbolHtml(p.symbol)} auto${Array.isArray(p.u_expanded) ? ` (± ${U_LABEL})` : ""}</th><th>tuyo</th><th>Δ %</th>`)
+    .map((p) => `<th>${symbolHtml(p.symbol)} auto${p.u_expanded?.some((u) => u > 0) ? ` (± ${U_LABEL})` : ""}</th><th>tuyo</th><th>Δ %</th>`)
     .join("");
   const rows = Array.from({ length: n }, (_, k) => {
     const cells = pointResults

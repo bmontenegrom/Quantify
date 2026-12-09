@@ -43,3 +43,8 @@ test("una regla con claves undefined o null cae en auto", () => {
   assert.equal(measureParts(1234567, 1234, { u_sig_figs: undefined, notation: undefined }).text, "(1,2346 ± 0,0012) × 10⁶");
   assert.equal(measureParts(9.81234, 0.0345, { u_sig_figs: null, notation: null }).text, "9,81 ± 0,03");
 });
+
+test("un valor faltante se muestra como — sin U", () => {
+  assert.deepEqual(measureParts(null, 0.1), { value: "—", u: null, text: "—" });
+  assert.equal(measureText(undefined, 0.1), "—");
+});

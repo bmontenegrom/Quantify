@@ -385,7 +385,7 @@ pub(super) async fn update_course(
         .is_some_and(|v| !db::U_SIG_FIGS.contains(&v))
     {
         return Err(AppError::bad_request(
-            "cifras de la incertidumbre invalidas",
+            "cifras de la incertidumbre inválidas",
         ));
     }
     if input
@@ -393,7 +393,7 @@ pub(super) async fn update_course(
         .as_deref()
         .is_some_and(|v| !db::NOTATIONS.contains(&v))
     {
-        return Err(AppError::bad_request("notacion invalida"));
+        return Err(AppError::bad_request("notación inválida"));
     }
     let updated = db::update_course(&state.pool, &course_id, input)
         .await?
