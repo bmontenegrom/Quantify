@@ -126,6 +126,7 @@ pub fn api_router(state: SharedState) -> Router {
             post(remove_institute_staff),
         )
         .route("/academic/courses/{id}", post(update_course))
+        .route("/academic/courses/{id}/duplicate", post(duplicate_course))
         .route("/academic/groups/{id}", post(update_group))
         .route("/academic/courses/{id}/groups", post(create_group))
         .route(
