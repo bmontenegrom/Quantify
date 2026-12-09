@@ -1,4 +1,4 @@
-import { U_LABEL, escapeHtml, symbolHtml, unitHtml, measureText, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
+import { U_LABEL, escapeHtml, symbolHtml, unitHtml, measureText, measureParts, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
 
 export function measuredVsTheoreticalMarkup(quantities, derived, pairs) {
   const rows = compareMeasuredVsTheoretical(quantities, derived, pairs);
@@ -115,6 +115,35 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
       <table class="data-table compare-table">
         <thead><tr><th>Corrida</th>${headCells}</tr></thead>
         <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+export function quantitiesTableMarkup(quantities) {
+  if (!quantities.length) return `<p class="submission-meta">Sin magnitudes cargadas.</p>`;
+  return `
+    <div class="data-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${U_LABEL}</th></tr>
+        </thead>
+        <tbody>
+          ${quantities
+            .map(
+              (q) => `
+              <tr>
+                <td class="directory-primary"><strong>${symbolHtml(q.symbol)}</strong> <span class="submission-meta">${unitHtml(q.unit)}</span></td>
+                <td>${q.result.n}</td>
+                <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).value)}</td>
+                <td>${format(q.result.s)}</td>
+                <td>${format(q.result.u_a)}</td>
+                <td>${format(q.result.u_b)}</td>
+                <td>${format(q.result.u_c)}</td>
+                <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).u ?? "—")}</td>
+              </tr>`,
+            )
+            .join("")}
+        </tbody>
       </table>
     </div>`;
 }
