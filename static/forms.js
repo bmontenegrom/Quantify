@@ -1,4 +1,4 @@
-import { state } from "./state.js";
+import { state, courseResultFormat } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import {
   courseSelect, groupSelect, practiceSelect, subgroupSelect,
@@ -9,7 +9,7 @@ import { fetchJson, postJson, deleteJson } from "./api.js";
 import { showToast, showError } from "./toast.js";
 import {
   U_LABEL,
-  escapeHtml, symbolHtml, setDisplaySymbols, inlineMathHtml, unitHtml, canReview,
+  escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, canReview,
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
@@ -484,6 +484,10 @@ function quantityRowRenderer(definition, instruments, draft) {
   return quantityRowHtml;
 }
 
+export function applyFormResultFormat() {
+  setResultFormat(state.draftPreviewPracticeId ? {} : courseResultFormat(courseSelect.value));
+}
+
 export function renderMeasurementFields(draft) {
   if (!state.practiceForm) {
     measurementFields.innerHTML = "";
@@ -491,6 +495,7 @@ export function renderMeasurementFields(draft) {
   }
   const { definition, instruments } = state.practiceForm;
   setDisplaySymbols(definition.display_symbols);
+  applyFormResultFormat();
   if (submitButton) submitButton.disabled = false;
   if (definition.quantities.length === 0) {
     measurementFields.innerHTML = `<p class="submission-meta">Esta practica todavia no tiene magnitudes definidas.</p>`;
@@ -981,6 +986,7 @@ async function calculateDraftPreview(measurements) {
     const { formAnalysisMarkup } = await import("./analysis.js");
     if (request !== draftPreviewRequest) return;
     setDisplaySymbols(state.practiceForm?.definition?.display_symbols);
+    applyFormResultFormat();
     latestResult.innerHTML = formAnalysisMarkup(analysis, comparisonPairs(state.practiceForm?.definition));
     latestResult.classList.remove("hidden");
     submitStatus.textContent = "Calculado con el borrador: no se guardó nada.";

@@ -51,6 +51,9 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - Regresión lineal con pendiente, ordenada, sus incertidumbres y R²; interpolación inversa con la U
   de la recta; barras de error en el gráfico; las magnitudes compartidas de los ejes se suman a la U
   de la recta (el panel muestra la U del ajuste y la total).
+- Expresión del resultado por curso: cifras significativas de U (1, 2 o automático: 2 si empieza
+  con 1 o 2) y notación (automática, decimal o científica); el valor se redondea a los decimales
+  de U.
 - Avisos cuando una U no se puede calcular o cae en un quiebre de la fórmula.
 
 **Curso y revisión**

@@ -1,5 +1,5 @@
-import { state } from "./state.js";
-import { U_LABEL, escapeHtml, symbolHtml, setDisplaySymbols, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { state, courseResultFormat } from "./state.js";
+import { U_LABEL, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, measureParts, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
@@ -11,6 +11,7 @@ export { regressionMarkup, scatterMarkup };
 export function renderAnalysis(target, submission, includeReview = false, definition = null) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
   setDisplaySymbols(submission.display_symbols);
+  setResultFormat(courseResultFormat(submission.course_id));
   target.classList.remove("detail-empty");
 
   if (submission.entry_mode === "form") {
@@ -208,12 +209,12 @@ function quantitiesTableMarkup(quantities) {
               <tr>
                 <td class="directory-primary"><strong>${symbolHtml(q.symbol)}</strong> <span class="submission-meta">${unitHtml(q.unit)}</span></td>
                 <td>${q.result.n}</td>
-                <td>${format(q.result.mean)}</td>
+                <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).value)}</td>
                 <td>${format(q.result.s)}</td>
                 <td>${format(q.result.u_a)}</td>
                 <td>${format(q.result.u_b)}</td>
                 <td>${format(q.result.u_c)}</td>
-                <td>${format(q.result.u_expanded)}</td>
+                <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).u ?? format(q.result.u_expanded))}</td>
               </tr>`,
             )
             .join("")}

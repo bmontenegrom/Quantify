@@ -49,3 +49,8 @@ export const state = {
   invitations: [],
   submissionFilters: { groupId: "", subgroupNumber: "" },
 };
+
+export function courseResultFormat(courseId) {
+  const course = state.academic?.courses?.find((c) => c.id === courseId);
+  return { u_sig_figs: course?.u_sig_figs ?? "auto", notation: course?.notation ?? "auto" };
+}

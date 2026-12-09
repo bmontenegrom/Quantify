@@ -5,7 +5,7 @@ import { postJson } from "./api.js";
 import { U_LABEL, escapeHtml, symbolHtml, setDisplaySymbols, unitHtml, unitText, format, num, canReview, hasUncertainty, analysisSections, determinationsFor, expandDeterminationResults } from "./lib.js";
 import { columnSections, definitionParts, definitionSections, formHelpHtml, partHelpHtml, formPracticeVersion, givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, unitSelectHtml, instrumentSelectorsHtml, wireInstrumentSelectors, replicaInputHtml, cellReplicaValues, fromDeclaredUnit, unitConversion } from "./forms-shared.js";
 import { chronoHelperSectionHtml, wireChronoHelpers } from "./forms-chrono.js";
-import { quantityNameHtml, wireMeasurementRow, collectMeasurements, finalResultRowHtml } from "./forms.js";
+import { quantityNameHtml, wireMeasurementRow, collectMeasurements, finalResultRowHtml, applyFormResultFormat } from "./forms.js";
 
 export const SERIES_INITIAL_ROWS = 3;
 
@@ -171,6 +171,7 @@ async function updateRegressionPreview() {
   try {
     const full = await postJson(previewUrl("analyze-preview"), previewBody(measurements));
     setDisplaySymbols(state.practiceForm?.definition?.display_symbols);
+    applyFormResultFormat();
     const analysis = analysisSections(full)
       .map((s) => s.analysis)
       .find((a) => a.regression || a.scatters?.length) ?? full;
