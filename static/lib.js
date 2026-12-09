@@ -282,28 +282,36 @@ const scientificNoU = (v) => {
 };
 const beyondThreshold = (x) => x >= 1e6 || x < 1e-4;
 
-const unrounded = (v, U) => ({ value: format(v), u: format(U), text: `${format(v)} ± ${format(U)}` });
+const withoutRule = (x, notation) =>
+  notation === "cientifica" || (notation === "auto" && x !== 0 && beyondThreshold(Math.abs(x)))
+    ? scientificNoU(x)
+    : format(x);
+const joined = (parts) => ({ ...parts, text: `${parts.value} ± ${parts.u}` });
+const unrounded = (v, U, notation) => joined({ value: withoutRule(v, notation), u: withoutRule(U, notation) });
 
 export function measureParts(value, U, rule = resultFormat) {
   const v = Number(value);
   const { u_sig_figs, notation } = { ...DEFAULT_RESULT_FORMAT, ...rule };
+  if (!Number.isFinite(v)) return { value: format(v), u: null, text: format(v) };
   if (U == null || !Number.isFinite(U) || U <= 0) {
     if (notation !== "cientifica") return { value: format(v), u: null, text: format(v) };
     const text = scientificNoU(v);
     return { value: text, u: null, text };
   }
-  const n = uFigures(U, u_sig_figs);
+  let n = uFigures(U, u_sig_figs);
   const uRounded = roundAt(U, exponentOf(U) - (n - 1));
+  if (u_sig_figs !== "1" && u_sig_figs !== "2" && n === 1 && uRounded.toExponential()[0] === "1") n = 2;
   const d = exponentOf(uRounded) - (n - 1);
   const rounded = roundAt(v, d);
-  if (![rounded, uRounded].every(Number.isFinite)) return unrounded(v, U);
+  if (![rounded, uRounded].every(Number.isFinite)) return unrounded(v, U, notation);
   if (rounded !== 0 && exponentOf(rounded) - d + 1 > 15) {
-    const sciValue = notation === "cientifica" || (notation === "auto" && beyondThreshold(Math.abs(v)));
-    const parts = {
-      value: sciValue ? scientificNoU(v) : format(v),
-      u: fixed(shift(uRounded, -exponentOf(uRounded)), n - 1) + times10(exponentOf(uRounded)),
-    };
-    return { ...parts, text: `${parts.value} ± ${parts.u}` };
+    const decimalU = notation === "decimal" && -d <= 100;
+    return joined({
+      value: withoutRule(v, notation),
+      u: decimalU
+        ? fixed(uRounded, Math.max(0, -d))
+        : fixed(shift(uRounded, -exponentOf(uRounded)), n - 1) + times10(exponentOf(uRounded)),
+    });
   }
   const places = Math.max(0, -d);
   const scientific =
@@ -318,7 +326,7 @@ export function measureParts(value, U, rule = resultFormat) {
   const e = rounded === 0 ? exponentOf(uRounded) : exponentOf(rounded);
   const mantissaPlaces = Math.max(0, e - d);
   const [vScaled, uScaled] = [shift(rounded, -e), shift(uRounded, -e)];
-  if (![vScaled, uScaled].every(Number.isFinite)) return unrounded(v, U);
+  if (![vScaled, uScaled].every(Number.isFinite)) return unrounded(v, U, notation);
   const mantissa = fixed(vScaled, mantissaPlaces);
   const uMantissa = fixed(uScaled, mantissaPlaces);
   return {
