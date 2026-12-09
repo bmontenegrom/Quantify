@@ -340,7 +340,7 @@ export function measureText(value, u) {
 }
 
 export function plainMeasureText(value, u) {
-  return u == null || !Number.isFinite(u) || u <= 0 ? format(value) : `${format(value)} ± ${format(u)}`;
+  return u == null || !Number.isFinite(u) || u <= 0 ? exactNumber(value) : `${exactNumber(value)} ± ${exactNumber(u)}`;
 }
 
 export function regressionPlot(points, slope, intercept, { uPoints = [], width = 320, height = 220, pad = 32 } = {}) {

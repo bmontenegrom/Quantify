@@ -27,9 +27,9 @@ test("measureText usa la regla vigente del curso", () => {
 
 test("plainMeasureText muestra lo ingresado sin la regla ni separador de miles", () => {
   setResultFormat({ u_sig_figs: "1", notation: "cientifica" });
-  assert.equal(plainMeasureText(12345.678, 0.0123), "12346 ± 0,0123");
-  assert.equal(plainMeasureText(9.81234, null), "9,8123");
-  assert.equal(plainMeasureText(9.81234, 0), "9,8123");
+  assert.equal(plainMeasureText(12345.678, 0.0123), "12345,678 ± 0,0123");
+  assert.equal(plainMeasureText(9.81234, null), "9,81234");
+  assert.equal(plainMeasureText(9.81234, 0), "9,81234");
   setResultFormat(undefined);
 });
 

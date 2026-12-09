@@ -170,19 +170,18 @@ async function updateRegressionPreview() {
   }
   try {
     const full = await postJson(previewUrl("analyze-preview"), previewBody(measurements));
+    const { regressionMarkup, scatterMarkup, derivedBlockMarkup } = await import("./analysis.js");
     setDisplaySymbols(state.practiceForm?.definition?.display_symbols);
     applyFormResultFormat();
     const analysis = analysisSections(full)
       .map((s) => s.analysis)
       .find((a) => a.regression || a.scatters?.length) ?? full;
     if (analysis.regression) {
-      const { regressionMarkup } = await import("./analysis.js");
       container.innerHTML = `<h4>Vista previa del ajuste</h4>${regressionMarkup(analysis.regression)}`;
       return;
     }
     const scatters = analysis.scatters ?? [];
     if (scatters.length) {
-      const { scatterMarkup, derivedBlockMarkup } = await import("./analysis.js");
       const blocks = scatters
         .map((s) => {
           const heading = scatters.length > 1

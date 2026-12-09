@@ -1,4 +1,4 @@
-import { state, courseResultFormat } from "./state.js";
+import { state } from "./state.js";
 import { U_LABEL, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, measureParts, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
@@ -11,7 +11,7 @@ export { regressionMarkup, scatterMarkup };
 export function renderAnalysis(target, submission, includeReview = false, definition = null) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
   setDisplaySymbols(submission.display_symbols);
-  setResultFormat(courseResultFormat(submission.course_id));
+  setResultFormat({ u_sig_figs: submission.u_sig_figs, notation: submission.notation });
   target.classList.remove("detail-empty");
 
   if (submission.entry_mode === "form") {

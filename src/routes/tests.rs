@@ -1297,6 +1297,37 @@ async fn an_archived_course_freezes_its_submissions() {
 }
 
 #[tokio::test]
+async fn the_submission_detail_carries_the_course_result_format_even_when_archived() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    app.new_student(&teacher, "ajeno@quantify.local").await;
+    let student = app.login(STUDENT).await;
+    let outsider = app.login(("ajeno@quantify.local", "clave-segura")).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    sqlx::query(
+        "UPDATE courses SET u_sig_figs = '1', notation = 'cientifica', active = 0 WHERE id = ?1",
+    )
+    .bind(&course_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let (status, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["u_sig_figs"], "1");
+    assert_eq!(detail["notation"], "cientifica");
+    let (status, body) = app
+        .get(&format!("/submissions/{id}"), Some(&outsider))
+        .await;
+    assert!(status.is_client_error(), "{status}: {body}");
+    assert!(body.get("u_sig_figs").is_none(), "{body}");
+}
+
+#[tokio::test]
 async fn an_archived_practice_still_recalculates_the_student_submission() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
