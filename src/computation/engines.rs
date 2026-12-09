@@ -127,7 +127,6 @@ fn point_uncertainties<'a>(
     quantities: &[&'a PracticeQuantity],
     by_quantity: &HashMap<&str, &MeasurementInput>,
     scales: &HashMap<String, InstrumentScale>,
-    coverage: f64,
     warnings: &mut Vec<String>,
 ) -> PointUs<'a> {
     let mut out = HashMap::new();
@@ -154,8 +153,8 @@ fn point_uncertainties<'a>(
         let per_point = replicas
             .iter()
             .map(|values| match &type_b {
-                Some(type_b) => uncertainty::measured_with(values, coverage, type_b),
-                None => uncertainty::measured_quantity(values, None, coverage),
+                Some(type_b) => uncertainty::measured_with(values, uncertainty::DEFAULT_K, type_b),
+                None => uncertainty::measured_quantity(values, None, uncertainty::DEFAULT_K),
             })
             .map(|r| (r.u_c, r.u_b))
             .collect();
@@ -1099,7 +1098,6 @@ fn used_point_us<'a>(
     used: impl Fn(&str) -> bool,
     by_quantity: &HashMap<&str, &MeasurementInput>,
     scales: &HashMap<String, InstrumentScale>,
-    coverage: f64,
     warnings: &mut Vec<String>,
 ) -> PointUs<'a> {
     let used_per_point: Vec<&PracticeQuantity> = per_point
@@ -1107,7 +1105,7 @@ fn used_point_us<'a>(
         .copied()
         .filter(|q| used(&q.symbol))
         .collect();
-    point_uncertainties(&used_per_point, by_quantity, scales, coverage, warnings)
+    point_uncertainties(&used_per_point, by_quantity, scales, warnings)
 }
 
 struct PointInputs<'a> {
@@ -2284,7 +2282,6 @@ pub fn compute_regresion(
         |s| used.contains(s),
         &by_quantity,
         scales,
-        coverage,
         &mut warnings,
     );
     let run = RunCtx {
@@ -3044,7 +3041,6 @@ fn run_curva(
         |s| used.contains(s),
         &by_quantity,
         scales,
-        coverage,
         &mut analysis.warnings,
     );
     let formulas: HashMap<&str, &Node> = compiled_intermediates
