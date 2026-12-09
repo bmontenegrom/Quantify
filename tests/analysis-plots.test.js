@@ -19,8 +19,8 @@ test("regressionMarkup sin compartidas muestra solo la U del ajuste", () => {
 
 test("regressionMarkup muestra pendiente y ordenada con U = k·u y dice cuál es", () => {
   const html = regressionMarkup(base);
-  assert.ok(html.includes("2 ± 0,2"));
-  assert.ok(html.includes("1 ± 0,4"));
+  assert.ok(html.includes("2,00 ± 0,20"));
+  assert.ok(html.includes("1,0 ± 0,4"));
   assert.equal(html.match(/± U \(k = 2\)/g).length, 2);
 });
 

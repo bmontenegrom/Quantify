@@ -20,8 +20,8 @@ pub async fn duplicate_course(
     let now = Utc::now();
     sqlx::query(
         "INSERT INTO courses (id, name, term, active, created_at, institute_id, \
-         submission_edit_hours, acceptance_window_hours) \
-         SELECT ?2, ?3, ?4, 1, ?5, institute_id, submission_edit_hours, acceptance_window_hours \
+         submission_edit_hours, acceptance_window_hours, u_sig_figs, notation) \
+         SELECT ?2, ?3, ?4, 1, ?5, institute_id, submission_edit_hours, acceptance_window_hours, u_sig_figs, notation \
          FROM courses WHERE id = ?1",
     )
     .bind(source_id)
@@ -116,7 +116,7 @@ pub async fn duplicate_course(
     }
 
     let course = sqlx::query_as::<_, Course>(
-        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id FROM courses WHERE id = ?1",
+        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation FROM courses WHERE id = ?1",
     )
     .bind(&id)
     .fetch_one(&mut *tx)

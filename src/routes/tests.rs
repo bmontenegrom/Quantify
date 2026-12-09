@@ -1032,6 +1032,59 @@ async fn a_student_edits_and_cancels_a_submission() {
 }
 
 #[tokio::test]
+async fn a_manager_sets_how_the_course_expresses_results() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    app.post(
+        &format!("/academic/courses/{course_id}/staff"),
+        &teacher,
+        json!({ "user_id": helper_id }),
+    )
+    .await;
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let format_of = |context: &Value| {
+        let course = context["courses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == course_id.as_str())
+            .unwrap()
+            .clone();
+        (course["u_sig_figs"].clone(), course["notation"].clone())
+    };
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert_eq!(format_of(&context), (json!("auto"), json!("auto")));
+
+    let uri = format!("/academic/courses/{course_id}");
+    let rule =
+        json!({ "name": "Física", "term": "2026", "u_sig_figs": "2", "notation": "cientifica" });
+    let (status, _) = app.post(&uri, &helper, rule.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for invalid in [
+        json!({ "name": "Física", "term": "2026", "u_sig_figs": "3" }),
+        json!({ "name": "Física", "term": "2026", "notation": "ingenieria" }),
+    ] {
+        let (status, _) = app.post(&uri, &teacher, invalid).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, course) = app.post(&uri, &teacher, rule).await;
+    assert_eq!(status, StatusCode::OK, "{course}");
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert_eq!(format_of(&context), (json!("2"), json!("cientifica")));
+    let (status, _) = app
+        .post(&uri, &teacher, json!({ "name": "Física", "term": "2026" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    assert_eq!(format_of(&context), (json!("2"), json!("cientifica")));
+}
+
+#[tokio::test]
 async fn a_manager_archives_a_course_and_its_structure_freezes() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
@@ -4779,7 +4832,7 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     .await;
     sqlx::query(
         "UPDATE courses SET active = 0, submission_edit_hours = 7, \
-         acceptance_window_hours = 9 WHERE id = ?1",
+         acceptance_window_hours = 9, u_sig_figs = '1', notation = 'decimal' WHERE id = ?1",
     )
     .bind(&source)
     .execute(pool)
@@ -4828,6 +4881,8 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     assert_eq!(copy["active"], true);
     assert_eq!(copy["submission_edit_hours"], 7.0);
     assert_eq!(copy["acceptance_window_hours"], 9.0);
+    assert_eq!(copy["u_sig_figs"], "1");
+    assert_eq!(copy["notation"], "decimal");
     assert_eq!(copy["institute_id"], "instituto");
     let copy = copy["id"].as_str().unwrap().to_string();
 

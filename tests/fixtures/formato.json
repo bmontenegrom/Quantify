@@ -1,0 +1,23 @@
+[
+  {"value":9.81234,"U":0.0123,"u_sig_figs":"auto","notation":"auto","value_text":"9,812","u_text":"0,012","text":"9,812 ± 0,012"},
+  {"value":9.81234,"U":0.0234,"u_sig_figs":"auto","notation":"auto","value_text":"9,812","u_text":"0,023","text":"9,812 ± 0,023"},
+  {"value":9.81234,"U":0.0345,"u_sig_figs":"auto","notation":"auto","value_text":"9,81","u_text":"0,03","text":"9,81 ± 0,03"},
+  {"value":9.81234,"U":0.0345,"u_sig_figs":"2","notation":"auto","value_text":"9,812","u_text":"0,035","text":"9,812 ± 0,035"},
+  {"value":9.81234,"U":0.0123,"u_sig_figs":"1","notation":"auto","value_text":"9,81","u_text":"0,01","text":"9,81 ± 0,01"},
+  {"value":1.23456,"U":0.096,"u_sig_figs":"auto","notation":"auto","value_text":"1,2","u_text":"0,1","text":"1,2 ± 0,1"},
+  {"value":1.23456,"U":0.0996,"u_sig_figs":"2","notation":"auto","value_text":"1,23","u_text":"0,10","text":"1,23 ± 0,10"},
+  {"value":123.4,"U":9.6,"u_sig_figs":"auto","notation":"auto","value_text":"120","u_text":"10","text":"120 ± 10"},
+  {"value":-0.4567,"U":0.012,"u_sig_figs":"auto","notation":"auto","value_text":"-0,457","u_text":"0,012","text":"-0,457 ± 0,012"},
+  {"value":0,"U":0.034,"u_sig_figs":"auto","notation":"auto","value_text":"0,00","u_text":"0,03","text":"0,00 ± 0,03"},
+  {"value":45321,"U":1234,"u_sig_figs":"auto","notation":"auto","value_text":"45300","u_text":"1200","text":"45300 ± 1200"},
+  {"value":45321,"U":1234,"u_sig_figs":"1","notation":"auto","value_text":"45000","u_text":"1000","text":"45000 ± 1000"},
+  {"value":1234.56,"U":null,"u_sig_figs":"auto","notation":"auto","value_text":"1.234,6","u_text":null,"text":"1.234,6"},
+  {"value":1234.56,"U":null,"u_sig_figs":"auto","notation":"cientifica","value_text":"1,2346 × 10³","u_text":null,"text":"1,2346 × 10³"},
+  {"value":6.02214e+23,"U":30000000000000000000,"u_sig_figs":"auto","notation":"auto","value_text":"6,0221 × 10²³","u_text":"0,0003 × 10²³","text":"(6,0221 ± 0,0003) × 10²³"},
+  {"value":0.000012345,"U":4.8e-7,"u_sig_figs":"auto","notation":"auto","value_text":"1,23 × 10⁻⁵","u_text":"0,05 × 10⁻⁵","text":"(1,23 ± 0,05) × 10⁻⁵"},
+  {"value":0.000012345,"U":4.8e-7,"u_sig_figs":"auto","notation":"decimal","value_text":"0,0000123","u_text":"0,0000005","text":"0,0000123 ± 0,0000005"},
+  {"value":3.1416,"U":0.0123,"u_sig_figs":"auto","notation":"cientifica","value_text":"3,142 × 10⁰","u_text":"0,012 × 10⁰","text":"(3,142 ± 0,012) × 10⁰"},
+  {"value":-0.000012345,"U":4.8e-7,"u_sig_figs":"auto","notation":"auto","value_text":"-1,23 × 10⁻⁵","u_text":"0,05 × 10⁻⁵","text":"(-1,23 ± 0,05) × 10⁻⁵"},
+  {"value":0,"U":0.000003,"u_sig_figs":"auto","notation":"cientifica","value_text":"0 × 10⁻⁶","u_text":"3 × 10⁻⁶","text":"(0 ± 3) × 10⁻⁶"},
+  {"value":0,"U":0,"u_sig_figs":"auto","notation":"auto","value_text":"0","u_text":null,"text":"0"}
+]
