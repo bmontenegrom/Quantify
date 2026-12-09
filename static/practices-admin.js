@@ -1275,7 +1275,7 @@ function expansionFormHtml(def, part) {
   return `
     <form class="detail-form detail-form-grid" data-expansion-form${partAttr}>
       <label>k (factor de cobertura)
-        <input name="k" type="number" min="1" max="4" step="0.01" value="${own ?? (part ? "" : 2)}" placeholder="${part ? `hereda k = ${inherited}` : "2"}" title="U = k·u, de 1 a 4" />
+        <input name="k" type="number" min="1" max="4" step="any" value="${own ?? (part ? "" : 2)}" placeholder="${part ? `hereda k = ${inherited}` : "2"}" title="U = k·u, de 1 a 4" />
       </label>
       <div class="detail-actions"><button type="submit">Guardar k</button></div>
     </form>
@@ -1471,7 +1471,7 @@ function renderQuantityForm(qty, practiceId) {
         <input name="default_u" type="number" min="0" step="any" value="${v("default_u")}" placeholder="solo con valor fijo" />
       </label>
       <label data-for-roles="catedra">k de la U dada
-        <input name="given_k" type="number" min="1" max="4" step="0.01" value="${v("given_k")}" placeholder="2" title="La U que da la cátedra se divide por este k" />
+        <input name="given_k" type="number" min="1" max="4" step="any" value="${v("given_k")}" placeholder="2" title="La U que da la cátedra se divide por este k" />
       </label>
       ${selectFieldHtml("Rótulo en el formulario", "label_mode", [
         ["nombre", "Nombre"],
@@ -1781,7 +1781,7 @@ function quantityPayloadFromForm(form) {
     default_value: raw.default_value === "" || raw.default_value == null ? null : Number(raw.default_value),
     fixed: "fixed" in raw,
     default_u: "default_u" in raw ? (raw.default_u === "" ? null : Number(raw.default_u)) : undefined,
-    given_k: raw.given_k ? Number(raw.given_k) : undefined,
+    given_k: "given_k" in raw ? (raw.given_k === "" ? 2 : Number(raw.given_k)) : undefined,
   };
 }
 
