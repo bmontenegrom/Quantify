@@ -2,7 +2,7 @@ use chrono::Utc;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use super::{ensure_default_group, manages_course_institute, Course};
+use super::{manages_course_institute, Course};
 use crate::users::AuthUser;
 
 pub async fn duplicate_course(
@@ -50,7 +50,6 @@ pub async fn duplicate_course(
         .execute(&mut *tx)
         .await?;
     }
-    ensure_default_group(&mut tx, &id).await?;
 
     sqlx::query(
         "INSERT INTO course_practices (course_id, practice_id, enabled, created_at) \

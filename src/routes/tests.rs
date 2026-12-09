@@ -5045,7 +5045,7 @@ async fn an_admin_duplicating_a_missing_course_gets_nothing() {
 }
 
 #[tokio::test]
-async fn duplicating_a_course_without_general_creates_it_once() {
+async fn duplicating_a_course_without_general_keeps_its_groups() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
     let (status, course) = app
@@ -5057,11 +5057,14 @@ async fn duplicating_a_course_without_general_creates_it_once() {
         .await;
     assert_eq!(status, StatusCode::OK, "{course}");
     let source = course["id"].as_str().unwrap();
-    sqlx::query("DELETE FROM lab_groups WHERE course_id = ?1")
-        .bind(source)
-        .execute(&app.pool)
-        .await
-        .unwrap();
+    let (status, group) = app
+        .post(
+            &format!("/academic/courses/{source}/groups"),
+            &admin,
+            json!({ "name": "Martes", "subgroup_count": 4 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{group}");
     let (status, copy) = app
         .post(
             &format!("/academic/courses/{source}/duplicate"),
@@ -5075,5 +5078,5 @@ async fn duplicating_a_course_without_general_creates_it_once() {
         .fetch_all(&app.pool)
         .await
         .unwrap();
-    assert_eq!(names, vec!["General".to_string()]);
+    assert_eq!(names, vec!["Martes".to_string()]);
 }
