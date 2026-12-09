@@ -277,6 +277,8 @@ function uFigures(U, setting) {
   return twoFigures.toExponential()[0] <= "2" ? 2 : 1;
 }
 
+const unrounded = (v, U) => ({ value: format(v), u: format(U), text: `${format(v)} ± ${format(U)}` });
+
 export function measureParts(value, U, rule = resultFormat) {
   const v = Number(value);
   const { u_sig_figs, notation } = { ...DEFAULT_RESULT_FORMAT, ...rule };
@@ -290,6 +292,7 @@ export function measureParts(value, U, rule = resultFormat) {
   const uRounded = roundAt(U, exponentOf(U) - (n - 1));
   const d = exponentOf(uRounded) - (n - 1);
   const rounded = roundAt(v, d);
+  if (![rounded, uRounded].every(Number.isFinite)) return unrounded(v, U);
   const places = Math.max(0, -d);
   const scientific =
     notation === "cientifica" ||
@@ -302,8 +305,10 @@ export function measureParts(value, U, rule = resultFormat) {
   }
   const e = rounded === 0 ? exponentOf(uRounded) : exponentOf(rounded);
   const mantissaPlaces = Math.max(0, e - d);
-  const mantissa = fixed(shift(rounded, -e), mantissaPlaces);
-  const uMantissa = fixed(shift(uRounded, -e), mantissaPlaces);
+  const [vScaled, uScaled] = [shift(rounded, -e), shift(uRounded, -e)];
+  if (![vScaled, uScaled].every(Number.isFinite)) return unrounded(v, U);
+  const mantissa = fixed(vScaled, mantissaPlaces);
+  const uMantissa = fixed(uScaled, mantissaPlaces);
   return {
     value: mantissa + times10(e),
     u: uMantissa + times10(e),
