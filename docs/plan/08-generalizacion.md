@@ -221,6 +221,16 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     cátedra sigue con k = 2 salvo que se indique. `EXPANSION_K` y `U_LABEL` de `static/lib.js`
     (#194) dejan de ser constantes: el k y su etiqueta vienen en el análisis que manda el servidor,
     así el front no puede quedar desfasado del motor.
+    **Hecho:** `expansion = {mode: "k", k}` en el `config_json` de la práctica y de cada parte
+    (1 ≤ k ≤ 4; fuera de rango, no finito u otro `mode`: 400); una parte sin `expansion` hereda la
+    de la práctica y una práctica sin `expansion` usa k = 2, así que las existentes no se migran.
+    El motor recibe k como parámetro y lo aplica a medidas, derivados, agregados, regresión y
+    resultados por corrida; cambiar k es un cambio de definición y versiona como el resto. Cada
+    magnitud dada tiene su `given_k` (default 2) para pasar su U a u; la especificación del
+    fabricante sigue dividiendo por 2. El análisis trae `k` (y cada `parts[].analysis.k`); en el
+    front `uLabel(k)` arma `U (k = 1,96)` con coma decimal y cae a 2 si el análisis no lo trae
+    (guardados antes del cambio); el formulario del alumno usa `given_k` para la U dada y el k de
+    la parte para el resultado final. Smoke `tests/e2e/smoke-k-configurable.mjs`.
 11. **`feat(incertidumbres): grados de libertad efectivos`**: ν por fuente (tipo A `n−1`, tipo B y
     datos de cátedra ∞, regresión `n−2`), Welch–Satterthwaite sobre las contribuciones de
     `propagated_u`; se muestra ν_eff, sin cambiar U. Tests de mutantes del motor como en M5/M6.

@@ -33,3 +33,10 @@ test("regressionMarkup con U solo por las compartidas igual dice cuál es", () =
   const html = regressionMarkup({ ...base, u_slope: 0, u_intercept: 0, u_slope_total: 0.15, u_intercept_total: 0.25, shared: ["dx"] });
   assert.equal(html.match(/± U \(k = 2\)/g).length, 2);
 });
+
+test("regressionMarkup expande pendiente y ordenada con el k del análisis", () => {
+  const html = regressionMarkup(base, 3);
+  assert.ok(html.includes("2,0 ± 0,3"), html);
+  assert.ok(html.includes("1,0 ± 0,6"), html);
+  assert.equal(html.match(/± U \(k = 3\)/g).length, 2);
+});
