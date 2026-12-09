@@ -505,7 +505,7 @@ async fn the_practice_k_expands_every_uncertainty() {
         let id = input.practice_id.as_str();
         let measurements = golden_measurements(&pool, &input, id, &scales).await;
         let base = analysis_value(&pool, id, &measurements).await;
-        crate::practices::set_config(&pool, id, None, "expansion", Some(&k3))
+        crate::practices::set_expansion(&pool, id, None, Some(&k3))
             .await
             .unwrap();
         let def = crate::practices::definition(&pool, id)

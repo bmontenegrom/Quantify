@@ -437,7 +437,7 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
     if let Some((q, problem)) = t
         .quantities
         .iter()
-        .find_map(|q| Some((q, q.fixed_problem()?)))
+        .find_map(|q| Some((q, q.fixed_problem().or_else(|| q.given_k_problem())?)))
     {
         return Err(format!("La magnitud \"{}\": {problem}", q.symbol));
     }

@@ -78,9 +78,6 @@ impl QuantityInput {
         if default_u.is_some_and(|u| !(u.is_finite() && u >= 0.0)) {
             return Some("La U fija tiene que ser cero o positiva.");
         }
-        if self.given_k.is_some_and(|k| !valid_k(k)) {
-            return Some(K_RANGE);
-        }
         if !self.fixed {
             return None;
         }
@@ -97,6 +94,16 @@ impl QuantityInput {
             return Some("Un dato de cátedra con valor fijo necesita su U (cero o positiva).");
         }
         None
+    }
+
+    /// Por qué el k de la U dada no se puede guardar, o `None` si se puede (o no viene).
+    ///
+    /// ```
+    /// let q = |k| quantify::practices::QuantityInput { given_k: Some(k), ..Default::default() };
+    /// assert!(q(1.96).given_k_problem().is_none() && q(5.0).given_k_problem().is_some());
+    /// ```
+    pub fn given_k_problem(&self) -> Option<&'static str> {
+        self.given_k.filter(|&k| !valid_k(k)).map(|_| K_RANGE)
     }
 
     /// La magnitud física tal como se guarda: canónica, y vacía pasa a no declarada.
@@ -327,7 +334,7 @@ impl PracticeConfig {
         }
         Self {
             determinations: field(&value, "determinations"),
-            expansion: field(&value, "expansion"),
+            expansion: field(&value, "expansion").filter(Expansion::is_valid),
         }
     }
 

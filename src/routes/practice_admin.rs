@@ -2666,7 +2666,7 @@ fn validate_quantity(input: &QuantityInput) -> Result<(), AppError> {
             "El cronómetro solo aplica a una magnitud física \"tiempo\" que no sea un dato dado.",
         ));
     }
-    if let Some(problem) = input.fixed_problem() {
+    if let Some(problem) = input.fixed_problem().or_else(|| input.given_k_problem()) {
         return Err(AppError::bad_request(problem));
     }
     Ok(())

@@ -6653,19 +6653,15 @@ async fn a_part_with_its_own_k_uses_it_and_the_others_use_the_practice_k() {
     let (pool, _dir) = setup().await;
     p1_partes(&pool).await;
     let measurements = p1_partes_measurements(&pool).await;
-    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(3.0)))
+    crate::practices::set_expansion(&pool, "p1-partes", None, Some(&expansion(3.0)))
         .await
         .unwrap();
     let own = Some(&expansion(1.5));
-    assert!(crate::practices::set_config(
-        &pool,
-        "p1-partes",
-        Some("p1-partes-op1"),
-        "expansion",
-        own
-    )
-    .await
-    .unwrap());
+    assert!(
+        crate::practices::set_expansion(&pool, "p1-partes", Some("p1-partes-op1"), own)
+            .await
+            .unwrap()
+    );
     let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
     assert_eq!(analysis.k, 3.0);
     let derived = |k: f64, part: &PartAnalysis| {
@@ -6713,7 +6709,7 @@ async fn a_given_quantity_turns_its_u_into_u_c_with_its_own_k() {
         .execute(&pool)
         .await
         .unwrap();
-    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(3.0)))
+    crate::practices::set_expansion(&pool, "p1-partes", None, Some(&expansion(3.0)))
         .await
         .unwrap();
     let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
@@ -6762,7 +6758,7 @@ async fn the_expansion_is_parsed_validated_and_kept_beside_the_determinations() 
     crate::practices::set_determinations(&pool, "p1-partes", None, Some(&determinations))
         .await
         .unwrap();
-    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(2.5)))
+    crate::practices::set_expansion(&pool, "p1-partes", None, Some(&expansion(2.5)))
         .await
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
@@ -6770,7 +6766,7 @@ async fn the_expansion_is_parsed_validated_and_kept_beside_the_determinations() 
         .unwrap()
         .unwrap();
     assert_eq!((def.k(), def.determinations), (2.5, Some(determinations)));
-    crate::practices::set_config(&pool, "p1-partes", None, "expansion", None::<&()>)
+    crate::practices::set_expansion(&pool, "p1-partes", None, None)
         .await
         .unwrap();
     let def = crate::practices::definition(&pool, "p1-partes")
@@ -6784,11 +6780,11 @@ async fn the_expansion_is_parsed_validated_and_kept_beside_the_determinations() 
 async fn export_and_import_keep_the_k_of_the_practice_parts_and_given_quantities() {
     let (pool, _dir) = setup().await;
     p1_partes(&pool).await;
-    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(3.0)))
+    crate::practices::set_expansion(&pool, "p1-partes", None, Some(&expansion(3.0)))
         .await
         .unwrap();
     let own = Some(&expansion(1.5));
-    crate::practices::set_config(&pool, "p1-partes", Some("p1-partes-op1"), "expansion", own)
+    crate::practices::set_expansion(&pool, "p1-partes", Some("p1-partes-op1"), own)
         .await
         .unwrap();
     sqlx::query("UPDATE practice_quantities SET given_k = 1.5 WHERE practice_id = 'p1-partes' AND symbol = 'L'")
@@ -6900,11 +6896,11 @@ async fn a_published_k_change_leaves_old_submissions_with_the_k_of_their_version
     let old = create_form_submission(&pool, &user, mk()).await.unwrap();
     assert_eq!(ks(&old.analysis), (2.0, 2.0, 2.0, 1.0));
 
-    crate::practices::set_config(&pool, "p1-partes", None, "expansion", Some(&expansion(3.0)))
+    crate::practices::set_expansion(&pool, "p1-partes", None, Some(&expansion(3.0)))
         .await
         .unwrap();
     let own = Some(&expansion(1.5));
-    crate::practices::set_config(&pool, "p1-partes", Some("p1-partes-op1"), "expansion", own)
+    crate::practices::set_expansion(&pool, "p1-partes", Some("p1-partes-op1"), own)
         .await
         .unwrap();
     sqlx::query("UPDATE practice_quantities SET given_k = 1 WHERE practice_id = 'p1-partes' AND symbol = 'L'")
@@ -6954,21 +6950,15 @@ async fn set_config_starts_over_an_empty_or_unreadable_config() {
         .unwrap();
     }
     let k = Some(&expansion(3.0));
+    assert!(crate::practices::set_expansion(&pool, "p1-partes", None, k)
+        .await
+        .unwrap());
+    let own = Some(&expansion(1.5));
     assert!(
-        crate::practices::set_config(&pool, "p1-partes", None, "expansion", k)
+        crate::practices::set_expansion(&pool, "p1-partes", Some("p1-partes-op1"), own)
             .await
             .unwrap()
     );
-    let own = Some(&expansion(1.5));
-    assert!(crate::practices::set_config(
-        &pool,
-        "p1-partes",
-        Some("p1-partes-op1"),
-        "expansion",
-        own
-    )
-    .await
-    .unwrap());
     let def = crate::practices::definition(&pool, "p1-partes")
         .await
         .unwrap()
@@ -7036,4 +7026,83 @@ async fn an_invalid_k_falls_back_to_the_practice_one_or_to_two() {
     let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
     let ks: Vec<f64> = analysis.parts.iter().map(|p| p.analysis.k).collect();
     assert_eq!((analysis.k, ks), (2.0, vec![2.0; 3]));
+}
+
+#[tokio::test]
+async fn an_invalid_expansion_is_neither_saved_nor_exported() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    for bad in [
+        expansion(5.0),
+        crate::practices::Expansion {
+            mode: "t".into(),
+            k: 2.0,
+        },
+    ] {
+        let err = crate::practices::set_expansion(&pool, "p1-partes", None, Some(&bad))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains('k'), "{err}");
+    }
+    sqlx::query(
+        "UPDATE practice_parts SET config_json = '{\"expansion\":{\"mode\":\"k\",\"k\":9}}' \
+         WHERE id = 'p1-partes-op1'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut template = crate::practices::export_template(
+        &pool,
+        "p1-partes",
+        crate::practices::ExportSource::Borrador,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(template.parts.iter().all(|p| p.expansion.is_none()));
+    template.name = "Copia".into();
+    crate::practices::import_template(&pool, &template, "u1")
+        .await
+        .unwrap();
+}
+
+#[test]
+fn the_changes_compare_the_effective_k_and_name_the_part() {
+    use crate::practices::{
+        compare_definitions, DraftChangeKind, PracticeDefinition, PracticePart,
+    };
+    let part = |id: &str, k: Option<f64>| PracticePart {
+        id: id.into(),
+        title: format!("Parte {id}"),
+        expansion: k.map(expansion),
+        ..Default::default()
+    };
+    let def = |k: Option<f64>, parts: Vec<PracticePart>| PracticeDefinition {
+        expansion: k.map(expansion),
+        parts,
+        ..Default::default()
+    };
+    let compare = |a: &PracticeDefinition, b: &PracticeDefinition| {
+        let c = compare_definitions(a, b).unwrap();
+        (c.kind, c.changes)
+    };
+    let base = def(None, vec![part("a", None), part("b", None)]);
+    let same = def(Some(2.0), vec![part("a", Some(2.0)), part("b", None)]);
+    assert_eq!(compare(&base, &same), (DraftChangeKind::None, vec![]));
+    let practice = def(Some(3.0), vec![part("a", None), part("b", None)]);
+    assert_eq!(
+        compare(&base, &practice),
+        (
+            DraftChangeKind::Structural,
+            vec!["Cambia el factor de cobertura k".to_string()]
+        )
+    );
+    let own = def(None, vec![part("a", Some(1.5)), part("b", None)]);
+    assert_eq!(
+        compare(&base, &own),
+        (
+            DraftChangeKind::Structural,
+            vec!["Cambia el factor de cobertura k de la parte Parte a".to_string()]
+        )
+    );
 }

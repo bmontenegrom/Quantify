@@ -921,7 +921,19 @@ pub async fn set_determinations(
     set_config(pool, practice_id, part_id, "determinations", determinations).await
 }
 
-pub async fn set_config(
+pub async fn set_expansion(
+    pool: &SqlitePool,
+    practice_id: &str,
+    part_id: Option<&str>,
+    expansion: Option<&super::Expansion>,
+) -> anyhow::Result<bool> {
+    if let Some(expansion) = expansion {
+        expansion.validate().map_err(anyhow::Error::msg)?;
+    }
+    set_config(pool, practice_id, part_id, "expansion", expansion).await
+}
+
+async fn set_config(
     pool: &SqlitePool,
     practice_id: &str,
     part_id: Option<&str>,
