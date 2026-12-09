@@ -223,8 +223,13 @@ pub(crate) fn valid_k(k: f64) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Expansion {
+    #[serde(default = "k_mode")]
     pub mode: String,
     pub k: f64,
+}
+
+fn k_mode() -> String {
+    "k".into()
 }
 
 impl Expansion {

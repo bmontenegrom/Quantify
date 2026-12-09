@@ -7077,9 +7077,14 @@ fn the_changes_compare_the_effective_k_and_name_the_part() {
         expansion: k.map(expansion),
         ..Default::default()
     };
+    let quantity = PracticeQuantity {
+        symbol: "x".into(),
+        ..Default::default()
+    };
     let def = |k: Option<f64>, parts: Vec<PracticePart>| PracticeDefinition {
         expansion: k.map(expansion),
         parts,
+        quantities: vec![quantity.clone()],
         ..Default::default()
     };
     let compare = |a: &PracticeDefinition, b: &PracticeDefinition| {
@@ -7105,6 +7110,24 @@ fn the_changes_compare_the_effective_k_and_name_the_part() {
             vec!["Cambia el factor de cobertura k de la parte Parte a".to_string()]
         )
     );
+    let in_a = |k: Option<f64>, b: Option<f64>| PracticeDefinition {
+        sections: vec![crate::practices::PracticeSection {
+            id: "s".into(),
+            part_id: Some("a".into()),
+            quantities: vec!["x".into()],
+            ..Default::default()
+        }],
+        ..def(k, vec![part("a", Some(1.5)), part("b", b)])
+    };
+    let unused = compare(&in_a(None, Some(3.0)), &in_a(Some(3.0), Some(3.0)));
+    assert_eq!(unused, (DraftChangeKind::None, vec![]));
+    let empty_b = compare(&in_a(None, None), &in_a(Some(3.0), None));
+    assert_eq!(empty_b, (DraftChangeKind::None, vec![]));
+    let shared = compare(
+        &def(None, vec![part("a", Some(1.5))]),
+        &def(Some(3.0), vec![part("a", Some(1.5))]),
+    );
+    assert_eq!(shared.0, DraftChangeKind::Structural);
 }
 
 #[tokio::test]

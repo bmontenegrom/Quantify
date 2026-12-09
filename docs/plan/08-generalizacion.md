@@ -221,7 +221,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     cátedra sigue con k = 2 salvo que se indique. `EXPANSION_K` y `U_LABEL` de `static/lib.js`
     (#194) dejan de ser constantes: el k y su etiqueta vienen en el análisis que manda el servidor,
     así el front no puede quedar desfasado del motor.
-    **Hecho:** `expansion = {mode: "k", k}` en el `config_json` de la práctica y de cada parte
+    **Hecho:** `expansion = {mode: "k", k}` (`mode` por defecto `"k"`) en el `config_json` de la práctica y de cada parte
     (1 ≤ k ≤ 4; fuera de rango, no finito u otro `mode`: 400); una parte sin `expansion` hereda la
     de la práctica y una práctica sin `expansion` usa k = 2, así que las existentes no se migran.
     El motor recibe k como parámetro y lo aplica a medidas, derivados, agregados, regresión y

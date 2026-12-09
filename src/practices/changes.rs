@@ -128,19 +128,38 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
             q.given_k = crate::uncertainty::DEFAULT_K;
         }
     }
-    normal.expansion =
-        (definition.k() != crate::uncertainty::DEFAULT_K).then(|| super::Expansion {
-            mode: "k".into(),
-            k: definition.k(),
-        });
+    let filled = |p: &&super::PracticePart| has_content(&definition.part_view(p));
+    let inherited = definition
+        .parts
+        .iter()
+        .filter(filled)
+        .any(|p| !p.expansion.as_ref().is_some_and(super::Expansion::is_valid));
+    let used = definition.parts.is_empty() || has_content(&definition.shared_view()) || inherited;
+    let practice_k = if used {
+        definition.k()
+    } else {
+        crate::uncertainty::DEFAULT_K
+    };
+    normal.expansion = (practice_k != crate::uncertainty::DEFAULT_K).then(|| super::Expansion {
+        mode: "k".into(),
+        k: practice_k,
+    });
     for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
         let k = definition.part_view(original).k();
-        part.expansion = (k != definition.k()).then(|| super::Expansion {
+        part.expansion = (filled(&original) && k != practice_k).then(|| super::Expansion {
             mode: "k".into(),
             k,
         });
     }
     normal
+}
+
+fn has_content(view: &PracticeDefinition) -> bool {
+    !(view.quantities.is_empty()
+        && view.results.is_empty()
+        && view.intermediates.is_empty()
+        && view.point_results.is_empty()
+        && view.aggregates.is_empty())
 }
 
 fn k_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {

@@ -5201,7 +5201,8 @@ async fn a_manager_sets_the_k_of_the_practice_its_parts_and_given_quantities() {
         .get("/practices/p1-partes/draft-changes", Some(&teacher))
         .await;
     assert!(changes(draft).is_empty());
-    let (status, body) = app.post(uri, &teacher, k(3.0)).await;
+    let without_mode = json!({ "expansion": { "k": 3 } });
+    let (status, body) = app.post(uri, &teacher, without_mode).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, draft) = app
         .get("/practices/p1-partes/draft-changes", Some(&teacher))
