@@ -516,10 +516,11 @@ async function duplicateCourse(event, course) {
   try {
     await refreshAcademic("Curso duplicado");
     if (follow && state.activeCourseId === course.id) {
-      state.activeCourseId = copy.id;
-      state.courseActionStatus = "Curso duplicado";
-      state.courseStaffStatus = "";
-      renderCoursesPage();
+      openCourseWorkspace(copy.id);
+      if (state.activeCourseId === copy.id) {
+        state.courseActionStatus = "Curso duplicado";
+        renderCoursesPage();
+      }
     }
   } catch (error) {
     adminStatus.textContent = `Curso duplicado, pero no se pudo actualizar la vista: ${error.message}`;
