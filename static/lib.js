@@ -112,6 +112,14 @@ export function uLabel(k) {
   return `U (k = ${exactNumber(kOf(k))})`;
 }
 
+export function expandedWithK(quantities, k) {
+  return (quantities ?? []).map((q) =>
+    q.result?.u_expanded == null || !Number.isFinite(q.result.u_c)
+      ? q
+      : { ...q, result: { ...q.result, u_expanded: q.result.u_c * kOf(k) } },
+  );
+}
+
 export function definitionK(definition, partId = null) {
   const part = partId ? (definition?.parts ?? []).find((p) => p.id === partId) : null;
   return kOf(part?.expansion?.k ?? definition?.expansion?.k);

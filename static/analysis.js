@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { uLabel, definitionK, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { uLabel, kOf, expandedWithK, definitionK, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
@@ -271,6 +271,8 @@ export function formAnalysisMarkup(analysis, pairs) {
   if (sections.length === 1) return singleAnalysisMarkup(analysis, pairs);
   const [shared, ...parts] = sections;
   const sharedQuantities = shared.analysis.quantities ?? [];
+  const partShared = (s) =>
+    kOf(s.analysis.k) === kOf(shared.analysis.k) ? sharedQuantities : expandedWithK(sharedQuantities, s.analysis.k);
   const sharedHasData =
     (shared.analysis.quantities?.length ?? 0) + (shared.analysis.derived?.length ?? 0) > 0;
   return [...(sharedHasData ? [shared] : []), ...parts]
@@ -278,7 +280,7 @@ export function formAnalysisMarkup(analysis, pairs) {
       (s) => `
       <section class="analysis-part">
         <h3 class="analysis-part-title">${escapeHtml(s.title)}</h3>
-        ${singleAnalysisMarkup(s.analysis, pairs, s === shared ? sharedQuantities : [...sharedQuantities, ...(s.analysis.quantities ?? [])])}
+        ${singleAnalysisMarkup(s.analysis, pairs, s === shared ? sharedQuantities : [...partShared(s), ...(s.analysis.quantities ?? [])])}
       </section>`,
     )
     .join("") + (sharedHasData ? "" : renderWarnings(shared.analysis.warnings ?? []));
