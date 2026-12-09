@@ -629,6 +629,7 @@ impl PracticeDefinition {
             .collect();
         let from_series = ["slope", "intercept"].contains(&symbol)
             || series.contains(&symbol)
+            || self.aggregates.iter().any(|a| a.symbol == symbol)
             || series.iter().any(|s| {
                 symbol == format!("{s}_max")
                     || series.iter().any(|t| symbol == format!("{t}_at_{s}_max"))

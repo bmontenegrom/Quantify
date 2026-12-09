@@ -4424,3 +4424,40 @@ async fn a_fixed_given_uses_the_definition_and_ignores_the_client() {
     assert!(l.fixed);
     assert_eq!(l.default_u, Some(0.002));
 }
+
+#[test]
+fn aggregates_belong_to_the_series_part_and_use_its_k() {
+    let k = |k| {
+        Some(Expansion {
+            mode: "k".into(),
+            k,
+        })
+    };
+    let def = PracticeDefinition {
+        analysis_kind: Some("regresion_lineal".into()),
+        expansion: k(2.0),
+        parts: vec![
+            PracticePart {
+                id: "stat".into(),
+                analysis_kind: Some("estadistico".into()),
+                ..Default::default()
+            },
+            PracticePart {
+                id: "serie".into(),
+                analysis_kind: Some("regresion_lineal".into()),
+                expansion: k(3.0),
+                ..Default::default()
+            },
+        ],
+        aggregates: vec![PracticeAggregate {
+            symbol: "g_med".into(),
+            is_final: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let part = def.resolved().symbol_parts.get("g_med").cloned();
+    assert_eq!(part.as_deref(), Some("serie"));
+    let serie = def.parts.iter().find(|p| p.id == "serie").unwrap();
+    assert_eq!(def.part_view(serie).k(), 3.0);
+}

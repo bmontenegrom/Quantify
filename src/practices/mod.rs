@@ -228,16 +228,16 @@ pub struct Expansion {
 }
 
 impl Expansion {
+    pub fn is_valid(&self) -> bool {
+        self.validate().is_ok()
+    }
+
     /// Revisa que sea `{"mode": "k"}` con 1 ≤ k ≤ 4.
     ///
     /// ```
     /// let e = |mode: &str, k| quantify::practices::Expansion { mode: mode.into(), k };
     /// assert!(e("k", 1.96).validate().is_ok() && e("k", 4.5).validate().is_err() && e("t", 2.0).validate().is_err());
     /// ```
-    pub fn is_valid(&self) -> bool {
-        self.validate().is_ok()
-    }
-
     pub fn validate(&self) -> Result<(), String> {
         if self.mode != "k" {
             return Err("La incertidumbre expandida solo se configura con un factor k.".into());

@@ -945,7 +945,9 @@ async fn set_config(
         Some(part_id) => ("practice_parts", part_id, "practice_id"),
         None => ("practices", practice_id, "id"),
     };
-    let valid = "CASE WHEN json_valid(config_json) THEN          CASE json_type(config_json) WHEN 'object' THEN config_json ELSE '{}' END          ELSE '{}' END";
+    let valid = "CASE WHEN json_valid(config_json) THEN \
+         CASE json_type(config_json) WHEN 'object' THEN config_json ELSE '{}' END \
+         ELSE '{}' END";
     let result = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {table} SET config_json = CASE WHEN ?4 IS NULL \
              THEN json_remove({valid}, '$.' || ?3) \
