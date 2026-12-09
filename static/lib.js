@@ -110,7 +110,7 @@ export const EXPANSION_K = 2;
 export const U_LABEL = `U (k = ${EXPANSION_K})`;
 
 export function format(value) {
-  return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5 });
+  return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5, useGrouping: false });
 }
 
 export function num(value) {
@@ -294,8 +294,7 @@ export function measureParts(value, U, rule = resultFormat) {
   const { u_sig_figs, notation } = { ...DEFAULT_RESULT_FORMAT, ...rule };
   if (!Number.isFinite(v)) return { value: format(v), u: null, text: format(v) };
   if (U == null || !Number.isFinite(U) || U <= 0) {
-    if (notation !== "cientifica") return { value: format(v), u: null, text: format(v) };
-    const text = scientificNoU(v);
+    const text = withoutRule(v, notation);
     return { value: text, u: null, text };
   }
   let n = uFigures(U, u_sig_figs);
@@ -323,7 +322,7 @@ export function measureParts(value, U, rule = resultFormat) {
     const parts = { value: fixed(rounded, places), u: fixed(uRounded, places) };
     return { ...parts, text: `${parts.value} ± ${parts.u}` };
   }
-  const e = rounded === 0 ? exponentOf(uRounded) : exponentOf(rounded);
+  const e = exponentOf(Math.max(Math.abs(rounded), uRounded));
   const mantissaPlaces = Math.max(0, e - d);
   const [vScaled, uScaled] = [shift(rounded, -e), shift(uRounded, -e)];
   if (![vScaled, uScaled].every(Number.isFinite)) return unrounded(v, U, notation);
@@ -338,6 +337,10 @@ export function measureParts(value, U, rule = resultFormat) {
 
 export function measureText(value, u) {
   return measureParts(value, u).text;
+}
+
+export function plainMeasureText(value, u) {
+  return u == null || !Number.isFinite(u) || u <= 0 ? format(value) : `${format(value)} ± ${format(u)}`;
 }
 
 export function regressionPlot(points, slope, intercept, { uPoints = [], width = 320, height = 220, pad = 32 } = {}) {

@@ -1,4 +1,4 @@
-import { U_LABEL, escapeHtml, symbolHtml, unitHtml, measureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
+import { U_LABEL, escapeHtml, symbolHtml, unitHtml, measureText, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
 
 export function measuredVsTheoreticalMarkup(quantities, derived, pairs) {
   const rows = compareMeasuredVsTheoretical(quantities, derived, pairs);
@@ -69,7 +69,7 @@ export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, t
             <tr>
               <td class="directory-primary"><strong>${symbolHtml(r.symbol)}</strong> <span class="submission-meta">${unitHtml(r.unit)}</span></td>
               <td>${escapeHtml(measureText(r.auto.value, r.hasUncertainty ? r.auto.u : null))}</td>
-              <td>${r.student ? escapeHtml(measureText(r.student.value, r.hasUncertainty ? r.student.u : null)) : "—"}</td>
+              <td>${r.student ? escapeHtml(plainMeasureText(r.student.value, r.hasUncertainty ? r.student.u : null)) : "—"}</td>
               <td>${num(r.dValue)}</td>
               <td>${pct(r.dValuePct)}</td>
               <td>${num(r.dU)}</td>
