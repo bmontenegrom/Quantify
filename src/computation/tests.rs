@@ -7106,3 +7106,50 @@ fn the_changes_compare_the_effective_k_and_name_the_part() {
         )
     );
 }
+
+#[tokio::test]
+async fn only_the_k_of_a_given_uncertainty_changes_the_structure() {
+    use crate::practices::{compare_definitions, DraftChangeKind};
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    let published = crate::practices::definition(&pool, "p1-partes")
+        .await
+        .unwrap()
+        .unwrap();
+    let with_given_k = |symbol: &str, k: f64| {
+        let mut draft = published.clone();
+        draft
+            .quantities
+            .iter_mut()
+            .find(|q| q.symbol == symbol)
+            .unwrap()
+            .given_k = k;
+        compare_definitions(&published, &draft).unwrap().kind
+    };
+    assert_eq!(with_given_k("t_med", 3.0), DraftChangeKind::None);
+    assert_eq!(with_given_k("L", 9.0), DraftChangeKind::None);
+    assert_eq!(with_given_k("L", 3.0), DraftChangeKind::Structural);
+}
+
+#[tokio::test]
+async fn the_expansion_is_saved_over_a_config_that_is_not_an_object() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    for config in ["null", "[]", "\"x\"", "no es json"] {
+        sqlx::query("UPDATE practices SET config_json = ?1 WHERE id = 'p1-partes'")
+            .bind(config)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            crate::practices::set_expansion(&pool, "p1-partes", None, Some(&expansion(3.0)))
+                .await
+                .unwrap()
+        );
+        let def = crate::practices::definition(&pool, "p1-partes")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(def.k(), 3.0, "{config}");
+    }
+}

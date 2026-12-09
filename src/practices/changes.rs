@@ -123,6 +123,11 @@ fn without_determination_looks(definition: &PracticeDefinition) -> PracticeDefin
 
 fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
     let mut normal = definition.clone();
+    for q in &mut normal.quantities {
+        if !(q.is_given && q.has_uncertainty && super::valid_k(q.given_k)) {
+            q.given_k = crate::uncertainty::DEFAULT_K;
+        }
+    }
     normal.expansion =
         (definition.k() != crate::uncertainty::DEFAULT_K).then(|| super::Expansion {
             mode: "k".into(),
