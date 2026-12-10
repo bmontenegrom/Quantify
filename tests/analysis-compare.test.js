@@ -236,8 +236,8 @@ test("medido vs teórico: el veredicto de compatibilidad solo lo ve quien revisa
     state.user = { role: "docente" };
     const html = measuredVsTheoreticalMarkup(quantities, derived, pairs, undefined, compatibility);
     assert.ok(html.includes("<th>t / crítico</th><th>Veredicto</th>"), html);
-    assert.ok(html.includes("<td>-0,894 / 2,776</td><td class=\"verdict-pass\">✓</td>"), html);
-    assert.ok(html.includes("<td>3,2 / 1,645</td><td class=\"verdict-fail\">✗</td>"), html);
+    assert.ok(html.includes("<td>-0,894 / 2,776</td><td class=\"verdict-pass\">✓ compatibles</td>"), html);
+    assert.ok(html.includes("<td>3,2 / 1,645</td><td class=\"verdict-fail\">✗ no compatibles</td>"), html);
     assert.ok(html.includes("α = 5 %, dos colas / una cola (medido mayor); t = Δ/√(u₁² + u₂²); ν indefinido: crítico de la normal"), html);
     const defined = measuredVsTheoreticalMarkup(quantities, derived.slice(0, 1), pairs, undefined, compatibility);
     assert.ok(defined.includes("α = 5 %, dos colas; t = Δ/√(u₁² + u₂²)</p>"), defined);

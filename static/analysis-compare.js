@@ -6,9 +6,9 @@ export const nuEff = (nu, expansion) =>
 
 const TAILS_TEXT = { dos: "dos colas", mayor: "una cola (medido mayor)", menor: "una cola (medido menor)" };
 
-function verdictCellFor(verdict) {
-  if (verdict === "pass") return `<td class="verdict-pass">✓</td>`;
-  if (verdict === "fail") return `<td class="verdict-fail">✗</td>`;
+function verdictCellFor(verdict, pass = "✓", fail = "✗") {
+  if (verdict === "pass") return `<td class="verdict-pass">${pass}</td>`;
+  if (verdict === "fail") return `<td class="verdict-fail">${fail}</td>`;
   return `<td class="verdict-none">—</td>`;
 }
 
@@ -48,7 +48,7 @@ export function measuredVsTheoreticalMarkup(quantities, derived, pairs, expansio
               <td>${pct(r.dValuePct)}</td>
               <td>${num(r.dU)}</td>
               <td>${pct(r.dUPct)}</td>
-              ${!tests.length ? "" : r.compatibility ? `<td>${num(r.compatibility.statistic)} / ${num(critical(r.compatibility))}</td>${verdictCellFor(r.compatibility.compatible ? "pass" : "fail")}` : "<td>—</td><td class=\"verdict-none\">—</td>"}
+              ${!tests.length ? "" : r.compatibility ? `<td>${num(r.compatibility.statistic)} / ${num(critical(r.compatibility))}</td>${verdictCellFor(r.compatibility.compatible ? "pass" : "fail", "✓ compatibles", "✗ no compatibles")}` : "<td>—</td><td class=\"verdict-none\">—</td>"}
             </tr>`,
             )
             .join("")}
