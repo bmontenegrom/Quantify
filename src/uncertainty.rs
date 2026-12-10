@@ -38,16 +38,7 @@ pub struct QuantityResult {
     pub u_b: f64,
     pub u_c: f64,
     pub u_expanded: f64,
-    #[serde(default = "infinite", deserialize_with = "nu_or_infinite")]
     pub nu: f64,
-}
-
-fn infinite() -> f64 {
-    f64::INFINITY
-}
-
-fn nu_or_infinite<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
-    Ok(Option::<f64>::deserialize(d)?.unwrap_or(f64::INFINITY))
 }
 
 /// Incertidumbre tipo A. Devuelve `(media, s_muestral, u_A)`.
@@ -206,7 +197,7 @@ pub fn measured_given(value: f64, u_expanded: f64, k: f64) -> QuantityResult {
         u_b: u_c,
         u_c,
         u_expanded,
-        nu: f64::INFINITY,
+        nu: nu_of(u_c, f64::INFINITY),
     }
 }
 
@@ -467,20 +458,14 @@ mod tests {
         assert!(with_b.nu > 4.0);
         assert_eq!(measured_quantity(&[2.0], None, DEFAULT_K).nu, f64::INFINITY);
         assert_eq!(measured_given(10.0, 2.0, 2.0).nu, f64::INFINITY);
+        assert!(measured_given(10.0, f64::NAN, 2.0).nu.is_nan());
+        assert!(measured_given(10.0, 2.0, 0.0).nu.is_nan());
     }
 
     #[test]
-    fn nu_serializes_null_when_infinite_and_defaults_when_missing() {
+    fn nu_serializes_null_when_infinite() {
         let r = measured_given(10.0, 2.0, 2.0);
-        let json = serde_json::to_value(&r).unwrap();
-        assert!(json["nu"].is_null());
-        let back: QuantityResult = serde_json::from_value(json).unwrap();
-        assert_eq!(back.nu, f64::INFINITY);
-        let old = serde_json::json!({"n": 1, "mean": 1.0, "s": 0.0, "u_a": 0.0, "u_b": 0.0, "u_c": 0.0, "u_expanded": 0.0});
-        assert_eq!(
-            serde_json::from_value::<QuantityResult>(old).unwrap().nu,
-            f64::INFINITY
-        );
+        assert!(serde_json::to_value(&r).unwrap()["nu"].is_null());
         let finite = measured_quantity(&[1.0, 2.0, 3.0], None, DEFAULT_K);
         assert_eq!(serde_json::to_value(&finite).unwrap()["nu"], 2.0);
     }
