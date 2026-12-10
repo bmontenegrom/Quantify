@@ -547,24 +547,19 @@ async fn golden_p1_estadistica_degrees_of_freedom_by_hand() {
     for (k, det) in analysis.determinations.iter().enumerate() {
         let t = &det.quantities[0].result;
         let derived = |s: &str| det.derived.iter().find(|d| d.symbol == s).unwrap();
+        assert!(!derived("Q").has_uncertainty);
+        assert_eq!(derived("Q").nu, f64::INFINITY);
         if t.n == 0 {
             assert!(t.nu.is_nan());
-            assert!(derived("g").nu.is_nan() && derived("Q").nu.is_nan());
+            assert!(derived("g").nu.is_nan());
             continue;
         }
         let nu_t = t.u_c.powi(4) / (t.u_a.powi(4) / (t.n - 1) as f64);
         assert!(close(t.nu, nu_t), "operador {}: {} vs {nu_t}", k + 1, t.nu);
-        for (symbol, power) in [("g", 2.0), ("Q", 1.0)] {
-            let d = derived(symbol);
-            let c_t = power * d.value * t.u_c / t.mean;
-            let nu = d.u.powi(4) * nu_t / c_t.powi(4);
-            assert!(
-                close(d.nu, nu),
-                "{symbol} operador {}: {} vs {nu}",
-                k + 1,
-                d.nu
-            );
-        }
+        let g = derived("g");
+        let c_t = 2.0 * g.value * t.u_c / t.mean;
+        let nu = g.u.powi(4) * nu_t / c_t.powi(4);
+        assert!(close(g.nu, nu), "g operador {}: {} vs {nu}", k + 1, g.nu);
     }
     let gamma = analysis
         .derived

@@ -7483,3 +7483,23 @@ fn an_aggregate_combines_replica_dispersion_with_a_propagated_input() {
     assert!(close(expected, 32.0 / 19.0, 1e-12));
     assert!(close(g.nu, expected, 1e-9), "{} vs {expected}", g.nu);
 }
+
+#[test]
+fn json_writes_infinite_nu_as_null_and_leaves_out_undefined_nu() {
+    let empty =
+        serde_json::to_value(crate::uncertainty::measured_quantity(&[], None, 2.0)).unwrap();
+    assert!(empty.get("nu").is_none());
+    let given = serde_json::to_value(crate::uncertainty::measured_given(1.0, 0.2, 2.0)).unwrap();
+    assert!(given["nu"].is_null());
+    let series = PointResultComputation {
+        symbol: "v".into(),
+        name: "v".into(),
+        unit: "".into(),
+        values: vec![1.0; 3],
+        u: vec![0.1; 3],
+        u_expanded: vec![0.2; 3],
+        nu: vec![3.0, f64::INFINITY, f64::NAN],
+    };
+    let json = serde_json::to_value(&series).unwrap();
+    assert_eq!(json["nu"], serde_json::json!([3.0, null, "NaN"]));
+}

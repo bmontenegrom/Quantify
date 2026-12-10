@@ -38,6 +38,7 @@ pub struct QuantityResult {
     pub u_b: f64,
     pub u_c: f64,
     pub u_expanded: f64,
+    #[serde(skip_serializing_if = "nu_undefined")]
     pub nu: f64,
 }
 
@@ -260,7 +261,7 @@ pub fn welch_satterthwaite(contributions: &[(f64, f64)]) -> f64 {
     }
 }
 
-/// El ν que acompaña a `u`: indefinido (NaN) si `u` no es finita; en JSON ambos NaN e ∞ salen `null`, así que `null` es ∞ solo si `u` es un número.
+/// El ν que acompaña a `u`: indefinido (NaN) si `u` no es finita; en JSON ∞ sale `null` y NaN se omite (en series, `"NaN"`).
 ///
 /// ```
 /// use quantify::uncertainty::nu_of;
@@ -273,6 +274,24 @@ pub fn nu_of(u: f64, nu: f64) -> f64 {
     } else {
         f64::NAN
     }
+}
+
+pub(crate) fn nu_undefined(nu: &f64) -> bool {
+    nu.is_nan()
+}
+
+pub(crate) fn nu_total_undefined(nu: &Option<f64>) -> bool {
+    nu.is_none_or(f64::is_nan)
+}
+
+pub(crate) fn serialize_nus<S: serde::Serializer>(nus: &[f64], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(nus.iter().map(|&nu| {
+        if nu.is_nan() {
+            serde_json::Value::from("NaN")
+        } else {
+            serde_json::Value::from(nu)
+        }
+    }))
 }
 
 pub(crate) fn unless_zero(w: f64, x: f64) -> f64 {

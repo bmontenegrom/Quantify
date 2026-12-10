@@ -2733,7 +2733,11 @@ fn derive_results(
                 value,
                 u,
                 u_expanded: uncertainty::expand(u, coverage),
-                nu,
+                nu: if result.has_uncertainty {
+                    nu
+                } else {
+                    f64::INFINITY
+                },
             });
         }
     }

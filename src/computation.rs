@@ -143,6 +143,7 @@ pub struct DerivedComputation {
     pub u: f64,
     pub u_expanded: f64,
     pub has_uncertainty: bool,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_undefined")]
     pub nu: f64,
 }
 
@@ -157,11 +158,13 @@ pub struct RegressionResult {
     pub u_slope_total: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub u_intercept_total: Option<f64>,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_undefined")]
     pub nu_slope: f64,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_undefined")]
     pub nu_intercept: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_total_undefined")]
     pub nu_slope_total: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_total_undefined")]
     pub nu_intercept_total: Option<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<String>,
@@ -194,6 +197,7 @@ pub struct PointResultComputation {
     pub values: Vec<f64>,
     pub u: Vec<f64>,
     pub u_expanded: Vec<f64>,
+    #[serde(serialize_with = "crate::uncertainty::serialize_nus")]
     pub nu: Vec<f64>,
 }
 
@@ -206,6 +210,7 @@ pub struct AggregateComputation {
     pub u: f64,
     pub u_expanded: f64,
     pub has_uncertainty: bool,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_undefined")]
     pub nu: f64,
 }
 
