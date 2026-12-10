@@ -1293,4 +1293,8 @@ test("hasCompatibilityTest: con partes mira cada parte y la sección compartida"
   assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg], inPart)), false);
   assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")], [{ id: "a", effective_kind: "estadistico" }], inPart)), true);
   assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")], [reg])), true);
+  const est = { id: "b", effective_kind: "estadistico" };
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], inPart)), false);
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "a" })), false);
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "b" })), true);
 });

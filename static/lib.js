@@ -561,8 +561,10 @@ export function hasCompatibilityTest(def) {
   const compared = (def?.results ?? []).filter((r) => r.compare_with);
   if (!compared.length) return false;
   if (!def.parts?.length) return def.analysis_kind !== "regresion_lineal";
-  const shared = (symbol) => symbolPart(def, symbol) == null;
-  return compared.some((r) => shared(r.symbol) && shared(r.compare_with)) || def.parts.some((p) => p.effective_kind !== "regresion_lineal");
+  return compared.some((r) => {
+    const id = symbolPart(def, r.symbol) ?? symbolPart(def, r.compare_with);
+    return id == null || def.parts.find((p) => p.id === id)?.effective_kind !== "regresion_lineal";
+  });
 }
 
 export function determinationsFor(definition, symbol) {
