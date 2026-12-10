@@ -787,7 +787,6 @@ pub fn compute(
     Ok(FormAnalysis {
         k: coverage.k(),
         confidence: coverage.confidence(),
-        z: coverage.confidence().map(|_| coverage.z()),
         quantities: computed,
         regression: None,
         scatters: Vec::new(),
@@ -949,7 +948,6 @@ fn compute_determinations(
     Ok(FormAnalysis {
         k: coverage.k(),
         confidence: coverage.confidence(),
-        z: coverage.confidence().map(|_| coverage.z()),
         quantities: common_computed,
         regression: None,
         scatters: Vec::new(),
@@ -2534,7 +2532,6 @@ pub fn compute_regresion(
     Ok(FormAnalysis {
         k: coverage.k(),
         confidence: coverage.confidence(),
-        z: coverage.confidence().map(|_| coverage.z()),
         quantities: Vec::new(),
         regression: Some(RegressionResult {
             points,
@@ -2637,7 +2634,6 @@ pub fn compute_curva(
     let analysis = FormAnalysis {
         k: coverage.k(),
         confidence: coverage.confidence(),
-        z: coverage.confidence().map(|_| coverage.z()),
         quantities: Vec::new(),
         regression: None,
         scatters,

@@ -251,13 +251,14 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     **Hecho:** `expansion` acepta `{mode: "t", confidence}` con 68,27, 90, 95, 95,45 o 99 % (otro
     valor: 400), por práctica y por parte, con la misma herencia que k. Cada U (magnitudes,
     derivados, determinaciones, intermedias, por corrida, agregados y regresión, ajuste y total) es
-    `t(ν_eff, p)·u_c` con `statrs` 0.19.1; con ν > 10⁵ se usa el cuantil normal y con ν indefinido
+    `t(ν_eff, p)·u_c` con `statrs` 0.19.1 y ν_eff truncado al entero inferior, como la GUM (el ν
+    serializado sigue fraccionario); con ν > 10⁵ se usa el cuantil normal y con ν indefinido
     U = 2·u_c. Un solo aviso por análisis, «Sin grados de libertad para t (A, B, pendiente total):
     U con k = 2.», lista los resultados cuyo ν queda indefinido por el ajuste (por ejemplo, una
     regresión con 2 puntos); si falta un dato no sale, porque ese caso ya tiene su propio aviso.
     El análisis trae
-    `confidence` y `z` (cuantil normal) en modo t, y la regresión `u_slope_expanded`,
-    `u_intercept_expanded` y sus `_total_expanded`; las barras de error usan `± z·u`. Si la
+    `confidence` en modo t, y la regresión `u_slope_expanded`, `u_intercept_expanded` y sus
+    `_total_expanded`; las barras de error usan `± z·u` (z, cuantil normal) ya escaladas por el motor. Si la
     cobertura de una parte difiere de la compartida, la parte trae las magnitudes y resultados
     compartidos re-expandidos: el front los usa para "medido vs teórico" de la parte sin repetirlos
     en pantalla ni volver a compararlos con el alumno. En el front `uLabel` recibe la expansión

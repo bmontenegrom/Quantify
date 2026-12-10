@@ -624,8 +624,8 @@ async fn golden_t_mode_by_hand() {
     let u_c = f64::hypot(u_a, u_b);
     let nu = u_c.powi(4) / (u_a.powi(4) / 4.0);
     assert!(close(t.u_c, u_c) && close(t.nu, nu) && close(nu, 4.184223011867908));
-    assert!(close(t.u_expanded, 2.7288936817964085 * u_c));
-    assert!(close(t.u_expanded, 0.005279780486571359));
+    assert!(close(t.u_expanded, 2.7764451051977987 * u_c));
+    assert!(close(t.u_expanded, 0.0053717815341233766));
 
     let p2 = run("p2-cc-t").await;
     let r1 = &p2

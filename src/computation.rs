@@ -232,8 +232,6 @@ pub struct FormAnalysis {
     pub k: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub z: Option<f64>,
     pub quantities: Vec<QuantityComputation>,
     pub regression: Option<RegressionResult>,
     pub scatters: Vec<ScatterResult>,

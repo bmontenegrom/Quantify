@@ -1750,9 +1750,7 @@ async function saveExpansion(event, practiceId) {
       ? "Nivel de confianza guardado"
       : expansion
         ? "Factor de cobertura guardado"
-        : part
-          ? "La parte hereda la incertidumbre expandida de la práctica"
-          : "Factor de cobertura por defecto (k = 2)";
+        : "La parte hereda la incertidumbre expandida de la práctica";
   await runPracticeAction(async () => {
     await postJson(url, { expansion });
     await reloadDefinition(practiceId);

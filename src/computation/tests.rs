@@ -7667,7 +7667,6 @@ fn a_quantity_with_five_readings_expands_with_t_of_four() {
     let r = &a.quantities[0].result;
     assert!(close(r.u_expanded, 2.7764 * r.u_c, 1e-4 * r.u_c));
     assert_eq!((a.k, a.confidence), (2.0, Some(95.0)));
-    assert!(close(a.z.unwrap(), 1.959964, 1e-6));
     let json = serde_json::to_value(&a).unwrap();
     assert!(json.get("confidence").is_some());
     let k = compute(
@@ -7757,7 +7756,7 @@ fn a_six_point_fit_expands_the_slope_with_t_of_four() {
         2.7764 * r.u_intercept,
         1e-4 * r.u_intercept
     ));
-    let z = t.z.unwrap();
+    let z = crate::uncertainty::Coverage::T(95.0).z();
     let k = fit(crate::uncertainty::Coverage::K(2.0));
     for (bar, base) in r
         .u_points

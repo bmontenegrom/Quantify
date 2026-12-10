@@ -11,12 +11,12 @@ pub enum Coverage {
 }
 
 impl Coverage {
-    /// El factor que expande u con ν grados de libertad: k, o t(ν, p); `None` si ν no sirve para t.
+    /// El factor que expande u con ν grados de libertad: k, o t(⌊ν⌋, p) como la GUM; `None` si ν no sirve para t.
     ///
     /// ```
     /// use quantify::uncertainty::Coverage;
     /// assert_eq!(Coverage::K(3.0).factor(f64::NAN), Some(3.0));
-    /// assert!((Coverage::T(95.0).factor(4.0).unwrap() - 2.7764).abs() < 1e-4);
+    /// assert!((Coverage::T(95.0).factor(4.18).unwrap() - 2.7764).abs() < 1e-4);
     /// assert_eq!(Coverage::T(95.0).factor(f64::NAN), None);
     /// ```
     pub fn factor(self, nu: f64) -> Option<f64> {
@@ -66,6 +66,7 @@ const NORMAL_NU: f64 = 1e5;
 fn student_t(nu: f64, confidence: f64) -> Option<f64> {
     use statrs::distribution::{ContinuousCDF, Normal, StudentsT};
     let q = (1.0 + confidence / 100.0) / 2.0;
+    let nu = (nu + 1e-9).floor();
     if nu > NORMAL_NU {
         return Normal::new(0.0, 1.0).ok().map(|d| d.inverse_cdf(q));
     }
@@ -567,7 +568,9 @@ mod tests {
         assert!(close(t(10.0), 2.2281, 1e-4));
         assert!(close(t(1.0), 12.706, 1e-3));
         assert!(close(t(f64::INFINITY), 1.959964, 1e-6));
-        assert!(t(2.5) < t(2.0) && t(2.5) > t(3.0));
+        assert_eq!(t(2.9), t(2.0));
+        assert_eq!(t(3.0 - 1e-12), t(3.0));
+        assert_eq!(Coverage::T(95.0).factor(0.5), None);
         assert!(close(Coverage::T(68.27).z(), 1.0, 1e-3));
         assert!(close(Coverage::T(95.45).z(), 2.0, 1e-3));
         assert_eq!(Coverage::T(95.0).factor(0.0), None);

@@ -148,8 +148,7 @@
         ],
         "regression": null,
         "scatters": [],
-        "warnings": [],
-        "z": 1.9599639845400538
+        "warnings": []
       },
       "analysis_kind": "estadistico",
       "part_id": "p2-cc-serie",
@@ -311,8 +310,7 @@
         ],
         "regression": null,
         "scatters": [],
-        "warnings": [],
-        "z": 1.9599639845400538
+        "warnings": []
       },
       "analysis_kind": "estadistico",
       "part_id": "p2-cc-paralelo",
@@ -480,8 +478,7 @@
             "y_label": "P"
           }
         ],
-        "warnings": [],
-        "z": 1.9599639845400538
+        "warnings": []
       },
       "analysis_kind": "curva",
       "part_id": "p2-cc-potencia",
@@ -547,6 +544,5 @@
   ],
   "regression": null,
   "scatters": [],
-  "warnings": [],
-  "z": 1.9599639845400538
+  "warnings": []
 }
