@@ -2311,7 +2311,7 @@ pub fn compute_regresion(
         _ => f64::NAN,
     };
     let fit_nu = |u: f64| {
-        if u == 0.0 {
+        if u == 0.0 && !nu_fit.is_nan() {
             f64::INFINITY
         } else {
             uncertainty::nu_of(u, nu_fit)
@@ -2653,7 +2653,10 @@ fn propagate(
             .map(|&(i, l)| uncertainty::unless_zero(outcome.d[i], l))
             .sum::<f64>();
         match sources.iter_mut().find(|(s, ..)| *s == factor.source) {
-            Some(entry) => entry.1 = uncertainty::combine(entry.1, c),
+            Some(entry) => {
+                debug_assert!(entry.2.total_cmp(&factor.nu).is_eq());
+                entry.1 = uncertainty::combine(entry.1, c);
+            }
             None => sources.push((factor.source, c, factor.nu)),
         }
     }

@@ -169,13 +169,14 @@ pub fn measured_with(values: &[f64], k: f64, u_b: impl Fn(f64) -> f64) -> Quanti
         u_b,
         u_c,
         u_expanded: expand(u_c, k),
-        nu: nu_of(
-            u_c,
-            welch_satterthwaite(&[
-                (u_a, values.len().saturating_sub(1) as f64),
-                (u_b, f64::INFINITY),
-            ]),
-        ),
+        nu: if values.is_empty() {
+            f64::NAN
+        } else {
+            nu_of(
+                u_c,
+                welch_satterthwaite(&[(u_a, (values.len() - 1) as f64), (u_b, f64::INFINITY)]),
+            )
+        },
     }
 }
 

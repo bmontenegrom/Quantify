@@ -7440,19 +7440,19 @@ fn aggregates_combine_replica_dispersion_with_welch_satterthwaite() {
 }
 
 #[test]
-fn an_exact_fit_has_infinite_degrees_of_freedom() {
+fn an_exact_fit_has_infinite_degrees_of_freedom_and_two_points_have_none() {
     let quantities = vec![quantity("px"), quantity("py")];
-    for (px, py) in [
-        (&[0.0, 1.0][..], &[1.0, 3.0][..]),
-        (&[0.0, 1.0, 2.0][..], &[1.0, 3.0, 5.0][..]),
-    ] {
+    let fit = |px: &[f64], py: &[f64]| {
         let measurements = vec![measurement("px", px), measurement("py", py)];
         let a = reg(&quantities, &[], &[], "px", "py", &measurements).unwrap();
         let r = a.regression.unwrap();
         assert_eq!((r.u_slope, r.u_intercept), (0.0, 0.0));
-        assert_eq!(r.nu_slope, f64::INFINITY);
-        assert_eq!(r.nu_intercept, f64::INFINITY);
-    }
+        (r.nu_slope, r.nu_intercept)
+    };
+    let (slope, intercept) = fit(&[0.0, 1.0], &[1.0, 3.0]);
+    assert!(slope.is_nan() && intercept.is_nan());
+    let (slope, intercept) = fit(&[0.0, 1.0, 2.0], &[1.0, 3.0, 5.0]);
+    assert_eq!((slope, intercept), (f64::INFINITY, f64::INFINITY));
 }
 
 #[test]

@@ -548,7 +548,7 @@ async fn golden_p1_estadistica_degrees_of_freedom_by_hand() {
         let t = &det.quantities[0].result;
         let derived = |s: &str| det.derived.iter().find(|d| d.symbol == s).unwrap();
         if t.n == 0 {
-            assert_eq!(t.nu, f64::INFINITY);
+            assert!(t.nu.is_nan());
             assert!(derived("g").nu.is_nan() && derived("Q").nu.is_nan());
             continue;
         }
