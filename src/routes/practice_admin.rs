@@ -1205,9 +1205,22 @@ pub(super) async fn set_part_determinations(
     save_determinations(&state, &headers, &id, Some(&pid), body).await
 }
 
+fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
+fn parse_body<T: serde::de::DeserializeOwned>(body: serde_json::Value) -> Result<T, AppError> {
+    serde_json::from_value(body).map_err(|e| AppError::bad_request(format!("Cuerpo inválido: {e}")))
+}
+
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ExpansionBody {
-    #[serde(default)]
+    #[serde(deserialize_with = "nullable")]
     expansion: Option<practices::Expansion>,
 }
 
@@ -1216,9 +1229,10 @@ async fn save_expansion(
     headers: &HeaderMap,
     id: &str,
     part_id: Option<&str>,
-    body: ExpansionBody,
+    body: serde_json::Value,
 ) -> Result<Json<Health>, AppError> {
     require_manager(state, headers).await?;
+    let body: ExpansionBody = parse_body(body)?;
     if let Some(e) = &body.expansion {
         e.validate().map_err(AppError::bad_request)?;
     }
@@ -1246,7 +1260,7 @@ pub(super) async fn set_practice_expansion(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(body): Json<ExpansionBody>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     save_expansion(&state, &headers, &id, None, body).await
 }
@@ -1255,14 +1269,15 @@ pub(super) async fn set_part_expansion(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path((id, pid)): Path<(String, String)>,
-    Json(body): Json<ExpansionBody>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     save_expansion(&state, &headers, &id, Some(&pid), body).await
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct CompatibilityBody {
-    #[serde(default)]
+    #[serde(deserialize_with = "nullable")]
     compatibility: Option<practices::Compatibility>,
 }
 
@@ -1270,9 +1285,10 @@ pub(super) async fn set_practice_compatibility(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(body): Json<CompatibilityBody>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     require_manager(&state, &headers).await?;
+    let body: CompatibilityBody = parse_body(body)?;
     if let Some(c) = &body.compatibility {
         c.validate().map_err(AppError::bad_request)?;
     }
@@ -2442,7 +2458,7 @@ fn with_new_result(
         is_final: input.is_final,
         has_uncertainty: input.has_uncertainty,
         compare_with: input.compare_with().unwrap_or("").to_string(),
-        tails: input.tails.clone().unwrap_or_else(|| "dos".into()),
+        tails: input.tails().unwrap_or("dos").to_string(),
         tolerance_u: input.tolerance_u.flatten(),
     });
     if let Some(section) = after
@@ -2578,52 +2594,49 @@ pub(super) async fn set_result_tolerance(
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     require_manager(&state, &headers).await?;
-    let given = |key| body.get(key).map(|v| !v.is_null());
-    let column = match (given("tolerance"), given("tolerance_u")) {
-        (Some(true), Some(true)) | (Some(false), Some(false)) => {
-            return Err(AppError::bad_request(
-                "Se cambia la tolerancia o la tolerancia de U, no las dos a la vez.",
-            ))
-        }
-        (None, None) => {
-            return Err(AppError::bad_request(
-                "Falta la tolerancia (tolerance) o la tolerancia de U (tolerance_u).",
-            ))
-        }
-        (_, Some(true)) | (None, Some(false)) => practices::ToleranceColumn::Uncertainty,
-        _ => practices::ToleranceColumn::Value,
-    };
-    let (key, what, negative) = match column {
-        practices::ToleranceColumn::Uncertainty => (
+    let keys = [
+        (
+            practices::ToleranceColumn::Value,
+            "tolerance",
+            "La tolerancia",
+            "tolerancia no puede ser negativa",
+        ),
+        (
+            practices::ToleranceColumn::Uncertainty,
             "tolerance_u",
             "La tolerancia de U",
             practices::TOLERANCE_U_ERROR,
         ),
-        practices::ToleranceColumn::Value => (
-            "tolerance",
-            "tolerancia",
-            "tolerancia no puede ser negativa",
-        ),
-    };
-    let tolerance = match body.get(key) {
-        Some(serde_json::Value::Null) | None => None,
-        Some(serde_json::Value::Number(n)) => {
-            let v = n
-                .as_f64()
-                .ok_or_else(|| AppError::bad_request(format!("{what} debe ser un numero")))?;
-            if v < 0.0 {
-                return Err(AppError::bad_request(negative));
+    ];
+    let mut changes = Vec::new();
+    for (column, key, what, negative) in keys {
+        let tolerance = match body.get(key) {
+            None => continue,
+            Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::Number(n)) => match n.as_f64() {
+                Some(v) if v < 0.0 => return Err(AppError::bad_request(negative)),
+                Some(v) => Some(v),
+                None => return Err(AppError::bad_request(format!("{what} debe ser un numero"))),
+            },
+            _ => {
+                return Err(AppError::bad_request(format!(
+                    "{what} debe ser un numero o null"
+                )))
             }
-            Some(v)
+        };
+        changes.push((column, tolerance));
+    }
+    if changes.is_empty() {
+        return Err(AppError::bad_request(
+            "Falta la tolerancia (tolerance) o la tolerancia de U (tolerance_u).",
+        ));
+    }
+    for (column, tolerance) in changes {
+        if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, column, tolerance)
+            .await?
+        {
+            return Err(AppError::not_found("mensurando no encontrado"));
         }
-        _ => {
-            return Err(AppError::bad_request(format!(
-                "{what} debe ser un numero o null"
-            )))
-        }
-    };
-    if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, column, tolerance).await? {
-        return Err(AppError::not_found("mensurando no encontrado"));
     }
     Ok(Json(Health { status: "ok" }))
 }

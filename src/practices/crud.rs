@@ -830,7 +830,7 @@ pub async fn update_result(
     .bind(input.compare_with())
     .bind(input.tolerance.is_some())
     .bind(input.tolerance.flatten())
-    .bind(&input.tails)
+    .bind(input.tails())
     .bind(input.tolerance_u.is_some())
     .bind(input.tolerance_u.flatten())
     .execute(pool)
@@ -925,6 +925,9 @@ pub async fn set_compatibility(
     practice_id: &str,
     compatibility: Option<&super::Compatibility>,
 ) -> anyhow::Result<bool> {
+    if let Some(compatibility) = compatibility {
+        compatibility.validate().map_err(anyhow::Error::msg)?;
+    }
     set_config(pool, practice_id, None, "compatibility", compatibility).await
 }
 
@@ -1126,7 +1129,7 @@ pub(super) async fn insert_result(
     .bind(input.has_uncertainty)
     .bind(display_symbol(&input.display_symbol).unwrap_or(""))
     .bind(input.compare_with().unwrap_or(""))
-    .bind(input.tails.as_deref().unwrap_or("dos"))
+    .bind(input.tails().unwrap_or("dos"))
     .bind(input.tolerance_u.flatten())
     .execute(&mut *conn)
     .await?;

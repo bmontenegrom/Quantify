@@ -195,13 +195,23 @@ impl ResultInput {
     /// assert!(input("mayor", 5.0).validate_comparison().is_ok() && input("ambas", 5.0).validate_comparison().is_err() && input("dos", -1.0).validate_comparison().is_err());
     /// ```
     pub fn validate_comparison(&self) -> Result<(), &'static str> {
-        if self.tails.as_deref().is_some_and(|t| !TAILS.contains(&t)) {
+        if self.tails().is_some_and(|t| !TAILS.contains(&t)) {
             return Err(TAILS_ERROR);
         }
         if self.tolerance_u.flatten().is_some_and(|u| u < 0.0) {
             return Err(TOLERANCE_U_ERROR);
         }
         Ok(())
+    }
+
+    /// Las colas de la prueba, sin espacios alrededor.
+    ///
+    /// ```
+    /// let input: quantify::practices::ResultInput = serde_json::from_value(serde_json::json!({"symbol": "g", "name": "g", "unit": "", "formula": "1", "tails": "mayor "})).unwrap();
+    /// assert_eq!(input.tails(), Some("mayor"));
+    /// ```
+    pub fn tails(&self) -> Option<&str> {
+        self.tails.as_deref().map(str::trim)
     }
 
     /// El mensurando con el que se compara, sin espacios alrededor.
@@ -264,7 +274,7 @@ impl Compatibility {
         if ALPHAS.contains(&self.alpha) {
             Ok(())
         } else {
-            Err("La significación tiene que ser 1 %; 5 % o 10 %.".into())
+            Err("La significación tiene que ser 1 %, 5 % o 10 %.".into())
         }
     }
 

@@ -5534,7 +5534,7 @@ async fn a_manager_sets_the_significance_tails_and_u_tolerance() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         body["error"],
-        json!("La significación tiene que ser 1 %; 5 % o 10 %.")
+        json!("La significación tiene que ser 1 %, 5 % o 10 %.")
     );
     let (status, body) = app
         .post(uri, &teacher, json!({ "compatibility": { "alpha": 1 } }))
@@ -5572,29 +5572,46 @@ async fn a_manager_sets_the_significance_tails_and_u_tolerance() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     }
     let (status, body) = app
-        .post(&result_uri, &teacher, edit(json!({ "tails": "mayor" })))
+        .post(&result_uri, &teacher, edit(json!({ "tails": "mayor " })))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["tails"], json!("mayor"));
 
     let tolerance_uri = format!("{result_uri}/tolerance");
-    let (status, body) = app
-        .post(&tolerance_uri, &teacher, json!({ "tolerance": 2 }))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let g1_of = |definition: &Value| {
+        definition["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["symbol"] == "g1")
+            .unwrap()
+            .clone()
+    };
     let (status, body) = app
         .post(&tolerance_uri, &teacher, json!({ "tolerance_u": -2 }))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], json!(crate::practices::TOLERANCE_U_ERROR));
-    for invalid in [
-        json!({ "tolerance": 1, "tolerance_u": 1 }),
-        json!({ "toleranceU": 3 }),
-        json!({}),
-    ] {
+    for invalid in [json!({ "toleranceU": 3 }), json!({})] {
         let (status, _) = app.post(&tolerance_uri, &teacher, invalid).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
+    let (status, body) = app
+        .post(
+            &tolerance_uri,
+            &teacher,
+            json!({ "tolerance": 1, "tolerance_u": 4 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    let g1 = g1_of(&definition);
+    assert_eq!(
+        (&g1["tails"], &g1["tolerance"], &g1["tolerance_u"]),
+        (&json!("mayor"), &json!(1.0), &json!(4.0))
+    );
     let (status, body) = app
         .post(
             &tolerance_uri,
@@ -5603,23 +5620,72 @@ async fn a_manager_sets_the_significance_tails_and_u_tolerance() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    let g1 = g1_of(&definition);
+    assert_eq!(
+        (&g1["tolerance"], &g1["tolerance_u"]),
+        (&json!(2.0), &Value::Null)
+    );
     let (status, body) = app
-        .post(&tolerance_uri, &teacher, json!({ "tolerance_u": 4 }))
+        .post(&tolerance_uri, &teacher, json!({ "tolerance_u": 3 }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, definition) = app
         .get("/practices/p1-partes/definition", Some(&teacher))
         .await;
-    let g1 = definition["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["symbol"] == "g1")
-        .unwrap();
     assert_eq!(
-        (&g1["tails"], &g1["tolerance_u"], &g1["tolerance"]),
-        (&json!("mayor"), &json!(4.0), &json!(2.0))
+        (
+            &g1_of(&definition)["tolerance"],
+            &g1_of(&definition)["tolerance_u"]
+        ),
+        (&json!(2.0), &json!(3.0))
     );
+    let (status, body) = app
+        .post(
+            &tolerance_uri,
+            &teacher,
+            json!({ "tolerance": null, "tolerance_u": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    let g1 = g1_of(&definition);
+    assert_eq!(
+        (&g1["tolerance"], &g1["tolerance_u"]),
+        (&Value::Null, &Value::Null)
+    );
+
+    let (status, body) = app
+        .post(&result_uri, &teacher, edit(json!({ "tails": "menor " })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["tails"], json!("menor"));
+
+    for invalid in [
+        json!({}),
+        json!({ "alpha": 1 }),
+        json!({ "compatibility": { "alpha": 1 }, "extra": true }),
+    ] {
+        let (status, body) = app.post(uri, &teacher, invalid.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}: {body}");
+    }
+    for invalid in [
+        json!({}),
+        json!({ "expansion": { "mode": "k", "k": 3 }, "extra": true }),
+    ] {
+        let (status, body) = app
+            .post("/practices/p1-partes/expansion", &teacher, invalid.clone())
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}: {body}");
+    }
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert_eq!(definition["compatibility"]["alpha"], json!(1.0));
 
     let (status, _) = app
         .post(uri, &teacher, json!({ "compatibility": null }))
