@@ -1193,6 +1193,7 @@ test("exactNumber: todos los dígitos, coma decimal y potencia de 10 si es muy g
 test("nuText redondea hacia abajo, null es ∞ y lo ausente o NaN no se muestra", () => {
   assert.equal(nuText(3), "3");
   assert.equal(nuText(7.9), "7");
+  assert.equal(nuText(92.99999999999999), "93");
   assert.equal(nuText(null), "∞");
   assert.equal(nuText(Infinity), "∞");
   assert.equal(nuText(1e6), "1000000");

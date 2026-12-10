@@ -147,7 +147,7 @@ export function quantitiesTableMarkup(quantities, k) {
                 <td>${format(q.result.u_b)}</td>
                 <td>${format(q.result.u_c)}</td>
                 <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).u ?? "—")}</td>
-                ${showNu ? `<td>${q.result.u_expanded > 0 ? nuText(q.result.nu) ?? "" : ""}</td>` : ""}
+                ${showNu ? `<td>${nuText(q.result.nu) ?? ""}</td>` : ""}
               </tr>`,
             )
             .join("")}

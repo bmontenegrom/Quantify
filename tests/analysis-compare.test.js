@@ -89,7 +89,7 @@ test("ν y ν_eff solo para quien revisa; ausente o NaN no muestra nada", async 
     assert.ok(!aggregatesMarkup([{ ...d(5), name: "G", u_expanded: 0 }], 2).includes("ν_eff"));
     assert.ok(!comparisonMarkup([{ ...d(5), u_expanded: 0 }], [{ symbol: "g", value: 9.7 }], {}, null, 2).includes("ν_eff"));
     const zeroQ = { ...q(null), result: { ...q(null).result, u_expanded: 0 } };
-    assert.ok(quantitiesTableMarkup([zeroQ], 2).includes("<td></td>"), "sin U no muestra ν");
+    assert.ok(quantitiesTableMarkup([zeroQ], 2).includes("<td>∞</td>"), "sin U muestra ν = ∞");
     const zeroP = { symbol: "v", unit: "", values: [1], u_expanded: [0], nu: [null] };
     assert.ok(!pointResultsMarkup([zeroP], 2).includes("ν_eff"));
     assert.ok(!pointResultsComparisonMarkup({ point_results: [zeroP] }, [{ symbol: "v#0", value: 1 }]).includes("ν_eff"));
