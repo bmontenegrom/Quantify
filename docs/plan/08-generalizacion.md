@@ -234,6 +234,15 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 11. **`feat(incertidumbres): grados de libertad efectivos`**: ν por fuente (tipo A `n−1`, tipo B y
     datos de cátedra ∞, regresión `n−2`), Welch–Satterthwaite sobre las contribuciones de
     `propagated_u`; se muestra ν_eff, sin cambiar U. Tests de mutantes del motor como en M5/M6.
+    **Hecho:** el análisis trae `nu` en magnitudes (`result.nu`), derivados (también por
+    determinación), agregados, intermedias y resultados por corrida (un `nu` por punto), y
+    `nu_slope`, `nu_intercept` y sus `_total` en la regresión. Las fuentes compartidas llevan el ν de
+    su fuente. En el JSON un número es ν finito, `null` es ∞ y la clave ausente (o `"NaN"` en los
+    arrays por punto) es ν indefinido; los análisis guardados antes no traen `nu` y no muestran
+    nada. U sigue siendo `k·u_c`. Solo el docente ve la columna ν en la tabla de magnitudes y
+    `ν_eff = …` junto a cada U (entero hacia abajo, ∞ si es `null`; `nuText` en `static/lib.js`).
+    Tests unitarios de Welch–Satterthwaite y de ν por fuente; los golden no cambian. Smoke
+    `tests/e2e/smoke-grados-de-libertad.mjs`. Los mutantes quedan para la medición periódica (PR 29).
 12. **`feat(incertidumbres): t de Student`**: modo `{mode: "t", confidence}`; `U = t(ν_eff, p)·u_c`
     con `statrs` (cuantil t). Golden nuevos para P1 en modo t.
 13. **`feat(comparacion): pruebas de compatibilidad`**: por resultado, colas (`dos`, `mayor`,

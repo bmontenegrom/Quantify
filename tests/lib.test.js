@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  nuText,
+  nuEffHtml,
   uLabel,
   definitionK,
   expandedWithK,
@@ -1186,6 +1188,17 @@ test("exactNumber: todos los dígitos, coma decimal y potencia de 10 si es muy g
   assert.equal(exactNumber(8.5, 0.1), "8,5");
   assert.equal(exactNumber(1, 2e-7), "1");
   assert.equal(exactNumber(6.02214076e23, 0.0001), "6,02214076 × 10²³");
+});
+
+test("nuText redondea hacia abajo, null es ∞ y lo ausente o NaN no se muestra", () => {
+  assert.equal(nuText(3), "3");
+  assert.equal(nuText(7.9), "7");
+  assert.equal(nuText(null), "∞");
+  assert.equal(nuText(Infinity), "∞");
+  assert.equal(nuText(undefined), null);
+  assert.equal(nuText("NaN"), null);
+  assert.equal(nuEffHtml(undefined), "");
+  assert.ok(nuEffHtml(12.4).includes("ν_eff = 12"));
 });
 
 test("uLabel muestra el k con coma decimal y cae a 2 si falta", () => {

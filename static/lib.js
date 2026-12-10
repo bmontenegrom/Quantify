@@ -108,6 +108,17 @@ export function exactNumber(value, uncertainty = null) {
 
 export const kOf = (k) => (Number.isFinite(k) ? k : 2);
 
+export function nuText(nu) {
+  if (nu === undefined || nu === "NaN") return null;
+  if (nu === null || nu === Infinity) return "∞";
+  return Number.isFinite(nu) ? String(Math.floor(nu)) : null;
+}
+
+export function nuEffHtml(nu) {
+  const text = nuText(nu);
+  return text == null ? "" : ` <span class="submission-meta nu-eff">ν_eff = ${text}</span>`;
+}
+
 export function uLabel(k) {
   return `U (k = ${exactNumber(kOf(k))})`;
 }

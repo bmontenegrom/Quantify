@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { uLabel, kOf, expandedWithK, definitionK, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { uLabel, kOf, expandedWithK, definitionK, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, nuEffHtml } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
@@ -7,6 +7,8 @@ import { measuredVsTheoreticalMarkup, comparisonMarkup, pointResultsComparisonMa
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
 export { regressionMarkup, scatterMarkup };
+
+const nuEff = (nu) => (canReview(state.user) ? nuEffHtml(nu) : "");
 
 export function renderAnalysis(target, submission, includeReview = false, definition = null) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
@@ -206,7 +208,7 @@ export function derivedBlockMarkup(derived, heading = "Mensurandos", k) {
           (d) => `
           <div class="metric">
             <div class="metric-label">${symbolHtml(d.symbol)}${d.unit ? ` (${unitHtml(d.unit)})` : ""}</div>
-            <div class="metric-value metric-text">${escapeHtml(measureText(d.value, hasUncertainty(d) ? d.u_expanded : null))}</div>
+            <div class="metric-value metric-text">${escapeHtml(measureText(d.value, hasUncertainty(d) ? d.u_expanded : null))}${hasUncertainty(d) ? nuEff(d.nu) : ""}</div>
             <div class="submission-meta">${escapeHtml(d.formula)}</div>
           </div>`,
         )
@@ -226,7 +228,7 @@ function pointResultsMarkup(pointResults, k) {
       if (value == null) return "";
       const u = p.u_expanded?.[i];
       if (Array.isArray(p.u_expanded) && u == null && Number.isFinite(value)) return `${measureText(value, null)} ± ?`;
-      return measureText(value, u);
+      return `${measureText(value, u)}${nuEff(p.nu?.[i])}`;
     };
     const cells = pointResults.map((p) => `<td>${cell(p)}</td>`).join("");
     return `<tr><td>${i + 1}</td>${cells}</tr>`;
@@ -247,7 +249,7 @@ function aggregatesMarkup(aggregates, k) {
     if (!Number.isFinite(a.value)) return '<span class="error-inline">—</span>';
     if (!hasUncertainty(a)) return measureText(a.value, null);
     if ("u_expanded" in a && a.u_expanded == null) return `${measureText(a.value, null)} ± ?`;
-    return measureText(a.value, a.u_expanded);
+    return `${measureText(a.value, a.u_expanded)}${nuEff(a.nu)}`;
   };
   const rows = aggregates
     .map(

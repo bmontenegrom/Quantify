@@ -1,4 +1,5 @@
-import { uLabel, escapeHtml, symbolHtml, unitHtml, measureText, measureParts, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
+import { state } from "./state.js";
+import { canReview, nuText, uLabel, escapeHtml, symbolHtml, unitHtml, measureText, measureParts, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
 
 export function measuredVsTheoreticalMarkup(quantities, derived, pairs, k) {
   const rows = compareMeasuredVsTheoretical(quantities, derived, pairs);
@@ -124,11 +125,12 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
 
 export function quantitiesTableMarkup(quantities, k) {
   if (!quantities.length) return `<p class="submission-meta">Sin magnitudes cargadas.</p>`;
+  const showNu = canReview(state.user) && quantities.some((q) => q.result && "nu" in q.result);
   return `
     <div class="data-table-wrap">
       <table class="data-table">
         <thead>
-          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${uLabel(k)}</th></tr>
+          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${uLabel(k)}</th>${showNu ? "<th>ν</th>" : ""}</tr>
         </thead>
         <tbody>
           ${quantities
@@ -143,6 +145,7 @@ export function quantitiesTableMarkup(quantities, k) {
                 <td>${format(q.result.u_b)}</td>
                 <td>${format(q.result.u_c)}</td>
                 <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).u ?? "—")}</td>
+                ${showNu ? `<td>${nuText(q.result.nu) ?? ""}</td>` : ""}
               </tr>`,
             )
             .join("")}
