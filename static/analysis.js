@@ -1,14 +1,12 @@
 import { state } from "./state.js";
-import { uLabel, kOf, expandedWithK, definitionK, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, nuEffHtml } from "./lib.js";
+import { uLabel, kOf, expandedWithK, definitionK, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
-import { measuredVsTheoreticalMarkup, comparisonMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup } from "./analysis-compare.js";
+import { measuredVsTheoreticalMarkup, comparisonMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
-export { regressionMarkup, scatterMarkup };
-
-const nuEff = (nu) => (canReview(state.user) ? nuEffHtml(nu) : "");
+export { regressionMarkup, scatterMarkup, derivedBlockMarkup };
 
 export function renderAnalysis(target, submission, includeReview = false, definition = null) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
@@ -195,77 +193,6 @@ function measurementMetaMarkup(submission, definition) {
     .join("");
   if (!blocks) return "";
   return `<section class="panel meta-panel"><h4>Depuración de series</h4>${blocks}</section>`;
-}
-
-export function derivedBlockMarkup(derived, heading = "Mensurandos", k) {
-  if (!derived.length) return "";
-  const uTag = derived.some((d) => hasUncertainty(d) && d.u_expanded > 0) ? ` <span class="submission-meta">± ${uLabel(k)}</span>` : "";
-  return `
-    ${heading ? `<h3>${escapeHtml(heading)}${uTag}</h3>` : uTag ? `<p>${uTag}</p>` : ""}
-    <div class="metrics">
-      ${derived
-        .map(
-          (d) => `
-          <div class="metric">
-            <div class="metric-label">${symbolHtml(d.symbol)}${d.unit ? ` (${unitHtml(d.unit)})` : ""}</div>
-            <div class="metric-value metric-text">${escapeHtml(measureText(d.value, hasUncertainty(d) ? d.u_expanded : null))}${hasUncertainty(d) ? nuEff(d.nu) : ""}</div>
-            <div class="submission-meta">${escapeHtml(d.formula)}</div>
-          </div>`,
-        )
-        .join("")}
-    </div>`;
-}
-
-function pointResultsMarkup(pointResults, k) {
-  if (!pointResults.length) return "";
-  const n = Math.max(0, ...pointResults.map((p) => p.values.length));
-  const headers = pointResults
-    .map((p) => `<th>${symbolHtml(p.symbol)} <span class="submission-meta">${unitHtml(p.unit)}</span></th>`)
-    .join("");
-  const rows = Array.from({ length: n }, (_, i) => {
-    const cell = (p) => {
-      const value = p.values[i];
-      if (value == null) return "";
-      const u = p.u_expanded?.[i];
-      if (Array.isArray(p.u_expanded) && u == null && Number.isFinite(value)) return `${measureText(value, null)} ± ?`;
-      return `${measureText(value, u)}${nuEff(p.nu?.[i])}`;
-    };
-    const cells = pointResults.map((p) => `<td>${cell(p)}</td>`).join("");
-    return `<tr><td>${i + 1}</td>${cells}</tr>`;
-  }).join("");
-  return `
-    <h3>Por corrida${pointResults.some((p) => p.u_expanded?.some((u) => u > 0)) ? ` <span class="submission-meta">± ${uLabel(k)}</span>` : ""}</h3>
-    <div class="data-table-wrap">
-      <table class="data-table">
-        <thead><tr><th>#</th>${headers}</tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>`;
-}
-
-function aggregatesMarkup(aggregates, k) {
-  if (!aggregates.length) return "";
-  const valueText = (a) => {
-    if (!Number.isFinite(a.value)) return '<span class="error-inline">—</span>';
-    if (!hasUncertainty(a)) return measureText(a.value, null);
-    if ("u_expanded" in a && a.u_expanded == null) return `${measureText(a.value, null)} ± ?`;
-    return `${measureText(a.value, a.u_expanded)}${nuEff(a.nu)}`;
-  };
-  const rows = aggregates
-    .map(
-      (a) =>
-        `<tr><td>${symbolHtml(a.symbol)}</td><td>${inlineMathHtml(a.name)}</td>` +
-        `<td>${valueText(a)} <span class="submission-meta">${unitHtml(a.unit)}</span></td></tr>`,
-    )
-    .join("");
-  return `
-    <h3>Mensurandos agregados</h3>
-    <div class="data-table-wrap">
-      <table class="data-table">
-        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor${aggregates.some((a) => hasUncertainty(a) && a.u_expanded > 0) ? ` ± ${uLabel(k)}` : ""}</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>`;
 }
 
 export function formAnalysisMarkup(analysis, pairs) {

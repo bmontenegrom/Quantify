@@ -638,7 +638,7 @@ export function compareResults(autoDerived, studentResults, tolerances = {}) {
       name: d.name,
       unit: d.unit,
       hasUncertainty: hasUncertainty(d),
-      auto: { value: d.value, u: d.u_expanded },
+      auto: { value: d.value, u: d.u_expanded, ...("nu" in d ? { nu: d.nu } : {}) },
       student: s ? { value: sv, u: su } : null,
       dValue: sv == null ? null : sv - d.value,
       dValuePct,

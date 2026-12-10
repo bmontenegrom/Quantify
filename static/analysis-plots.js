@@ -1,8 +1,7 @@
-import { state } from "./state.js";
-import { kOf, uLabel, escapeHtml, format, measureText, regressionPlot, scatterPlot, canReview, nuEffHtml } from "./lib.js";
+import { kOf, uLabel, escapeHtml, format, measureText, regressionPlot, scatterPlot } from "./lib.js";
+import { nuEff } from "./analysis-compare.js";
 
 let plotCount = 0;
-const nuEff = (nu) => (canReview(state.user) ? nuEffHtml(nu) : "");
 const uTag = (u, k) => (u > 0 ? ` <span class="submission-meta">± ${uLabel(k)}</span>` : "");
 const isClipped = (p) => [p.ex, p.ey].some((bar) => bar?.clipped.some(Boolean));
 
