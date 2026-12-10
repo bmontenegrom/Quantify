@@ -242,12 +242,26 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     nada. Con 2 puntos la u del ajuste no se puede estimar, así que la pendiente, la ordenada, sus
     totales y los resultados que dependen de ellas quedan con ν indefinido. U sigue siendo `k·u_c`.
     Solo el docente ve la columna ν en la tabla de magnitudes y `ν_eff = …` junto a cada U mayor
-    que 0 (entero hacia abajo, ∞ si es `null` o mayor que 10⁶; `nuText` en `static/lib.js`).
+    que 0 (entero hacia abajo, ∞ si es `null` o mayor que 10⁶, 10⁵ desde el PR 12; `nuText` en `static/lib.js`).
     Tests unitarios de Welch–Satterthwaite y de ν por fuente; en los golden no cambia ningún
     número: solo se agregaron las claves de ν. Smoke `tests/e2e/smoke-grados-de-libertad.mjs`. Los
     mutantes quedan para la medición periódica (PR 29).
 12. **`feat(incertidumbres): t de Student`**: modo `{mode: "t", confidence}`; `U = t(ν_eff, p)·u_c`
     con `statrs` (cuantil t). Golden nuevos para P1 en modo t.
+    **Hecho:** `expansion` acepta `{mode: "t", confidence}` con 68,27, 90, 95, 95,45 o 99 % (otro
+    valor: 400), por práctica y por parte, con la misma herencia que k. Cada U (magnitudes,
+    derivados, determinaciones, intermedias, por corrida, agregados y regresión, ajuste y total) es
+    `t(ν_eff, p)·u_c` con `statrs` 0.19.1; con ν > 10⁵ se usa el cuantil normal y con ν indefinido
+    U = 2·u_c y un aviso «X: sin grados de libertad para t, U con k = 2». El análisis trae
+    `confidence` y `z` (cuantil normal) en modo t, y la regresión `u_slope_expanded`,
+    `u_intercept_expanded` y sus `_total_expanded`; las barras de error usan `± z·u`. Si la
+    cobertura de una parte difiere de la compartida, la parte trae las magnitudes y resultados
+    compartidos re-expandidos: el front los usa para "medido vs teórico" de la parte sin repetirlos
+    en pantalla ni volver a compararlos con el alumno. En el front `uLabel` recibe la expansión
+    (`U (t, 95 %)` o `U (k = …)`), `definitionExpansion` reemplaza a `definitionK` y en modo t
+    todos ven `ν = …` junto a cada U y la columna ν; en modo k sigue igual (ν_eff solo el docente).
+    `nuText` usa ∞ por encima de 10⁵, igual que el motor. Golden `p1-estadistica-t` y `p2-cc-t`;
+    smoke `tests/e2e/smoke-t-student.mjs`.
 13. **`feat(comparacion): pruebas de compatibilidad`**: por resultado, colas (`dos`, `mayor`,
     `menor`) y significación de la práctica; veredicto en "medido vs teórico". Autocomparación:
     `tolerance_u` % y veredicto para la U del alumno contra la de la app.

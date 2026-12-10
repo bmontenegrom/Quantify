@@ -1,12 +1,13 @@
 import { state } from "./state.js";
 import { canReview, nuText, nuEffHtml, hasUncertainty, inlineMathHtml, uLabel, escapeHtml, symbolHtml, unitHtml, measureText, measureParts, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
 
-export const nuEff = (nu) => (canReview(state.user) ? nuEffHtml(nu) : "");
+export const nuEff = (nu, expansion) =>
+  expansion?.confidence != null ? nuEffHtml(nu, "ν") : canReview(state.user) ? nuEffHtml(nu) : "";
 
-export function measuredVsTheoreticalMarkup(quantities, derived, pairs, k) {
+export function measuredVsTheoreticalMarkup(quantities, derived, pairs, expansion) {
   const rows = compareMeasuredVsTheoretical(quantities, derived, pairs);
   if (!rows.length) return "";
-  const uTag = rows.some((r) => r.exp.u > 0 || r.teo.u > 0) ? ` (± ${uLabel(k)})` : "";
+  const uTag = rows.some((r) => r.exp.u > 0 || r.teo.u > 0) ? ` (± ${uLabel(expansion)})` : "";
   return `
     <h3>Medido vs teórico (automático)</h3>
     <p class="submission-meta">Cada magnitud medida comparada con el valor teórico que calcula el programa (con su U propagada).</p>
@@ -43,10 +44,10 @@ function partSuffix(title) {
   return title ? ` — ${escapeHtml(title)}` : "";
 }
 
-export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, title = null, k) {
+export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, title = null, expansion) {
   const rows = compareResults(autoDerived, studentResults, tolerances);
   if (!rows.length) return "";
-  const uTag = rows.some((r) => r.hasUncertainty && (r.auto.u > 0 || r.student?.u > 0)) ? ` (± ${uLabel(k)})` : "";
+  const uTag = rows.some((r) => r.hasUncertainty && (r.auto.u > 0 || r.student?.u > 0)) ? ` (± ${uLabel(expansion)})` : "";
   const hasVerdicts = rows.some((r) => r.verdict != null);
   const verdictCell = (r) => {
     if (!hasVerdicts) return "";
@@ -71,7 +72,7 @@ export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, t
               (r) => `
             <tr>
               <td class="directory-primary"><strong>${symbolHtml(r.symbol)}</strong> <span class="submission-meta">${unitHtml(r.unit)}</span></td>
-              <td>${escapeHtml(measureText(r.auto.value, r.hasUncertainty ? r.auto.u : null))}${r.hasUncertainty && r.auto.u > 0 ? nuEff(r.auto.nu) : ""}</td>
+              <td>${escapeHtml(measureText(r.auto.value, r.hasUncertainty ? r.auto.u : null))}${r.hasUncertainty && r.auto.u > 0 ? nuEff(r.auto.nu, expansion) : ""}</td>
               <td>${r.student ? escapeHtml(plainMeasureText(r.student.value, r.hasUncertainty ? r.student.u : null)) : "—"}</td>
               <td>${num(r.dValue)}</td>
               <td>${pct(r.dValuePct)}</td>
@@ -96,7 +97,7 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
   if (!hasAny) return "";
   const num = (v) => (v == null || !Number.isFinite(v) ? "—" : escapeHtml(format(v)));
   const headCells = pointResults
-    .map((p) => `<th>${symbolHtml(p.symbol)} auto${p.u_expanded?.some((u) => u > 0) ? ` (± ${uLabel(analysis.k)})` : ""}</th><th>tuyo</th><th>Δ %</th>`)
+    .map((p) => `<th>${symbolHtml(p.symbol)} auto${p.u_expanded?.some((u) => u > 0) ? ` (± ${uLabel(analysis)})` : ""}</th><th>tuyo</th><th>Δ %</th>`)
     .join("");
   const rows = Array.from({ length: n }, (_, k) => {
     const cells = pointResults
@@ -108,7 +109,7 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
         const u = p.u_expanded?.[k];
         const missingU = Array.isArray(p.u_expanded) && (u == null || !Number.isFinite(u));
         const autoText =
-          auto == null || !Number.isFinite(auto) ? "—" : missingU ? escapeHtml(`${measureText(auto, null)} ± ?`) : `${escapeHtml(measureText(auto, u))}${u > 0 ? nuEff(p.nu?.[k]) : ""}`;
+          auto == null || !Number.isFinite(auto) ? "—" : missingU ? escapeHtml(`${measureText(auto, null)} ± ?`) : `${escapeHtml(measureText(auto, u))}${u > 0 ? nuEff(p.nu?.[k], analysis) : ""}`;
         const studentText = sv == null ? "—" : escapeHtml(plainMeasureText(sv, null));
         return `<td>${autoText}</td><td>${studentText}</td><td>${pct == null ? "—" : `${num(pct)} %`}</td>`;
       })
@@ -125,14 +126,14 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
     </div>`;
 }
 
-export function quantitiesTableMarkup(quantities, k) {
+export function quantitiesTableMarkup(quantities, expansion) {
   if (!quantities.length) return `<p class="submission-meta">Sin magnitudes cargadas.</p>`;
-  const showNu = canReview(state.user) && quantities.some((q) => q.result && "nu" in q.result);
+  const showNu = (expansion?.confidence != null || canReview(state.user)) && quantities.some((q) => q.result && "nu" in q.result);
   return `
     <div class="data-table-wrap">
       <table class="data-table">
         <thead>
-          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${uLabel(k)}</th>${showNu ? "<th>ν</th>" : ""}</tr>
+          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${uLabel(expansion)}</th>${showNu ? "<th>ν</th>" : ""}</tr>
         </thead>
         <tbody>
           ${quantities
@@ -156,9 +157,9 @@ export function quantitiesTableMarkup(quantities, k) {
     </div>`;
 }
 
-export function derivedBlockMarkup(derived, heading = "Mensurandos", k) {
+export function derivedBlockMarkup(derived, heading = "Mensurandos", expansion) {
   if (!derived.length) return "";
-  const uTag = derived.some((d) => hasUncertainty(d) && d.u_expanded > 0) ? ` <span class="submission-meta">± ${uLabel(k)}</span>` : "";
+  const uTag = derived.some((d) => hasUncertainty(d) && d.u_expanded > 0) ? ` <span class="submission-meta">± ${uLabel(expansion)}</span>` : "";
   return `
     ${heading ? `<h3>${escapeHtml(heading)}${uTag}</h3>` : uTag ? `<p>${uTag}</p>` : ""}
     <div class="metrics">
@@ -167,7 +168,7 @@ export function derivedBlockMarkup(derived, heading = "Mensurandos", k) {
           (d) => `
           <div class="metric">
             <div class="metric-label">${symbolHtml(d.symbol)}${d.unit ? ` (${unitHtml(d.unit)})` : ""}</div>
-            <div class="metric-value metric-text">${escapeHtml(measureText(d.value, hasUncertainty(d) ? d.u_expanded : null))}${hasUncertainty(d) && d.u_expanded > 0 ? nuEff(d.nu) : ""}</div>
+            <div class="metric-value metric-text">${escapeHtml(measureText(d.value, hasUncertainty(d) ? d.u_expanded : null))}${hasUncertainty(d) && d.u_expanded > 0 ? nuEff(d.nu, expansion) : ""}</div>
             <div class="submission-meta">${escapeHtml(d.formula)}</div>
           </div>`,
         )
@@ -175,7 +176,7 @@ export function derivedBlockMarkup(derived, heading = "Mensurandos", k) {
     </div>`;
 }
 
-export function pointResultsMarkup(pointResults, k) {
+export function pointResultsMarkup(pointResults, expansion) {
   if (!pointResults.length) return "";
   const n = Math.max(0, ...pointResults.map((p) => p.values.length));
   const headers = pointResults
@@ -187,13 +188,13 @@ export function pointResultsMarkup(pointResults, k) {
       if (value == null) return "";
       const u = p.u_expanded?.[i];
       if (Array.isArray(p.u_expanded) && u == null && Number.isFinite(value)) return `${measureText(value, null)} ± ?`;
-      return `${measureText(value, u)}${u > 0 ? nuEff(p.nu?.[i]) : ""}`;
+      return `${measureText(value, u)}${u > 0 ? nuEff(p.nu?.[i], expansion) : ""}`;
     };
     const cells = pointResults.map((p) => `<td>${cell(p)}</td>`).join("");
     return `<tr><td>${i + 1}</td>${cells}</tr>`;
   }).join("");
   return `
-    <h3>Por corrida${pointResults.some((p) => p.u_expanded?.some((u) => u > 0)) ? ` <span class="submission-meta">± ${uLabel(k)}</span>` : ""}</h3>
+    <h3>Por corrida${pointResults.some((p) => p.u_expanded?.some((u) => u > 0)) ? ` <span class="submission-meta">± ${uLabel(expansion)}</span>` : ""}</h3>
     <div class="data-table-wrap">
       <table class="data-table">
         <thead><tr><th>#</th>${headers}</tr></thead>
@@ -202,13 +203,13 @@ export function pointResultsMarkup(pointResults, k) {
     </div>`;
 }
 
-export function aggregatesMarkup(aggregates, k) {
+export function aggregatesMarkup(aggregates, expansion) {
   if (!aggregates.length) return "";
   const valueText = (a) => {
     if (!Number.isFinite(a.value)) return '<span class="error-inline">—</span>';
     if (!hasUncertainty(a)) return measureText(a.value, null);
     if ("u_expanded" in a && a.u_expanded == null) return `${measureText(a.value, null)} ± ?`;
-    return `${measureText(a.value, a.u_expanded)}${a.u_expanded > 0 ? nuEff(a.nu) : ""}`;
+    return `${measureText(a.value, a.u_expanded)}${a.u_expanded > 0 ? nuEff(a.nu, expansion) : ""}`;
   };
   const rows = aggregates
     .map(
@@ -221,7 +222,7 @@ export function aggregatesMarkup(aggregates, k) {
     <h3>Mensurandos agregados</h3>
     <div class="data-table-wrap">
       <table class="data-table">
-        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor${aggregates.some((a) => hasUncertainty(a) && a.u_expanded > 0) ? ` ± ${uLabel(k)}` : ""}</th></tr></thead>
+        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor${aggregates.some((a) => hasUncertainty(a) && a.u_expanded > 0) ? ` ± ${uLabel(expansion)}` : ""}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;

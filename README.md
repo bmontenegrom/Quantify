@@ -44,8 +44,10 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 
 **Incertidumbres**
 - Tipo A (`s/√n`), tipo B según la escala del instrumento, combinada y expandida con un factor de
-  cobertura k configurable por práctica y por parte (1 a 4, `k = 2` por defecto); cada dato de
-  cátedra con U declara el k con el que se dio.
+  cobertura k configurable por práctica y por parte (1 a 4, `k = 2` por defecto) o con la t de
+  Student a un nivel de confianza (68,27, 90, 95, 95,45 o 99 %), donde cada resultado se expande
+  con sus propios grados de libertad efectivos y todos ven `U (t, 95 %)` y `ν` junto a cada U;
+  cada dato de cátedra con U declara el k con el que se dio.
 - Propagación analítica con números duales (derivadas exactas, sin diferencias finitas), con las
   correlaciones como fuentes compartidas: una magnitud que entra por varios caminos cuenta una vez.
 - Grados de libertad efectivos (Welch–Satterthwaite) de cada resultado con U: tipo A `n − 1`, tipo B
