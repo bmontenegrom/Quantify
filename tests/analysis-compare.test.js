@@ -85,6 +85,11 @@ test("ν y ν_eff solo para quien revisa; ausente o NaN no muestra nada", async 
     assert.ok(t.aggregates.includes("ν_eff = 8<"), t.aggregates);
     assert.ok(t.comparison.includes("ν_eff = 3<"), t.comparison);
     assert.ok(t.pointComparison.includes("ν_eff = 4<"), t.pointComparison);
+    const zeroQ = { ...q(null), result: { ...q(null).result, u_expanded: 0 } };
+    assert.ok(quantitiesTableMarkup([zeroQ], 2).includes("<td></td>"), "sin U no muestra ν");
+    const zeroP = { symbol: "v", unit: "", values: [1], u_expanded: [0], nu: [null] };
+    assert.ok(!pointResultsMarkup([zeroP], 2).includes("ν_eff"));
+    assert.ok(!pointResultsComparisonMarkup({ point_results: [zeroP] }, [{ symbol: "v#0", value: 1 }]).includes("ν_eff"));
     state.user = { role: "estudiante" };
     for (const [name, html] of Object.entries(views())) {
       assert.ok(!html.includes("ν"), `${name}: ${html}`);

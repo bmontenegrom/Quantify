@@ -301,7 +301,11 @@ impl<'a> RunCtx<'a> {
             let parts = [(u_a, dof), (propagated.u, propagated.nu)];
             (
                 uncertainty::combine(u_a, propagated.u),
-                uncertainty::welch_satterthwaite(&parts),
+                if propagated.nu.is_nan() {
+                    f64::NAN
+                } else {
+                    uncertainty::welch_satterthwaite(&parts)
+                },
             )
         } else {
             (propagated.u, propagated.nu)
@@ -1692,14 +1696,19 @@ fn line_factors<'q>(
         slope_parts.push((l.slope * l.u, l.nu));
         intercept_parts.push((l.intercept * l.u, l.nu));
     }
-    let total = |parts: &[(f64, f64)]| {
+    let total = |parts: &[(f64, f64)], undefined: bool| {
         let u = parts[1..]
             .iter()
             .fold(parts[0].0, |u, &(c, _)| uncertainty::combine(u, c));
-        (
-            u,
-            uncertainty::nu_of(u, uncertainty::welch_satterthwaite(parts)),
-        )
+        let nu = if undefined {
+            f64::NAN
+        } else {
+            uncertainty::nu_of(u, uncertainty::welch_satterthwaite(parts))
+        };
+        (u, nu)
+    };
+    let undefined = |sensitivity: fn(&Load) -> f64| {
+        nu_fit.is_nan() || loads.iter().any(|l| l.nu.is_nan() && sensitivity(l) != 0.0)
     };
     let totals = if loads.is_empty() {
         LineTotals {
@@ -1709,8 +1718,8 @@ fn line_factors<'q>(
             nu_intercept: None,
         }
     } else {
-        let (u_slope, nu_slope) = total(&slope_parts);
-        let (u_intercept, nu_intercept) = total(&intercept_parts);
+        let (u_slope, nu_slope) = total(&slope_parts, undefined(|l| l.slope));
+        let (u_intercept, nu_intercept) = total(&intercept_parts, undefined(|l| l.intercept));
         LineTotals {
             u_slope: Some(u_slope),
             u_intercept: Some(u_intercept),
@@ -2095,7 +2104,10 @@ impl<'a> AggregateEnv<'a> {
             .fold(propagated.u, |u, &(a, _)| uncertainty::combine(u, a));
         parts.push((propagated.u, propagated.nu));
         propagated.u = u;
-        propagated.nu = uncertainty::nu_of(propagated.u, uncertainty::welch_satterthwaite(&parts));
+        if !propagated.nu.is_nan() {
+            propagated.nu =
+                uncertainty::nu_of(propagated.u, uncertainty::welch_satterthwaite(&parts));
+        }
         propagated
     }
 
@@ -2646,32 +2658,48 @@ fn propagate(
     } else {
         f64::NAN
     };
-    let mut sources: Vec<(&str, f64, f64)> = Vec::new();
+    let mut sources: Vec<(&str, f64, f64, bool)> = Vec::new();
     for (loads, factor) in factor_loads.iter().zip(factors) {
         let c = loads
             .iter()
             .map(|&(i, l)| uncertainty::unless_zero(outcome.d[i], l))
             .sum::<f64>();
+        let sensitive = loads.iter().any(|&(i, _)| outcome.d[i] != 0.0);
         match sources.iter_mut().find(|(s, ..)| *s == factor.source) {
             Some(entry) => {
-                debug_assert!(entry.2.total_cmp(&factor.nu).is_eq());
+                if entry.2.total_cmp(&factor.nu).is_ne() {
+                    entry.2 = f64::NAN;
+                }
                 entry.1 = uncertainty::combine(entry.1, c);
+                entry.3 |= sensitive;
             }
-            None => sources.push((factor.source, c, factor.nu)),
+            None => sources.push((factor.source, c, factor.nu, sensitive)),
         }
     }
+    let undefined = outcome
+        .d
+        .iter()
+        .zip(&leaves)
+        .any(|(&g, l)| g != 0.0 && l.2.is_nan())
+        || sources
+            .iter()
+            .any(|&(_, _, nu, sensitive)| sensitive && nu.is_nan());
     let contributions: Vec<(f64, f64)> = outcome
         .d
         .iter()
         .zip(&us)
         .zip(&leaves)
         .map(|((&g, &u), l)| (uncertainty::unless_zero(g, u), l.2))
-        .chain(sources.iter().map(|&(_, c, nu)| (c, nu)))
+        .chain(sources.iter().map(|&(_, c, nu, _)| (c, nu)))
         .collect();
     Propagated {
         value,
         u,
-        nu: uncertainty::nu_of(u, uncertainty::welch_satterthwaite(&contributions)),
+        nu: if undefined {
+            f64::NAN
+        } else {
+            uncertainty::nu_of(u, uncertainty::welch_satterthwaite(&contributions))
+        },
         kink: outcome.kink,
     }
 }
@@ -3268,4 +3296,34 @@ async fn load_scales(
         scales.insert(scale_id.to_string(), scale);
     }
     Ok(scales)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_whose_factors_disagree_on_nu_is_undefined() {
+        let tree = compile_formula("a + b", &["a".to_string(), "b".to_string()]).unwrap();
+        let leaf = |_: &str| (1.0, 0.1, f64::INFINITY);
+        let factor = |s: &'static str, nu: f64| Factor {
+            loads: vec![(s, 0.1)],
+            nu,
+            source: "c",
+        };
+        let same = propagate(
+            &tree,
+            &HashMap::new(),
+            &leaf,
+            &[factor("a", 3.0), factor("b", 3.0)],
+        );
+        assert!((same.nu - 3.0).abs() < 1e-9, "{}", same.nu);
+        let mixed = propagate(
+            &tree,
+            &HashMap::new(),
+            &leaf,
+            &[factor("a", 3.0), factor("b", 5.0)],
+        );
+        assert!(mixed.u.is_finite() && mixed.nu.is_nan(), "{}", mixed.nu);
+    }
 }

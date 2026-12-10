@@ -241,8 +241,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     arrays por punto) es ν indefinido; los análisis guardados antes no traen `nu` y no muestran
     nada. U sigue siendo `k·u_c`. Solo el docente ve la columna ν en la tabla de magnitudes y
     `ν_eff = …` junto a cada U (entero hacia abajo, ∞ si es `null`; `nuText` en `static/lib.js`).
-    Tests unitarios de Welch–Satterthwaite y de ν por fuente; los golden no cambian. Smoke
-    `tests/e2e/smoke-grados-de-libertad.mjs`. Los mutantes quedan para la medición periódica (PR 29).
+    Tests unitarios de Welch–Satterthwaite y de ν por fuente; en los golden no cambia ningún
+    número: solo se agregaron las claves de ν. Smoke `tests/e2e/smoke-grados-de-libertad.mjs`. Los
+    mutantes quedan para la medición periódica (PR 29).
 12. **`feat(incertidumbres): t de Student`**: modo `{mode: "t", confidence}`; `U = t(ν_eff, p)·u_c`
     con `statrs` (cuantil t). Golden nuevos para P1 en modo t.
 13. **`feat(comparacion): pruebas de compatibilidad`**: por resultado, colas (`dos`, `mayor`,

@@ -7503,3 +7503,54 @@ fn json_writes_infinite_nu_as_null_and_leaves_out_undefined_nu() {
     let json = serde_json::to_value(&series).unwrap();
     assert_eq!(json["nu"], serde_json::json!([3.0, null, "NaN"]));
 }
+
+#[test]
+fn an_input_with_undefined_nu_and_zero_u_leaves_nu_undefined() {
+    let a = compute(
+        &[quantity("a"), quantity("b")],
+        &[result("Q", "a + b"), result("R", "a + 0*b")],
+        &HashMap::new(),
+        &[measurement("a", &[1.0, 3.0]), measurement("b", &[])],
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let b = &a
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "b")
+        .unwrap()
+        .result;
+    let q = &a.derived[0];
+    assert!(b.nu.is_nan(), "{b:?}");
+    assert!(q.u.is_finite() && q.nu.is_nan(), "{q:?}");
+    assert!(close(a.derived[1].nu, 1.0, 1e-9), "{:?}", a.derived[1]);
+}
+
+#[test]
+fn a_two_point_fit_leaves_the_total_and_its_results_undefined() {
+    let mut c = quantity("c");
+    c.per_point = false;
+    let quantities = vec![quantity("px"), quantity("py"), c];
+    let measurements = vec![
+        measurement("px", &[0.0, 1.0]),
+        measurement("py", &[1.0, 3.0]),
+        measurement("c", &[9.9, 10.1]),
+    ];
+    let a = reg(
+        &quantities,
+        &[],
+        &[result("m", "slope"), result("b0", "intercept")],
+        "px",
+        "py*c",
+        &measurements,
+    )
+    .unwrap();
+    let r = a.regression.as_ref().unwrap();
+    assert!(r.nu_slope.is_nan() && r.nu_intercept.is_nan());
+    assert!(r.u_slope_total.unwrap().is_finite() && r.nu_slope_total.unwrap().is_nan());
+    assert!(r.nu_intercept_total.unwrap().is_nan());
+    for d in &a.derived {
+        assert!(d.nu.is_nan(), "{d:?}");
+    }
+}

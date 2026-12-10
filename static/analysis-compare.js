@@ -108,7 +108,7 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
         const u = p.u_expanded?.[k];
         const missingU = Array.isArray(p.u_expanded) && (u == null || !Number.isFinite(u));
         const autoText =
-          auto == null || !Number.isFinite(auto) ? "—" : missingU ? escapeHtml(`${measureText(auto, null)} ± ?`) : `${escapeHtml(measureText(auto, u))}${nuEff(p.nu?.[k])}`;
+          auto == null || !Number.isFinite(auto) ? "—" : missingU ? escapeHtml(`${measureText(auto, null)} ± ?`) : `${escapeHtml(measureText(auto, u))}${u > 0 ? nuEff(p.nu?.[k]) : ""}`;
         const studentText = sv == null ? "—" : escapeHtml(plainMeasureText(sv, null));
         return `<td>${autoText}</td><td>${studentText}</td><td>${pct == null ? "—" : `${num(pct)} %`}</td>`;
       })
@@ -147,7 +147,7 @@ export function quantitiesTableMarkup(quantities, k) {
                 <td>${format(q.result.u_b)}</td>
                 <td>${format(q.result.u_c)}</td>
                 <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).u ?? "—")}</td>
-                ${showNu ? `<td>${nuText(q.result.nu) ?? ""}</td>` : ""}
+                ${showNu ? `<td>${q.result.u_expanded > 0 ? nuText(q.result.nu) ?? "" : ""}</td>` : ""}
               </tr>`,
             )
             .join("")}
@@ -187,7 +187,7 @@ export function pointResultsMarkup(pointResults, k) {
       if (value == null) return "";
       const u = p.u_expanded?.[i];
       if (Array.isArray(p.u_expanded) && u == null && Number.isFinite(value)) return `${measureText(value, null)} ± ?`;
-      return `${measureText(value, u)}${nuEff(p.nu?.[i])}`;
+      return `${measureText(value, u)}${u > 0 ? nuEff(p.nu?.[i]) : ""}`;
     };
     const cells = pointResults.map((p) => `<td>${cell(p)}</td>`).join("");
     return `<tr><td>${i + 1}</td>${cells}</tr>`;
