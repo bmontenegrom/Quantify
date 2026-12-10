@@ -1235,7 +1235,7 @@ async fn save_expansion(
                 .expansion = body.expansion.clone();
         }
     }
-    guard_change(&def, &after, "cambiar el factor de cobertura k")?;
+    guard_change(&def, &after, "cambiar la incertidumbre expandida")?;
     if !practices::set_expansion(&state.pool, id, part_id, body.expansion.as_ref()).await? {
         return Err(AppError::not_found("practica no encontrada"));
     }

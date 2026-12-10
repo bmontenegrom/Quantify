@@ -6936,7 +6936,7 @@ async fn a_published_k_change_leaves_old_submissions_with_the_k_of_their_version
         pending
             .changes
             .iter()
-            .any(|c| c.contains("factor de cobertura k")),
+            .any(|c| c.contains("incertidumbre expandida")),
         "{:?}",
         pending.changes
     );
@@ -7120,8 +7120,20 @@ fn the_changes_compare_the_effective_k_and_name_the_part() {
         compare(&base, &practice),
         (
             DraftChangeKind::Structural,
-            vec!["Cambia el factor de cobertura k".to_string()]
+            vec!["Cambia la incertidumbre expandida (k = 2 → k = 3)".to_string()]
         )
+    );
+    let t = |p: f64| PracticeDefinition {
+        expansion: Some(crate::uncertainty::Coverage::T(p).into()),
+        ..base.clone()
+    };
+    assert_eq!(
+        compare(&base, &t(95.0)).1,
+        vec!["Cambia la incertidumbre expandida (k = 2 → t 95 %)".to_string()]
+    );
+    assert_eq!(
+        compare(&t(95.0), &t(95.45)).1,
+        vec!["Cambia la incertidumbre expandida (t 95 % → t 95,45 %)".to_string()]
     );
     let empty_a = def(None, vec![part("a", Some(1.5)), part("b", None)]);
     assert_eq!(compare(&base, &empty_a), (DraftChangeKind::None, vec![]));
@@ -7138,7 +7150,10 @@ fn the_changes_compare_the_effective_k_and_name_the_part() {
         compare(&in_a(None, None, None), &in_a(None, Some(1.5), None)),
         (
             DraftChangeKind::Structural,
-            vec!["Cambia el factor de cobertura k de la parte Parte a".to_string()]
+            vec![
+                "Cambia la incertidumbre expandida de la parte Parte a (k = 2 → k = 1,5)"
+                    .to_string()
+            ]
         )
     );
     let a = Some(1.5);
@@ -7160,7 +7175,9 @@ fn the_changes_compare_the_effective_k_and_name_the_part() {
         ),
         (
             DraftChangeKind::Structural,
-            vec!["Cambia el factor de cobertura k de la parte Parte a".to_string()]
+            vec![
+                "Cambia la incertidumbre expandida de la parte Parte a (k = 3 → k = 4)".to_string()
+            ]
         )
     );
 }
@@ -7603,6 +7620,17 @@ fn an_expansion_is_k_or_t_with_a_listed_confidence() {
     ] {
         assert!(bad.validate().is_err(), "{bad:?}");
     }
+    let message = |e: crate::practices::Expansion| e.validate().unwrap_err();
+    assert_eq!(
+        message(e("k", Some(3.0), Some(95.0))),
+        "Con un factor k no se indica nivel de confianza."
+    );
+    assert_eq!(
+        message(e("t", Some(2.0), Some(95.0))),
+        "Con t de Student no se indica factor k."
+    );
+    assert!(message(e("k", Some(9.0), None)).contains("de 1 a 4"));
+    assert!(message(e("t", None, Some(80.0))).contains("nivel de confianza"));
     let saved: crate::practices::Expansion = serde_json::from_str(r#"{"mode":"k","k":3}"#).unwrap();
     assert_eq!(saved, expansion(3.0));
     assert_eq!(

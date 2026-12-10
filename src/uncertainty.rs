@@ -61,10 +61,12 @@ impl From<f64> for Coverage {
     }
 }
 
+const NORMAL_NU: f64 = 1e5;
+
 fn student_t(nu: f64, confidence: f64) -> Option<f64> {
     use statrs::distribution::{ContinuousCDF, Normal, StudentsT};
     let q = (1.0 + confidence / 100.0) / 2.0;
-    if nu == f64::INFINITY {
+    if nu > NORMAL_NU {
         return Normal::new(0.0, 1.0).ok().map(|d| d.inverse_cdf(q));
     }
     StudentsT::new(0.0, 1.0, nu).ok().map(|d| d.inverse_cdf(q))
@@ -569,6 +571,20 @@ mod tests {
         assert!(close(Coverage::T(68.27).z(), 1.0, 1e-3));
         assert!(close(Coverage::T(95.45).z(), 2.0, 1e-3));
         assert_eq!(Coverage::T(95.0).factor(0.0), None);
+        assert!(close(t(1e3), 1.962339, 1e-6));
+        assert!(close(t(5e4), 1.960011, 1e-6));
+        assert!(close(t(99999.0), 1.959988, 1e-5));
+        for nu in [1e5, 1e7, 1e12, 1e60, f64::MAX] {
+            assert!(close(t(nu), 1.959964, 1e-4), "{nu}");
+        }
+        assert!(close(
+            Coverage::T(99.0).factor(2e6).unwrap(),
+            2.575829,
+            1e-5
+        ));
+        let same = measured_with(&[0.1, 0.1, 0.1], DEFAULT_K, |_| 0.01);
+        assert!(same.nu > 1e30, "{}", same.nu);
+        assert!(close(t(same.nu), 1.959964, 1e-6));
         assert_eq!(Coverage::T(95.0).k(), DEFAULT_K);
     }
 

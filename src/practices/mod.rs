@@ -252,8 +252,10 @@ impl Expansion {
     pub fn validate(&self) -> Result<(), String> {
         match (self.mode.as_str(), self.k, self.confidence) {
             ("k", Some(k), None) if valid_k(k) => Ok(()),
+            ("k", _, Some(_)) => Err("Con un factor k no se indica nivel de confianza.".into()),
             ("k", _, _) => Err(K_RANGE.into()),
             ("t", None, Some(p)) if crate::uncertainty::CONFIDENCE_LEVELS.contains(&p) => Ok(()),
+            ("t", Some(_), _) => Err("Con t de Student no se indica factor k.".into()),
             ("t", _, _) => Err(CONFIDENCE_LEVELS.into()),
             _ => Err(
                 "La incertidumbre expandida se configura con un factor k o con t de Student."

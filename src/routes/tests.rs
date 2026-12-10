@@ -5207,7 +5207,9 @@ async fn a_manager_sets_the_k_of_the_practice_its_parts_and_given_quantities() {
     let (_, draft) = app
         .get("/practices/p1-partes/draft-changes", Some(&teacher))
         .await;
-    assert!(changes(draft).contains(&"Cambia el factor de cobertura k".to_string()));
+    assert!(
+        changes(draft).contains(&"Cambia la incertidumbre expandida (k = 2 → k = 3)".to_string())
+    );
 
     let (_, definition) = app
         .get("/practices/p1-partes/definition", Some(&teacher))
@@ -5236,7 +5238,7 @@ async fn a_manager_sets_the_k_of_the_practice_its_parts_and_given_quantities() {
         .get("/practices/p1-partes/draft-changes", Some(&teacher))
         .await;
     let part_change = format!(
-        "Cambia el factor de cobertura k de la parte {}",
+        "Cambia la incertidumbre expandida de la parte {} (k = 2 → k = 1,5)",
         part["title"].as_str().unwrap()
     );
     assert!(changes(draft).contains(&part_change));

@@ -6,7 +6,6 @@ import {
   nuEffHtml,
   uLabel,
   definitionK,
-  expandedWithK,
   analysisSections,
   determinationsFor,
   symbolPart,
@@ -1225,11 +1224,4 @@ test("analysisSections hereda el k del análisis en las partes que no lo traen",
   const [, a, b] = analysisSections({ k: 3, parts: [{ title: "A", analysis: {} }, { title: "B", analysis: { k: 1.5 } }] });
   assert.equal(a.analysis.k, 3);
   assert.equal(b.analysis.k, 1.5);
-});
-
-test("expandedWithK reexpande las compartidas con el k de la parte (práctica k = 2, parte k = 3)", () => {
-  const q = (u_c, u_expanded) => ({ symbol: "x", result: { mean: 1, u_c, u_expanded } });
-  const [a, b] = expandedWithK([q(0.1, 0.2), q(0.1, null)], 3);
-  assert.ok(Math.abs(a.result.u_expanded - 0.3) < 1e-12);
-  assert.equal(b.result.u_expanded, null);
 });

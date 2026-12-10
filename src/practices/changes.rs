@@ -148,19 +148,38 @@ fn has_content(view: &PracticeDefinition) -> bool {
         && view.aggregates.is_empty())
 }
 
+fn coverage_text(c: crate::uncertainty::Coverage) -> String {
+    let number = |x: f64| x.to_string().replace('.', ",");
+    match c {
+        crate::uncertainty::Coverage::K(k) => format!("k = {}", number(k)),
+        crate::uncertainty::Coverage::T(p) => format!("t {} %", number(p)),
+    }
+}
+
 fn k_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
+    let change = |from, to| format!("({} → {})", coverage_text(from), coverage_text(to));
     let mut changes: Vec<String> = (published.coverage() != draft.coverage())
-        .then(|| "Cambia el factor de cobertura k".to_string())
+        .then(|| {
+            format!(
+                "Cambia la incertidumbre expandida {}",
+                change(published.coverage(), draft.coverage())
+            )
+        })
         .into_iter()
         .collect();
     for new in &draft.parts {
         let Some(old) = published.parts.iter().find(|p| p.id == new.id) else {
             continue;
         };
-        if old.expansion != new.expansion {
+        let (from, to) = (
+            published.part_view(old).coverage(),
+            draft.part_view(new).coverage(),
+        );
+        if old.expansion != new.expansion && from != to {
             changes.push(format!(
-                "Cambia el factor de cobertura k de la parte {}",
-                new.title
+                "Cambia la incertidumbre expandida de la parte {} {}",
+                new.title,
+                change(from, to)
             ));
         }
     }
