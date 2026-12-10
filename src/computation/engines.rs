@@ -2679,8 +2679,9 @@ fn propagate(
     let undefined = outcome
         .d
         .iter()
+        .zip(&us)
         .zip(&leaves)
-        .any(|(&g, l)| g != 0.0 && l.2.is_nan())
+        .any(|((&g, &u), l)| uncertainty::unless_zero(g, u) != 0.0 && l.2.is_nan())
         || sources
             .iter()
             .any(|&(_, _, nu, sensitive)| sensitive && nu.is_nan());

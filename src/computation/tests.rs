@@ -7505,7 +7505,7 @@ fn json_writes_infinite_nu_as_null_and_leaves_out_undefined_nu() {
 }
 
 #[test]
-fn an_input_with_undefined_nu_and_zero_u_leaves_nu_undefined() {
+fn an_input_with_undefined_nu_and_zero_u_does_not_contribute_to_nu() {
     let a = compute(
         &[quantity("a"), quantity("b")],
         &[result("Q", "a + b"), result("R", "a + 0*b")],
@@ -7523,7 +7523,7 @@ fn an_input_with_undefined_nu_and_zero_u_leaves_nu_undefined() {
         .result;
     let q = &a.derived[0];
     assert!(b.nu.is_nan(), "{b:?}");
-    assert!(q.u.is_finite() && q.nu.is_nan(), "{q:?}");
+    assert!(q.u.is_finite() && close(q.nu, 1.0, 1e-9), "{q:?}");
     assert!(close(a.derived[1].nu, 1.0, 1e-9), "{:?}", a.derived[1]);
 }
 

@@ -199,7 +199,7 @@ pub fn measured_given(value: f64, u_expanded: f64, k: f64) -> QuantityResult {
         u_b: u_c,
         u_c,
         u_expanded,
-        nu: nu_of(u_c, f64::INFINITY),
+        nu: nu_of(u_c + value, f64::INFINITY),
     }
 }
 
@@ -487,6 +487,7 @@ mod tests {
         assert_eq!(measured_given(10.0, 2.0, 2.0).nu, f64::INFINITY);
         assert!(measured_given(10.0, f64::NAN, 2.0).nu.is_nan());
         assert!(measured_given(10.0, 2.0, 0.0).nu.is_nan());
+        assert!(measured_given(f64::NAN, 0.0, 2.0).nu.is_nan());
     }
 
     #[test]
