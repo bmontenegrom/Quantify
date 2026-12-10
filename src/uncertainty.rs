@@ -66,11 +66,12 @@ const NORMAL_NU: f64 = 1e5;
 fn student_t(nu: f64, confidence: f64) -> Option<f64> {
     use statrs::distribution::{ContinuousCDF, Normal, StudentsT};
     let q = (1.0 + confidence / 100.0) / 2.0;
-    let nu = (nu + 1e-9).floor();
     if nu > NORMAL_NU {
         return Normal::new(0.0, 1.0).ok().map(|d| d.inverse_cdf(q));
     }
-    StudentsT::new(0.0, 1.0, nu).ok().map(|d| d.inverse_cdf(q))
+    StudentsT::new(0.0, 1.0, (nu + 1e-9).floor())
+        .ok()
+        .map(|d| d.inverse_cdf(q))
 }
 
 const MANUFACTURER_K: f64 = 2.0;
@@ -571,6 +572,7 @@ mod tests {
         assert_eq!(t(2.9), t(2.0));
         assert_eq!(t(3.0 - 1e-12), t(3.0));
         assert_eq!(Coverage::T(95.0).factor(0.5), None);
+        assert_eq!(t(100000.5), Coverage::T(95.0).z());
         assert!(close(Coverage::T(68.27).z(), 1.0, 1e-3));
         assert!(close(Coverage::T(95.45).z(), 2.0, 1e-3));
         assert_eq!(Coverage::T(95.0).factor(0.0), None);

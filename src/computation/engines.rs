@@ -134,13 +134,14 @@ fn expanded(
     symbol: &str,
     warnings: &mut Vec<String>,
 ) -> f64 {
-    if fit_undefined && coverage.factor(nu).is_none() && u.is_finite() && u > 0.0 {
+    let factor = coverage.factor(nu);
+    if fit_undefined && factor.is_none() && u.is_finite() && u > 0.0 {
         let w = format!("{symbol}{T_FALLBACK}");
         if !warnings.contains(&w) {
             warnings.push(w);
         }
     }
-    expanded_quietly(coverage, u, nu)
+    uncertainty::expand(u, factor.unwrap_or(uncertainty::DEFAULT_K))
 }
 
 const T_FALLBACK: &str = ": sin grados de libertad para t, U con k = 2.";
