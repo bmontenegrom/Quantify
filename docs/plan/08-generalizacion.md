@@ -269,6 +269,20 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 13. **`feat(comparacion): pruebas de compatibilidad`**: por resultado, colas (`dos`, `mayor`,
     `menor`) y significación de la práctica; veredicto en "medido vs teórico". Autocomparación:
     `tolerance_u` % y veredicto para la U del alumno contra la de la app.
+    **Hecho:** la práctica guarda `compatibility: {alpha}` (1, 5 o 10 %, 5 por defecto;
+    `POST /practices/{id}/compatibility`) y cada resultado `tails` (`dos`, `mayor`, `menor`) y
+    `tolerance_u` (`POST /results/{rid}/tolerance` acepta `tolerance` y/o `tolerance_u`); α y colas
+    son cambios estructurales, `tolerance_u` es cosmética. El motor agrega a cada sección (el
+    `FormAnalysis` de arriba y el de cada parte) el mapa `compatibility` con las filas que esa sección
+    muestra en "medido vs teórico" (símbolo teórico, o `símbolo#k` por determinación → `{statistic,
+    critical, nu?, tails, alpha, compatible}`) con `t = Δ/√(u₁² + u₂²)` sobre u_c, ν de Welch–Satterthwaite
+    truncado y el cuantil normal si ν es indefinido (`nu` ausente) o mayor que 10⁵; sin veredicto con
+    regresión, unidades que no se convierten, u = 0 o valores no finitos. El servidor quita
+    `compatibility` de todas las secciones para quien no es staff y la entrega trae `result_tolerances_u`. En el front,
+    «Medido vs teórico» suma «t / crítico» y «Veredicto» con una nota de α, colas y ν indefinido solo
+    para `canReview`; la autocomparación suma «Veredicto U» (|ΔU %| ≤ `tolerance_u`). El editor
+    tiene «Significación», «Prueba» (si hay `compare_with`) y «Tolerancia de U (%)». Smoke
+    `tests/e2e/smoke-compatibilidad.mjs`.
 14. **`feat(comparacion): valor de referencia por subgrupo`**: `reference_values(course_id,
     practice_id, result_id, group_id?, subgroup_number?, value, u)`; carga en la revisión/curso;
     apartamiento % y prueba; visible al alumno solo si el docente lo habilita.

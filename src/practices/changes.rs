@@ -5,7 +5,7 @@ use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const COSMETIC_KEYS: [&str; 10] = [
+const COSMETIC_KEYS: [&str; 11] = [
     "description",
     "name",
     "title",
@@ -16,6 +16,7 @@ const COSMETIC_KEYS: [&str; 10] = [
     "input_widget",
     "compare_with",
     "show_live",
+    "tolerance_u",
 ];
 const VOLATILE_KEYS: [&str; 3] = ["status", "current_version", "position"];
 const FREELY_ORDERED: [&str; 5] = [
@@ -132,6 +133,10 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
     let default = crate::uncertainty::Coverage::K(crate::uncertainty::DEFAULT_K);
     normal.expansion =
         (used && definition.coverage() != default).then(|| definition.coverage().into());
+    normal.compatibility =
+        (definition.alpha() != super::DEFAULT_ALPHA).then(|| super::Compatibility {
+            alpha: definition.alpha(),
+        });
     for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
         part.expansion = definition
             .part_has_content(original)
@@ -243,7 +248,7 @@ fn diff_items<T: Serialize>(
     key: impl Fn(&T) -> Item,
     changes: &mut Vec<String>,
 ) -> anyhow::Result<()> {
-    let ignored = [COSMETIC_KEYS.as_slice(), &["position"]].concat();
+    let ignored = [COSMETIC_KEYS.as_slice(), &["position", "tails"]].concat();
     let old: Vec<(Item, &T)> = before.iter().map(|x| (key(x), x)).collect();
     let new: Vec<Item> = after.iter().map(&key).collect();
     for (item, value) in new.iter().zip(after) {
@@ -389,15 +394,30 @@ fn list_changes(
 }
 
 fn tolerance_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
-    draft
-        .results
-        .iter()
-        .filter(|result| {
-            let before = published.results.iter().find(|r| r.id == result.id);
-            before.is_some_and(|r| r.tolerance != result.tolerance)
-        })
-        .map(|result| format!("Cambia la tolerancia de {}", result.symbol))
-        .collect()
+    let alpha = (published.alpha() != draft.alpha()).then(|| {
+        format!(
+            "Cambia la significación ({} % → {} %)",
+            published.alpha(),
+            draft.alpha()
+        )
+    });
+    let results = draft.results.iter().flat_map(|result| {
+        let before = published.results.iter().find(|r| r.id == result.id);
+        [
+            before
+                .is_some_and(|r| r.tolerance != result.tolerance)
+                .then(|| format!("Cambia la tolerancia de {}", result.symbol)),
+            before
+                .is_some_and(|r| r.tails != result.tails)
+                .then(|| format!("Cambian las colas de {}", result.symbol)),
+            before
+                .is_some_and(|r| r.tolerance_u != result.tolerance_u)
+                .then(|| format!("Cambia la tolerancia de U de {}", result.symbol)),
+        ]
+        .into_iter()
+        .flatten()
+    });
+    alpha.into_iter().chain(results).collect()
 }
 
 fn display_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
@@ -535,6 +555,7 @@ pub fn compare_definitions(
         .concat(),
         DraftChangeKind::Structural => [
             list_changes(published, draft)?,
+            tolerance_changes(published, draft),
             display_changes(published, draft),
         ]
         .concat(),

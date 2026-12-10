@@ -770,3 +770,27 @@ async fn a_regression_part_with_t_shows_the_shared_quantities_with_t() {
     assert!(other.analysis.quantities.iter().all(|q| q.symbol != "c0"));
     assert!(other.analysis.derived.iter().all(|d| d.symbol != "d0"));
 }
+
+#[tokio::test]
+async fn golden_p2_cc_compatibility_by_hand() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let input = read_input(&golden_dir().join("p2-cc.input.json"));
+    let measurements = golden_measurements(&pool, &input, &input.practice_id, &scales).await;
+    let analysis = analyze(&pool, &input.practice_id, &measurements)
+        .await
+        .unwrap();
+    let all: std::collections::BTreeMap<_, _> = std::iter::once(&analysis.compatibility)
+        .chain(analysis.parts.iter().map(|p| &p.analysis.compatibility))
+        .flatten()
+        .collect();
+    let c = all[&"VR1_s_t".to_string()];
+    let t = (1.536 - 1.533497234173325) / f64::hypot(0.00484, 0.010978391384667174);
+    assert!((c.statistic - t).abs() < 1e-9 && (t - 0.2086).abs() < 1e-4);
+    assert!((c.critical - 1.959963984540054).abs() < 1e-9);
+    assert_eq!(
+        (c.nu, c.tails.as_str(), c.alpha),
+        (f64::INFINITY, "dos", 5.0)
+    );
+    assert!(c.compatible);
+    assert_eq!(all.len(), 6);
+}

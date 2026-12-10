@@ -333,6 +333,74 @@ pub fn welch_satterthwaite(contributions: &[(f64, f64)]) -> f64 {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Compatibility {
+    pub statistic: f64,
+    pub critical: f64,
+    #[serde(skip_serializing_if = "nu_undefined")]
+    pub nu: f64,
+    pub tails: String,
+    pub alpha: f64,
+    pub compatible: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub with: String,
+}
+
+/// Prueba t de compatibilidad de `delta` (medido − teórico) con u estándar, ν de Welch–Satterthwaite y colas `dos`, `mayor` o `menor`.
+///
+/// ```
+/// let c = quantify::uncertainty::compatibility(0.3, 0.1, 4.0, 0.0, f64::INFINITY, "dos", 5.0).unwrap();
+/// assert!((c.statistic - 3.0).abs() < 1e-12 && (c.critical - 2.776).abs() < 1e-3 && !c.compatible);
+/// ```
+pub fn compatibility(
+    delta: f64,
+    u_meas: f64,
+    nu_meas: f64,
+    u_teo: f64,
+    nu_teo: f64,
+    tails: &str,
+    alpha: f64,
+) -> Option<Compatibility> {
+    let u = u_meas.hypot(u_teo);
+    if !(u > 0.0 && u.is_finite() && delta.is_finite() && alpha.is_finite()) {
+        return None;
+    }
+    let statistic = delta / u;
+    if !statistic.is_finite() {
+        return None;
+    }
+    let nu = welch_satterthwaite(&[(u_meas, nu_meas), (u_teo, nu_teo)]);
+    let tails = match tails {
+        "mayor" | "menor" => tails,
+        _ => "dos",
+    };
+    let confidence = if tails == "dos" {
+        100.0 - alpha
+    } else {
+        100.0 - 2.0 * alpha
+    };
+    let nu = if (nu + 1e-9).floor() >= 1.0 {
+        nu
+    } else {
+        f64::NAN
+    };
+    let critical = student_t(if nu.is_nan() { f64::INFINITY } else { nu }, confidence)?;
+    let compatible = match tails {
+        "mayor" => statistic <= critical,
+        "menor" => statistic >= -critical,
+        _ => statistic.abs() <= critical,
+    };
+    Some(Compatibility {
+        statistic,
+        critical,
+        nu,
+        tails: tails.to_string(),
+        alpha,
+        compatible,
+        with: String::new(),
+    })
+}
+
 /// El ν que acompaña a `u`: indefinido (NaN) si `u` no es finita; en JSON ∞ sale `null` y NaN se omite (en series, `"NaN"`).
 ///
 /// ```
@@ -560,6 +628,69 @@ mod tests {
         assert!(measured_given(10.0, f64::NAN, 2.0).nu.is_nan());
         assert!(measured_given(10.0, 2.0, 0.0).nu.is_nan());
         assert!(measured_given(f64::NAN, 0.0, 2.0).nu.is_nan());
+    }
+
+    #[test]
+    fn compatibility_by_hand() {
+        let inf = f64::INFINITY;
+        let c = |delta, u_meas, nu_meas, tails, alpha| {
+            compatibility(delta, u_meas, nu_meas, 0.0, inf, tails, alpha)
+        };
+        let no = c(0.3, 0.1, 4.0, "dos", 5.0).unwrap();
+        assert!(close(no.statistic, 3.0, 1e-12) && close(no.critical, 2.7764, 1e-4));
+        assert_eq!(
+            (no.nu, no.tails.as_str(), no.alpha, no.compatible),
+            (4.0, "dos", 5.0, false)
+        );
+        assert!(c(0.25, 0.1, 4.0, "dos", 5.0).unwrap().compatible);
+        assert!(c(-0.25, 0.1, 4.0, "dos", 5.0).unwrap().compatible);
+        assert!(!c(-0.3, 0.1, 4.0, "dos", 5.0).unwrap().compatible);
+        assert!(close(
+            c(0.3, 0.1, 4.0, "dos", 1.0).unwrap().critical,
+            4.6041,
+            1e-4
+        ));
+
+        let mayor = c(0.25, 0.1, 4.0, "mayor", 5.0).unwrap();
+        assert!(close(mayor.critical, 2.1318, 1e-4) && !mayor.compatible);
+        assert!(c(-0.3, 0.1, 4.0, "mayor", 5.0).unwrap().compatible);
+        let menor = c(-0.25, 0.1, 4.0, "menor", 5.0).unwrap();
+        assert!(close(menor.critical, 2.1318, 1e-4) && !menor.compatible);
+        assert!(c(0.3, 0.1, 4.0, "menor", 5.0).unwrap().compatible);
+        assert_eq!(c(0.3, 0.1, 4.0, "otra", 5.0).unwrap().tails, "dos");
+
+        let normal = compatibility(0.19, 0.06, inf, 0.08, inf, "dos", 5.0).unwrap();
+        assert!(close(normal.statistic, 1.9, 1e-12) && close(normal.critical, 1.959964, 1e-6));
+        assert!(normal.compatible && normal.nu == inf);
+        assert!(close(
+            c(0.1, 0.1, inf, "mayor", 5.0).unwrap().critical,
+            1.644854,
+            1e-6
+        ));
+        assert!(close(
+            c(0.1, 0.1, inf, "dos", 10.0).unwrap().critical,
+            1.644854,
+            1e-6
+        ));
+
+        let undefined = compatibility(0.3, 0.1, f64::NAN, 0.1, 4.0, "dos", 5.0).unwrap();
+        assert!(undefined.nu.is_nan() && close(undefined.critical, 1.959964, 1e-6));
+        assert!(serde_json::to_value(&undefined)
+            .unwrap()
+            .get("nu")
+            .is_none());
+        assert!(serde_json::to_value(&normal).unwrap()["nu"].is_null());
+
+        let ws = compatibility(0.3, 0.1, 4.0, 0.1, 4.0, "dos", 5.0).unwrap();
+        assert!(close(ws.nu, 8.0, 1e-12) && close(ws.statistic, 0.3 / 0.02_f64.sqrt(), 1e-12));
+
+        let below_one = c(0.3, 0.1, 0.5, "dos", 5.0).unwrap();
+        assert!(below_one.nu.is_nan() && close(below_one.critical, 1.959964, 1e-6));
+        assert!(c(0.3, 0.1, 1.0, "dos", 5.0).unwrap().nu == 1.0);
+        assert_eq!(c(1e308, 1e-308, 4.0, "dos", 5.0), None);
+        assert_eq!(c(0.3, 0.0, 4.0, "dos", 5.0), None);
+        assert_eq!(c(f64::NAN, 0.1, 4.0, "dos", 5.0), None);
+        assert_eq!(compatibility(0.3, 0.1, 4.0, inf, 4.0, "dos", 5.0), None);
     }
 
     #[test]

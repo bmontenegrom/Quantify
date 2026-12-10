@@ -44,6 +44,7 @@ import {
   scatterPlot,
   compareResults,
   compareMeasuredVsTheoretical,
+  hasCompatibilityTest,
   comparisonPairs,
   compareOptionGroups,
   draftMeasurementsByQuantity,
@@ -505,6 +506,29 @@ test("compareResults: verdict pass/fail según tolerancia", () => {
   assert.equal(pass.verdict, "pass");
   const [fail] = compareResults(auto, student, { Q: 3 });
   assert.equal(fail.verdict, "fail");
+});
+
+test("compareResults: verdictU pasa, falla o queda sin tolerancia de U", () => {
+  const auto = [{ symbol: "Q", name: "Area", unit: "mm2", value: 100, u_expanded: 2 }];
+  const student = [{ symbol: "Q", value: 104, u_expanded: 2.15 }];
+  assert.equal(compareResults(auto, student).at(0).verdictU, null);
+  assert.equal(compareResults(auto, student, {}, { Q: 10 }).at(0).verdictU, "pass");
+  assert.equal(compareResults(auto, student, {}, { Q: 5 }).at(0).verdictU, "fail");
+  assert.equal(compareResults(auto, [{ symbol: "Q", value: 104 }], {}, { Q: 5 }).at(0).verdictU, null);
+  assert.equal(compareResults([{ ...auto[0], has_uncertainty: false }], student, {}, { Q: 10 }).at(0).verdictU, null);
+});
+
+test("compareMeasuredVsTheoretical toma la prueba por símbolo teórico y sufijo", () => {
+  const quantities = [{ symbol: "X", name: "X", unit: "u", result: { mean: 2, u_expanded: 0.1 } }];
+  const derived = [{ symbol: "X_t", name: "X", unit: "u", value: 2.1, u_expanded: 0.1 }];
+  const pairs = new Map([["X_t", { with: "X", factor: 1 }]]);
+  const c = { statistic: 1, critical: 2, tails: "dos", alpha: 5, compatible: true, with: "X" };
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs).at(0).compatibility, null);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: c }).at(0).compatibility, c);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { "X_t#2": c }, "#2").at(0).compatibility, c);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: c }, "#2").at(0).compatibility, null);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: { ...c, with: "Y" } }).at(0).compatibility, null);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: { ...c, with: undefined } }).at(0).compatibility, null);
 });
 
 test("draftMeasurementsByQuantity: columna de un valor por punto", () => {
@@ -1257,4 +1281,21 @@ test("analysisSections hereda el k del análisis en las partes que no lo traen",
   const [, c, d] = analysisSections({ k: 2, confidence: 95, parts: [{ title: "C", analysis: {} }, { title: "D", analysis: { k: 3 } }] });
   assert.equal(c.analysis.confidence, 95);
   assert.equal(d.analysis.confidence, undefined);
+});
+
+test("hasCompatibilityTest: con partes mira cada parte y la sección compartida", () => {
+  const result = (symbol, compare_with) => ({ symbol, compare_with });
+  const def = (analysis_kind, results, parts = [], symbol_parts = {}) => ({ analysis_kind, results, parts, resolved: { symbol_parts } });
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "")])), false);
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")])), true);
+  assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")])), false);
+  const reg = { id: "a", effective_kind: "regresion_lineal" };
+  const inPart = { t: "a", x: "a" };
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg], inPart)), false);
+  assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")], [{ id: "a", effective_kind: "estadistico" }], inPart)), true);
+  assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")], [reg])), true);
+  const est = { id: "b", effective_kind: "estadistico" };
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], inPart)), false);
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "a" })), false);
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "b" })), true);
 });

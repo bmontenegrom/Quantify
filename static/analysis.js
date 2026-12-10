@@ -23,8 +23,10 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       body += formAnalysisMarkup(submission.analysis, pairs);
       if (studentResults.length) {
         const tolerances = { ...(submission.result_tolerances ?? {}) };
+        const tolerancesU = { ...(submission.result_tolerances_u ?? {}) };
         for (const r of expandDeterminationResults(definition, definition?.results ?? [])) {
           if (r.base && !r.determination && tolerances[r.base] != null) tolerances[r.symbol] ??= tolerances[r.base];
+          if (r.base && !r.determination && tolerancesU[r.base] != null) tolerancesU[r.symbol] ??= tolerancesU[r.base];
         }
         const finalAggregateSymbols = new Set(
           (definition?.aggregates ?? []).filter((a) => a.is_final).map((a) => a.symbol),
@@ -39,6 +41,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
             tolerances,
             title,
             analysis,
+            tolerancesU,
           );
           for (const [k, det] of (analysis.determinations ?? []).entries()) {
             const suffix = `#${k + 1}`;
@@ -47,7 +50,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
               .filter((s) => s.symbol.endsWith(suffix) && own.has(s.symbol.slice(0, -suffix.length)))
               .map((s) => ({ ...s, symbol: s.symbol.slice(0, -suffix.length) }));
             if (mine.length) {
-              body += comparisonMarkup(det.derived ?? [], mine, tolerances, title ? `${title} — ${det.label}` : det.label, analysis);
+              body += comparisonMarkup(det.derived ?? [], mine, tolerances, title ? `${title} — ${det.label}` : det.label, analysis, tolerancesU);
             }
           }
           body += pointResultsComparisonMarkup(analysis, studentResults, title);
@@ -221,6 +224,7 @@ export function formAnalysisMarkup(analysis, pairs) {
 }
 
 function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ?? [], theoretical = analysis.derived ?? []) {
+  const compatibility = analysis.compatibility ?? {};
   const quantities = analysis.quantities ?? [];
   const derived = analysis.derived ?? [];
   const quantitiesTable = quantitiesTableMarkup(quantities, analysis);
@@ -257,19 +261,19 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
       ${pointResultsMarkup(analysis.intermediates ?? [], analysis)}
       ${quantitiesSection}
       ${derivedBlock}
-      ${measuredVsTheoreticalMarkup(measured, theoretical, pairs, analysis)}
+      ${measuredVsTheoreticalMarkup(measured, theoretical, pairs, analysis, compatibility)}
       ${renderWarnings(analysis.warnings ?? [])}
     `;
   }
 
   const determinationBlocks = (analysis.determinations ?? [])
     .map(
-      (det) => `
+      (det, k) => `
         <section class="operator-result panel">
           <h4>${escapeHtml(det.label)}</h4>
           ${quantitiesTableMarkup(det.quantities ?? [], analysis)}
           ${derivedBlockMarkup(det.derived ?? [], "", analysis)}
-          ${measuredVsTheoreticalMarkup([...measured, ...(det.quantities ?? [])], det.derived ?? [], pairs, analysis)}
+          ${measuredVsTheoreticalMarkup([...measured, ...(det.quantities ?? [])], det.derived ?? [], pairs, analysis, compatibility, `#${k + 1}`)}
         </section>`,
     )
     .join("");
@@ -279,7 +283,7 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
     ${quantities.length || !determinationBlocks ? quantitiesTable : ""}
     ${determinationBlocks}
     ${derivedBlock}
-    ${measuredVsTheoreticalMarkup(measured, theoretical, pairs, analysis)}
+    ${measuredVsTheoreticalMarkup(measured, theoretical, pairs, analysis, compatibility)}
     ${renderWarnings(analysis.warnings ?? [])}
   `;
 }

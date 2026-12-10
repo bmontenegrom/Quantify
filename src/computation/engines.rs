@@ -798,6 +798,7 @@ pub fn compute(
         aggregates: Vec::new(),
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     })
 }
 
@@ -968,6 +969,7 @@ fn compute_determinations(
         aggregates: Vec::new(),
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     })
 }
 
@@ -2564,6 +2566,7 @@ pub fn compute_regresion(
         aggregates: aggregates_out,
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     })
 }
 
@@ -2645,6 +2648,7 @@ pub fn compute_curva(
         aggregates: Vec::new(),
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     };
     Ok((analysis, contexts))
 }
@@ -2989,10 +2993,132 @@ pub async fn analyze_definition(
     }
     let scales = load_scales(pool, measurements).await?;
     check_scales(measurements, &scales)?;
-    if definition.parts.is_empty() {
-        return run_kind(definition, &scales, measurements);
+    let mut analysis = if definition.parts.is_empty() {
+        run_kind(definition, &scales, measurements)?
+    } else {
+        analyze_parts(definition, &scales, measurements)?
+    };
+    set_compatibilities(definition, &mut analysis);
+    Ok(analysis)
+}
+
+type Compatibilities = std::collections::BTreeMap<String, crate::uncertainty::Compatibility>;
+
+fn set_compatibilities(
+    definition: &crate::practices::PracticeDefinition,
+    analysis: &mut FormAnalysis,
+) {
+    let comparisons = definition.comparisons();
+    let alpha = definition.alpha();
+    let test = |measured: &[&QuantityComputation], d: &DerivedComputation| {
+        let comparison = comparisons.get(&d.symbol).filter(|c| c.convertible)?;
+        let m = &measured
+            .iter()
+            .rev()
+            .find(|q| q.symbol == comparison.with)?
+            .result;
+        let tails = definition
+            .results
+            .iter()
+            .find(|r| r.symbol == d.symbol)
+            .map_or("dos", |r| r.tails.as_str());
+        let measured_u = definition
+            .quantities
+            .iter()
+            .find(|q| q.symbol == comparison.with)
+            .is_none_or(|q| q.has_uncertainty);
+        let (u_m, nu_m) = if measured_u {
+            (m.u_c * comparison.factor.abs(), m.nu)
+        } else {
+            (0.0, f64::INFINITY)
+        };
+        let (u_t, nu_t) = if d.has_uncertainty {
+            (d.u, d.nu)
+        } else {
+            (0.0, f64::INFINITY)
+        };
+        crate::uncertainty::compatibility(
+            m.mean * comparison.factor - d.value,
+            u_m,
+            nu_m,
+            u_t,
+            nu_t,
+            tails,
+            alpha,
+        )
+        .map(|c| crate::uncertainty::Compatibility {
+            with: comparison.with.clone(),
+            ..c
+        })
+    };
+    let section = |a: &FormAnalysis,
+                   measured: Vec<&QuantityComputation>,
+                   theoretical: Vec<&DerivedComputation>| {
+        let mut out = Compatibilities::new();
+        if a.regression.is_some() {
+            return out;
+        }
+        for d in theoretical {
+            out.extend(test(&measured, d).map(|c| (d.symbol.clone(), c)));
+        }
+        if !a.scatters.is_empty() {
+            return out;
+        }
+        for (k, det) in a.determinations.iter().enumerate() {
+            let measured: Vec<&QuantityComputation> =
+                measured.iter().copied().chain(&det.quantities).collect();
+            for d in &det.derived {
+                out.extend(test(&measured, d).map(|c| (format!("{}#{}", d.symbol, k + 1), c)));
+            }
+        }
+        out
+    };
+    let top_quantities: Vec<&str> = analysis
+        .quantities
+        .iter()
+        .map(|q| q.symbol.as_str())
+        .collect();
+    let top_derived: Vec<&str> = analysis.derived.iter().map(|d| d.symbol.as_str()).collect();
+    let shown_above = |d: &&DerivedComputation| {
+        top_derived.contains(&d.symbol.as_str())
+            && comparisons
+                .get(&d.symbol)
+                .is_some_and(|c| top_quantities.contains(&c.with.as_str()))
+    };
+    let parts: Vec<Compatibilities> = analysis
+        .parts
+        .iter()
+        .map(|p| {
+            let a = &p.analysis;
+            let shared = |symbol: &String| {
+                top_quantities.contains(&symbol.as_str()) || top_derived.contains(&symbol.as_str())
+            };
+            let has_shared = a.quantities.iter().any(|q| shared(&q.symbol))
+                || a.derived.iter().any(|d| shared(&d.symbol));
+            let (measured, theoretical): (Vec<_>, Vec<_>) = if has_shared {
+                (a.quantities.iter().collect(), a.derived.iter().collect())
+            } else {
+                (
+                    analysis.quantities.iter().chain(&a.quantities).collect(),
+                    analysis.derived.iter().chain(&a.derived).collect(),
+                )
+            };
+            let theoretical = theoretical
+                .into_iter()
+                .filter(|d| !shown_above(d))
+                .collect();
+            section(a, measured, theoretical)
+        })
+        .collect();
+    let top = section(
+        analysis,
+        analysis.quantities.iter().collect(),
+        analysis.derived.iter().collect(),
+    );
+    analysis.compatibility = top;
+    for (part, map) in analysis.parts.iter_mut().zip(parts) {
+        part.analysis.compatibility = map;
     }
-    analyze_parts(definition, &scales, measurements)
 }
 
 fn check_measurement(

@@ -70,6 +70,7 @@ pub async fn definition_in(
             current_version: row.current_version,
             determinations: config.determinations,
             expansion: config.expansion,
+            compatibility: config.compatibility,
         }
         .with_effective_kinds(),
     ))
@@ -808,47 +809,33 @@ pub async fn update_result(
     result_id: &str,
     input: ResultInput,
 ) -> anyhow::Result<Option<PracticeResult>> {
-    let rows = match input.tolerance {
-        None => sqlx::query(
-            "UPDATE practice_results \
-                 SET symbol = ?2, name = ?3, unit = ?4, formula = ?5, is_final = ?6, \
-                     has_uncertainty = ?7, display_symbol = COALESCE(?8, display_symbol), \
-                     compare_with = COALESCE(?9, compare_with) \
-                 WHERE id = ?1",
-        )
-        .bind(result_id)
-        .bind(input.symbol.trim())
-        .bind(input.name.trim())
-        .bind(input.unit.trim())
-        .bind(input.formula.trim())
-        .bind(input.is_final)
-        .bind(input.has_uncertainty)
-        .bind(display_symbol(&input.display_symbol))
-        .bind(input.compare_with())
-        .execute(pool)
-        .await?
-        .rows_affected(),
-        Some(tol) => sqlx::query(
-            "UPDATE practice_results \
-                 SET symbol = ?2, name = ?3, unit = ?4, formula = ?5, tolerance = ?6, is_final = ?7, \
-                     has_uncertainty = ?8, display_symbol = COALESCE(?9, display_symbol), \
-                     compare_with = COALESCE(?10, compare_with) \
-                 WHERE id = ?1",
-        )
-        .bind(result_id)
-        .bind(input.symbol.trim())
-        .bind(input.name.trim())
-        .bind(input.unit.trim())
-        .bind(input.formula.trim())
-        .bind(tol)
-        .bind(input.is_final)
-        .bind(input.has_uncertainty)
-        .bind(display_symbol(&input.display_symbol))
-        .bind(input.compare_with())
-        .execute(pool)
-        .await?
-        .rows_affected(),
-    };
+    let rows = sqlx::query(
+        "UPDATE practice_results \
+             SET symbol = ?2, name = ?3, unit = ?4, formula = ?5, is_final = ?6, \
+                 has_uncertainty = ?7, display_symbol = COALESCE(?8, display_symbol), \
+                 compare_with = COALESCE(?9, compare_with), \
+                 tolerance = CASE WHEN ?10 THEN ?11 ELSE tolerance END, \
+                 tails = COALESCE(?12, tails), \
+                 tolerance_u = CASE WHEN ?13 THEN ?14 ELSE tolerance_u END \
+             WHERE id = ?1",
+    )
+    .bind(result_id)
+    .bind(input.symbol.trim())
+    .bind(input.name.trim())
+    .bind(input.unit.trim())
+    .bind(input.formula.trim())
+    .bind(input.is_final)
+    .bind(input.has_uncertainty)
+    .bind(display_symbol(&input.display_symbol))
+    .bind(input.compare_with())
+    .bind(input.tolerance.is_some())
+    .bind(input.tolerance.flatten())
+    .bind(input.tails())
+    .bind(input.tolerance_u.is_some())
+    .bind(input.tolerance_u.flatten())
+    .execute(pool)
+    .await?
+    .rows_affected();
     if rows == 0 {
         return Ok(None);
     }
@@ -933,6 +920,17 @@ pub async fn set_expansion(
     set_config(pool, practice_id, part_id, "expansion", expansion).await
 }
 
+pub async fn set_compatibility(
+    pool: &SqlitePool,
+    practice_id: &str,
+    compatibility: Option<&super::Compatibility>,
+) -> anyhow::Result<bool> {
+    if let Some(compatibility) = compatibility {
+        compatibility.validate().map_err(anyhow::Error::msg)?;
+    }
+    set_config(pool, practice_id, None, "compatibility", compatibility).await
+}
+
 async fn set_config(
     pool: &SqlitePool,
     practice_id: &str,
@@ -990,14 +988,21 @@ pub async fn set_result_tolerance(
     pool: &SqlitePool,
     result_id: &str,
     practice_id: &str,
-    tolerance: Option<f64>,
+    tolerance: Option<Option<f64>>,
+    tolerance_u: Option<Option<f64>>,
 ) -> anyhow::Result<bool> {
     let result = sqlx::query(
-        "UPDATE practice_results SET tolerance = ?2 WHERE id = ?1 AND practice_id = ?3",
+        "UPDATE practice_results SET \
+         tolerance = CASE WHEN ?3 THEN ?4 ELSE tolerance END, \
+         tolerance_u = CASE WHEN ?5 THEN ?6 ELSE tolerance_u END \
+         WHERE id = ?1 AND practice_id = ?2",
     )
     .bind(result_id)
-    .bind(tolerance)
     .bind(practice_id)
+    .bind(tolerance.is_some())
+    .bind(tolerance.flatten())
+    .bind(tolerance_u.is_some())
+    .bind(tolerance_u.flatten())
     .execute(pool)
     .await?;
     Ok(result.rows_affected() > 0)
@@ -1024,7 +1029,7 @@ async fn results_for(
 ) -> anyhow::Result<Vec<PracticeResult>> {
     Ok(sqlx::query_as::<_, PracticeResult>(
         "SELECT id, practice_id, symbol, name, unit, formula, position, tolerance, is_final, has_uncertainty, \
-         compare_with FROM practice_results WHERE practice_id = ?1 ORDER BY position, symbol",
+         compare_with, tails, tolerance_u FROM practice_results WHERE practice_id = ?1 ORDER BY position, symbol",
     )
     .bind(practice_id)
     .fetch_all(conn)
@@ -1046,7 +1051,7 @@ async fn fetch_quantity(pool: &SqlitePool, id: &str) -> anyhow::Result<PracticeQ
 async fn fetch_result(pool: &SqlitePool, id: &str) -> anyhow::Result<PracticeResult> {
     Ok(sqlx::query_as::<_, PracticeResult>(
         "SELECT id, practice_id, symbol, name, unit, formula, position, tolerance, is_final, has_uncertainty, \
-         compare_with FROM practice_results WHERE id = ?1",
+         compare_with, tails, tolerance_u FROM practice_results WHERE id = ?1",
     )
     .bind(id)
     .fetch_one(pool)
@@ -1105,8 +1110,8 @@ pub(super) async fn insert_result(
     sqlx::query(
         "INSERT INTO practice_results \
          (id, practice_id, symbol, name, unit, formula, position, tolerance, is_final, has_uncertainty, \
-          display_symbol, compare_with) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+          display_symbol, compare_with, tails, tolerance_u) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
     )
     .bind(&id)
     .bind(practice_id)
@@ -1120,6 +1125,8 @@ pub(super) async fn insert_result(
     .bind(input.has_uncertainty)
     .bind(display_symbol(&input.display_symbol).unwrap_or(""))
     .bind(input.compare_with().unwrap_or(""))
+    .bind(input.tails().unwrap_or("dos"))
+    .bind(input.tolerance_u.flatten())
     .execute(&mut *conn)
     .await?;
     Ok(id)

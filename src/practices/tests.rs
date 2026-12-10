@@ -72,6 +72,8 @@ fn sample_result() -> ResultInput {
     ResultInput {
         display_symbol: None,
         compare_with: None,
+        tails: None,
+        tolerance_u: None,
         symbol: "Q".into(),
         name: "Area".into(),
         unit: "mm2".into(),
@@ -3435,7 +3437,7 @@ async fn a_submission_without_version_reads_the_published_version_everywhere() {
         let pool = pool.clone();
         async move {
             sqlx::query(
-                "UPDATE practice_results SET tolerance = ?1 WHERE practice_id = ?2 AND symbol = 'Q'",
+                "UPDATE practice_results SET tolerance = ?1, tolerance_u = ?1 * 10 WHERE practice_id = ?2 AND symbol = 'Q'",
             )
             .bind(value)
             .bind(practice)
@@ -3477,6 +3479,7 @@ async fn a_submission_without_version_reads_the_published_version_everywhere() {
         .unwrap();
     assert_eq!(detail.display_symbols["T1"], "T_publicado");
     assert_eq!(detail.result_tolerances["Q"], 1.0);
+    assert_eq!(detail.result_tolerances_u["Q"], 10.0);
 }
 
 fn presentation_of(definition: &PracticeDefinition, symbol: &str) -> (String, String) {
@@ -4488,4 +4491,131 @@ async fn a_template_keeps_student_t_and_rejects_an_unknown_level() {
     invalid.parts[0].expansion = Some(t(97.0));
     assert!(check_template(&invalid).unwrap_err().contains("68,27 %"));
     assert!(import_template(&pool, &invalid, "u1").await.is_err());
+}
+
+#[tokio::test]
+async fn compatibility_settings_are_versioned_and_travel_in_templates() {
+    let (pool, _dir) = setup().await;
+    crate::computation::tests::p1_partes(&pool).await;
+    let practice = "p1-partes";
+    let changes =
+        |pool: SqlitePool| async move { draft_changes(&pool, practice).await.unwrap().unwrap() };
+    assert_eq!(changes(pool.clone()).await.kind, DraftChangeKind::None);
+    let def = definition(&pool, practice).await.unwrap().unwrap();
+    assert!(def
+        .results
+        .iter()
+        .all(|r| r.tails == "dos" && r.tolerance_u.is_none()));
+    assert_eq!(def.alpha(), 5.0);
+
+    set_compatibility(&pool, practice, Some(&Compatibility { alpha: 5.0 }))
+        .await
+        .unwrap();
+    assert_eq!(changes(pool.clone()).await.kind, DraftChangeKind::None);
+    let update = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(sql)
+                .bind(practice)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    update(
+        "UPDATE practice_results SET tolerance_u = 2.0 WHERE practice_id = ?1 AND symbol = 'g1'",
+    )
+    .await;
+    let cosmetic = changes(pool.clone()).await;
+    assert_eq!(cosmetic.kind, DraftChangeKind::Cosmetic);
+    assert_eq!(cosmetic.changes, ["Cambia la tolerancia de U de g1"]);
+
+    update("UPDATE practice_results SET tails = 'mayor' WHERE practice_id = ?1 AND symbol = 'g1'")
+        .await;
+    let tails = changes(pool.clone()).await;
+    assert_eq!(tails.kind, DraftChangeKind::Structural);
+    assert_eq!(
+        tails.changes,
+        ["Cambian las colas de g1", "Cambia la tolerancia de U de g1"]
+    );
+    update("UPDATE practice_results SET tails = 'dos' WHERE practice_id = ?1 AND symbol = 'g1'")
+        .await;
+    set_compatibility(&pool, practice, Some(&Compatibility { alpha: 1.0 }))
+        .await
+        .unwrap();
+    let alpha = changes(pool.clone()).await;
+    assert_eq!(alpha.kind, DraftChangeKind::Structural);
+    assert_eq!(
+        alpha.changes,
+        [
+            "Cambia la significación (5 % → 1 %)",
+            "Cambia la tolerancia de U de g1"
+        ]
+    );
+    update("UPDATE practice_results SET tails = 'mayor' WHERE practice_id = ?1 AND symbol = 'g1'")
+        .await;
+
+    sqlx::query(
+        "UPDATE practice_results SET formula = '2*L', tolerance = 3.0 \
+         WHERE practice_id = ?1 AND symbol = 'g2'",
+    )
+    .bind(practice)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let structural = changes(pool.clone()).await;
+    assert_eq!(structural.kind, DraftChangeKind::Structural);
+    for expected in [
+        "Cambia la fórmula de g2",
+        "Cambia la significación (5 % → 1 %)",
+        "Cambian las colas de g1",
+        "Cambia la tolerancia de U de g1",
+        "Cambia la tolerancia de g2",
+    ] {
+        assert!(
+            structural.changes.iter().any(|c| c == expected),
+            "{expected}: {:?}",
+            structural.changes
+        );
+    }
+
+    let exported = export_template(&pool, practice, ExportSource::Borrador)
+        .await
+        .unwrap()
+        .unwrap();
+    let json = serde_json::to_value(&exported).unwrap();
+    assert_eq!(json["compatibility"]["alpha"], serde_json::json!(1.0));
+    let g1 = json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["symbol"] == "g1")
+        .unwrap();
+    assert_eq!(
+        (&g1["tails"], &g1["tolerance_u"]),
+        (&serde_json::json!("mayor"), &serde_json::json!(2.0))
+    );
+    let copy = import_template(&pool, &exported, "u1").await.unwrap();
+    let again = export_template(&pool, &copy.id, ExportSource::Borrador)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(serde_json::to_value(&again).unwrap(), json);
+
+    for (key, value) in [
+        ("compatibility", serde_json::json!({"alpha": 2})),
+        (
+            "results",
+            serde_json::json!([{"symbol": "y", "name": "y", "unit": "", "formula": "2", "tails": "ambas"}]),
+        ),
+        (
+            "results",
+            serde_json::json!([{"symbol": "y", "name": "y", "unit": "", "formula": "2", "tolerance_u": -1}]),
+        ),
+    ] {
+        let mut bad = json.clone();
+        bad[key] = value;
+        let bad: PracticeTemplate = serde_json::from_value(bad).unwrap();
+        assert!(check_template(&bad).is_err(), "{key}");
+    }
 }

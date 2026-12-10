@@ -235,6 +235,7 @@ fn check_student_result_symbols_accepts_finals_and_per_run() {
         current_version: None,
         determinations: None,
         expansion: None,
+        compatibility: None,
     };
     let sr = |symbol: &str| db::StudentResultInput {
         symbol: symbol.into(),
@@ -3579,6 +3580,8 @@ async fn curve_results_chain_and_skip_what_depends_on_series_values() {
     let input = |symbol: &str, formula: &str| crate::practices::ResultInput {
         display_symbol: None,
         compare_with: None,
+        tails: None,
+        tolerance_u: None,
         symbol: symbol.into(),
         name: symbol.into(),
         unit: "u".into(),
@@ -7896,4 +7899,371 @@ fn a_practice_k_change_is_reported_once_for_parts_that_inherit_it() {
         vec!["Cambia la incertidumbre expandida (k = 2 → k = 3)"],
         "{changes:?}"
     );
+}
+
+fn compared_definition(tails: &str) -> crate::practices::PracticeDefinition {
+    crate::practices::PracticeDefinition {
+        quantities: vec![quantity("x")],
+        results: vec![PracticeResult {
+            unit: "cm".into(),
+            compare_with: "x".into(),
+            tails: tails.into(),
+            ..result("t", "1/10")
+        }],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn the_analysis_tests_the_compatibility_of_each_comparison() {
+    let (pool, _dir) = setup().await;
+    let measurements = [measurement("x", &[1.0, 1.2, 1.4])];
+    let def = compared_definition("dos");
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let c = &a.compatibility["t"];
+    assert!(close(c.statistic, 3f64.sqrt(), 1e-9), "{c:?}");
+    assert!(close(c.critical, 4.302653, 1e-6), "{c:?}");
+    assert_eq!(
+        (c.nu, c.tails.as_str(), c.alpha, c.compatible),
+        (2.0, "dos", 5.0, true)
+    );
+
+    let def = crate::practices::PracticeDefinition {
+        compatibility: Some(crate::practices::Compatibility { alpha: 10.0 }),
+        ..compared_definition("mayor")
+    };
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let c = &a.compatibility["t"];
+    assert!(close(c.critical, 1.885618, 1e-6), "{c:?}");
+    assert_eq!(
+        (c.tails.as_str(), c.alpha, c.compatible),
+        ("mayor", 10.0, true)
+    );
+    let json = serde_json::to_value(&a).unwrap();
+    assert_eq!(json["compatibility"]["t"]["nu"], 2.0);
+    assert_eq!(
+        (c.with.as_str(), &json["compatibility"]["t"]["with"]),
+        ("x", &serde_json::json!("x"))
+    );
+
+    let def = crate::practices::PracticeDefinition {
+        results: vec![result("t", "1")],
+        ..compared_definition("dos")
+    };
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    assert!(a.compatibility.is_empty());
+    assert!(serde_json::to_value(&a)
+        .unwrap()
+        .get("compatibility")
+        .is_none());
+}
+
+#[tokio::test]
+async fn the_compatibility_finds_a_part_quantity_against_a_shared_result() {
+    use crate::practices::{PracticePart, PracticeSection};
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::PracticeDefinition {
+        parts: vec![PracticePart {
+            id: "a".into(),
+            title: "A".into(),
+            ..Default::default()
+        }],
+        sections: vec![PracticeSection {
+            id: "s".into(),
+            part_id: Some("a".into()),
+            quantities: vec!["x".into()],
+            ..Default::default()
+        }],
+        ..compared_definition("menor")
+    };
+    let a = analyze_definition(&pool, &def, &[measurement("x", &[1.0, 1.2, 1.4])])
+        .await
+        .unwrap();
+    assert!(a.quantities.is_empty() && a.derived.iter().any(|d| d.symbol == "t"));
+    assert_eq!(a.parts.len(), 1);
+    let c = &a.parts[0].analysis.compatibility["t"];
+    assert!(close(c.statistic, 3f64.sqrt(), 1e-9), "{c:?}");
+    assert!(close(c.critical, 2.919986, 1e-6), "{c:?}");
+    assert_eq!((c.tails.as_str(), c.compatible), ("menor", true));
+    assert!(a.compatibility.is_empty());
+}
+
+#[tokio::test]
+async fn the_compatibility_tests_each_determination() {
+    let (pool, _dir) = setup().await;
+    let per = |symbol: &str| PracticeQuantity {
+        per_determination: true,
+        ..quantity(symbol)
+    };
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![per("x"), per("y")],
+        results: vec![PracticeResult {
+            unit: "cm".into(),
+            compare_with: "x".into(),
+            ..result("t", "y/10")
+        }],
+        determinations: Some(determinations(false)),
+        ..Default::default()
+    };
+    let replicas = |symbol: &str, r: Vec<Vec<f64>>| MeasurementInput {
+        operator_replicas: Some(r),
+        ..measurement(symbol, &[])
+    };
+    let measurements = [
+        replicas(
+            "x",
+            vec![vec![1.0, 1.2, 1.4], vec![2.0, 2.2, 2.4], vec![3.0; 3]],
+        ),
+        replicas("y", vec![vec![1.0; 3], vec![2.0; 3], vec![3.0; 3]]),
+    ];
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let keys: Vec<&str> = a.compatibility.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["t#1", "t#2"]);
+    for c in a.compatibility.values() {
+        assert!(close(c.statistic, 3f64.sqrt(), 1e-9), "{c:?}");
+        assert_eq!((c.nu, c.compatible), (2.0, true));
+    }
+}
+
+#[tokio::test]
+async fn the_compatibility_skips_what_the_comparison_table_does_not_show() {
+    let (pool, _dir) = setup().await;
+    let per = |symbol: &str| PracticeQuantity {
+        per_determination: true,
+        ..quantity(symbol)
+    };
+    let def = |y: PracticeQuantity, average: bool| crate::practices::PracticeDefinition {
+        quantities: vec![per("x"), y],
+        results: vec![PracticeResult {
+            unit: "cm".into(),
+            compare_with: "x".into(),
+            ..result("t", "y/10")
+        }],
+        determinations: Some(determinations(average)),
+        ..Default::default()
+    };
+    let replicas = |symbol: &str| MeasurementInput {
+        operator_replicas: Some(vec![vec![1.0, 1.2, 1.4]; 3]),
+        ..measurement(symbol, &[])
+    };
+    let common = analyze_definition(
+        &pool,
+        &def(quantity("y"), false),
+        &[replicas("x"), measurement("y", &[1.0, 1.0, 1.0])],
+    )
+    .await
+    .unwrap();
+    assert!(common.derived.iter().any(|d| d.symbol == "t"));
+    assert!(
+        common.compatibility.is_empty(),
+        "{:?}",
+        common.compatibility
+    );
+
+    let averaged = analyze_definition(&pool, &def(per("y"), true), &[replicas("x"), replicas("y")])
+        .await
+        .unwrap();
+    assert!(averaged.derived.iter().any(|d| d.symbol == "t_medio"));
+    let keys: Vec<&str> = averaged.compatibility.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["t#1", "t#2", "t#3"]);
+}
+
+#[tokio::test]
+async fn the_compatibility_skips_regressions_and_unconvertible_units() {
+    let (pool, _dir) = setup().await;
+    let scalar = PracticeQuantity {
+        per_point: false,
+        ..quantity("k")
+    };
+    let def = |regression: bool| crate::practices::PracticeDefinition {
+        analysis_kind: regression.then(|| "regresion_lineal".into()),
+        x_formula: Some("px".into()),
+        y_formula: Some("py".into()),
+        quantities: vec![quantity("px"), quantity("py"), scalar.clone()],
+        results: vec![
+            PracticeResult {
+                unit: "mm".into(),
+                compare_with: "k".into(),
+                ..result("s", if regression { "slope" } else { "px*0 + 2" })
+            },
+            PracticeResult {
+                unit: "mm".into(),
+                compare_with: "px".into(),
+                ..result("w", "2")
+            },
+        ],
+        parts: vec![crate::practices::PracticePart {
+            id: "a".into(),
+            title: "A".into(),
+            ..Default::default()
+        }],
+        sections: vec![crate::practices::PracticeSection {
+            id: "s".into(),
+            part_id: Some("a".into()),
+            quantities: vec!["px".into(), "py".into()],
+            results: vec!["s".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let measurements = [
+        measurement("px", &[1.0, 2.0, 3.0]),
+        measurement("py", &[2.0, 4.0, 6.1]),
+        measurement("k", &[1.9, 2.0, 2.1]),
+    ];
+    for regression in [false, true] {
+        let a = analyze_definition(&pool, &def(regression), &measurements)
+            .await
+            .unwrap();
+        let part = &a.parts[0].analysis;
+        assert_eq!(part.regression.is_some(), regression);
+        assert!(a.quantities.iter().any(|q| q.symbol == "k"));
+        assert!(part.derived.iter().any(|d| d.symbol == "s"), "{part:?}");
+        assert!(a.derived.iter().any(|d| d.symbol == "w"), "{a:?}");
+        let keys =
+            |c: &std::collections::BTreeMap<String, _>| c.keys().cloned().collect::<Vec<String>>();
+        let expected: &[&str] = if regression { &[] } else { &["s", "w"] };
+        assert_eq!(keys(&part.compatibility), expected, "{a:?}");
+        assert!(a.compatibility.is_empty(), "{a:?}");
+    }
+
+    let units = |quantity_unit: &str, result_unit: &str| crate::practices::PracticeDefinition {
+        quantities: vec![PracticeQuantity {
+            unit: quantity_unit.into(),
+            ..quantity("x")
+        }],
+        results: vec![PracticeResult {
+            unit: result_unit.into(),
+            compare_with: "x".into(),
+            ..result("t", "1")
+        }],
+        ..Default::default()
+    };
+    let measurements = [measurement("x", &[1.0, 1.2, 1.4])];
+    for (quantity_unit, result_unit, verdict) in [("K", "°C", false), ("pasos", "pasos", true)] {
+        let def = units(quantity_unit, result_unit);
+        assert_eq!(def.comparisons()["t"].factor, 1.0);
+        let a = analyze_definition(&pool, &def, &measurements)
+            .await
+            .unwrap();
+        assert_eq!(
+            a.compatibility.contains_key("t"),
+            verdict,
+            "{quantity_unit}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn each_part_keeps_its_own_compatibility_per_determination() {
+    use crate::practices::{PracticePart, PracticeSection};
+    let (pool, _dir) = setup().await;
+    let per = |symbol: &str| PracticeQuantity {
+        per_determination: true,
+        ..quantity(symbol)
+    };
+    let part = |id: &str| PracticePart {
+        id: id.into(),
+        title: id.to_uppercase(),
+        determinations: Some(crate::practices::Determinations {
+            count: 2,
+            ..determinations(false)
+        }),
+        ..Default::default()
+    };
+    let section = |id: &str| PracticeSection {
+        id: format!("s{id}"),
+        part_id: Some(id.into()),
+        quantities: vec![format!("z{id}")],
+        results: vec![format!("r{id}")],
+        ..Default::default()
+    };
+    let compared = |id: &str| PracticeResult {
+        unit: "cm".into(),
+        compare_with: format!("z{id}"),
+        ..result(&format!("r{id}"), &format!("z{id}/10"))
+    };
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![quantity("x"), per("za"), per("zb")],
+        results: vec![
+            PracticeResult {
+                unit: "cm".into(),
+                compare_with: "x".into(),
+                ..result("t", "1/10")
+            },
+            compared("a"),
+            compared("b"),
+        ],
+        parts: vec![part("a"), part("b")],
+        sections: vec![section("a"), section("b")],
+        ..Default::default()
+    };
+    let replicas = |symbol: &str| MeasurementInput {
+        operator_replicas: Some(vec![vec![1.0, 1.2, 1.4], vec![2.0, 2.2, 2.4]]),
+        ..measurement(symbol, &[])
+    };
+    let measurements = [
+        measurement("x", &[1.0, 1.2, 1.4]),
+        replicas("za"),
+        replicas("zb"),
+    ];
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let keys = |c: &std::collections::BTreeMap<String, crate::uncertainty::Compatibility>| {
+        c.keys().cloned().collect::<Vec<String>>()
+    };
+    assert_eq!(keys(&a.compatibility), ["t"]);
+    assert_eq!(keys(&a.parts[0].analysis.compatibility), ["ra#1", "ra#2"]);
+    assert_eq!(keys(&a.parts[1].analysis.compatibility), ["rb#1", "rb#2"]);
+}
+
+#[tokio::test]
+async fn the_compatibility_ignores_the_u_of_what_has_no_uncertainty() {
+    let (pool, _dir) = setup().await;
+    let def = |has_uncertainty: bool, x: PracticeQuantity| crate::practices::PracticeDefinition {
+        quantities: vec![x, quantity("y")],
+        results: vec![PracticeResult {
+            unit: "cm".into(),
+            compare_with: "x".into(),
+            has_uncertainty,
+            ..result("t", "y/10")
+        }],
+        ..Default::default()
+    };
+    let measurements = [
+        measurement("x", &[1.0, 1.2, 1.4]),
+        measurement("y", &[1.0, 2.0, 3.0]),
+    ];
+    let with_u = analyze_definition(&pool, &def(true, quantity("x")), &measurements)
+        .await
+        .unwrap();
+    let exact = analyze_definition(&pool, &def(false, quantity("x")), &measurements)
+        .await
+        .unwrap();
+    let (a, b) = (&with_u.compatibility["t"], &exact.compatibility["t"]);
+    assert!(a.statistic.abs() < b.statistic.abs(), "{a:?} {b:?}");
+    assert!(
+        close(b.statistic, -0.08 / (0.02 / 3f64.sqrt()), 1e-9),
+        "{b:?}"
+    );
+    assert_eq!(b.nu, 2.0);
+
+    let given = PracticeQuantity {
+        is_given: true,
+        has_uncertainty: false,
+        ..quantity("x")
+    };
+    let none = analyze_definition(&pool, &def(false, given), &measurements)
+        .await
+        .unwrap();
+    assert!(none.compatibility.is_empty(), "{:?}", none.compatibility);
 }

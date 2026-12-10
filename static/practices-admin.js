@@ -26,6 +26,7 @@ import {
   downloadJson,
   readJsonFile,
   determinationsFor,
+  hasCompatibilityTest,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -421,6 +422,7 @@ export function renderPracticesPage() {
         : renderAnalysisKindForm(practice, def)}
       ${!def?.parts?.length && statistical ? determinationsFormHtml(def, null, def?.determinations) : ""}
       ${expansionFormHtml(def, null)}
+      ${hasCompatibilityTest(def) || def?.compatibility != null ? compatibilityFormHtml(def) : ""}
     </section>
 
     ${renderLayoutSection(practice, def)}
@@ -501,6 +503,12 @@ export function renderPracticesPage() {
       });
     });
   });
+  practiceWorkspace.querySelector("[data-compatibility-form]")?.addEventListener("submit", (event) => saveCompatibility(event, practice.id));
+  practiceWorkspace.querySelectorAll('#new-result-form [name="compare_with"], [data-edit-result-form] [name="compare_with"]').forEach((select) => {
+    select.addEventListener("change", () => {
+      select.form.querySelector("[data-tails-field]").hidden = select.value === "";
+    });
+  });
   practiceWorkspace.querySelector("#new-quantity-form")?.addEventListener("submit", saveNewQuantity);
   practiceWorkspace.querySelector("#new-result-form")?.addEventListener("submit", saveNewResult);
   practiceWorkspace.querySelector('#new-result-form [name="section_id"]')?.addEventListener("change", (e) => {
@@ -510,6 +518,7 @@ export function renderPracticesPage() {
     const initial = [...select.options].find((o) => o.defaultSelected)?.value ?? "";
     select.innerHTML = compareOptionsHtml(compareOptionGroups(def, { section }, value), initial);
     select.value = value;
+    e.target.form.querySelector("[data-tails-field]").hidden = select.value === "";
     const help = e.target.form.querySelector(".formula-help");
     const open = help.open;
     help.outerHTML = formulaHelpFor(formulaScope(def, "result", { section }));
@@ -1308,6 +1317,32 @@ function expansionFormHtml(def, part) {
   `;
 }
 
+const ALPHAS = [1, 5, 10];
+const TAILS = [["dos", "Dos colas"], ["mayor", "Medido mayor"], ["menor", "Medido menor"]];
+
+function compatibilityFormHtml(def) {
+  const alpha = def?.compatibility?.alpha ?? 5;
+  return `
+    <form class="detail-form detail-form-grid" data-compatibility-form>
+      <label>Significación
+        <select name="alpha">
+          ${ALPHAS.map((a) => `<option value="${a}"${a === alpha ? " selected" : ""}>${a} %</option>`).join("")}
+        </select>
+      </label>
+      <div class="detail-actions"><button type="submit">Guardar</button></div>
+    </form>
+  `;
+}
+
+async function saveCompatibility(event, practiceId) {
+  event.preventDefault();
+  const alpha = Number(event.currentTarget.elements.alpha.value);
+  await runPracticeAction(async () => {
+    await postJson(`/api/practices/${practiceId}/compatibility`, { compatibility: { alpha } });
+    await reloadDefinition(practiceId);
+  }, "Significación guardada");
+}
+
 function adminSection({ step, id, title, count, help = "", list, addLabel, form }) {
   return `
     <section class="panel workspace-panel admin-section" data-guide-step="${step}">
@@ -1600,6 +1635,11 @@ function renderResultForm(res, practiceId, def = null) {
           value="${res?.tolerance != null ? escapeHtml(String(res.tolerance)) : ""}"
           placeholder="sin veredicto" />
       </label>
+      <label>Tolerancia de U (%)
+        <input name="tolerance_u" type="number" min="0" step="any"
+          value="${res?.tolerance_u != null ? escapeHtml(String(res.tolerance_u)) : ""}"
+          placeholder="sin veredicto de U" />
+      </label>
       <label>
         <input name="is_final" type="checkbox" ${res?.is_final ? "checked" : ""} />
         Resultado final (el alumno lo entrega para comparar)
@@ -1610,6 +1650,11 @@ function renderResultForm(res, practiceId, def = null) {
       </label>
       <label>Comparar con (medido vs teórico)
         <select name="compare_with">${compareOptionsHtml(compareOptionGroups(def, { result: res?.symbol }, res?.compare_with ?? ""), res?.compare_with ?? "")}</select>
+      </label>
+      <label data-tails-field${res?.compare_with ? "" : " hidden"}>Prueba
+        <select name="tails">
+          ${TAILS.map(([value, text]) => `<option value="${value}"${value === (res?.tails ?? "dos") ? " selected" : ""}>${text}</option>`).join("")}
+        </select>
       </label>
       <div class="detail-actions">
         <button type="submit">${res ? "Guardar" : "Agregar"}</button>
@@ -1625,6 +1670,9 @@ function renderResultsList(def, practiceId) {
 
   const rows = results.flatMap((r, i) => {
     const tolLabel = r.tolerance != null ? `${escapeHtml(String(r.tolerance))} %` : `<span class="submission-meta">—</span>`;
+    const tolU = r.tolerance_u != null ? `U: ${escapeHtml(String(r.tolerance_u))} %` : "";
+    const tails = r.compare_with ? new Map(TAILS).get(r.tails ?? "dos") ?? "Dos colas" : "";
+    const extra = [tolU, tails].filter(Boolean).join(" · ");
     const finalLabel = r.is_final ? "Sí" : "";
     const editing = isEditing("result", r.id);
     const baseRow = `
@@ -1633,7 +1681,7 @@ function renderResultsList(def, practiceId) {
         <td>${inlineMathHtml(r.name)}</td>
         <td>${r.unit ? unitHtml(r.unit) : '<span class="submission-meta">adimensional</span>'}${inputUnitsHint(def, r.symbol)}</td>
         <td><code>${escapeHtml(r.formula)}</code></td>
-        <td>${tolLabel}</td>
+        <td>${tolLabel}${extra ? `<br><span class="submission-meta">${extra}</span>` : ""}</td>
         <td>${finalLabel}</td>
         <td>${sectionSelectHtml(def, "results", r)}</td>
         <td class="directory-actions">
@@ -2089,6 +2137,8 @@ async function saveNewResult(event) {
         unit: raw.unit,
         formula: raw.formula,
         tolerance: parseTolerance(raw.tolerance ?? ""),
+        tolerance_u: parseTolerance(raw.tolerance_u ?? ""),
+        tails: raw.tails ?? "dos",
         is_final: raw.is_final === "on",
         has_uncertainty: raw.has_uncertainty === "on",
         display_symbol: raw.display_symbol,
@@ -2116,6 +2166,8 @@ async function saveEditResult(event) {
         unit: raw.unit,
         formula: raw.formula,
         tolerance: parseTolerance(raw.tolerance ?? ""),
+        tolerance_u: parseTolerance(raw.tolerance_u ?? ""),
+        tails: raw.tails ?? "dos",
         is_final: raw.is_final === "on",
         has_uncertainty: raw.has_uncertainty === "on",
         display_symbol: raw.display_symbol,

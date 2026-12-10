@@ -700,6 +700,14 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         .await?;
 
     add_column_if_missing(pool, "practice_results", "tolerance", "REAL").await?;
+    add_column_if_missing(
+        pool,
+        "practice_results",
+        "tails",
+        "TEXT NOT NULL DEFAULT 'dos'",
+    )
+    .await?;
+    add_column_if_missing(pool, "practice_results", "tolerance_u", "REAL").await?;
 
     add_column_if_missing(
         pool,

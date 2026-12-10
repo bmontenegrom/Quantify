@@ -4,9 +4,25 @@ import { canReview, nuText, nuEffHtml, hasUncertainty, inlineMathHtml, uLabel, e
 export const nuEff = (nu, expansion) =>
   expansion?.confidence != null ? nuEffHtml(nu, "ν") : canReview(state.user) ? nuEffHtml(nu) : "";
 
-export function measuredVsTheoreticalMarkup(quantities, derived, pairs, expansion) {
-  const rows = compareMeasuredVsTheoretical(quantities, derived, pairs);
+const TAILS_TEXT = { dos: "dos colas", mayor: "una cola (medido mayor)", menor: "una cola (medido menor)" };
+
+function verdictCellFor(verdict, pass = "✓", fail = "✗") {
+  if (verdict === "pass") return `<td class="verdict-pass">${pass}</td>`;
+  if (verdict === "fail") return `<td class="verdict-fail">${fail}</td>`;
+  return `<td class="verdict-none">—</td>`;
+}
+
+function compatibilityNote(tests) {
+  const tails = [...new Set(tests.map((c) => TAILS_TEXT[c.tails] ?? TAILS_TEXT.dos))].join(" / ");
+  const normal = tests.some((c) => !("nu" in c)) ? "; ν indefinido: crítico de la normal" : "";
+  return `<p class="submission-meta compatibility-note">α = ${escapeHtml(format(tests[0].alpha))} %, ${tails}; t = Δ/√(u₁² + u₂²)${normal}</p>`;
+}
+
+export function measuredVsTheoreticalMarkup(quantities, derived, pairs, expansion, compatibility = {}, suffix = "") {
+  const rows = compareMeasuredVsTheoretical(quantities, derived, pairs, canReview(state.user) ? compatibility : {}, suffix);
   if (!rows.length) return "";
+  const tests = rows.map((r) => r.compatibility).filter(Boolean);
+  const critical = (c) => (c.tails === "menor" ? -c.critical : c.critical);
   const uTag = rows.some((r) => r.exp.u > 0 || r.teo.u > 0) ? ` (± ${uLabel(expansion)})` : "";
   return `
     <h3>Medido vs teórico (automático)</h3>
@@ -17,6 +33,7 @@ export function measuredVsTheoreticalMarkup(quantities, derived, pairs, expansio
           <tr>
             <th>Magnitud</th><th>Medido${uTag}</th><th>Teórico${uTag}</th>
             <th>Δ valor</th><th>Δ valor (%)</th><th>Δ U</th><th>Δ U (%)</th>
+            ${tests.length ? "<th>t / crítico</th><th>Veredicto</th>" : ""}
           </tr>
         </thead>
         <tbody>
@@ -31,12 +48,14 @@ export function measuredVsTheoreticalMarkup(quantities, derived, pairs, expansio
               <td>${pct(r.dValuePct)}</td>
               <td>${num(r.dU)}</td>
               <td>${pct(r.dUPct)}</td>
+              ${!tests.length ? "" : r.compatibility ? `<td>${num(r.compatibility.statistic)} / ${num(critical(r.compatibility))}</td>${verdictCellFor(r.compatibility.compatible ? "pass" : "fail", "✓ compatibles", "✗ no compatibles")}` : "<td>—</td><td class=\"verdict-none\">—</td>"}
             </tr>`,
             )
             .join("")}
         </tbody>
       </table>
     </div>
+    ${tests.length ? compatibilityNote(tests) : ""}
   `;
 }
 
@@ -44,17 +63,12 @@ function partSuffix(title) {
   return title ? ` — ${escapeHtml(title)}` : "";
 }
 
-export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, title = null, expansion) {
-  const rows = compareResults(autoDerived, studentResults, tolerances);
+export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, title = null, expansion, tolerancesU = {}) {
+  const rows = compareResults(autoDerived, studentResults, tolerances, tolerancesU);
   if (!rows.length) return "";
   const uTag = rows.some((r) => r.hasUncertainty && (r.auto.u > 0 || r.student?.u > 0)) ? ` (± ${uLabel(expansion)})` : "";
   const hasVerdicts = rows.some((r) => r.verdict != null);
-  const verdictCell = (r) => {
-    if (!hasVerdicts) return "";
-    if (r.verdict === "pass") return `<td class="verdict-pass">✓</td>`;
-    if (r.verdict === "fail") return `<td class="verdict-fail">✗</td>`;
-    return `<td class="verdict-none">—</td>`;
-  };
+  const hasVerdictsU = rows.some((r) => r.verdictU != null);
   return `
     <h3>Comparación: tus cálculos vs automático${partSuffix(title)}</h3>
     <div class="data-table-wrap">
@@ -64,6 +78,7 @@ export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, t
             <th>Mensurando</th><th>Automático${uTag}</th><th>Tus cálculos${uTag}</th>
             <th>Δ valor</th><th>Δ valor (%)</th><th>Δ U</th><th>Δ U (%)</th>
             ${hasVerdicts ? "<th>Veredicto</th>" : ""}
+            ${hasVerdictsU ? "<th>Veredicto U</th>" : ""}
           </tr>
         </thead>
         <tbody>
@@ -78,7 +93,8 @@ export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, t
               <td>${pct(r.dValuePct)}</td>
               <td>${num(r.dU)}</td>
               <td>${pct(r.dUPct)}</td>
-              ${verdictCell(r)}
+              ${hasVerdicts ? verdictCellFor(r.verdict) : ""}
+              ${hasVerdictsU ? verdictCellFor(r.verdictU) : ""}
             </tr>`,
             )
             .join("")}

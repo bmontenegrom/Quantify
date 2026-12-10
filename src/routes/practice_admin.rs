@@ -1032,12 +1032,12 @@ pub(super) struct AnalyzePreviewBody {
 async fn preview_definition(
     state: &SharedState,
     headers: &HeaderMap,
+    user: &db::AuthUser,
     id: &str,
     body: &AnalyzePreviewBody,
 ) -> Result<practices::PracticeDefinition, AppError> {
-    let user = current_user(state, headers).await?;
     if body.draft || body.submission_id.is_none() {
-        ensure_student_can_see(state, &user, id, &["publicada"]).await?;
+        ensure_student_can_see(state, user, id, &["publicada"]).await?;
     }
     if body.draft {
         require_staff(state, headers).await?;
@@ -1045,7 +1045,7 @@ async fn preview_definition(
     Ok(match &body.submission_id {
         _ if body.draft => load_definition(state, id).await?,
         Some(submission_id) => {
-            ensure_submission_access(state, &user, submission_id).await?;
+            ensure_submission_access(state, user, submission_id).await?;
             practices::submission_definition(&state.pool, submission_id)
                 .await?
                 .filter(|d| d.practice_id == id)
@@ -1067,11 +1067,18 @@ pub(super) async fn analyze_preview(
     Path(id): Path<String>,
     Json(body): Json<AnalyzePreviewBody>,
 ) -> Result<Json<computation::FormAnalysis>, AppError> {
-    let definition = preview_definition(&state, &headers, &id, &body).await?;
+    let user = current_user(&state, &headers).await?;
+    let definition = preview_definition(&state, &headers, &user, &id, &body).await?;
     let measurements = computation::with_fixed_values(&definition.quantities, &body.measurements);
-    let analysis = computation::analyze_definition(&state.pool, &definition, &measurements)
+    let mut analysis = computation::analyze_definition(&state.pool, &definition, &measurements)
         .await
         .map_err(AppError::from_domain_or_db)?;
+    if !user.role.is_staff() {
+        analysis.compatibility.clear();
+        for part in &mut analysis.parts {
+            part.analysis.compatibility.clear();
+        }
+    }
     Ok(Json(analysis))
 }
 
@@ -1081,7 +1088,8 @@ pub(super) async fn live_values(
     Path(id): Path<String>,
     Json(body): Json<AnalyzePreviewBody>,
 ) -> Result<Json<Vec<Vec<computation::LiveValue>>>, AppError> {
-    let view = preview_definition(&state, &headers, &id, &body)
+    let user = current_user(&state, &headers).await?;
+    let view = preview_definition(&state, &headers, &user, &id, &body)
         .await?
         .point_view();
     let measurements = computation::with_fixed_values(&view.quantities, &body.measurements);
@@ -1205,9 +1213,22 @@ pub(super) async fn set_part_determinations(
     save_determinations(&state, &headers, &id, Some(&pid), body).await
 }
 
+fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
+fn parse_body<T: serde::de::DeserializeOwned>(body: serde_json::Value) -> Result<T, AppError> {
+    serde_json::from_value(body).map_err(|e| AppError::bad_request(format!("Cuerpo inválido: {e}")))
+}
+
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ExpansionBody {
-    #[serde(default)]
+    #[serde(deserialize_with = "nullable")]
     expansion: Option<practices::Expansion>,
 }
 
@@ -1216,9 +1237,10 @@ async fn save_expansion(
     headers: &HeaderMap,
     id: &str,
     part_id: Option<&str>,
-    body: ExpansionBody,
+    body: serde_json::Value,
 ) -> Result<Json<Health>, AppError> {
     require_manager(state, headers).await?;
+    let body: ExpansionBody = parse_body(body)?;
     if let Some(e) = &body.expansion {
         e.validate().map_err(AppError::bad_request)?;
     }
@@ -1246,7 +1268,7 @@ pub(super) async fn set_practice_expansion(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(body): Json<ExpansionBody>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     save_expansion(&state, &headers, &id, None, body).await
 }
@@ -1255,9 +1277,37 @@ pub(super) async fn set_part_expansion(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path((id, pid)): Path<(String, String)>,
-    Json(body): Json<ExpansionBody>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     save_expansion(&state, &headers, &id, Some(&pid), body).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CompatibilityBody {
+    #[serde(deserialize_with = "nullable")]
+    compatibility: Option<practices::Compatibility>,
+}
+
+pub(super) async fn set_practice_compatibility(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    require_manager(&state, &headers).await?;
+    let body: CompatibilityBody = parse_body(body)?;
+    if let Some(c) = &body.compatibility {
+        c.validate().map_err(AppError::bad_request)?;
+    }
+    let def = load_definition(&state, &id).await?;
+    let mut after = def.clone();
+    after.compatibility = body.compatibility.clone();
+    guard_change(&def, &after, "cambiar la significación")?;
+    if !practices::set_compatibility(&state.pool, &id, body.compatibility.as_ref()).await? {
+        return Err(AppError::not_found("practica no encontrada"));
+    }
+    Ok(Json(Health { status: "ok" }))
 }
 
 pub(super) async fn set_practice_regression_formulas(
@@ -2081,6 +2131,8 @@ fn formula_problems_in(def: &practices::PracticeDefinition) -> Vec<ElementProble
         let input = ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: r.symbol.clone(),
             name: r.name.clone(),
             unit: r.unit.clone(),
@@ -2414,6 +2466,8 @@ fn with_new_result(
         is_final: input.is_final,
         has_uncertainty: input.has_uncertainty,
         compare_with: input.compare_with().unwrap_or("").to_string(),
+        tails: input.tails().unwrap_or("dos").to_string(),
+        tolerance_u: input.tolerance_u.flatten(),
     });
     if let Some(section) = after
         .sections
@@ -2437,6 +2491,12 @@ fn with_updated_result(
     item.unit = input.unit.trim().to_string();
     if let Some(compare_with) = input.compare_with() {
         item.compare_with = compare_with.to_string();
+    }
+    if let Some(tails) = input.tails() {
+        item.tails = tails.to_string();
+    }
+    if let Some(tolerance_u) = input.tolerance_u {
+        item.tolerance_u = tolerance_u;
     }
     let new_symbol = item.symbol.clone();
     for symbol in after.sections.iter_mut().flat_map(|s| s.results.iter_mut()) {
@@ -2548,24 +2608,45 @@ pub(super) async fn set_result_tolerance(
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     require_manager(&state, &headers).await?;
-    let tolerance = match body.get("tolerance") {
-        Some(serde_json::Value::Null) | None => None,
-        Some(serde_json::Value::Number(n)) => {
-            let v = n
-                .as_f64()
-                .ok_or_else(|| AppError::bad_request("tolerancia debe ser un numero"))?;
-            if v < 0.0 {
-                return Err(AppError::bad_request("tolerancia no puede ser negativa"));
+    let keys = [
+        (
+            "tolerance",
+            "La tolerancia",
+            "tolerancia no puede ser negativa",
+        ),
+        (
+            "tolerance_u",
+            "La tolerancia de U",
+            practices::TOLERANCE_U_ERROR,
+        ),
+    ];
+    let mut changes = [None, None];
+    for ((key, what, negative), change) in keys.into_iter().zip(&mut changes) {
+        let tolerance = match body.get(key) {
+            None => continue,
+            Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::Number(n)) => match n.as_f64() {
+                Some(v) if v < 0.0 => return Err(AppError::bad_request(negative)),
+                Some(v) => Some(v),
+                None => return Err(AppError::bad_request(format!("{what} debe ser un numero"))),
+            },
+            _ => {
+                return Err(AppError::bad_request(format!(
+                    "{what} debe ser un numero o null"
+                )))
             }
-            Some(v)
-        }
-        _ => {
-            return Err(AppError::bad_request(
-                "tolerancia debe ser un numero o null",
-            ))
-        }
-    };
-    if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, tolerance).await? {
+        };
+        *change = Some(tolerance);
+    }
+    if changes == [None, None] {
+        return Err(AppError::bad_request(
+            "Falta la tolerancia (tolerance) o la tolerancia de U (tolerance_u).",
+        ));
+    }
+    let [tolerance, tolerance_u] = changes;
+    if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, tolerance, tolerance_u)
+        .await?
+    {
         return Err(AppError::not_found("mensurando no encontrado"));
     }
     Ok(Json(Health { status: "ok" }))
@@ -2807,6 +2888,7 @@ fn validate_result(
             return Err(AppError::bad_request("tolerancia no puede ser negativa"));
         }
     }
+    input.validate_comparison().map_err(AppError::bad_request)?;
     computation::check_formula(input.formula.trim(), &result_scope(def))
         .map_err(|e| AppError::bad_request(e.to_string()))
 }
@@ -3354,6 +3436,7 @@ mod tests {
             current_version: None,
             determinations: None,
             expansion: None,
+            compatibility: None,
         };
         let input = |symbol: &str, formula: &str| IntermediateInput {
             display_symbol: None,
@@ -3447,6 +3530,7 @@ mod tests {
             current_version: None,
             determinations: None,
             expansion: None,
+            compatibility: None,
         };
         let input = |symbol: &str, formula: &str| AggregateInput {
             display_symbol: None,
@@ -3677,6 +3761,8 @@ mod tests {
         let input = ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "g".into(),
             name: "g".into(),
             unit: String::new(),
@@ -3939,10 +4025,13 @@ mod tests {
             current_version: None,
             determinations: None,
             expansion: None,
+            compatibility: None,
         };
         let r = |unit: &str| ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "M_medio".into(),
             name: "Coeficiente medio".into(),
             unit: unit.into(),
@@ -4577,6 +4666,8 @@ mod tests {
                 let input = |formula: &str| ResultInput {
                     display_symbol: None,
                     compare_with: None,
+                    tails: None,
+                    tolerance_u: None,
                     symbol: r.symbol.clone(),
                     name: r.name.clone(),
                     unit: r.unit.clone(),
@@ -4626,6 +4717,8 @@ mod tests {
         let input = |formula: &str| ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "R".into(),
             name: "R".into(),
             unit: String::new(),
@@ -5045,6 +5138,8 @@ mod tests {
         let input = |symbol: &str, formula: &str, compare_with: &str| ResultInput {
             display_symbol: None,
             compare_with: Some(compare_with.into()),
+            tails: None,
+            tolerance_u: None,
             symbol: symbol.into(),
             name: symbol.into(),
             unit: "V".into(),
@@ -5244,6 +5339,8 @@ mod tests {
         let input = ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "I_serie".into(),
             name: i_s.name.clone(),
             unit: i_s.unit.clone(),
@@ -5723,6 +5820,8 @@ mod tests {
         let input = |symbol: &str, formula: &str| ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: symbol.into(),
             name: symbol.into(),
             unit: "m".into(),

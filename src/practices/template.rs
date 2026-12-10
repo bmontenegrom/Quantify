@@ -3,8 +3,8 @@ use super::crud::{
     insert_result,
 };
 use super::{
-    AggregateInput, CurveInput, Determinations, Expansion, IntermediateInput, PointResultInput,
-    PracticeDefinition, QuantityInput, ResultInput,
+    AggregateInput, Compatibility, CurveInput, Determinations, Expansion, IntermediateInput,
+    PointResultInput, PracticeDefinition, QuantityInput, ResultInput,
 };
 use crate::db::Practice;
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,8 @@ pub struct PracticeTemplate {
     pub determinations: Option<Determinations>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expansion: Option<Expansion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<Compatibility>,
     #[serde(default)]
     pub parts: Vec<TemplatePart>,
     #[serde(default)]
@@ -177,6 +179,7 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
         y_formula: def.y_formula.clone(),
         determinations: def.determinations.clone(),
         expansion: def.expansion.clone(),
+        compatibility: def.compatibility.clone(),
         parts: def
             .parts
             .iter()
@@ -245,6 +248,8 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
                 is_final: r.is_final,
                 has_uncertainty: r.has_uncertainty,
                 compare_with: (!r.compare_with.is_empty()).then(|| r.compare_with.clone()),
+                tails: (r.tails != "dos").then(|| r.tails.clone()),
+                tolerance_u: r.tolerance_u.map(Some),
             })
             .collect(),
         intermediates: def
@@ -421,6 +426,9 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
     {
         e.validate()?;
     }
+    if let Some(c) = &t.compatibility {
+        c.validate()?;
+    }
     if t.determinations.is_some() && !t.parts.is_empty() {
         return Err("Una práctica con partes configura las determinaciones en cada parte.".into());
     }
@@ -476,6 +484,13 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
             "\"{}\" tiene una tolerancia negativa.",
             r.symbol.trim()
         ));
+    }
+    if let Some((r, problem)) = t
+        .results
+        .iter()
+        .find_map(|r| Some((r, r.validate_comparison().err()?)))
+    {
+        return Err(format!("\"{}\": {problem}", r.symbol.trim()));
     }
     let mut seen = HashSet::new();
     for row in t.symbol_rows() {
@@ -633,6 +648,7 @@ async fn write_template(
         super::PracticeConfig {
             determinations: t.determinations.clone(),
             expansion: t.expansion.clone(),
+            compatibility: t.compatibility.clone(),
         }
         .to_json(),
     )
@@ -660,6 +676,7 @@ async fn write_template(
             super::PracticeConfig {
                 determinations: part.determinations.clone(),
                 expansion: part.expansion.clone(),
+                compatibility: None,
             }
             .to_json(),
         )
