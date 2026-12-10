@@ -5794,3 +5794,207 @@ fn compatibility_sections(analysis: &serde_json::Value) -> usize {
         .filter(|a| a.get("compatibility").is_some())
         .count()
 }
+
+#[tokio::test]
+async fn course_managers_load_reference_values_by_level() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course, group) = app.course_with_student(&teacher).await;
+    let symbol: String = sqlx::query_scalar(
+        "SELECT symbol FROM practice_results WHERE practice_id = 'p1-partes' ORDER BY position LIMIT 1",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let url = format!("/academic/courses/{course}/practices/p1-partes/references");
+    let (status, body) = app.get(&url, Some(&teacher)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "show_reference": false, "references": [] }));
+
+    let (status, first) = app
+        .post(
+            &url,
+            &teacher,
+            json!({ "result_symbol": symbol, "value": 9.8, "u_expanded": 0.1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["k"], 2.0);
+    assert_eq!(first["group_id"], Value::Null);
+    let (status, again) = app
+        .post(
+            &url,
+            &teacher,
+            json!({ "result_symbol": symbol, "value": 9.7, "k": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["id"], first["id"]);
+    assert_eq!(again["value"], 9.7);
+    assert_eq!(again["u_expanded"], Value::Null);
+    let (status, _) = app
+        .post(
+            &url,
+            &teacher,
+            json!({ "result_symbol": symbol, "group_id": group, "value": 9.6 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, sub) = app
+        .post(
+            &url,
+            &teacher,
+            json!({ "result_symbol": symbol, "group_id": group, "subgroup_number": 2,
+                    "value": 9.5, "u_expanded": 0.2, "k": 4 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sub}");
+
+    let other_course = app.new_course(TEACHER.0).await;
+    let (_, other_group) = app
+        .post(
+            &format!("/academic/courses/{other_course}/groups"),
+            &teacher,
+            json!({ "name": "Otro" }),
+        )
+        .await;
+    for invalid in [
+        json!({ "result_symbol": symbol, "value": 1, "u_expanded": -0.1 }),
+        json!({ "result_symbol": symbol, "value": 1, "k": 0.5 }),
+        json!({ "result_symbol": symbol, "value": 1, "k": 4.5 }),
+        json!({ "result_symbol": "nada", "value": 1 }),
+        json!({ "result_symbol": symbol, "value": 1, "group_id": other_group["id"] }),
+        json!({ "result_symbol": symbol, "value": 1, "group_id": group, "subgroup_number": 5 }),
+        json!({ "result_symbol": symbol, "value": 1, "group_id": group, "subgroup_number": 0 }),
+        json!({ "result_symbol": symbol, "value": 1, "subgroup_number": 1 }),
+    ] {
+        let (status, body) = app.post(&url, &teacher, invalid.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid} {body}");
+    }
+    let infinite = db::upsert_reference(
+        &app.pool,
+        &course,
+        "p1-partes",
+        db::UpsertReference {
+            result_symbol: symbol.clone(),
+            group_id: None,
+            subgroup_number: None,
+            value: f64::INFINITY,
+            u_expanded: None,
+            k: None,
+        },
+    )
+    .await;
+    assert!(infinite.is_err());
+
+    app.new_user(&admin, "plano@quantify.local", "docente")
+        .await;
+    let plain = app.login(("plano@quantify.local", "clave-segura")).await;
+    let student = app.login(STUDENT).await;
+    let show_url = format!("/academic/courses/{course}/practices/p1-partes/show-reference");
+    let delete_url = format!("{url}/{}", sub["id"].as_str().unwrap());
+    for session in [&plain, &student] {
+        assert_eq!(app.get(&url, Some(session)).await.0, StatusCode::FORBIDDEN);
+        let body = json!({ "result_symbol": symbol, "value": 1 });
+        assert_eq!(app.post(&url, session, body).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(
+            app.post(&show_url, session, json!({ "show": true }))
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            app.delete(&delete_url, session).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let missing = format!("/academic/courses/{course}/practices/nada/references");
+    assert_eq!(
+        app.get(&missing, Some(&teacher)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.post(
+            &missing,
+            &teacher,
+            json!({ "result_symbol": symbol, "value": 1 })
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.post(
+            &format!("/academic/courses/{course}/practices/nada/show-reference"),
+            &teacher,
+            json!({ "show": true }),
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.delete(&format!("{url}/no-existe"), &teacher).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (status, _) = app.post(&show_url, &teacher, json!({ "show": true })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = app.get(&url, Some(&teacher)).await;
+    assert_eq!(body["show_reference"], true);
+    assert_eq!(body["references"].as_array().unwrap().len(), 3);
+
+    let value = |refs: std::collections::HashMap<String, db::Reference>| refs[&symbol].value;
+    let resolve = |in_group: bool, n: Option<i64>| {
+        let (pool, course, group) = (app.pool.clone(), course.clone(), group.clone());
+        async move {
+            let g = in_group.then_some(group.as_str());
+            db::resolve_references(&pool, &course, "p1-partes", g, n)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(value(resolve(true, Some(2)).await), 9.5);
+    assert_eq!(value(resolve(true, Some(1)).await), 9.6);
+    assert_eq!(value(resolve(true, None).await), 9.6);
+    assert_eq!(value(resolve(false, None).await), 9.7);
+
+    let (status, copy) = app
+        .post(
+            &format!("/academic/courses/{course}/duplicate"),
+            &admin,
+            json!({ "name": "Copia", "term": "2027" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let copy_id = copy["id"].as_str().unwrap();
+    let (_, copied) = app
+        .get(
+            &format!("/academic/courses/{copy_id}/practices/p1-partes/references"),
+            Some(&admin),
+        )
+        .await;
+    assert_eq!(copied["show_reference"], true);
+    let copied = copied["references"].as_array().unwrap();
+    assert_eq!(copied.len(), 1);
+    assert_eq!(copied[0]["value"], 9.7);
+    assert_eq!(copied[0]["k"], 1.0);
+    assert_ne!(copied[0]["id"], first["id"]);
+
+    let (status, _) = app.delete(&delete_url, &teacher).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        app.delete(&delete_url, &teacher).await.0,
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query("DELETE FROM lab_groups WHERE id = ?1")
+        .bind(&group)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, body) = app.get(&url, Some(&teacher)).await;
+    let left = body["references"].as_array().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["group_id"], Value::Null);
+}

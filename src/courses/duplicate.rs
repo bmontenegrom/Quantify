@@ -52,14 +52,26 @@ pub async fn duplicate_course(
     }
 
     sqlx::query(
-        "INSERT INTO course_practices (course_id, practice_id, enabled, created_at) \
-         SELECT ?2, cp.practice_id, cp.enabled, ?3 FROM course_practices cp \
+        "INSERT INTO course_practices (course_id, practice_id, enabled, show_reference, created_at) \
+         SELECT ?2, cp.practice_id, cp.enabled, cp.show_reference, ?3 FROM course_practices cp \
          JOIN practices p ON p.id = cp.practice_id \
          WHERE cp.course_id = ?1 AND p.status = 'publicada'",
     )
     .bind(source_id)
     .bind(&id)
     .bind(now)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO reference_values (id, course_id, practice_id, result_symbol, value, u_expanded, k) \
+         SELECT lower(hex(randomblob(16))), ?2, r.practice_id, r.result_symbol, r.value, r.u_expanded, r.k \
+         FROM reference_values r \
+         JOIN course_practices cp ON cp.course_id = ?2 AND cp.practice_id = r.practice_id \
+         WHERE r.course_id = ?1 AND r.group_id IS NULL",
+    )
+    .bind(source_id)
+    .bind(&id)
     .execute(&mut *tx)
     .await?;
 
