@@ -110,7 +110,7 @@ export const kOf = (k) => (Number.isFinite(k) ? k : 2);
 
 export function nuText(nu) {
   if (nu === undefined || nu === "NaN") return null;
-  if (nu === null || nu === Infinity) return "∞";
+  if (nu === null || nu > 1e6) return "∞";
   return Number.isFinite(nu) ? String(Math.floor(nu)) : null;
 }
 

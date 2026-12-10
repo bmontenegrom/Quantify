@@ -71,7 +71,7 @@ export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, t
               (r) => `
             <tr>
               <td class="directory-primary"><strong>${symbolHtml(r.symbol)}</strong> <span class="submission-meta">${unitHtml(r.unit)}</span></td>
-              <td>${escapeHtml(measureText(r.auto.value, r.hasUncertainty ? r.auto.u : null))}${r.hasUncertainty ? nuEff(r.auto.nu) : ""}</td>
+              <td>${escapeHtml(measureText(r.auto.value, r.hasUncertainty ? r.auto.u : null))}${r.hasUncertainty && r.auto.u > 0 ? nuEff(r.auto.nu) : ""}</td>
               <td>${r.student ? escapeHtml(plainMeasureText(r.student.value, r.hasUncertainty ? r.student.u : null)) : "—"}</td>
               <td>${num(r.dValue)}</td>
               <td>${pct(r.dValuePct)}</td>
@@ -167,7 +167,7 @@ export function derivedBlockMarkup(derived, heading = "Mensurandos", k) {
           (d) => `
           <div class="metric">
             <div class="metric-label">${symbolHtml(d.symbol)}${d.unit ? ` (${unitHtml(d.unit)})` : ""}</div>
-            <div class="metric-value metric-text">${escapeHtml(measureText(d.value, hasUncertainty(d) ? d.u_expanded : null))}${hasUncertainty(d) ? nuEff(d.nu) : ""}</div>
+            <div class="metric-value metric-text">${escapeHtml(measureText(d.value, hasUncertainty(d) ? d.u_expanded : null))}${hasUncertainty(d) && d.u_expanded > 0 ? nuEff(d.nu) : ""}</div>
             <div class="submission-meta">${escapeHtml(d.formula)}</div>
           </div>`,
         )
@@ -208,7 +208,7 @@ export function aggregatesMarkup(aggregates, k) {
     if (!Number.isFinite(a.value)) return '<span class="error-inline">—</span>';
     if (!hasUncertainty(a)) return measureText(a.value, null);
     if ("u_expanded" in a && a.u_expanded == null) return `${measureText(a.value, null)} ± ?`;
-    return `${measureText(a.value, a.u_expanded)}${nuEff(a.nu)}`;
+    return `${measureText(a.value, a.u_expanded)}${a.u_expanded > 0 ? nuEff(a.nu) : ""}`;
   };
   const rows = aggregates
     .map(

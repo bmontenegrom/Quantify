@@ -50,6 +50,8 @@ test("regressionMarkup muestra ν_eff del ajuste y del total solo a quien revisa
     assert.equal(html.match(/ν_eff = 1</g).length, 2);
     assert.ok(html.includes("ν_eff = 7<") && html.includes("ν_eff = ∞<"), html);
     assert.ok(!regressionMarkup(base).includes("ν_eff"));
+    const zero = regressionMarkup({ ...reg, u_slope: 0, u_intercept: 0, u_slope_total: 0, u_intercept_total: 0 });
+    assert.ok(!zero.includes("ν_eff"), zero);
     state.user = { role: "estudiante" };
     assert.ok(!regressionMarkup(reg).includes("ν"));
   } finally {

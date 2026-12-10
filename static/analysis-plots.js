@@ -34,11 +34,11 @@ export function regressionMarkup(regression, k) {
 }
 
 function lineUncertainty(regression, value, uFit, uTotal, k, nuFit, nuTotal) {
-  const fit = `<div class="metric-value metric-text">${escapeHtml(measureText(value, k * uFit))}${nuEff(nuFit)}</div>`;
+  const fit = `<div class="metric-value metric-text">${escapeHtml(measureText(value, k * uFit))}${uFit > 0 ? nuEff(nuFit) : ""}</div>`;
   if (uTotal == null) return fit;
   const names = (regression.shared ?? []).map(escapeHtml).join(", ");
   return `${fit}<div class="submission-meta">ajuste</div>
-        <div class="metric-value metric-text">${escapeHtml(measureText(value, k * uTotal))}${nuEff(nuTotal)}</div><div class="submission-meta">total (incluye ${names})</div>`;
+        <div class="metric-value metric-text">${escapeHtml(measureText(value, k * uTotal))}${uTotal > 0 ? nuEff(nuTotal) : ""}</div><div class="submission-meta">total (incluye ${names})</div>`;
 }
 
 function plotSvg(plot, { ariaLabel, lineMarkup = "", xText, yLabel }) {

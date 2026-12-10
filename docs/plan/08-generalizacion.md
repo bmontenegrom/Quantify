@@ -239,8 +239,10 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     `nu_slope`, `nu_intercept` y sus `_total` en la regresión. Las fuentes compartidas llevan el ν de
     su fuente. En el JSON un número es ν finito, `null` es ∞ y la clave ausente (o `"NaN"` en los
     arrays por punto) es ν indefinido; los análisis guardados antes no traen `nu` y no muestran
-    nada. U sigue siendo `k·u_c`. Solo el docente ve la columna ν en la tabla de magnitudes y
-    `ν_eff = …` junto a cada U (entero hacia abajo, ∞ si es `null`; `nuText` en `static/lib.js`).
+    nada. Con 2 puntos la u del ajuste no se puede estimar, así que la pendiente, la ordenada, sus
+    totales y los resultados que dependen de ellas quedan con ν indefinido. U sigue siendo `k·u_c`.
+    Solo el docente ve la columna ν en la tabla de magnitudes y `ν_eff = …` junto a cada U mayor
+    que 0 (entero hacia abajo, ∞ si es `null` o mayor que 10⁶; `nuText` en `static/lib.js`).
     Tests unitarios de Welch–Satterthwaite y de ν por fuente; en los golden no cambia ningún
     número: solo se agregaron las claves de ν. Smoke `tests/e2e/smoke-grados-de-libertad.mjs`. Los
     mutantes quedan para la medición periódica (PR 29).

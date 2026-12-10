@@ -1195,6 +1195,9 @@ test("nuText redondea hacia abajo, null es ∞ y lo ausente o NaN no se muestra"
   assert.equal(nuText(7.9), "7");
   assert.equal(nuText(null), "∞");
   assert.equal(nuText(Infinity), "∞");
+  assert.equal(nuText(1e6), "1000000");
+  assert.equal(nuText(1e6 + 1), "∞");
+  assert.equal(nuText(1e21), "∞");
   assert.equal(nuText(undefined), null);
   assert.equal(nuText("NaN"), null);
   assert.equal(nuEffHtml(undefined), "");
