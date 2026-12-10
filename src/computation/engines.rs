@@ -2765,7 +2765,7 @@ fn derive_results(
                 nu: if result.has_uncertainty {
                     nu
                 } else {
-                    f64::INFINITY
+                    uncertainty::nu_of(value, f64::INFINITY)
                 },
             });
         }

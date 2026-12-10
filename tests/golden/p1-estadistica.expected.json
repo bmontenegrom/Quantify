@@ -127,7 +127,6 @@
           "formula": "pi*t_med/(T*math::ln(2))",
           "has_uncertainty": false,
           "name": "Factor de calidad",
-          "nu": null,
           "symbol": "Q",
           "u": null,
           "u_expanded": null,

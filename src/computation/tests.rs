@@ -7528,6 +7528,23 @@ fn an_input_with_undefined_nu_and_zero_u_does_not_contribute_to_nu() {
 }
 
 #[test]
+fn an_exact_result_with_an_undefined_value_has_undefined_nu() {
+    let mut exact = result("Q", "a / 0");
+    exact.has_uncertainty = false;
+    let a = compute(
+        &[quantity("a")],
+        &[exact],
+        &HashMap::new(),
+        &[measurement("a", &[1.0, 3.0])],
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let q = &a.derived[0];
+    assert!(!q.value.is_finite() && q.nu.is_nan(), "{q:?}");
+}
+
+#[test]
 fn a_two_point_fit_leaves_the_total_and_its_results_undefined() {
     let mut c = quantity("c");
     c.per_point = false;

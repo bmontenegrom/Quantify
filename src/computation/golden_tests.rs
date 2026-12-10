@@ -548,12 +548,13 @@ async fn golden_p1_estadistica_degrees_of_freedom_by_hand() {
         let t = &det.quantities[0].result;
         let derived = |s: &str| det.derived.iter().find(|d| d.symbol == s).unwrap();
         assert!(!derived("Q").has_uncertainty);
-        assert_eq!(derived("Q").nu, f64::INFINITY);
         if t.n == 0 {
+            assert!(derived("Q").nu.is_nan());
             assert!(t.nu.is_nan());
             assert!(derived("g").nu.is_nan());
             continue;
         }
+        assert_eq!(derived("Q").nu, f64::INFINITY);
         let nu_t = t.u_c.powi(4) / (t.u_a.powi(4) / (t.n - 1) as f64);
         assert!(close(t.nu, nu_t), "operador {}: {} vs {nu_t}", k + 1, t.nu);
         let g = derived("g");
