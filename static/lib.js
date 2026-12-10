@@ -110,30 +110,23 @@ export const kOf = (k) => (Number.isFinite(k) ? k : 2);
 
 export function nuText(nu) {
   if (nu === undefined || nu === "NaN") return null;
-  if (nu === null || nu > 1e6) return "∞";
+  if (nu === null || nu > 1e5) return "∞";
   return Number.isFinite(nu) ? String(Math.floor(nu + 1e-9)) : null;
 }
 
-export function nuEffHtml(nu) {
+export function nuEffHtml(nu, label = "ν_eff") {
   const text = nuText(nu);
-  return text == null ? "" : ` <span class="submission-meta nu-eff">ν_eff = ${text}</span>`;
+  return text == null ? "" : ` <span class="submission-meta nu-eff">${label} = ${text}</span>`;
 }
 
-export function uLabel(k) {
-  return `U (k = ${exactNumber(kOf(k))})`;
+export function uLabel(expansion) {
+  return expansion?.confidence != null ? `U (t, ${exactNumber(expansion.confidence)} %)` : `U (k = ${exactNumber(kOf(expansion?.k))})`;
 }
 
-export function expandedWithK(quantities, k) {
-  return (quantities ?? []).map((q) =>
-    q.result?.u_expanded == null || !Number.isFinite(q.result.u_c)
-      ? q
-      : { ...q, result: { ...q.result, u_expanded: q.result.u_c * kOf(k) } },
-  );
-}
-
-export function definitionK(definition, partId = null) {
+export function definitionExpansion(definition, partId = null) {
   const part = partId ? (definition?.parts ?? []).find((p) => p.id === partId) : null;
-  return kOf(part?.expansion?.k ?? definition?.expansion?.k);
+  const expansion = part?.expansion ?? definition?.expansion;
+  return expansion?.mode === "t" ? { k: 2, confidence: expansion.confidence } : { k: kOf(expansion?.k) };
 }
 
 export function format(value) {
@@ -673,9 +666,21 @@ export function draftedQuantityIds(measurements) {
 export function analysisSections(analysis) {
   const parts = analysis?.parts ?? [];
   if (!parts.length) return [{ title: null, analysis }];
+  const sharedSymbols = new Set([...(analysis.quantities ?? []), ...(analysis.derived ?? [])].map((x) => x.symbol));
+  const isShared = (x) => sharedSymbols.has(x.symbol);
   return [
     { title: "Datos compartidos", analysis },
-    ...parts.map((p) => ({ title: p.title, analysis: p.analysis?.k == null && analysis.k != null ? { ...p.analysis, k: analysis.k } : p.analysis })),
+    ...parts.map((p) => {
+      const part = p.analysis?.k == null && analysis.k != null ? { ...p.analysis, k: analysis.k, confidence: analysis.confidence } : p.analysis;
+      if (![...(part?.quantities ?? []), ...(part?.derived ?? [])].some(isShared)) return { title: p.title, analysis: part };
+      const own = (list) => (list ?? []).filter((x) => !isShared(x));
+      return {
+        title: p.title,
+        analysis: { ...part, quantities: own(part.quantities), derived: own(part.derived) },
+        measured: part.quantities ?? [],
+        theoretical: part.derived ?? [],
+      };
+    }),
   ];
 }
 

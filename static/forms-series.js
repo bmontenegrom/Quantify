@@ -182,7 +182,7 @@ async function updateRegressionPreview() {
       .map((s) => s.analysis)
       .find((a) => a.regression || a.scatters?.length) ?? full;
     if (analysis.regression) {
-      container.innerHTML = `<h4>Vista previa del ajuste</h4>${regressionMarkup(analysis.regression, analysis.k)}`;
+      container.innerHTML = `<h4>Vista previa del ajuste</h4>${regressionMarkup(analysis.regression, analysis)}`;
       return;
     }
     const scatters = analysis.scatters ?? [];
@@ -196,7 +196,7 @@ async function updateRegressionPreview() {
         })
         .join("");
       const title = scatters.length > 1 ? "Vista previa de las curvas" : "Vista previa de la curva";
-      const derivedHtml = canReview(state.user) ? derivedBlockMarkup(analysis.derived ?? [], undefined, analysis.k) : "";
+      const derivedHtml = canReview(state.user) ? derivedBlockMarkup(analysis.derived ?? [], undefined, analysis) : "";
       container.innerHTML = `<h4>${title}</h4>${blocks}${derivedHtml}`;
     } else {
       container.innerHTML = "";
@@ -268,7 +268,7 @@ function sharedRowHtml(q) {
   if (q.is_given) {
     const uField = !hasUncertainty(q)
       ? ""
-      : `<label>Incertidumbre ${uLabel(q.given_k)}
+      : `<label>Incertidumbre ${uLabel({ k: q.given_k })}
             <div class="replica-input-wrap"><input class="measure-given-u" type="number" step="any" min="0" placeholder="U" />${unitSelectHtml(quantityUnits(q))}</div>
           </label>`;
     return `

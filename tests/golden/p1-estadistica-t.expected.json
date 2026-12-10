@@ -1,0 +1,214 @@
+{
+  "aggregates": [],
+  "confidence": 95.0,
+  "derived": [
+    {
+      "formula": "2*math::ln(2)/t_med",
+      "has_uncertainty": false,
+      "name": "Coeficiente de amortiguamiento",
+      "nu": null,
+      "symbol": "gamma",
+      "u": 0.0,
+      "u_expanded": 0.0,
+      "unit": "1/s",
+      "value": 0.014546635478697698
+    }
+  ],
+  "determinations": [
+    {
+      "derived": [
+        {
+          "formula": "pi*t_med/(T*math::ln(2))",
+          "has_uncertainty": false,
+          "name": "Factor de calidad",
+          "nu": null,
+          "symbol": "Q",
+          "u": 0.09349161081031315,
+          "u_expanded": 0.18324019004484934,
+          "unit": "",
+          "value": 215.22443645230533
+        },
+        {
+          "formula": "4*pi^2*L/T^2",
+          "has_uncertainty": true,
+          "name": "Aceleracion de gravedad",
+          "nu": 61.36528218760278,
+          "symbol": "g",
+          "u": 0.012984343064858163,
+          "u_expanded": 0.02596379862815063,
+          "unit": "m/s2",
+          "value": 9.80185493545634
+        }
+      ],
+      "label": "Operador 1",
+      "quantities": [
+        {
+          "name": "Periodo",
+          "result": {
+            "mean": 2.0069,
+            "n": 10,
+            "nu": 11.353248076876433,
+            "s": 0.002601281735350213,
+            "u_a": 0.0008225975119502012,
+            "u_b": 0.0002886751345948129,
+            "u_c": 0.0008717797887081317,
+            "u_expanded": 0.001918774377814418
+          },
+          "symbol": "T",
+          "unit": "s",
+          "values": [
+            2.006,
+            2.01,
+            2.003,
+            2.008,
+            2.011,
+            2.005,
+            2.007,
+            2.009,
+            2.004,
+            2.006
+          ]
+        }
+      ]
+    },
+    {
+      "derived": [
+        {
+          "formula": "pi*t_med/(T*math::ln(2))",
+          "has_uncertainty": false,
+          "name": "Factor de calidad",
+          "nu": null,
+          "symbol": "Q",
+          "u": 0.2075510559370859,
+          "u_expanded": 0.4067925945899465,
+          "unit": "",
+          "value": 215.2566139320899
+        },
+        {
+          "formula": "4*pi^2*L/T^2",
+          "has_uncertainty": true,
+          "name": "Aceleracion de gravedad",
+          "nu": 6.7371286466533995,
+          "symbol": "g",
+          "u": 0.021298624828975835,
+          "u_expanded": 0.052115857507111375,
+          "unit": "m/s2",
+          "value": 9.80478603911126
+        }
+      ],
+      "label": "Operador 2",
+      "quantities": [
+        {
+          "name": "Periodo",
+          "result": {
+            "mean": 2.0065999999999997,
+            "n": 5,
+            "nu": 4.184223011867909,
+            "s": 0.004277849927241515,
+            "u_a": 0.001913112646970911,
+            "u_b": 0.0002886751345948129,
+            "u_c": 0.0019347695814575386,
+            "u_expanded": 0.00537178153412337
+          },
+          "symbol": "T",
+          "unit": "s",
+          "values": [
+            2.012,
+            2.001,
+            2.009,
+            2.004,
+            2.007
+          ]
+        }
+      ]
+    },
+    {
+      "derived": [
+        {
+          "formula": "pi*t_med/(T*math::ln(2))",
+          "has_uncertainty": false,
+          "name": "Factor de calidad",
+          "symbol": "Q",
+          "u": null,
+          "u_expanded": null,
+          "unit": "",
+          "value": null
+        },
+        {
+          "formula": "4*pi^2*L/T^2",
+          "has_uncertainty": true,
+          "name": "Aceleracion de gravedad",
+          "symbol": "g",
+          "u": null,
+          "u_expanded": null,
+          "unit": "m/s2",
+          "value": null
+        }
+      ],
+      "label": "Operador 3",
+      "quantities": [
+        {
+          "name": "Periodo",
+          "result": {
+            "mean": 0.0,
+            "n": 0,
+            "s": 0.0,
+            "u_a": 0.0,
+            "u_b": 0.0002886751345948129,
+            "u_c": 0.0002886751345948129,
+            "u_expanded": 0.0005773502691896258
+          },
+          "symbol": "T",
+          "unit": "s",
+          "values": []
+        }
+      ]
+    }
+  ],
+  "point_results": [],
+  "quantities": [
+    {
+      "name": "Longitud del pendulo",
+      "result": {
+        "mean": 1.0,
+        "n": 1,
+        "nu": null,
+        "s": 0.0,
+        "u_a": 0.0,
+        "u_b": 0.001,
+        "u_c": 0.001,
+        "u_expanded": 0.001959963984540054
+      },
+      "symbol": "L",
+      "unit": "m",
+      "values": [
+        1.0
+      ]
+    },
+    {
+      "name": "Tiempo de semiamplitud (t1/2)",
+      "result": {
+        "mean": 95.3,
+        "n": 1,
+        "nu": null,
+        "s": 0.0,
+        "u_a": 0.0,
+        "u_b": 0.0,
+        "u_c": 0.0,
+        "u_expanded": 0.0
+      },
+      "symbol": "t_med",
+      "unit": "s",
+      "values": [
+        95.3
+      ]
+    }
+  ],
+  "regression": null,
+  "scatters": [],
+  "warnings": [
+    "Operador 3: La magnitud \"Periodo\" (T) no tiene lecturas cargadas.",
+    "Operador 3: El mensurando \"Factor de calidad\" (Q = pi*t_med/(T*math::ln(2))) no dio un valor finito; revisa la formula y las lecturas (p. ej. division por cero).",
+    "Operador 3: El mensurando \"Aceleracion de gravedad\" (g = 4*pi^2*L/T^2) no dio un valor finito; revisa la formula y las lecturas (p. ej. division por cero)."
+  ]
+}

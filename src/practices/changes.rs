@@ -129,16 +129,13 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
         }
     }
     let used = definition.parts.is_empty() || has_content(&definition.shared_view());
-    let k = |k: f64| super::Expansion {
-        mode: "k".into(),
-        k,
-    };
+    let default = crate::uncertainty::Coverage::K(crate::uncertainty::DEFAULT_K);
     normal.expansion =
-        (used && definition.k() != crate::uncertainty::DEFAULT_K).then(|| k(definition.k()));
+        (used && definition.coverage() != default).then(|| definition.coverage().into());
     for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
         part.expansion = definition
             .part_has_content(original)
-            .then(|| k(definition.part_view(original).k()));
+            .then(|| definition.part_view(original).coverage().into());
     }
     normal
 }
@@ -151,23 +148,55 @@ fn has_content(view: &PracticeDefinition) -> bool {
         && view.aggregates.is_empty())
 }
 
-fn k_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
-    let mut changes: Vec<String> = (published.k() != draft.k())
-        .then(|| "Cambia el factor de cobertura k".to_string())
-        .into_iter()
-        .collect();
-    for new in &draft.parts {
-        let Some(old) = published.parts.iter().find(|p| p.id == new.id) else {
+fn coverage_text(c: crate::uncertainty::Coverage) -> String {
+    let number = |x: f64| x.to_string().replace('.', ",");
+    match c {
+        crate::uncertainty::Coverage::K(k) => format!("k = {}", number(k)),
+        crate::uncertainty::Coverage::T(p) => format!("t {} %", number(p)),
+    }
+}
+
+fn k_changes(original: [&PracticeDefinition; 2], normal: [&PracticeDefinition; 2]) -> Vec<String> {
+    let [published, draft] = original;
+    let change = |from, to| format!("({} → {})", coverage_text(from), coverage_text(to));
+    let practice_changed = published.coverage() != draft.coverage();
+    let mut inherited = normal[0].expansion != normal[1].expansion;
+    let mut parts = Vec::new();
+    for new in &normal[1].parts {
+        let Some(old) = normal[0].parts.iter().find(|p| p.id == new.id) else {
             continue;
         };
-        if old.expansion != new.expansion {
-            changes.push(format!(
-                "Cambia el factor de cobertura k de la parte {}",
-                new.title
+        let find = |def: &PracticeDefinition| def.parts.iter().find(|p| p.id == new.id).cloned();
+        let (Some(old_part), Some(new_part)) = (find(published), find(draft)) else {
+            continue;
+        };
+        let (from, to) = (
+            published.part_view(&old_part).coverage(),
+            draft.part_view(&new_part).coverage(),
+        );
+        if old.expansion == new.expansion || from == to {
+            continue;
+        }
+        let own = [&old_part, &new_part]
+            .iter()
+            .any(|p| p.expansion.as_ref().is_some_and(super::Expansion::is_valid));
+        if own || !practice_changed {
+            parts.push(format!(
+                "Cambia la incertidumbre expandida de la parte {} {}",
+                new.title,
+                change(from, to)
             ));
+        } else {
+            inherited = true;
         }
     }
-    changes
+    let practice = (practice_changed && inherited).then(|| {
+        format!(
+            "Cambia la incertidumbre expandida {}",
+            change(published.coverage(), draft.coverage())
+        )
+    });
+    practice.into_iter().chain(parts).collect()
 }
 
 fn structure(definition: &PracticeDefinition) -> anyhow::Result<Value> {
@@ -267,6 +296,7 @@ fn list_changes(
     if (&published.x_formula, &published.y_formula) != (&draft.x_formula, &draft.y_formula) {
         changes.push("Cambian los ejes de la regresión".to_string());
     }
+    let original = [published, draft];
     let (published, draft) = (
         &without_determination_looks(published),
         &without_determination_looks(draft),
@@ -274,7 +304,7 @@ fn list_changes(
     if published.determinations != draft.determinations {
         changes.push("Cambian las determinaciones".to_string());
     }
-    changes.extend(k_changes(published, draft));
+    changes.extend(k_changes(original, [published, draft]));
     let without_k = |parts: &[super::PracticePart]| -> Vec<super::PracticePart> {
         parts
             .iter()

@@ -101,3 +101,116 @@ test("ν y ν_eff solo para quien revisa; ausente o NaN no muestra nada", async 
     state.user = null;
   }
 });
+
+test("en modo t el alumno ve U (t, p %) y ν; en modo k no ve ν", async () => {
+  const { state } = await import("../static/state.js");
+  const { derivedBlockMarkup } = await import("../static/analysis-compare.js");
+  const q = { symbol: "x", unit: "m", result: { n: 3, mean: 1, s: 0.1, u_a: 0.05, u_b: 0.01, u_c: 0.051, u_expanded: 0.1, nu: 2 } };
+  const d = { symbol: "g", unit: "", formula: "x", value: 9.8, u_expanded: 0.2, has_uncertainty: true, nu: 5.9 };
+  const t = { k: 2, confidence: 95, z: 1.96 };
+  try {
+    state.user = { role: "estudiante" };
+    const derived = derivedBlockMarkup([d, { ...d, symbol: "h", nu: undefined }], "M", t);
+    assert.ok(derived.includes("U (t, 95 %)") && derived.includes(">ν = 5<"), derived);
+    assert.equal(derived.match(/ν = /g).length, 1);
+    assert.ok(quantitiesTableMarkup([q], t).includes("<th>ν</th>"));
+    assert.ok(!derivedBlockMarkup([d], "M", { k: 2 }).includes("ν"));
+    assert.ok(!quantitiesTableMarkup([q], { k: 2 }).includes("<th>ν</th>"));
+  } finally {
+    state.user = null;
+  }
+});
+
+test("una parte en t con la práctica en k no repite lo compartido y compara con lo re-expandido", async () => {
+  globalThis.window ??= { addEventListener() {}, location: { hash: "" } };
+  globalThis.document ??= new Proxy({}, { get: () => () => null });
+  globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+  const { formAnalysisMarkup } = await import("../static/analysis.js");
+  const L = (u) => ({ symbol: "L", name: "L", unit: "m", result: { n: 3, mean: 1, s: 0.1, u_a: 0.05, u_b: 0, u_c: 0.1, u_expanded: u } });
+  const G = (u) => ({ symbol: "G", unit: "m", formula: "x", value: 1.1, u_expanded: u, has_uncertainty: true });
+  const analysis = {
+    k: 2,
+    quantities: [L(0.2)],
+    derived: [G(0.3)],
+    parts: [
+      {
+        title: "Parte A",
+        analysis: {
+          k: 2,
+          confidence: 95,
+          z: 1.96,
+          quantities: [L(0.25), { ...L(0.1), symbol: "T", name: "T" }],
+          derived: [G(0.35), { ...G(0.4), symbol: "H" }],
+        },
+      },
+    ],
+  };
+  const pairs = new Map([["G", { with: "L" }], ["H", { with: "L" }]]);
+  const [shared, part] = formAnalysisMarkup(analysis, pairs).split('<section class="analysis-part">').slice(1);
+  assert.ok(shared.includes("U (k = 2)") && shared.includes("<td>1,00 ± 0,20</td>"), shared);
+  assert.ok(part.includes("U (t, 95 %)"), part);
+  const row = "<strong>L</strong> <span class=\"submission-meta\">m</span></td>\n                <td>3</td>";
+  assert.ok(shared.includes(row) && !part.includes(row), part);
+  assert.ok(!part.includes("1,10 ± 0,35"), part);
+  const mvt = part.slice(part.indexOf("Medido vs teórico"));
+  assert.equal(mvt.match(/<tr>\s*<td class="directory-primary">/g).length, 1, mvt);
+  assert.ok(mvt.includes("<td>1,00 ± 0,25</td>") && mvt.includes("<td>1,1 ± 0,4</td>"), mvt);
+});
+
+test("con una parte en t, un resultado compartido se compara con el alumno una sola vez y con la U de la práctica", async () => {
+  globalThis.window ??= { addEventListener() {}, location: { hash: "" } };
+  globalThis.document ??= new Proxy({}, { get: () => () => null });
+  globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+  const { state } = await import("../static/state.js");
+  const { renderAnalysis } = await import("../static/analysis.js");
+  const d0 = (u) => ({ symbol: "d0", unit: "m", formula: "x", value: 1.1, u_expanded: u, has_uncertainty: true, is_final: true });
+  const submission = {
+    id: 1,
+    entry_mode: "form",
+    student_results: [{ symbol: "d0", value: 1.2, u_expanded: 0.3 }, { symbol: "h", value: 2, u_expanded: 0.1 }],
+    analysis: {
+      k: 2,
+      quantities: [],
+      derived: [d0(0.3)],
+      parts: [{ title: "Parte A", analysis: { k: 2, confidence: 95, z: 1.96, quantities: [], derived: [d0(0.35), { ...d0(0.4), symbol: "h", value: 2 }] } }],
+    },
+  };
+  const definition = { results: [{ symbol: "d0", name: "d0", is_final: true }], parts: [{ id: "a", title: "Parte A" }] };
+  const target = { innerHTML: "", classList: { remove() {} }, querySelector: () => null, querySelectorAll: () => [] };
+  try {
+    state.user = { role: "estudiante" };
+    renderAnalysis(target, submission, false, definition);
+  } finally {
+    state.user = null;
+  }
+  const tables = target.innerHTML.split("<h3>Comparación: tus cálculos vs automático").slice(1).map((t) => t.slice(0, t.indexOf("</table>")));
+  const d0Rows = tables.filter((t) => t.includes("<strong>d<sub>0</sub></strong>") || t.includes("<strong>d0</strong>"));
+  assert.equal(d0Rows.length, 1, target.innerHTML);
+  assert.ok(d0Rows[0].startsWith(" — Datos compartidos"), d0Rows[0]);
+  assert.ok(d0Rows[0].includes("U (k = 2)") && d0Rows[0].includes("1,1 ± 0,3"), d0Rows[0]);
+  assert.ok(!d0Rows[0].includes("0,35") && !d0Rows[0].includes("0,4"), d0Rows[0]);
+  const partTable = tables.find((t) => t.startsWith(" — Parte A"));
+  assert.ok(partTable && partTable.includes("U (t, 95 %)") && !partTable.includes("1,1 ± "), partTable);
+});
+
+test("con la misma cobertura, un teórico compartido emparejado con una magnitud de la parte aparece en la parte", async () => {
+  globalThis.window ??= { addEventListener() {}, location: { hash: "" } };
+  globalThis.document ??= new Proxy({}, { get: () => () => null });
+  globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+  const { formAnalysisMarkup } = await import("../static/analysis.js");
+  const Q = (symbol, u) => ({ symbol, name: symbol, unit: "m", result: { n: 3, mean: 1, s: 0.1, u_a: 0.05, u_b: 0, u_c: 0.1, u_expanded: u } });
+  const D = (symbol, u) => ({ symbol, unit: "m", formula: "x", value: 1.1, u_expanded: u, has_uncertainty: true });
+  const analysis = {
+    k: 2,
+    quantities: [Q("L", 0.2)],
+    derived: [D("G", 0.3), D("F", 0.5)],
+    parts: [{ title: "Parte A", analysis: { k: 2, quantities: [Q("T", 0.1)], derived: [] } }],
+  };
+  const pairs = new Map([["G", { with: "T" }], ["F", { with: "L" }]]);
+  const [shared, part] = formAnalysisMarkup(analysis, pairs).split('<section class="analysis-part">').slice(1);
+  const rows = (html) => (html.includes("Medido vs teórico") ? html.slice(html.indexOf("Medido vs teórico")).match(/<tr>\s*<td class="directory-primary">/g).length : 0);
+  assert.equal(rows(shared), 1, shared);
+  assert.equal(rows(part), 1, part);
+  assert.ok(part.includes("<td>1,00 ± 0,10</td>") && part.includes("<td>1,1 ± 0,3</td>"), part);
+  assert.ok(!part.includes("1,1 ± 0,5"), part);
+});

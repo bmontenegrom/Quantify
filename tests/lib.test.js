@@ -5,8 +5,7 @@ import {
   nuText,
   nuEffHtml,
   uLabel,
-  definitionK,
-  expandedWithK,
+  definitionExpansion,
   analysisSections,
   determinationsFor,
   symbolPart,
@@ -1196,40 +1195,66 @@ test("nuText redondea hacia abajo, null es ∞ y lo ausente o NaN no se muestra"
   assert.equal(nuText(92.99999999999999), "93");
   assert.equal(nuText(null), "∞");
   assert.equal(nuText(Infinity), "∞");
-  assert.equal(nuText(1e6), "1000000");
-  assert.equal(nuText(1e6 + 1), "∞");
+  assert.equal(nuText(1e5), "100000");
+  assert.equal(nuText(1e5 + 1), "∞");
   assert.equal(nuText(1e21), "∞");
   assert.equal(nuText(undefined), null);
   assert.equal(nuText("NaN"), null);
   assert.equal(nuEffHtml(undefined), "");
   assert.ok(nuEffHtml(12.4).includes("ν_eff = 12"));
+  assert.ok(nuEffHtml(12.4, "ν").includes(">ν = 12<"));
 });
 
-test("uLabel muestra el k con coma decimal y cae a 2 si falta", () => {
-  assert.equal(uLabel(2), "U (k = 2)");
-  assert.equal(uLabel(1.96), "U (k = 1,96)");
-  assert.equal(uLabel(1.234567), "U (k = 1,234567)");
+test("uLabel muestra el k con coma decimal, cae a 2 si falta, y en modo t el nivel", () => {
+  assert.equal(uLabel({ k: 2 }), "U (k = 2)");
+  assert.equal(uLabel({ k: 1.96 }), "U (k = 1,96)");
+  assert.equal(uLabel({ k: 1.234567 }), "U (k = 1,234567)");
   assert.equal(uLabel(undefined), "U (k = 2)");
-  assert.equal(uLabel(NaN), "U (k = 2)");
+  assert.equal(uLabel({ k: NaN }), "U (k = 2)");
+  assert.equal(uLabel({ k: 2, confidence: 95 }), "U (t, 95 %)");
+  assert.equal(uLabel({ k: 2, confidence: 95.45 }), "U (t, 95,45 %)");
 });
 
-test("definitionK usa el k de la parte, si no el de la práctica, si no 2", () => {
-  const def = { expansion: { mode: "k", k: 3 }, parts: [{ id: "a", expansion: { mode: "k", k: 1.5 } }, { id: "b" }] };
-  assert.equal(definitionK(def, "a"), 1.5);
-  assert.equal(definitionK(def, "b"), 3);
-  assert.equal(definitionK(def), 3);
-  assert.equal(definitionK({}), 2);
+test("definitionExpansion usa la de la parte, si no la de la práctica, si no k = 2", () => {
+  const def = {
+    expansion: { mode: "k", k: 3 },
+    parts: [{ id: "a", expansion: { mode: "k", k: 1.5 } }, { id: "b" }, { id: "c", expansion: { mode: "t", confidence: 99 } }],
+  };
+  assert.deepEqual(definitionExpansion(def, "a"), { k: 1.5 });
+  assert.deepEqual(definitionExpansion(def, "b"), { k: 3 });
+  assert.deepEqual(definitionExpansion(def, "c"), { k: 2, confidence: 99 });
+  assert.deepEqual(definitionExpansion(def), { k: 3 });
+  assert.deepEqual(definitionExpansion({}), { k: 2 });
+  const t = { expansion: { mode: "t", confidence: 95 }, parts: [{ id: "a" }] };
+  assert.equal(uLabel(definitionExpansion(t, "a")), "U (t, 95 %)");
+});
+
+test("analysisSections saca de la parte lo compartido re-expandido y lo deja para comparar", () => {
+  const shared = { symbol: "L", result: { u_expanded: 0.2 } };
+  const again = { symbol: "L", result: { u_expanded: 0.25 } };
+  const own = { symbol: "T" };
+  const [, a, b] = analysisSections({
+    k: 2,
+    quantities: [shared],
+    derived: [{ symbol: "g" }],
+    parts: [
+      { title: "A", analysis: { k: 2, confidence: 95, quantities: [again, own], derived: [{ symbol: "g", u_expanded: 1 }, { symbol: "h" }] } },
+      { title: "B", analysis: { k: 2, quantities: [own], derived: [{ symbol: "h" }] } },
+    ],
+  });
+  assert.deepEqual(a.analysis.quantities, [own]);
+  assert.deepEqual(a.analysis.derived, [{ symbol: "h" }]);
+  assert.deepEqual(a.measured, [again, own]);
+  assert.equal(a.theoretical[0].u_expanded, 1);
+  assert.equal(b.measured, undefined);
+  assert.deepEqual(b.analysis.quantities, [own]);
 });
 
 test("analysisSections hereda el k del análisis en las partes que no lo traen", () => {
   const [, a, b] = analysisSections({ k: 3, parts: [{ title: "A", analysis: {} }, { title: "B", analysis: { k: 1.5 } }] });
   assert.equal(a.analysis.k, 3);
   assert.equal(b.analysis.k, 1.5);
-});
-
-test("expandedWithK reexpande las compartidas con el k de la parte (práctica k = 2, parte k = 3)", () => {
-  const q = (u_c, u_expanded) => ({ symbol: "x", result: { mean: 1, u_c, u_expanded } });
-  const [a, b] = expandedWithK([q(0.1, 0.2), q(0.1, null)], 3);
-  assert.ok(Math.abs(a.result.u_expanded - 0.3) < 1e-12);
-  assert.equal(b.result.u_expanded, null);
+  const [, c, d] = analysisSections({ k: 2, confidence: 95, parts: [{ title: "C", analysis: {} }, { title: "D", analysis: { k: 3 } }] });
+  assert.equal(c.analysis.confidence, 95);
+  assert.equal(d.analysis.confidence, undefined);
 });

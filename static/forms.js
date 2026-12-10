@@ -8,7 +8,7 @@ import {
 import { fetchJson, postJson, deleteJson } from "./api.js";
 import { showToast, showError } from "./toast.js";
 import {
-  uLabel, definitionK,
+  uLabel, definitionExpansion,
   escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, canReview,
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
@@ -398,7 +398,7 @@ function quantityRowRenderer(definition, instruments, draft) {
     if (q.is_given) {
       const uField = !hasUncertainty(q)
         ? ""
-        : `<label>Incertidumbre ${uLabel(q.given_k)}
+        : `<label>Incertidumbre ${uLabel({ k: q.given_k })}
               <div class="replica-input-wrap">
                 <input class="measure-given-u" type="number" step="any" min="0" placeholder="U" />
                 ${unitSelectHtml(quantityUnits(q))}
@@ -465,7 +465,7 @@ function quantityRowRenderer(definition, instruments, draft) {
       .join("");
     const sharedU = !hasUncertainty(q)
       ? ""
-      : `<label>Incertidumbre ${uLabel(q.given_k)}, la misma en todas
+      : `<label>Incertidumbre ${uLabel({ k: q.given_k })}, la misma en todas
           <div class="replica-input-wrap">
             <input class="measure-given-u" type="number" step="any" min="0" placeholder="U" />
             ${unitSelectHtml(quantityUnits(q))}
@@ -601,7 +601,7 @@ export function finalResultRowHtml(r, sectionId) {
   const uField = !hasUncertainty(r)
     ? ""
     : `
-        <label>Incertidumbre ${uLabel(definitionK(state.practiceForm?.definition, part))}
+        <label>Incertidumbre ${uLabel(definitionExpansion(state.practiceForm?.definition, part))}
           <div class="replica-input-wrap">
             <input class="final-result-u" type="number" step="any" min="0" placeholder="U" />
             ${unitSelectHtml(inputUnits(r.base ?? r.symbol, r.unit))}

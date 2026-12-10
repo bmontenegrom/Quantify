@@ -35,7 +35,7 @@ test("regressionMarkup con U solo por las compartidas igual dice cuál es", () =
 });
 
 test("regressionMarkup expande pendiente y ordenada con el k del análisis", () => {
-  const html = regressionMarkup(base, 3);
+  const html = regressionMarkup(base, { k: 3 });
   assert.ok(html.includes("2,0 ± 0,3"), html);
   assert.ok(html.includes("1,0 ± 0,6"), html);
   assert.equal(html.match(/± U \(k = 3\)/g).length, 2);
@@ -57,4 +57,22 @@ test("regressionMarkup muestra ν_eff del ajuste y del total solo a quien revisa
   } finally {
     state.user = null;
   }
+});
+
+test("regressionMarkup en modo t usa las U del motor, muestra ν a todos y las barras con z", () => {
+  const reg = {
+    ...base,
+    u_slope_expanded: 0.43,
+    u_intercept_expanded: 0.86,
+    nu_slope: 1,
+    u_points: [[0, 0.1], [0, 0.1], [0, 0.1]],
+  };
+  const html = regressionMarkup(reg, { k: 2, confidence: 95, z: 1.96 });
+  assert.ok(html.includes("2,0 ± 0,4"), html);
+  assert.ok(html.includes("1,0 ± 0,9"), html);
+  assert.equal(html.match(/± U \(t, 95 %\)/g).length, 2);
+  assert.ok(html.includes(">ν = 1<"), html);
+  assert.ok(html.includes("Barras de error: ± U (95 %, ν = ∞)."), html);
+  const k = regressionMarkup({ ...base, u_points: reg.u_points }, { k: 3 });
+  assert.ok(k.includes("2,0 ± 0,3") && k.includes("Barras de error: ± U (k = 3)."), k);
 });

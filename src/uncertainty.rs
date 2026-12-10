@@ -2,6 +2,78 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_K: f64 = 2.0;
 
+pub const CONFIDENCE_LEVELS: [f64; 5] = [68.27, 90.0, 95.0, 95.45, 99.0];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Coverage {
+    K(f64),
+    T(f64),
+}
+
+impl Coverage {
+    /// El factor que expande u con ν grados de libertad: k, o t(⌊ν⌋, p) como la GUM; `None` si ν no sirve para t.
+    ///
+    /// ```
+    /// use quantify::uncertainty::Coverage;
+    /// assert_eq!(Coverage::K(3.0).factor(f64::NAN), Some(3.0));
+    /// assert!((Coverage::T(95.0).factor(4.18).unwrap() - 2.7764).abs() < 1e-4);
+    /// assert_eq!(Coverage::T(95.0).factor(f64::NAN), None);
+    /// ```
+    pub fn factor(self, nu: f64) -> Option<f64> {
+        match self {
+            Coverage::K(k) => Some(k),
+            Coverage::T(p) => student_t(nu, p),
+        }
+    }
+
+    /// El factor de las barras de error: k, o el cuantil normal del nivel.
+    ///
+    /// ```
+    /// use quantify::uncertainty::Coverage;
+    /// assert_eq!(Coverage::K(2.5).z(), 2.5);
+    /// assert!((Coverage::T(95.0).z() - 1.959964).abs() < 1e-6);
+    /// ```
+    pub fn z(self) -> f64 {
+        match self {
+            Coverage::K(k) => k,
+            Coverage::T(p) => student_t(f64::INFINITY, p).unwrap_or(DEFAULT_K),
+        }
+    }
+
+    pub fn confidence(self) -> Option<f64> {
+        match self {
+            Coverage::K(_) => None,
+            Coverage::T(p) => Some(p),
+        }
+    }
+
+    pub fn k(self) -> f64 {
+        match self {
+            Coverage::K(k) => k,
+            Coverage::T(_) => DEFAULT_K,
+        }
+    }
+}
+
+impl From<f64> for Coverage {
+    fn from(k: f64) -> Self {
+        Coverage::K(k)
+    }
+}
+
+const NORMAL_NU: f64 = 1e5;
+
+fn student_t(nu: f64, confidence: f64) -> Option<f64> {
+    use statrs::distribution::{ContinuousCDF, Normal, StudentsT};
+    let q = (1.0 + confidence / 100.0) / 2.0;
+    if nu > NORMAL_NU {
+        return Normal::new(0.0, 1.0).ok().map(|d| d.inverse_cdf(q));
+    }
+    StudentsT::new(0.0, 1.0, (nu + 1e-9).floor())
+        .ok()
+        .map(|d| d.inverse_cdf(q))
+}
+
 const MANUFACTURER_K: f64 = 2.0;
 
 const SQRT_3: f64 = 1.732_050_807_568_877_2;
@@ -488,6 +560,37 @@ mod tests {
         assert!(measured_given(10.0, f64::NAN, 2.0).nu.is_nan());
         assert!(measured_given(10.0, 2.0, 0.0).nu.is_nan());
         assert!(measured_given(f64::NAN, 0.0, 2.0).nu.is_nan());
+    }
+
+    #[test]
+    fn student_t_matches_the_table() {
+        let t = |nu| Coverage::T(95.0).factor(nu).unwrap();
+        assert!(close(t(4.0), 2.7764, 1e-4));
+        assert!(close(t(10.0), 2.2281, 1e-4));
+        assert!(close(t(1.0), 12.706, 1e-3));
+        assert!(close(t(f64::INFINITY), 1.959964, 1e-6));
+        assert_eq!(t(2.9), t(2.0));
+        assert_eq!(t(3.0 - 1e-12), t(3.0));
+        assert_eq!(Coverage::T(95.0).factor(0.5), None);
+        assert_eq!(t(100000.5), Coverage::T(95.0).z());
+        assert!(close(Coverage::T(68.27).z(), 1.0, 1e-3));
+        assert!(close(Coverage::T(95.45).z(), 2.0, 1e-3));
+        assert_eq!(Coverage::T(95.0).factor(0.0), None);
+        assert!(close(t(1e3), 1.962339, 1e-6));
+        assert!(close(t(5e4), 1.960011, 1e-6));
+        assert!(close(t(99999.0), 1.959988, 1e-5));
+        for nu in [1e5, 1e7, 1e12, 1e60, f64::MAX] {
+            assert!(close(t(nu), 1.959964, 1e-4), "{nu}");
+        }
+        assert!(close(
+            Coverage::T(99.0).factor(2e6).unwrap(),
+            2.575829,
+            1e-5
+        ));
+        let same = measured_with(&[0.1, 0.1, 0.1], DEFAULT_K, |_| 0.01);
+        assert!(same.nu > 1e30, "{}", same.nu);
+        assert!(close(t(same.nu), 1.959964, 1e-6));
+        assert_eq!(Coverage::T(95.0).k(), DEFAULT_K);
     }
 
     #[test]

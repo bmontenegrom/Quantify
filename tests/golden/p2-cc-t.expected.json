@@ -1,0 +1,548 @@
+{
+  "aggregates": [],
+  "confidence": 95.0,
+  "derived": [],
+  "parts": [
+    {
+      "analysis": {
+        "aggregates": [],
+        "confidence": 95.0,
+        "derived": [
+          {
+            "formula": "Vg_s / (R1 + R2 + R3 + RA_s)",
+            "has_uncertainty": true,
+            "name": "Corriente teorica",
+            "nu": null,
+            "symbol": "I_s",
+            "u": 8.947229252480356e-6,
+            "u_expanded": 0.000017536247096284727,
+            "unit": "A",
+            "value": 0.0015365703749231714
+          },
+          {
+            "formula": "Vg_s * R1 / (R1 + R2 + R3 + RA_s)",
+            "has_uncertainty": true,
+            "name": "Voltaje teorico en R1",
+            "nu": null,
+            "symbol": "VR1_s_t",
+            "u": 0.010978391384890915,
+            "u_expanded": 0.021517251722570997,
+            "unit": "V",
+            "value": 1.533497234173325
+          },
+          {
+            "formula": "Vg_s * R2 / (R1 + R2 + R3 + RA_s)",
+            "has_uncertainty": true,
+            "name": "Voltaje teorico en R2",
+            "nu": null,
+            "symbol": "VR2_s_t",
+            "u": 0.025605564019796145,
+            "u_expanded": 0.05018598328263509,
+            "unit": "V",
+            "value": 3.3650891210817457
+          },
+          {
+            "formula": "Vg_s * R3 / (R1 + R2 + R3 + RA_s)",
+            "has_uncertainty": true,
+            "name": "Voltaje teorico en R3",
+            "nu": null,
+            "symbol": "VR3_s_t",
+            "u": 0.02924247069673683,
+            "u_expanded": 0.057314189384572084,
+            "unit": "V",
+            "value": 5.086047940995698
+          }
+        ],
+        "point_results": [],
+        "quantities": [
+          {
+            "name": "Voltaje de la fuente",
+            "result": {
+              "mean": 10.0,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.035,
+              "u_c": 0.035,
+              "u_expanded": 0.0685987394589019
+            },
+            "symbol": "Vg_s",
+            "unit": "V",
+            "values": [
+              10.0
+            ]
+          },
+          {
+            "name": "Resistencia interna del amperimetro",
+            "result": {
+              "mean": 10.0,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.5,
+              "u_c": 0.5,
+              "u_expanded": 0.9799819922700269
+            },
+            "symbol": "RA_s",
+            "unit": "ohm",
+            "values": [
+              10.0
+            ]
+          },
+          {
+            "name": "Voltaje medido en R1",
+            "result": {
+              "mean": 1.536,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.0048400000000000006,
+              "u_c": 0.0048400000000000006,
+              "u_expanded": 0.009486225685173861
+            },
+            "symbol": "VR1_s",
+            "unit": "V",
+            "values": [
+              1.536
+            ]
+          },
+          {
+            "name": "Voltaje medido en R2",
+            "result": {
+              "mean": 3.379,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.0184475,
+              "u_c": 0.0184475,
+              "u_expanded": 0.03615643560480264
+            },
+            "symbol": "VR2_s",
+            "unit": "V",
+            "values": [
+              3.379
+            ]
+          },
+          {
+            "name": "Voltaje medido en R3",
+            "result": {
+              "mean": 5.069,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.022672499999999998,
+              "u_c": 0.022672499999999998,
+              "u_expanded": 0.04443728343948437
+            },
+            "symbol": "VR3_s",
+            "unit": "V",
+            "values": [
+              5.069
+            ]
+          }
+        ],
+        "regression": null,
+        "scatters": [],
+        "warnings": []
+      },
+      "analysis_kind": "estadistico",
+      "part_id": "p2-cc-serie",
+      "title": "Serie"
+    },
+    {
+      "analysis": {
+        "aggregates": [],
+        "confidence": 95.0,
+        "derived": [
+          {
+            "formula": "R1 + RA_p + R2*R3/(R2+R3)",
+            "has_uncertainty": true,
+            "name": "Resistencia equivalente",
+            "nu": null,
+            "symbol": "Req",
+            "u": 9.214845280448115,
+            "u_expanded": 18.060764872787196,
+            "unit": "ohm",
+            "value": 2325.981818181818
+          },
+          {
+            "formula": "Vg_p / (R1 + RA_p + R2*R3/(R2+R3))",
+            "has_uncertainty": true,
+            "name": "Corriente teorica",
+            "nu": null,
+            "symbol": "I_p",
+            "u": 0.00002272722144208665,
+            "u_expanded": 0.0000445445354951563,
+            "unit": "A",
+            "value": 0.00429925974564016
+          },
+          {
+            "formula": "Vg_p * R1 / (R1 + RA_p + R2*R3/(R2+R3))",
+            "has_uncertainty": true,
+            "name": "Voltaje teorico en R1",
+            "nu": null,
+            "symbol": "VR1_p_t",
+            "u": 0.024079217930827526,
+            "u_expanded": 0.047194399920313025,
+            "unit": "V",
+            "value": 4.290661226148879
+          },
+          {
+            "formula": "Vg_p * (R2*R3/(R2+R3)) / (R1 + RA_p + R2*R3/(R2+R3))",
+            "has_uncertainty": true,
+            "name": "Voltaje teorico en R2",
+            "nu": null,
+            "symbol": "VR2_p_t",
+            "u": 0.027387593996880042,
+            "u_expanded": 0.053678697857090264,
+            "unit": "V",
+            "value": 5.666346176394719
+          },
+          {
+            "formula": "Vg_p * (R2*R3/(R2+R3)) / (R1 + RA_p + R2*R3/(R2+R3))",
+            "has_uncertainty": true,
+            "name": "Voltaje teorico en R3",
+            "nu": null,
+            "symbol": "VR3_p_t",
+            "u": 0.027387593996880042,
+            "u_expanded": 0.053678697857090264,
+            "unit": "V",
+            "value": 5.666346176394719
+          }
+        ],
+        "point_results": [],
+        "quantities": [
+          {
+            "name": "Voltaje de la fuente",
+            "result": {
+              "mean": 10.0,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.035,
+              "u_c": 0.035,
+              "u_expanded": 0.0685987394589019
+            },
+            "symbol": "Vg_p",
+            "unit": "V",
+            "values": [
+              10.0
+            ]
+          },
+          {
+            "name": "Resistencia interna del amperimetro",
+            "result": {
+              "mean": 10.0,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.5,
+              "u_c": 0.5,
+              "u_expanded": 0.9799819922700269
+            },
+            "symbol": "RA_p",
+            "unit": "ohm",
+            "values": [
+              10.0
+            ]
+          },
+          {
+            "name": "Voltaje medido en R1",
+            "result": {
+              "mean": 4.292,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.02073,
+              "u_c": 0.02073,
+              "u_expanded": 0.040630053399515316
+            },
+            "symbol": "VR1_p",
+            "unit": "V",
+            "values": [
+              4.292
+            ]
+          },
+          {
+            "name": "Voltaje medido en R2",
+            "result": {
+              "mean": 5.665,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.0241625,
+              "u_c": 0.0241625,
+              "u_expanded": 0.04735762977644905
+            },
+            "symbol": "VR2_p",
+            "unit": "V",
+            "values": [
+              5.665
+            ]
+          },
+          {
+            "name": "Voltaje medido en R3",
+            "result": {
+              "mean": 5.665,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.0241625,
+              "u_c": 0.0241625,
+              "u_expanded": 0.04735762977644905
+            },
+            "symbol": "VR3_p",
+            "unit": "V",
+            "values": [
+              5.665
+            ]
+          }
+        ],
+        "regression": null,
+        "scatters": [],
+        "warnings": []
+      },
+      "analysis_kind": "estadistico",
+      "part_id": "p2-cc-paralelo",
+      "title": "Paralelo"
+    },
+    {
+      "analysis": {
+        "aggregates": [],
+        "confidence": 95.0,
+        "derived": [
+          {
+            "formula": "RA_c + R2*R3/(R2+R3)",
+            "has_uncertainty": false,
+            "name": "Resistencia de maxima transferencia teorica (Rth)",
+            "nu": null,
+            "symbol": "RP_max_t",
+            "u": 7.745534813206697,
+            "u_expanded": 15.1809692748863,
+            "unit": "ohm",
+            "value": 1327.9818181818182
+          },
+          {
+            "formula": "Vg_c*Vg_c/(4*(RA_c + R2*R3/(R2+R3)))",
+            "has_uncertainty": false,
+            "name": "Potencia maxima teorica",
+            "nu": null,
+            "symbol": "P_max_t",
+            "u": 0.00005047452507248907,
+            "u_expanded": 0.00009892825127884253,
+            "unit": "W",
+            "value": 0.004706389736989827
+          },
+          {
+            "formula": "P_max",
+            "has_uncertainty": false,
+            "name": "Potencia maxima experimental (de la tabla)",
+            "nu": null,
+            "symbol": "P_max_e",
+            "u": 0.0,
+            "u_expanded": 0.0,
+            "unit": "W",
+            "value": 0.0046834335
+          },
+          {
+            "formula": "R_at_P_max",
+            "has_uncertainty": false,
+            "name": "Resistencia de maxima transferencia experimental",
+            "nu": null,
+            "symbol": "RP_max_e",
+            "u": 0.0,
+            "u_expanded": 0.0,
+            "unit": "ohm",
+            "value": 1500.0
+          }
+        ],
+        "intermediates": [
+          {
+            "name": "Potencia disipada en R",
+            "nu": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "symbol": "P",
+            "u": [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "u_expanded": [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "unit": "W",
+            "values": [
+              0.0021359648000000005,
+              0.003731912,
+              0.004605315999999999,
+              0.0046834335,
+              0.0045120080000000005,
+              0.004002075
+            ]
+          }
+        ],
+        "point_results": [],
+        "quantities": [
+          {
+            "name": "Voltaje de la fuente",
+            "result": {
+              "mean": 5.0,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.0225,
+              "u_c": 0.0225,
+              "u_expanded": 0.04409918965215121
+            },
+            "symbol": "Vg_c",
+            "unit": "V",
+            "values": [
+              5.0
+            ]
+          },
+          {
+            "name": "Resistencia interna del amperimetro",
+            "result": {
+              "mean": 10.0,
+              "n": 1,
+              "nu": null,
+              "s": 0.0,
+              "u_a": 0.0,
+              "u_b": 0.5,
+              "u_c": 0.5,
+              "u_expanded": 0.9799819922700269
+            },
+            "symbol": "RA_c",
+            "unit": "ohm",
+            "values": [
+              10.0
+            ]
+          }
+        ],
+        "regression": null,
+        "scatters": [
+          {
+            "points": [
+              [
+                200.0,
+                0.0021359648000000005
+              ],
+              [
+                500.0,
+                0.003731912
+              ],
+              [
+                1000.0,
+                0.004605315999999999
+              ],
+              [
+                1500.0,
+                0.0046834335
+              ],
+              [
+                2000.0,
+                0.0045120080000000005
+              ],
+              [
+                3000.0,
+                0.004002075
+              ]
+            ],
+            "x_label": "R",
+            "x_log": false,
+            "y_label": "P"
+          }
+        ],
+        "warnings": []
+      },
+      "analysis_kind": "curva",
+      "part_id": "p2-cc-potencia",
+      "title": "Curva de potencia"
+    }
+  ],
+  "point_results": [],
+  "quantities": [
+    {
+      "name": "Resistencia R1 (compartida)",
+      "result": {
+        "mean": 998.0,
+        "n": 1,
+        "nu": null,
+        "s": 0.0,
+        "u_a": 0.0,
+        "u_b": 4.992,
+        "u_c": 4.992,
+        "u_expanded": 9.78414021082395
+      },
+      "symbol": "R1",
+      "unit": "ohm",
+      "values": [
+        998.0
+      ]
+    },
+    {
+      "name": "Resistencia R2 (compartida)",
+      "result": {
+        "mean": 2190.0,
+        "n": 1,
+        "nu": null,
+        "s": 0.0,
+        "u_a": 0.0,
+        "u_b": 18.759999999999998,
+        "u_c": 18.759999999999998,
+        "u_expanded": 36.76892434997141
+      },
+      "symbol": "R2",
+      "unit": "ohm",
+      "values": [
+        2190.0
+      ]
+    },
+    {
+      "name": "Resistencia R3 (compartida)",
+      "result": {
+        "mean": 3310.0,
+        "n": 1,
+        "nu": null,
+        "s": 0.0,
+        "u_a": 0.0,
+        "u_b": 23.240000000000002,
+        "u_c": 23.240000000000002,
+        "u_expanded": 45.549563000710855
+      },
+      "symbol": "R3",
+      "unit": "ohm",
+      "values": [
+        3310.0
+      ]
+    }
+  ],
+  "regression": null,
+  "scatters": [],
+  "warnings": []
+}

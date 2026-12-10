@@ -4427,12 +4427,7 @@ async fn a_fixed_given_uses_the_definition_and_ignores_the_client() {
 
 #[test]
 fn aggregates_belong_to_the_series_part_and_use_its_k() {
-    let k = |k| {
-        Some(Expansion {
-            mode: "k".into(),
-            k,
-        })
-    };
+    let k = |k| Some(Expansion::from(crate::uncertainty::Coverage::K(k)));
     let def = PracticeDefinition {
         analysis_kind: Some("regresion_lineal".into()),
         expansion: k(2.0),
@@ -4459,5 +4454,38 @@ fn aggregates_belong_to_the_series_part_and_use_its_k() {
     let part = def.resolved().symbol_parts.get("g_med").cloned();
     assert_eq!(part.as_deref(), Some("serie"));
     let serie = def.parts.iter().find(|p| p.id == "serie").unwrap();
-    assert_eq!(def.part_view(serie).k(), 3.0);
+    assert_eq!(def.part_view(serie).coverage().k(), 3.0);
+}
+
+#[tokio::test]
+async fn a_template_keeps_student_t_and_rejects_an_unknown_level() {
+    let (pool, _dir) = setup().await;
+    let t = |p| Expansion::from(crate::uncertainty::Coverage::T(p));
+    let def = definition(&pool, "p3-relajacion").await.unwrap().unwrap();
+    set_expansion(&pool, "p3-relajacion", None, Some(&t(95.0)))
+        .await
+        .unwrap();
+    set_expansion(
+        &pool,
+        "p3-relajacion",
+        Some(&def.parts[1].id),
+        Some(&t(99.0)),
+    )
+    .await
+    .unwrap();
+    let exported = export_template(&pool, "p3-relajacion", ExportSource::Borrador)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(exported.expansion, Some(t(95.0)));
+    let copy = import_template(&pool, &exported, "u1").await.unwrap();
+    let copied = definition(&pool, &copy.id).await.unwrap().unwrap();
+    assert_eq!(copied.expansion, Some(t(95.0)));
+    assert_eq!(copied.parts[0].expansion, None);
+    assert_eq!(copied.parts[1].expansion, Some(t(99.0)));
+
+    let mut invalid = exported;
+    invalid.parts[0].expansion = Some(t(97.0));
+    assert!(check_template(&invalid).unwrap_err().contains("68,27 %"));
+    assert!(import_template(&pool, &invalid, "u1").await.is_err());
 }

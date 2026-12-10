@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { uLabel, kOf, expandedWithK, definitionK, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
@@ -38,7 +38,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
             studentResults,
             tolerances,
             title,
-            analysis.k,
+            analysis,
           );
           for (const [k, det] of (analysis.determinations ?? []).entries()) {
             const suffix = `#${k + 1}`;
@@ -47,7 +47,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
               .filter((s) => s.symbol.endsWith(suffix) && own.has(s.symbol.slice(0, -suffix.length)))
               .map((s) => ({ ...s, symbol: s.symbol.slice(0, -suffix.length) }));
             if (mine.length) {
-              body += comparisonMarkup(det.derived ?? [], mine, tolerances, title ? `${title} — ${det.label}` : det.label, analysis.k);
+              body += comparisonMarkup(det.derived ?? [], mine, tolerances, title ? `${title} — ${det.label}` : det.label, analysis);
             }
           }
           body += pointResultsComparisonMarkup(analysis, studentResults, title);
@@ -200,8 +200,13 @@ export function formAnalysisMarkup(analysis, pairs) {
   if (sections.length === 1) return singleAnalysisMarkup(analysis, pairs);
   const [shared, ...parts] = sections;
   const sharedQuantities = shared.analysis.quantities ?? [];
-  const partShared = (s) =>
-    kOf(s.analysis.k) === kOf(shared.analysis.k) ? sharedQuantities : expandedWithK(sharedQuantities, s.analysis.k);
+  const sharedMeasured = new Set(sharedQuantities.map((q) => q.symbol));
+  const sharedDerived = shared.analysis.derived ?? [];
+  const sharedTheoretical = new Set(sharedDerived.map((d) => d.symbol));
+  const theoretical = (s) =>
+    (s.theoretical ?? [...sharedDerived, ...(s.analysis.derived ?? [])]).filter(
+      (d) => !(sharedTheoretical.has(d.symbol) && sharedMeasured.has(pairs.get(d.symbol)?.with)),
+    );
   const sharedHasData =
     (shared.analysis.quantities?.length ?? 0) + (shared.analysis.derived?.length ?? 0) > 0;
   return [...(sharedHasData ? [shared] : []), ...parts]
@@ -209,26 +214,25 @@ export function formAnalysisMarkup(analysis, pairs) {
       (s) => `
       <section class="analysis-part">
         <h3 class="analysis-part-title">${escapeHtml(s.title)}</h3>
-        ${singleAnalysisMarkup(s.analysis, pairs, s === shared ? sharedQuantities : [...partShared(s), ...(s.analysis.quantities ?? [])])}
+        ${s === shared ? singleAnalysisMarkup(s.analysis, pairs) : singleAnalysisMarkup(s.analysis, pairs, s.measured ?? [...sharedQuantities, ...(s.analysis.quantities ?? [])], theoretical(s))}
       </section>`,
     )
     .join("") + (sharedHasData ? "" : renderWarnings(shared.analysis.warnings ?? []));
 }
 
-function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ?? []) {
+function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ?? [], theoretical = analysis.derived ?? []) {
   const quantities = analysis.quantities ?? [];
   const derived = analysis.derived ?? [];
-  const k = analysis.k;
-  const quantitiesTable = quantitiesTableMarkup(quantities, k);
-  const derivedBlock = derivedBlockMarkup(derived, undefined, k);
+  const quantitiesTable = quantitiesTableMarkup(quantities, analysis);
+  const derivedBlock = derivedBlockMarkup(derived, undefined, analysis);
 
   if (analysis.regression) {
     return `
       <h3>Ajuste lineal</h3>
-      ${regressionMarkup(analysis.regression, k)}
+      ${regressionMarkup(analysis.regression, analysis)}
       ${derivedBlock}
-      ${pointResultsMarkup([...(analysis.intermediates ?? []), ...(analysis.point_results ?? [])], k)}
-      ${aggregatesMarkup(analysis.aggregates ?? [], k)}
+      ${pointResultsMarkup([...(analysis.intermediates ?? []), ...(analysis.point_results ?? [])], analysis)}
+      ${aggregatesMarkup(analysis.aggregates ?? [], analysis)}
       ${renderWarnings(analysis.warnings ?? [])}
     `;
   }
@@ -250,10 +254,10 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
     return `
       <h3>${title}</h3>
       ${blocks}
-      ${pointResultsMarkup(analysis.intermediates ?? [], k)}
+      ${pointResultsMarkup(analysis.intermediates ?? [], analysis)}
       ${quantitiesSection}
       ${derivedBlock}
-      ${measuredVsTheoreticalMarkup(measured, derived, pairs, k)}
+      ${measuredVsTheoreticalMarkup(measured, theoretical, pairs, analysis)}
       ${renderWarnings(analysis.warnings ?? [])}
     `;
   }
@@ -263,9 +267,9 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
       (det) => `
         <section class="operator-result panel">
           <h4>${escapeHtml(det.label)}</h4>
-          ${quantitiesTableMarkup(det.quantities ?? [], k)}
-          ${derivedBlockMarkup(det.derived ?? [], "", k)}
-          ${measuredVsTheoreticalMarkup([...measured, ...(det.quantities ?? [])], det.derived ?? [], pairs, k)}
+          ${quantitiesTableMarkup(det.quantities ?? [], analysis)}
+          ${derivedBlockMarkup(det.derived ?? [], "", analysis)}
+          ${measuredVsTheoreticalMarkup([...measured, ...(det.quantities ?? [])], det.derived ?? [], pairs, analysis)}
         </section>`,
     )
     .join("");
@@ -275,7 +279,7 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
     ${quantities.length || !determinationBlocks ? quantitiesTable : ""}
     ${determinationBlocks}
     ${derivedBlock}
-    ${measuredVsTheoreticalMarkup(measured, derived, pairs, k)}
+    ${measuredVsTheoreticalMarkup(measured, theoretical, pairs, analysis)}
     ${renderWarnings(analysis.warnings ?? [])}
   `;
 }
@@ -290,8 +294,8 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
   const archived = submission.course_active === false;
   const locked = (submission.results_visible_to_student || archived) && !isTeacher;
   const saved = new Map((submission.student_results ?? []).map((s) => [s.symbol, s]));
-  const kFor = (m) => definitionK(definition, symbolPart(definition, m.base ?? m.symbol));
-  const ks = new Set(measurands.filter(hasUncertainty).map(kFor));
+  const labelFor = (m) => uLabel(definitionExpansion(definition, symbolPart(definition, m.base ?? m.symbol)));
+  const ks = new Set(measurands.filter(hasUncertainty).map(labelFor));
   const rows = measurands
     .map((m) => {
       const s = saved.get(m.symbol);
@@ -299,7 +303,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
       const u = s && s.u_expanded != null ? escapeHtml(String(s.u_expanded)) : "";
       const dis = locked ? "disabled" : "";
       const uCell = hasUncertainty(m)
-        ? `<td><input class="student-u" data-symbol="${escapeHtml(m.symbol)}" type="number" step="any" value="${u}" ${dis} placeholder="U" />${ks.size > 1 ? ` <span class="submission-meta">${uLabel(kFor(m))}</span>` : ""}</td>`
+        ? `<td><input class="student-u" data-symbol="${escapeHtml(m.symbol)}" type="number" step="any" value="${u}" ${dis} placeholder="U" />${ks.size > 1 ? ` <span class="submission-meta">${labelFor(m)}</span>` : ""}</td>`
         : `<td class="submission-meta">sin U</td>`;
       return `
         <tr>
@@ -323,7 +327,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
       <p class="submission-meta">${helpText}</p>
       <div class="data-table-wrap">
         <table class="data-table">
-          <thead><tr><th>Mensurando</th><th>Valor</th><th>${ks.size > 1 ? "U" : uLabel(kFor(measurands.find(hasUncertainty) ?? {}))}</th></tr></thead>
+          <thead><tr><th>Mensurando</th><th>Valor</th><th>${ks.size > 1 ? "U" : labelFor(measurands.find(hasUncertainty) ?? {})}</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>

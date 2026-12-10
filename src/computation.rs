@@ -121,7 +121,7 @@ impl MeasurementInput {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct QuantityComputation {
     pub quantity_id: String,
     pub symbol: String,
@@ -133,7 +133,7 @@ pub struct QuantityComputation {
     pub result: crate::uncertainty::QuantityResult,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DerivedComputation {
     pub symbol: String,
     pub name: String,
@@ -154,6 +154,12 @@ pub struct RegressionResult {
     pub intercept: f64,
     pub u_slope: f64,
     pub u_intercept: f64,
+    pub u_slope_expanded: f64,
+    pub u_intercept_expanded: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub u_slope_total_expanded: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub u_intercept_total_expanded: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub u_slope_total: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -224,6 +230,8 @@ pub struct LiveValue {
 #[derive(Debug, Serialize)]
 pub struct FormAnalysis {
     pub k: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
     pub quantities: Vec<QuantityComputation>,
     pub regression: Option<RegressionResult>,
     pub scatters: Vec<ScatterResult>,
