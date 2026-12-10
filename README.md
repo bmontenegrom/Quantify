@@ -84,7 +84,12 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - Duplicar un curso (el admin o quien administra su instituto), incluso archivado, con otro nombre
   y periodo: copia grupos, prácticas, instrumentos y personal, sin alumnos, entregas ni notas.
 - Revisión docente de cada entrega; el docente puede habilitar que el alumno vea el cálculo
-  automático y compare sus propios resultados, con una tolerancia por mensurando.
+  automático y compare sus propios resultados, con una tolerancia por mensurando para el valor y
+  otra para U.
+- Pruebas de compatibilidad en "medido vs teórico": t = Δ/√(u₁² + u₂²) con incertidumbres estándar
+  y ν de Welch–Satterthwaite, contra la t de Student a la significación de la práctica (1, 5 o 10 %),
+  a dos colas o a una (medido mayor o menor que el teórico, por resultado); solo el docente ve el
+  veredicto.
 - Notas por curso: preguntas, informes y parciales, con normalización a un total.
 
 ## Stack

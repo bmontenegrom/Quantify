@@ -613,7 +613,7 @@ export function exampleMeasurements(definition, { points = 5, replicas = 3, inst
   });
 }
 
-export function compareResults(autoDerived, studentResults, tolerances = {}) {
+export function compareResults(autoDerived, studentResults, tolerances = {}, tolerancesU = {}) {
   const auto = autoDerived ?? [];
   const byStudent = new Map((studentResults ?? []).map((s) => [s.symbol, s]));
   return auto.map((d) => {
@@ -626,6 +626,9 @@ export function compareResults(autoDerived, studentResults, tolerances = {}) {
       tol != null && dValuePct != null
         ? Math.abs(dValuePct) <= tol ? "pass" : "fail"
         : null;
+    const dUPct = relPct(su, d.u_expanded);
+    const tolU = tolerancesU[d.symbol] ?? null;
+    const verdictU = tolU != null && dUPct != null ? (Math.abs(dUPct) <= tolU ? "pass" : "fail") : null;
     return {
       symbol: d.symbol,
       name: d.name,
@@ -636,8 +639,9 @@ export function compareResults(autoDerived, studentResults, tolerances = {}) {
       dValue: sv == null ? null : sv - d.value,
       dValuePct,
       dU: su == null || d.u_expanded == null ? null : su - d.u_expanded,
-      dUPct: relPct(su, d.u_expanded),
+      dUPct,
       verdict,
+      verdictU,
     };
   });
 }
@@ -731,7 +735,7 @@ export function comparisonPairs(definition) {
   return new Map(Object.entries(definition?.resolved?.comparisons ?? {}));
 }
 
-export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Map()) {
+export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Map(), compatibility = {}, suffix = "") {
   const byQuantity = new Map((quantities ?? []).map((q) => [q.symbol, q]));
   return (derived ?? []).reduce((rows, d) => {
     const pair = pairs.get(d.symbol);
@@ -753,6 +757,7 @@ export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Ma
       dValuePct: relPct(ev, d.value),
       dU: eu == null || d.u_expanded == null || !Number.isFinite(eu) ? null : eu - d.u_expanded,
       dUPct: relPct(eu, d.u_expanded),
+      compatibility: compatibility?.[d.symbol + suffix] ?? null,
     });
     return rows;
   }, []);

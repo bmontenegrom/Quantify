@@ -214,3 +214,50 @@ test("con la misma cobertura, un teórico compartido emparejado con una magnitud
   assert.ok(part.includes("<td>1,00 ± 0,10</td>") && part.includes("<td>1,1 ± 0,3</td>"), part);
   assert.ok(!part.includes("1,1 ± 0,5"), part);
 });
+
+test("medido vs teórico: el veredicto de compatibilidad solo lo ve quien revisa", async () => {
+  const { state } = await import("../static/state.js");
+  globalThis.window ??= { addEventListener() {}, location: { hash: "" } };
+  globalThis.document ??= new Proxy({}, { get: () => () => null });
+  globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+  const { formAnalysisMarkup } = await import("../static/analysis.js");
+  const quantities = [{ symbol: "I", name: "I", unit: "A", result: { mean: 2, u_expanded: 0.1 } }];
+  const derived = [
+    { symbol: "I_t", unit: "A", value: 2.1, u_expanded: 0.2 },
+    { symbol: "J_t", unit: "A", value: 1.9, u_expanded: 0.2 },
+  ];
+  const pairs = new Map([["I_t", { with: "I", factor: 1 }], ["J_t", { with: "I", factor: 1 }]]);
+  const compatibility = {
+    I_t: { statistic: -0.894, critical: 2.776, nu: 4, tails: "dos", alpha: 5, compatible: true },
+    J_t: { statistic: 3.2, critical: 1.645, tails: "mayor", alpha: 5, compatible: false },
+  };
+  const det = { k: 2, quantities, derived: [], determinations: [{ label: "D1", quantities: [], derived: [derived[0]] }] };
+  try {
+    state.user = { role: "docente" };
+    const html = measuredVsTheoreticalMarkup(quantities, derived, pairs, undefined, compatibility);
+    assert.ok(html.includes("<th>t / crítico</th><th>Veredicto</th>"), html);
+    assert.ok(html.includes("<td>-0,894 / 2,776</td><td class=\"verdict-pass\">✓</td>"), html);
+    assert.ok(html.includes("<td>3,2 / 1,645</td><td class=\"verdict-fail\">✗</td>"), html);
+    assert.ok(html.includes("α = 5 %, dos colas / una cola (medido mayor); t = Δ/√(u₁² + u₂²); ν indefinido: crítico de la normal"), html);
+    const defined = measuredVsTheoreticalMarkup(quantities, derived.slice(0, 1), pairs, undefined, compatibility);
+    assert.ok(defined.includes("α = 5 %, dos colas; t = Δ/√(u₁² + u₂²)</p>"), defined);
+    assert.ok(!measuredVsTheoreticalMarkup(quantities, derived, pairs).includes("Veredicto"));
+    const perDet = formAnalysisMarkup({ ...det, compatibility: { "I_t#1": compatibility.I_t } }, pairs);
+    assert.ok(perDet.includes("verdict-pass"), perDet);
+    assert.ok(!formAnalysisMarkup({ ...det, compatibility: { I_t: compatibility.I_t } }, pairs).includes("Veredicto"));
+    state.user = { role: "estudiante" };
+    const student = measuredVsTheoreticalMarkup(quantities, derived, pairs, undefined, compatibility);
+    assert.ok(student.includes("Medido vs teórico") && !student.includes("Veredicto") && !student.includes("α ="), student);
+  } finally {
+    state.user = null;
+  }
+});
+
+test("autocomparación: veredicto de U junto al de valor", async () => {
+  const { comparisonMarkup } = await import("../static/analysis-compare.js");
+  const auto = [{ symbol: "Q", unit: "", value: 100, u_expanded: 2, has_uncertainty: true }];
+  const html = comparisonMarkup(auto, [{ symbol: "Q", value: 101, u_expanded: 2.5 }], { Q: 5 }, null, undefined, { Q: 10 });
+  assert.ok(html.includes("<th>Veredicto</th>\n            <th>Veredicto U</th>"), html);
+  assert.match(html, /<td class="verdict-pass">✓<\/td>\s*<td class="verdict-fail">✗<\/td>/);
+  assert.ok(!comparisonMarkup(auto, [{ symbol: "Q", value: 101, u_expanded: 2.5 }], { Q: 5 }).includes("Veredicto U"));
+});

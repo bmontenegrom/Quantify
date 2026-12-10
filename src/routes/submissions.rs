@@ -63,6 +63,7 @@ fn gate_analysis(
     if analysis_hidden_for(user.role, submission.results_visible_to_student) {
         submission.analysis = serde_json::Value::Null;
         submission.result_tolerances.clear();
+        submission.result_tolerances_u.clear();
     }
     if !user.role.is_staff() {
         if let Some(analysis) = submission.analysis.as_object_mut() {

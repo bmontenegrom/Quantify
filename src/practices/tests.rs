@@ -3437,7 +3437,7 @@ async fn a_submission_without_version_reads_the_published_version_everywhere() {
         let pool = pool.clone();
         async move {
             sqlx::query(
-                "UPDATE practice_results SET tolerance = ?1 WHERE practice_id = ?2 AND symbol = 'Q'",
+                "UPDATE practice_results SET tolerance = ?1, tolerance_u = ?1 * 10 WHERE practice_id = ?2 AND symbol = 'Q'",
             )
             .bind(value)
             .bind(practice)
@@ -3479,6 +3479,7 @@ async fn a_submission_without_version_reads_the_published_version_everywhere() {
         .unwrap();
     assert_eq!(detail.display_symbols["T1"], "T_publicado");
     assert_eq!(detail.result_tolerances["Q"], 1.0);
+    assert_eq!(detail.result_tolerances_u["Q"], 10.0);
 }
 
 fn presentation_of(definition: &PracticeDefinition, symbol: &str) -> (String, String) {

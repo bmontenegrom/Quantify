@@ -507,6 +507,26 @@ test("compareResults: verdict pass/fail según tolerancia", () => {
   assert.equal(fail.verdict, "fail");
 });
 
+test("compareResults: verdictU pasa, falla o queda sin tolerancia de U", () => {
+  const auto = [{ symbol: "Q", name: "Area", unit: "mm2", value: 100, u_expanded: 2 }];
+  const student = [{ symbol: "Q", value: 104, u_expanded: 2.15 }];
+  assert.equal(compareResults(auto, student).at(0).verdictU, null);
+  assert.equal(compareResults(auto, student, {}, { Q: 10 }).at(0).verdictU, "pass");
+  assert.equal(compareResults(auto, student, {}, { Q: 5 }).at(0).verdictU, "fail");
+  assert.equal(compareResults(auto, [{ symbol: "Q", value: 104 }], {}, { Q: 5 }).at(0).verdictU, null);
+});
+
+test("compareMeasuredVsTheoretical toma la prueba por símbolo teórico y sufijo", () => {
+  const quantities = [{ symbol: "X", name: "X", unit: "u", result: { mean: 2, u_expanded: 0.1 } }];
+  const derived = [{ symbol: "X_t", name: "X", unit: "u", value: 2.1, u_expanded: 0.1 }];
+  const pairs = new Map([["X_t", { with: "X", factor: 1 }]]);
+  const c = { statistic: 1, critical: 2, tails: "dos", alpha: 5, compatible: true };
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs).at(0).compatibility, null);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: c }).at(0).compatibility, c);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { "X_t#2": c }, "#2").at(0).compatibility, c);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: c }, "#2").at(0).compatibility, null);
+});
+
 test("draftMeasurementsByQuantity: columna de un valor por punto", () => {
   const map = draftMeasurementsByQuantity([
     { quantity_id: "q1", instrument_id: null, scale_id: null, values: [1, 2, 3], given_u: null },

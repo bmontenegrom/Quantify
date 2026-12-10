@@ -124,6 +124,7 @@ pub struct SubmissionDetail {
     pub subgroup_name: Option<String>,
     pub members: Vec<ReportMember>,
     pub result_tolerances: HashMap<String, f64>,
+    pub result_tolerances_u: HashMap<String, f64>,
     pub display_symbols: std::collections::BTreeMap<String, String>,
     pub comparisons: std::collections::BTreeMap<String, crate::practices::Comparison>,
     pub student_comment: Option<String>,
@@ -1122,24 +1123,8 @@ pub async fn submission_detail(
     let student_results = student_results_for(pool, &row.id).await?;
     let measurements = measurements_for(pool, &row.id).await?;
     let members = report_members_for(pool, &row.id).await?;
-    let result_tolerances: HashMap<String, f64> = sqlx::query_as::<_, (String, f64)>(
-        "SELECT json_extract(r.value, '$.symbol'), json_extract(r.value, '$.tolerance') \
-         FROM submissions s JOIN practices p ON p.id = s.practice_id \
-         JOIN practice_versions v ON v.id = COALESCE(s.practice_version_id, p.current_version_id), \
-         json_each(v.definition_json, '$.results') r \
-         WHERE s.id = ?1 AND json_extract(r.value, '$.tolerance') IS NOT NULL \
-         UNION ALL \
-         SELECT pr.symbol, pr.tolerance FROM submissions s \
-         JOIN practices p ON p.id = s.practice_id \
-         JOIN practice_results pr ON pr.practice_id = s.practice_id \
-         WHERE s.id = ?1 AND pr.tolerance IS NOT NULL \
-         AND COALESCE(s.practice_version_id, p.current_version_id) IS NULL",
-    )
-    .bind(&row.id)
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .collect();
+    let result_tolerances = result_tolerances_for(pool, &row.id, "tolerance").await?;
+    let result_tolerances_u = result_tolerances_for(pool, &row.id, "tolerance_u").await?;
     let editable_until = row.submitted_at
         + chrono::Duration::milliseconds((row.submission_edit_hours * 3_600_000.0) as i64);
     let can_edit = row.entry_mode == "form"
@@ -1181,8 +1166,24 @@ pub async fn submission_detail(
         subgroup_name: row.subgroup_name,
         members,
         result_tolerances,
+        result_tolerances_u,
         student_comment: row.student_comment,
     }))
+}
+
+async fn result_tolerances_for(
+    pool: &SqlitePool,
+    submission_id: &str,
+    column: &str,
+) -> anyhow::Result<HashMap<String, f64>> {
+    Ok(sqlx::query_as::<_, (String, f64)>(sqlx::AssertSqlSafe(format!(
+        "SELECT json_extract(r.value, '$.symbol'), json_extract(r.value, '$.{column}')          FROM submissions s JOIN practices p ON p.id = s.practice_id          JOIN practice_versions v ON v.id = COALESCE(s.practice_version_id, p.current_version_id),          json_each(v.definition_json, '$.results') r          WHERE s.id = ?1 AND json_extract(r.value, '$.{column}') IS NOT NULL          UNION ALL          SELECT pr.symbol, pr.{column} FROM submissions s          JOIN practices p ON p.id = s.practice_id          JOIN practice_results pr ON pr.practice_id = s.practice_id          WHERE s.id = ?1 AND pr.{column} IS NOT NULL          AND COALESCE(s.practice_version_id, p.current_version_id) IS NULL"
+    )))
+    .bind(submission_id)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect())
 }
 
 pub async fn measurements_for(
