@@ -5762,8 +5762,8 @@ async fn only_staff_see_the_compatibility_verdict() {
         assert_eq!(status, StatusCode::OK, "{detail}");
         assert!(detail["analysis"].is_object(), "{detail}");
         assert_eq!(
-            detail["analysis"].get("compatibility").is_some(),
-            staff,
+            compatibility_sections(&detail["analysis"]),
+            staff as usize,
             "{detail}"
         );
         let (status, analysis) = app
@@ -5774,6 +5774,23 @@ async fn only_staff_see_the_compatibility_verdict() {
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{analysis}");
-        assert_eq!(analysis.get("compatibility").is_some(), staff, "{analysis}");
+        assert_eq!(
+            compatibility_sections(&analysis),
+            staff as usize,
+            "{analysis}"
+        );
     }
+}
+
+fn compatibility_sections(analysis: &serde_json::Value) -> usize {
+    std::iter::once(analysis)
+        .chain(
+            analysis["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| &p["analysis"]),
+        )
+        .filter(|a| a.get("compatibility").is_some())
+        .count()
 }

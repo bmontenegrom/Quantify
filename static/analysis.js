@@ -200,8 +200,7 @@ function measurementMetaMarkup(submission, definition) {
 
 export function formAnalysisMarkup(analysis, pairs) {
   const sections = analysisSections(analysis);
-  const compatibility = analysis.compatibility ?? {};
-  if (sections.length === 1) return singleAnalysisMarkup(analysis, pairs, undefined, undefined, compatibility);
+  if (sections.length === 1) return singleAnalysisMarkup(analysis, pairs);
   const [shared, ...parts] = sections;
   const sharedQuantities = shared.analysis.quantities ?? [];
   const sharedMeasured = new Set(sharedQuantities.map((q) => q.symbol));
@@ -218,13 +217,14 @@ export function formAnalysisMarkup(analysis, pairs) {
       (s) => `
       <section class="analysis-part">
         <h3 class="analysis-part-title">${escapeHtml(s.title)}</h3>
-        ${s === shared ? singleAnalysisMarkup(s.analysis, pairs, undefined, undefined, compatibility) : singleAnalysisMarkup(s.analysis, pairs, s.measured ?? [...sharedQuantities, ...(s.analysis.quantities ?? [])], theoretical(s), compatibility)}
+        ${s === shared ? singleAnalysisMarkup(s.analysis, pairs) : singleAnalysisMarkup(s.analysis, pairs, s.measured ?? [...sharedQuantities, ...(s.analysis.quantities ?? [])], theoretical(s))}
       </section>`,
     )
     .join("") + (sharedHasData ? "" : renderWarnings(shared.analysis.warnings ?? []));
 }
 
-function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ?? [], theoretical = analysis.derived ?? [], compatibility = {}) {
+function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ?? [], theoretical = analysis.derived ?? []) {
+  const compatibility = analysis.compatibility ?? {};
   const quantities = analysis.quantities ?? [];
   const derived = analysis.derived ?? [];
   const quantitiesTable = quantitiesTableMarkup(quantities, analysis);

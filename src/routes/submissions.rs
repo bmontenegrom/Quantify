@@ -68,6 +68,16 @@ fn gate_analysis(
     if !user.role.is_staff() {
         if let Some(analysis) = submission.analysis.as_object_mut() {
             analysis.remove("compatibility");
+            for part in analysis
+                .get_mut("parts")
+                .and_then(|p| p.as_array_mut())
+                .into_iter()
+                .flatten()
+            {
+                if let Some(a) = part.get_mut("analysis").and_then(|a| a.as_object_mut()) {
+                    a.remove("compatibility");
+                }
+            }
         }
     }
     submission

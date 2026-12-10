@@ -517,6 +517,7 @@ export function renderPracticesPage() {
     const initial = [...select.options].find((o) => o.defaultSelected)?.value ?? "";
     select.innerHTML = compareOptionsHtml(compareOptionGroups(def, { section }, value), initial);
     select.value = value;
+    e.target.form.querySelector("[data-tails-field]").hidden = select.value === "";
     const help = e.target.form.querySelector(".formula-help");
     const open = help.open;
     help.outerHTML = formulaHelpFor(formulaScope(def, "result", { section }));

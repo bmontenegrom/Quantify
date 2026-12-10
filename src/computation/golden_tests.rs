@@ -779,7 +779,11 @@ async fn golden_p2_cc_compatibility_by_hand() {
     let analysis = analyze(&pool, &input.practice_id, &measurements)
         .await
         .unwrap();
-    let c = &analysis.compatibility["VR1_s_t"];
+    let all: std::collections::BTreeMap<_, _> = std::iter::once(&analysis.compatibility)
+        .chain(analysis.parts.iter().map(|p| &p.analysis.compatibility))
+        .flatten()
+        .collect();
+    let c = all[&"VR1_s_t".to_string()];
     let t = (1.536 - 1.533497234173325) / f64::hypot(0.00484, 0.010978391384667174);
     assert!((c.statistic - t).abs() < 1e-9 && (t - 0.2086).abs() < 1e-4);
     assert!((c.critical - 1.959963984540054).abs() < 1e-9);
@@ -788,5 +792,5 @@ async fn golden_p2_cc_compatibility_by_hand() {
         (f64::INFINITY, "dos", 5.0)
     );
     assert!(c.compatible);
-    assert_eq!(analysis.compatibility.len(), 6);
+    assert_eq!(all.len(), 6);
 }

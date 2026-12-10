@@ -1075,6 +1075,9 @@ pub(super) async fn analyze_preview(
         .map_err(AppError::from_domain_or_db)?;
     if !user.role.is_staff() {
         analysis.compatibility.clear();
+        for part in &mut analysis.parts {
+            part.analysis.compatibility.clear();
+        }
     }
     Ok(Json(analysis))
 }

@@ -2998,83 +2998,108 @@ pub async fn analyze_definition(
     } else {
         analyze_parts(definition, &scales, measurements)?
     };
-    analysis.compatibility = compatibilities(definition, &analysis);
+    set_compatibilities(definition, &mut analysis);
     Ok(analysis)
 }
 
-fn compatibilities(
+type Compatibilities = std::collections::BTreeMap<String, crate::uncertainty::Compatibility>;
+
+fn set_compatibilities(
     definition: &crate::practices::PracticeDefinition,
-    analysis: &FormAnalysis,
-) -> std::collections::BTreeMap<String, crate::uncertainty::Compatibility> {
-    let analyses: Vec<&FormAnalysis> = std::iter::once(analysis)
-        .chain(analysis.parts.iter().map(|p| &p.analysis))
-        .collect();
+    analysis: &mut FormAnalysis,
+) {
     let comparisons = definition.comparisons();
     let alpha = definition.alpha();
-    let test = |symbol: &str,
-                measured: Option<&QuantityComputation>,
-                theoretical: Option<(f64, f64, f64)>| {
-        let comparison = &comparisons[symbol];
-        let m = &measured?.result;
-        let (value, u, nu) = theoretical?;
+    let test = |measured: &[&QuantityComputation], d: &DerivedComputation| {
+        let comparison = comparisons.get(&d.symbol).filter(|c| c.convertible)?;
+        let m = &measured
+            .iter()
+            .rev()
+            .find(|q| q.symbol == comparison.with)?
+            .result;
         let tails = definition
             .results
             .iter()
-            .find(|r| r.symbol == symbol)
+            .find(|r| r.symbol == d.symbol)
             .map_or("dos", |r| r.tails.as_str());
         crate::uncertainty::compatibility(
-            m.mean * comparison.factor - value,
+            m.mean * comparison.factor - d.value,
             m.u_c * comparison.factor.abs(),
             m.nu,
-            u,
-            nu,
+            d.u,
+            d.nu,
             tails,
             alpha,
         )
     };
-    let shared_quantity = |with: &str| {
-        analyses
-            .iter()
-            .flat_map(|a| &a.quantities)
-            .find(|q| q.symbol == with)
-    };
-    let derived_of = |derived: &[DerivedComputation], symbol: &str| {
-        derived
-            .iter()
-            .find(|d| d.symbol == symbol)
-            .map(|d| (d.value, d.u, d.nu))
-    };
-    let shown: Vec<&FormAnalysis> = analyses
-        .iter()
-        .copied()
-        .filter(|a| a.regression.is_none())
-        .collect();
-    let mut out = std::collections::BTreeMap::new();
-    for (symbol, comparison) in comparisons.iter().filter(|(_, c)| c.convertible) {
-        let theoretical = shown.iter().find_map(|a| {
-            let own =
-                std::ptr::eq(*a, analysis) || !analysis.derived.iter().any(|d| d.symbol == *symbol);
-            derived_of(&a.derived, symbol).filter(|_| own)
-        });
-        out.extend(
-            test(symbol, shared_quantity(&comparison.with), theoretical)
-                .map(|c| (symbol.clone(), c)),
-        );
-        for a in &shown {
-            for (k, det) in a.determinations.iter().enumerate() {
-                let measured = det
-                    .quantities
-                    .iter()
-                    .find(|q| q.symbol == comparison.with)
-                    .or_else(|| shared_quantity(&comparison.with));
-                out.extend(
-                    test(symbol, measured, derived_of(&det.derived, symbol))
-                        .map(|c| (format!("{symbol}#{}", k + 1), c)),
-                );
+    let section = |a: &FormAnalysis,
+                   measured: Vec<&QuantityComputation>,
+                   theoretical: Vec<&DerivedComputation>| {
+        let mut out = Compatibilities::new();
+        if a.regression.is_some() {
+            return out;
+        }
+        for d in theoretical {
+            out.extend(test(&measured, d).map(|c| (d.symbol.clone(), c)));
+        }
+        if !a.scatters.is_empty() {
+            return out;
+        }
+        for (k, det) in a.determinations.iter().enumerate() {
+            let measured: Vec<&QuantityComputation> =
+                measured.iter().copied().chain(&det.quantities).collect();
+            for d in &det.derived {
+                out.extend(test(&measured, d).map(|c| (format!("{}#{}", d.symbol, k + 1), c)));
             }
         }
+        out
+    };
+    let top_quantities: Vec<&str> = analysis
+        .quantities
+        .iter()
+        .map(|q| q.symbol.as_str())
+        .collect();
+    let top_derived: Vec<&str> = analysis.derived.iter().map(|d| d.symbol.as_str()).collect();
+    let shown_above = |d: &&DerivedComputation| {
+        top_derived.contains(&d.symbol.as_str())
+            && comparisons
+                .get(&d.symbol)
+                .is_some_and(|c| top_quantities.contains(&c.with.as_str()))
+    };
+    let parts: Vec<Compatibilities> = analysis
+        .parts
+        .iter()
+        .map(|p| {
+            let a = &p.analysis;
+            let shared = |symbol: &String| {
+                top_quantities.contains(&symbol.as_str()) || top_derived.contains(&symbol.as_str())
+            };
+            let has_shared = a.quantities.iter().any(|q| shared(&q.symbol))
+                || a.derived.iter().any(|d| shared(&d.symbol));
+            let (measured, theoretical): (Vec<_>, Vec<_>) = if has_shared {
+                (a.quantities.iter().collect(), a.derived.iter().collect())
+            } else {
+                (
+                    analysis.quantities.iter().chain(&a.quantities).collect(),
+                    analysis.derived.iter().chain(&a.derived).collect(),
+                )
+            };
+            let theoretical = theoretical
+                .into_iter()
+                .filter(|d| !shown_above(d))
+                .collect();
+            section(a, measured, theoretical)
+        })
+        .collect();
+    let top = section(
+        analysis,
+        analysis.quantities.iter().collect(),
+        analysis.derived.iter().collect(),
+    );
+    analysis.compatibility = top;
+    for (part, map) in analysis.parts.iter_mut().zip(parts) {
+        part.analysis.compatibility = map;
     }
-    out
 }
 
 fn check_measurement(

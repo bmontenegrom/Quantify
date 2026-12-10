@@ -245,6 +245,12 @@ test("medido vs teórico: el veredicto de compatibilidad solo lo ve quien revisa
     const perDet = formAnalysisMarkup({ ...det, compatibility: { "I_t#1": compatibility.I_t } }, pairs);
     assert.ok(perDet.includes("verdict-pass"), perDet);
     assert.ok(!formAnalysisMarkup({ ...det, compatibility: { I_t: compatibility.I_t } }, pairs).includes("Veredicto"));
+    const fail = { ...compatibility.I_t, compatible: false };
+    const part = (title, map) => ({ title, analysis: { ...det, compatibility: map } });
+    const parted = { k: 2, quantities: [], derived: [], compatibility: { "I_t#1": fail }, parts: [part("A", { "I_t#1": compatibility.I_t }), part("B", { "I_t#1": fail })] };
+    const [a, b] = formAnalysisMarkup(parted, pairs).split('<section class="analysis-part">').slice(1);
+    assert.ok(a.includes("verdict-pass") && !a.includes("verdict-fail"), a);
+    assert.ok(b.includes("verdict-fail") && !b.includes("verdict-pass"), b);
     state.user = { role: "estudiante" };
     const student = measuredVsTheoreticalMarkup(quantities, derived, pairs, undefined, compatibility);
     assert.ok(student.includes("Medido vs teórico") && !student.includes("Veredicto") && !student.includes("α ="), student);
