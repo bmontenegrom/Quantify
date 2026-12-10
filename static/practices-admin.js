@@ -422,7 +422,7 @@ export function renderPracticesPage() {
         : renderAnalysisKindForm(practice, def)}
       ${!def?.parts?.length && statistical ? determinationsFormHtml(def, null, def?.determinations) : ""}
       ${expansionFormHtml(def, null)}
-      ${hasCompatibilityTest(def) ? compatibilityFormHtml(def) : ""}
+      ${hasCompatibilityTest(def) || def?.compatibility != null ? compatibilityFormHtml(def) : ""}
     </section>
 
     ${renderLayoutSection(practice, def)}

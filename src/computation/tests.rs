@@ -8225,3 +8225,45 @@ async fn each_part_keeps_its_own_compatibility_per_determination() {
     assert_eq!(keys(&a.parts[0].analysis.compatibility), ["ra#1", "ra#2"]);
     assert_eq!(keys(&a.parts[1].analysis.compatibility), ["rb#1", "rb#2"]);
 }
+
+#[tokio::test]
+async fn the_compatibility_ignores_the_u_of_what_has_no_uncertainty() {
+    let (pool, _dir) = setup().await;
+    let def = |has_uncertainty: bool, x: PracticeQuantity| crate::practices::PracticeDefinition {
+        quantities: vec![x, quantity("y")],
+        results: vec![PracticeResult {
+            unit: "cm".into(),
+            compare_with: "x".into(),
+            has_uncertainty,
+            ..result("t", "y/10")
+        }],
+        ..Default::default()
+    };
+    let measurements = [
+        measurement("x", &[1.0, 1.2, 1.4]),
+        measurement("y", &[1.0, 2.0, 3.0]),
+    ];
+    let with_u = analyze_definition(&pool, &def(true, quantity("x")), &measurements)
+        .await
+        .unwrap();
+    let exact = analyze_definition(&pool, &def(false, quantity("x")), &measurements)
+        .await
+        .unwrap();
+    let (a, b) = (&with_u.compatibility["t"], &exact.compatibility["t"]);
+    assert!(a.statistic.abs() < b.statistic.abs(), "{a:?} {b:?}");
+    assert!(
+        close(b.statistic, -0.08 / (0.02 / 3f64.sqrt()), 1e-9),
+        "{b:?}"
+    );
+    assert_eq!(b.nu, 2.0);
+
+    let given = PracticeQuantity {
+        is_given: true,
+        has_uncertainty: false,
+        ..quantity("x")
+    };
+    let none = analyze_definition(&pool, &def(false, given), &measurements)
+        .await
+        .unwrap();
+    assert!(none.compatibility.is_empty(), "{:?}", none.compatibility);
+}

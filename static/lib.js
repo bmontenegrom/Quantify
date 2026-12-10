@@ -638,7 +638,7 @@ export function compareResults(autoDerived, studentResults, tolerances = {}, tol
         : null;
     const dUPct = relPct(su, d.u_expanded);
     const tolU = tolerancesU[d.symbol] ?? null;
-    const verdictU = tolU != null && dUPct != null ? (Math.abs(dUPct) <= tolU ? "pass" : "fail") : null;
+    const verdictU = hasUncertainty(d) && tolU != null && dUPct != null ? (Math.abs(dUPct) <= tolU ? "pass" : "fail") : null;
     return {
       symbol: d.symbol,
       name: d.name,

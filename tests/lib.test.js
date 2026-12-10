@@ -515,6 +515,7 @@ test("compareResults: verdictU pasa, falla o queda sin tolerancia de U", () => {
   assert.equal(compareResults(auto, student, {}, { Q: 10 }).at(0).verdictU, "pass");
   assert.equal(compareResults(auto, student, {}, { Q: 5 }).at(0).verdictU, "fail");
   assert.equal(compareResults(auto, [{ symbol: "Q", value: 104 }], {}, { Q: 5 }).at(0).verdictU, null);
+  assert.equal(compareResults([{ ...auto[0], has_uncertainty: false }], student, {}, { Q: 10 }).at(0).verdictU, null);
 });
 
 test("compareMeasuredVsTheoretical toma la prueba por símbolo teórico y sufijo", () => {

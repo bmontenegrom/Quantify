@@ -3022,12 +3022,27 @@ fn set_compatibilities(
             .iter()
             .find(|r| r.symbol == d.symbol)
             .map_or("dos", |r| r.tails.as_str());
+        let measured_u = definition
+            .quantities
+            .iter()
+            .find(|q| q.symbol == comparison.with)
+            .is_none_or(|q| q.has_uncertainty);
+        let (u_m, nu_m) = if measured_u {
+            (m.u_c * comparison.factor.abs(), m.nu)
+        } else {
+            (0.0, f64::INFINITY)
+        };
+        let (u_t, nu_t) = if d.has_uncertainty {
+            (d.u, d.nu)
+        } else {
+            (0.0, f64::INFINITY)
+        };
         crate::uncertainty::compatibility(
             m.mean * comparison.factor - d.value,
-            m.u_c * comparison.factor.abs(),
-            m.nu,
-            d.u,
-            d.nu,
+            u_m,
+            nu_m,
+            u_t,
+            nu_t,
             tails,
             alpha,
         )
