@@ -925,9 +925,6 @@ pub async fn set_compatibility(
     practice_id: &str,
     compatibility: Option<&super::Compatibility>,
 ) -> anyhow::Result<bool> {
-    if let Some(compatibility) = compatibility {
-        compatibility.validate().map_err(anyhow::Error::msg)?;
-    }
     set_config(pool, practice_id, None, "compatibility", compatibility).await
 }
 
@@ -984,13 +981,23 @@ pub async fn set_regression_formulas(
     Ok(result.rows_affected() > 0)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToleranceColumn {
+    Value,
+    Uncertainty,
+}
+
 pub async fn set_result_tolerance(
     pool: &SqlitePool,
     result_id: &str,
     practice_id: &str,
-    column: &'static str,
+    column: ToleranceColumn,
     tolerance: Option<f64>,
 ) -> anyhow::Result<bool> {
+    let column = match column {
+        ToleranceColumn::Value => "tolerance",
+        ToleranceColumn::Uncertainty => "tolerance_u",
+    };
     let result = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE practice_results SET {column} = ?2 WHERE id = ?1 AND practice_id = ?3"
     )))
@@ -1023,7 +1030,7 @@ async fn results_for(
 ) -> anyhow::Result<Vec<PracticeResult>> {
     Ok(sqlx::query_as::<_, PracticeResult>(
         "SELECT id, practice_id, symbol, name, unit, formula, position, tolerance, is_final, has_uncertainty, \
-         compare_with, COALESCE(tails, 'dos') AS tails, tolerance_u FROM practice_results WHERE practice_id = ?1 ORDER BY position, symbol",
+         compare_with, tails, tolerance_u FROM practice_results WHERE practice_id = ?1 ORDER BY position, symbol",
     )
     .bind(practice_id)
     .fetch_all(conn)
@@ -1045,7 +1052,7 @@ async fn fetch_quantity(pool: &SqlitePool, id: &str) -> anyhow::Result<PracticeQ
 async fn fetch_result(pool: &SqlitePool, id: &str) -> anyhow::Result<PracticeResult> {
     Ok(sqlx::query_as::<_, PracticeResult>(
         "SELECT id, practice_id, symbol, name, unit, formula, position, tolerance, is_final, has_uncertainty, \
-         compare_with, COALESCE(tails, 'dos') AS tails, tolerance_u FROM practice_results WHERE id = ?1",
+         compare_with, tails, tolerance_u FROM practice_results WHERE id = ?1",
     )
     .bind(id)
     .fetch_one(pool)
@@ -1119,7 +1126,7 @@ pub(super) async fn insert_result(
     .bind(input.has_uncertainty)
     .bind(display_symbol(&input.display_symbol).unwrap_or(""))
     .bind(input.compare_with().unwrap_or(""))
-    .bind(&input.tails)
+    .bind(input.tails.as_deref().unwrap_or("dos"))
     .bind(input.tolerance_u.flatten())
     .execute(&mut *conn)
     .await?;

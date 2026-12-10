@@ -1276,6 +1276,10 @@ pub(super) async fn set_practice_compatibility(
     if let Some(c) = &body.compatibility {
         c.validate().map_err(AppError::bad_request)?;
     }
+    let def = load_definition(&state, &id).await?;
+    let mut after = def.clone();
+    after.compatibility = body.compatibility.clone();
+    guard_change(&def, &after, "cambiar la significación")?;
     if !practices::set_compatibility(&state.pool, &id, body.compatibility.as_ref()).await? {
         return Err(AppError::not_found("practica no encontrada"));
     }
@@ -2574,24 +2578,34 @@ pub(super) async fn set_result_tolerance(
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     require_manager(&state, &headers).await?;
-    let (column, what, negative) = match (body.get("tolerance"), body.get("tolerance_u")) {
-        (Some(_), Some(_)) => {
+    let given = |key| body.get(key).map(|v| !v.is_null());
+    let column = match (given("tolerance"), given("tolerance_u")) {
+        (Some(true), Some(true)) | (Some(false), Some(false)) => {
             return Err(AppError::bad_request(
                 "Se cambia la tolerancia o la tolerancia de U, no las dos a la vez.",
             ))
         }
-        (_, Some(_)) => (
+        (None, None) => {
+            return Err(AppError::bad_request(
+                "Falta la tolerancia (tolerance) o la tolerancia de U (tolerance_u).",
+            ))
+        }
+        (_, Some(true)) | (None, Some(false)) => practices::ToleranceColumn::Uncertainty,
+        _ => practices::ToleranceColumn::Value,
+    };
+    let (key, what, negative) = match column {
+        practices::ToleranceColumn::Uncertainty => (
             "tolerance_u",
             "La tolerancia de U",
             practices::TOLERANCE_U_ERROR,
         ),
-        _ => (
+        practices::ToleranceColumn::Value => (
             "tolerance",
             "tolerancia",
             "tolerancia no puede ser negativa",
         ),
     };
-    let tolerance = match body.get(column) {
+    let tolerance = match body.get(key) {
         Some(serde_json::Value::Null) | None => None,
         Some(serde_json::Value::Number(n)) => {
             let v = n

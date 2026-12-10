@@ -4511,11 +4511,6 @@ async fn compatibility_settings_are_versioned_and_travel_in_templates() {
         .await
         .unwrap();
     assert_eq!(changes(pool.clone()).await.kind, DraftChangeKind::None);
-    assert!(
-        set_compatibility(&pool, practice, Some(&Compatibility { alpha: 2.0 }))
-            .await
-            .is_err()
-    );
     set_compatibility(&pool, practice, Some(&Compatibility { alpha: 1.0 }))
         .await
         .unwrap();

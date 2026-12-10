@@ -5587,14 +5587,22 @@ async fn a_manager_sets_the_significance_tails_and_u_tolerance() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], json!(crate::practices::TOLERANCE_U_ERROR));
-    let (status, _) = app
+    for invalid in [
+        json!({ "tolerance": 1, "tolerance_u": 1 }),
+        json!({ "toleranceU": 3 }),
+        json!({}),
+    ] {
+        let (status, _) = app.post(&tolerance_uri, &teacher, invalid).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, body) = app
         .post(
             &tolerance_uri,
             &teacher,
-            json!({ "tolerance": 1, "tolerance_u": 1 }),
+            json!({ "tolerance": 2, "tolerance_u": null }),
         )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app
         .post(&tolerance_uri, &teacher, json!({ "tolerance_u": 4 }))
         .await;
