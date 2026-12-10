@@ -364,6 +364,9 @@ pub fn compatibility(
         return None;
     }
     let statistic = delta / u;
+    if !statistic.is_finite() {
+        return None;
+    }
     let nu = welch_satterthwaite(&[(u_meas, nu_meas), (u_teo, nu_teo)]);
     let tails = match tails {
         "mayor" | "menor" => tails,
@@ -373,6 +376,11 @@ pub fn compatibility(
         100.0 - alpha
     } else {
         100.0 - 2.0 * alpha
+    };
+    let nu = if (nu + 1e-9).floor() >= 1.0 {
+        nu
+    } else {
+        f64::NAN
     };
     let critical = student_t(if nu.is_nan() { f64::INFINITY } else { nu }, confidence)?;
     let compatible = match tails {
@@ -673,6 +681,10 @@ mod tests {
         let ws = compatibility(0.3, 0.1, 4.0, 0.1, 4.0, "dos", 5.0).unwrap();
         assert!(close(ws.nu, 8.0, 1e-12) && close(ws.statistic, 0.3 / 0.02_f64.sqrt(), 1e-12));
 
+        let below_one = c(0.3, 0.1, 0.5, "dos", 5.0).unwrap();
+        assert!(below_one.nu.is_nan() && close(below_one.critical, 1.959964, 1e-6));
+        assert!(c(0.3, 0.1, 1.0, "dos", 5.0).unwrap().nu == 1.0);
+        assert_eq!(c(1e308, 1e-308, 4.0, "dos", 5.0), None);
         assert_eq!(c(0.3, 0.0, 4.0, "dos", 5.0), None);
         assert_eq!(c(f64::NAN, 0.1, 4.0, "dos", 5.0), None);
         assert_eq!(compatibility(0.3, 0.1, 4.0, inf, 4.0, "dos", 5.0), None);

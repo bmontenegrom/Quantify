@@ -3009,44 +3009,70 @@ fn compatibilities(
     let analyses: Vec<&FormAnalysis> = std::iter::once(analysis)
         .chain(analysis.parts.iter().map(|p| &p.analysis))
         .collect();
-    definition
-        .comparisons()
-        .into_iter()
-        .filter_map(|(symbol, comparison)| {
-            let measured = analyses
-                .iter()
-                .flat_map(|a| &a.quantities)
-                .find(|q| q.symbol == comparison.with)?;
-            let (value, u, nu) = analyses.iter().find_map(|a| {
-                a.derived
+    let comparisons = definition.comparisons();
+    let alpha = definition.alpha();
+    let test = |symbol: &str,
+                measured: Option<&QuantityComputation>,
+                theoretical: Option<(f64, f64, f64)>| {
+        let comparison = &comparisons[symbol];
+        let m = &measured?.result;
+        let (value, u, nu) = theoretical?;
+        let tails = definition
+            .results
+            .iter()
+            .find(|r| r.symbol == symbol)
+            .map_or("dos", |r| r.tails.as_str());
+        crate::uncertainty::compatibility(
+            m.mean * comparison.factor - value,
+            m.u_c * comparison.factor.abs(),
+            m.nu,
+            u,
+            nu,
+            tails,
+            alpha,
+        )
+    };
+    let shared_quantity = |with: &str| {
+        analyses
+            .iter()
+            .flat_map(|a| &a.quantities)
+            .find(|q| q.symbol == with)
+    };
+    let derived_of = |derived: &[DerivedComputation], symbol: &str| {
+        derived
+            .iter()
+            .find(|d| d.symbol == symbol)
+            .map(|d| (d.value, d.u, d.nu))
+    };
+    let mut out = std::collections::BTreeMap::new();
+    for (symbol, comparison) in &comparisons {
+        let theoretical = analyses.iter().find_map(|a| {
+            derived_of(&a.derived, symbol).or_else(|| {
+                a.aggregates
                     .iter()
-                    .find(|d| d.symbol == symbol)
-                    .map(|d| (d.value, d.u, d.nu))
-                    .or_else(|| {
-                        a.aggregates
-                            .iter()
-                            .find(|g| g.symbol == symbol)
-                            .map(|g| (g.value, g.u, g.nu))
-                    })
-            })?;
-            let tails = definition
-                .results
-                .iter()
-                .find(|r| r.symbol == symbol)
-                .map_or("dos", |r| r.tails.as_str());
-            let m = &measured.result;
-            crate::uncertainty::compatibility(
-                m.mean * comparison.factor - value,
-                m.u_c * comparison.factor.abs(),
-                m.nu,
-                u,
-                nu,
-                tails,
-                definition.alpha(),
-            )
-            .map(|c| (symbol, c))
-        })
-        .collect()
+                    .find(|g| g.symbol == *symbol)
+                    .map(|g| (g.value, g.u, g.nu))
+            })
+        });
+        out.extend(
+            test(symbol, shared_quantity(&comparison.with), theoretical)
+                .map(|c| (symbol.clone(), c)),
+        );
+        for a in &analyses {
+            for (k, det) in a.determinations.iter().enumerate() {
+                let measured = det
+                    .quantities
+                    .iter()
+                    .find(|q| q.symbol == comparison.with)
+                    .or_else(|| shared_quantity(&comparison.with));
+                out.extend(
+                    test(symbol, measured, derived_of(&det.derived, symbol))
+                        .map(|c| (format!("{symbol}#{}", k + 1), c)),
+                );
+            }
+        }
+    }
+    out
 }
 
 fn check_measurement(

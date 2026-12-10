@@ -7989,3 +7989,42 @@ async fn the_compatibility_finds_a_part_quantity_against_a_shared_result() {
     assert_eq!((c.tails.as_str(), c.compatible), ("menor", true));
     assert!(a.parts[0].analysis.compatibility.is_empty());
 }
+
+#[tokio::test]
+async fn the_compatibility_tests_each_determination() {
+    let (pool, _dir) = setup().await;
+    let per = |symbol: &str| PracticeQuantity {
+        per_determination: true,
+        ..quantity(symbol)
+    };
+    let def = crate::practices::PracticeDefinition {
+        quantities: vec![per("x"), per("y")],
+        results: vec![PracticeResult {
+            unit: "cm".into(),
+            compare_with: "x".into(),
+            ..result("t", "y/10")
+        }],
+        determinations: Some(determinations(false)),
+        ..Default::default()
+    };
+    let replicas = |symbol: &str, r: Vec<Vec<f64>>| MeasurementInput {
+        operator_replicas: Some(r),
+        ..measurement(symbol, &[])
+    };
+    let measurements = [
+        replicas(
+            "x",
+            vec![vec![1.0, 1.2, 1.4], vec![2.0, 2.2, 2.4], vec![3.0; 3]],
+        ),
+        replicas("y", vec![vec![1.0; 3], vec![2.0; 3], vec![3.0; 3]]),
+    ];
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let keys: Vec<&str> = a.compatibility.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["t#1", "t#2"]);
+    for c in a.compatibility.values() {
+        assert!(close(c.statistic, 3f64.sqrt(), 1e-9), "{c:?}");
+        assert_eq!((c.nu, c.compatible), (2.0, true));
+    }
+}
