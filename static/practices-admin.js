@@ -1289,14 +1289,14 @@ function expansionFormHtml(def, part) {
   return `
     <form class="detail-form detail-form-grid" data-expansion-form${partAttr}>
       <label>Incertidumbre expandida
-        <select name="mode" data-expansion-mode>
+        <select name="mode">
           ${part ? option("", `Hereda de la práctica (${expansionText(def?.expansion)})`, mode === "") : ""}
           ${option("k", "Factor k", mode === "k")}
           ${option("t", "t de Student", mode === "t")}
         </select>
       </label>
       <label data-expansion-field="k"${mode === "k" ? "" : " hidden"}>k (factor de cobertura)
-        <input name="k" type="number" min="1" max="4" step="any" value="${[own, def?.expansion].find((e) => e && e.mode !== "t")?.k ?? 2}" title="U = k·u, de 1 a 4"${mode === "k" ? "" : " disabled"} />
+        <input name="k" type="number" min="1" max="4" step="any" value="${[own, def?.expansion].find((e) => e && e.mode !== "t")?.k ?? 2}" title="U = k·u, de 1 a 4" required${mode === "k" ? "" : " disabled"} />
       </label>
       <label data-expansion-field="t"${mode === "t" ? "" : " hidden"}>Nivel de confianza
         <select name="confidence"${mode === "t" ? "" : " disabled"}>
