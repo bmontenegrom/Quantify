@@ -4240,7 +4240,22 @@ fn determinations_match_separate_symbols_and_a_hand_written_average() {
             k + 1
         );
         assert_eq!(det.derived[0].formula, "4*pi^2*L/T^2");
+        let dof = (replicas[k].len() - 1) as f64;
+        assert!(close(det.quantities[0].result.nu, dof, 1e-12));
+        let separate_nu = s.derived.iter().find(|d| d.symbol == format!("g{}", k + 1));
+        let expected_nu = separate_nu.unwrap().nu;
+        assert!(close(det.derived[0].nu, expected_nu, 1e-6 * expected_nu));
+        assert!(det.derived[0].nu.is_finite());
+        let json = serde_json::to_value(det).unwrap();
+        assert!(json["derived"][0]["nu"].is_number());
     }
+    let g_medio_nu =
+        |list: &[DerivedComputation]| list.iter().find(|d| d.symbol == "g_medio").unwrap().nu;
+    assert!(close(
+        g_medio_nu(&a.derived),
+        g_medio_nu(&s.derived),
+        1e-6 * g_medio_nu(&s.derived)
+    ));
     let (value, u) = by_symbol(&a.derived, "g_medio");
     let (expected, expected_u) = by_symbol(&s.derived, "g_medio");
     assert!(close(value, expected, 1e-9 * expected));

@@ -243,13 +243,19 @@ pub fn propagated_u(gradient: &[f64], us: &[f64], factors: &[Vec<(usize, f64)>])
 /// assert_eq!(welch_satterthwaite(&[(1.0, f64::INFINITY)]), f64::INFINITY);
 /// ```
 pub fn welch_satterthwaite(contributions: &[(f64, f64)]) -> f64 {
-    let u_c2 = contributions.iter().map(|(c, _)| c * c).sum::<f64>();
+    let scale = contributions
+        .iter()
+        .fold(0.0_f64, |m, (c, _)| m.max(c.abs()));
+    let u_c2 = contributions
+        .iter()
+        .map(|(c, _)| (c / scale).powi(2))
+        .sum::<f64>();
     let denominator = contributions
         .iter()
         .filter(|&&(c, nu)| c != 0.0 && nu.is_finite())
-        .map(|(c, nu)| c.powi(4) / nu)
+        .map(|(c, nu)| (c / scale).powi(4) / nu)
         .sum::<f64>();
-    if u_c2 == 0.0 || denominator == 0.0 {
+    if scale == 0.0 || denominator == 0.0 {
         f64::INFINITY
     } else {
         u_c2 * u_c2 / denominator
@@ -427,6 +433,10 @@ mod tests {
         );
         assert_eq!(welch_satterthwaite(&[(0.0, 0.0), (2.0, 3.0)]), 3.0);
         assert_eq!(welch_satterthwaite(&[]), f64::INFINITY);
+        assert!(close(welch_satterthwaite(&[(1e-100, 4.0)]), 4.0, 1e-12));
+        assert!(close(welch_satterthwaite(&[(1e100, 4.0)]), 4.0, 1e-12));
+        let tiny = welch_satterthwaite(&[(3e-200, 4.0), (4e-200, 9.0)]);
+        assert!(close(tiny, 625.0 / (81.0 / 4.0 + 256.0 / 9.0), 1e-9));
     }
 
     #[test]
