@@ -557,6 +557,14 @@ export function symbolPart(definition, symbol) {
   return definition?.resolved?.symbol_parts?.[symbol] ?? null;
 }
 
+export function hasCompatibilityTest(def) {
+  const compared = (def?.results ?? []).filter((r) => r.compare_with);
+  if (!compared.length) return false;
+  if (!def.parts?.length) return def.analysis_kind !== "regresion_lineal";
+  const shared = (symbol) => symbolPart(def, symbol) == null;
+  return compared.some((r) => shared(r.symbol) && shared(r.compare_with)) || def.parts.some((p) => p.effective_kind !== "regresion_lineal");
+}
+
 export function determinationsFor(definition, symbol) {
   return definition?.resolved?.determinations?.[symbol] ?? null;
 }

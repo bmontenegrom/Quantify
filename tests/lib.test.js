@@ -44,6 +44,7 @@ import {
   scatterPlot,
   compareResults,
   compareMeasuredVsTheoretical,
+  hasCompatibilityTest,
   comparisonPairs,
   compareOptionGroups,
   draftMeasurementsByQuantity,
@@ -1279,4 +1280,17 @@ test("analysisSections hereda el k del análisis en las partes que no lo traen",
   const [, c, d] = analysisSections({ k: 2, confidence: 95, parts: [{ title: "C", analysis: {} }, { title: "D", analysis: { k: 3 } }] });
   assert.equal(c.analysis.confidence, 95);
   assert.equal(d.analysis.confidence, undefined);
+});
+
+test("hasCompatibilityTest: con partes mira cada parte y la sección compartida", () => {
+  const result = (symbol, compare_with) => ({ symbol, compare_with });
+  const def = (analysis_kind, results, parts = [], symbol_parts = {}) => ({ analysis_kind, results, parts, resolved: { symbol_parts } });
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "")])), false);
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")])), true);
+  assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")])), false);
+  const reg = { id: "a", effective_kind: "regresion_lineal" };
+  const inPart = { t: "a", x: "a" };
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg], inPart)), false);
+  assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")], [{ id: "a", effective_kind: "estadistico" }], inPart)), true);
+  assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")], [reg])), true);
 });
