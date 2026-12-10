@@ -272,7 +272,7 @@ impl PracticeQuantity {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 #[serde(default)]
 pub struct PracticeResult {
     pub id: String,
@@ -294,6 +294,26 @@ pub struct PracticeResult {
 
 fn two_tails() -> String {
     "dos".into()
+}
+
+impl Default for PracticeResult {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            practice_id: String::new(),
+            symbol: String::new(),
+            name: String::new(),
+            unit: String::new(),
+            formula: String::new(),
+            position: 0,
+            tolerance: None,
+            is_final: false,
+            has_uncertainty: false,
+            compare_with: String::new(),
+            tails: two_tails(),
+            tolerance_u: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]

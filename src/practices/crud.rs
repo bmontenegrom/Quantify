@@ -810,7 +810,14 @@ pub async fn update_result(
     input: ResultInput,
 ) -> anyhow::Result<Option<PracticeResult>> {
     let rows = sqlx::query(
-        "UPDATE practice_results              SET symbol = ?2, name = ?3, unit = ?4, formula = ?5, is_final = ?6,                  has_uncertainty = ?7, display_symbol = COALESCE(?8, display_symbol),                  compare_with = COALESCE(?9, compare_with),                  tolerance = CASE WHEN ?10 THEN ?11 ELSE tolerance END,                  tails = COALESCE(?12, tails),                  tolerance_u = CASE WHEN ?13 THEN ?14 ELSE tolerance_u END              WHERE id = ?1",
+        "UPDATE practice_results \
+             SET symbol = ?2, name = ?3, unit = ?4, formula = ?5, is_final = ?6, \
+                 has_uncertainty = ?7, display_symbol = COALESCE(?8, display_symbol), \
+                 compare_with = COALESCE(?9, compare_with), \
+                 tolerance = CASE WHEN ?10 THEN ?11 ELSE tolerance END, \
+                 tails = COALESCE(?12, tails), \
+                 tolerance_u = CASE WHEN ?13 THEN ?14 ELSE tolerance_u END \
+             WHERE id = ?1",
     )
     .bind(result_id)
     .bind(input.symbol.trim())

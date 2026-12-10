@@ -2574,26 +2574,38 @@ pub(super) async fn set_result_tolerance(
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     require_manager(&state, &headers).await?;
-    let column = if body.get("tolerance_u").is_some() {
-        "tolerance_u"
-    } else {
-        "tolerance"
+    let (column, what, negative) = match (body.get("tolerance"), body.get("tolerance_u")) {
+        (Some(_), Some(_)) => {
+            return Err(AppError::bad_request(
+                "Se cambia la tolerancia o la tolerancia de U, no las dos a la vez.",
+            ))
+        }
+        (_, Some(_)) => (
+            "tolerance_u",
+            "La tolerancia de U",
+            practices::TOLERANCE_U_ERROR,
+        ),
+        _ => (
+            "tolerance",
+            "tolerancia",
+            "tolerancia no puede ser negativa",
+        ),
     };
     let tolerance = match body.get(column) {
         Some(serde_json::Value::Null) | None => None,
         Some(serde_json::Value::Number(n)) => {
             let v = n
                 .as_f64()
-                .ok_or_else(|| AppError::bad_request("tolerancia debe ser un numero"))?;
+                .ok_or_else(|| AppError::bad_request(format!("{what} debe ser un numero")))?;
             if v < 0.0 {
-                return Err(AppError::bad_request("tolerancia no puede ser negativa"));
+                return Err(AppError::bad_request(negative));
             }
             Some(v)
         }
         _ => {
-            return Err(AppError::bad_request(
-                "tolerancia debe ser un numero o null",
-            ))
+            return Err(AppError::bad_request(format!(
+                "{what} debe ser un numero o null"
+            )))
         }
     };
     if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, column, tolerance).await? {

@@ -5578,8 +5578,21 @@ async fn a_manager_sets_the_significance_tails_and_u_tolerance() {
     assert_eq!(body["tails"], json!("mayor"));
 
     let tolerance_uri = format!("{result_uri}/tolerance");
-    let (status, _) = app
+    let (status, body) = app
+        .post(&tolerance_uri, &teacher, json!({ "tolerance": 2 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app
         .post(&tolerance_uri, &teacher, json!({ "tolerance_u": -2 }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], json!(crate::practices::TOLERANCE_U_ERROR));
+    let (status, _) = app
+        .post(
+            &tolerance_uri,
+            &teacher,
+            json!({ "tolerance": 1, "tolerance_u": 1 }),
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, body) = app
@@ -5597,7 +5610,7 @@ async fn a_manager_sets_the_significance_tails_and_u_tolerance() {
         .unwrap();
     assert_eq!(
         (&g1["tails"], &g1["tolerance_u"], &g1["tolerance"]),
-        (&json!("mayor"), &json!(4.0), &g1["tolerance"].clone())
+        (&json!("mayor"), &json!(4.0), &json!(2.0))
     );
 
     let (status, _) = app

@@ -4539,7 +4539,8 @@ async fn compatibility_settings_are_versioned_and_travel_in_templates() {
     );
 
     sqlx::query(
-        "UPDATE practice_results SET formula = '2*L', tolerance = 3.0          WHERE practice_id = ?1 AND symbol = 'g2'",
+        "UPDATE practice_results SET formula = '2*L', tolerance = 3.0 \
+         WHERE practice_id = ?1 AND symbol = 'g2'",
     )
     .bind(practice)
     .execute(&pool)
