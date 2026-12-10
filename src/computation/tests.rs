@@ -7168,6 +7168,17 @@ fn the_changes_compare_the_effective_k_and_name_the_part() {
     assert_eq!(shared.0, DraftChangeKind::Structural);
     let moved = compare(&in_a(None, Some(3.0), None), &in_a(Some(3.0), None, None));
     assert_eq!(moved, (DraftChangeKind::None, vec![]));
+    let gains_content = compare(
+        &def(Some(3.0), vec![part("a", None), part("b", None)]),
+        &in_a(Some(3.0), None, None),
+    );
+    assert!(
+        gains_content
+            .1
+            .iter()
+            .all(|c| !c.contains("incertidumbre expandida")),
+        "{gains_content:?}"
+    );
     assert_eq!(
         compare(
             &in_a(Some(3.0), None, None),
@@ -7706,6 +7717,10 @@ fn a_result_without_degrees_of_freedom_falls_back_to_k_two_with_a_warning() {
         a.warnings
     );
     assert!(a.warnings.iter().any(|w| w.starts_with("pendiente total:")));
+    assert!(a
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("intercepto total:")));
 }
 
 #[test]

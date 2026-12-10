@@ -609,6 +609,16 @@ async fn golden_t_mode_by_hand() {
         .unwrap()
         .result;
     assert!(close(l.u_c, 0.001) && close(l.u_expanded, 1.959963984540054 * 0.001));
+    let empty = &p1.determinations[2].quantities[0].result;
+    assert_eq!(empty.n, 0);
+    assert!(close(empty.u_expanded, 2.0 * empty.u_c));
+    assert!(
+        p1.warnings
+            .iter()
+            .all(|w| !w.contains("sin grados de libertad")),
+        "{:?}",
+        p1.warnings
+    );
     let t = &p1.determinations[1].quantities[0].result;
     let (u_a, u_b) = (0.001913112646970911, 0.001 / (2.0 * 3.0_f64.sqrt()));
     let u_c = f64::hypot(u_a, u_b);

@@ -602,7 +602,12 @@ fn compute_quantities(
         } else {
             measured_result(quantity, instrument.1, values, scales, warnings)?
         };
-        result.u_expanded = expanded(coverage, result.u_c, result.nu, &quantity.symbol, warnings);
+        let sink = if result.n == 0 {
+            &mut Vec::new()
+        } else {
+            &mut *warnings
+        };
+        result.u_expanded = expanded(coverage, result.u_c, result.nu, &quantity.symbol, sink);
         means.insert(quantity.symbol.clone(), result.mean);
         us.insert(quantity.symbol.clone(), (result.u_c, result.nu));
         computed.push(QuantityComputation {
@@ -2480,7 +2485,7 @@ pub fn compute_regresion(
                 coverage,
                 fit.u_intercept,
                 nu_intercept,
-                "ordenada al origen",
+                "intercepto",
                 &mut warnings,
             ),
             u_slope_total_expanded: totals.u_slope.map(|u| {
@@ -2497,7 +2502,7 @@ pub fn compute_regresion(
                     coverage,
                     u,
                     totals.nu_intercept.unwrap_or(f64::NAN),
-                    "ordenada al origen total",
+                    "intercepto total",
                     &mut warnings,
                 )
             }),
