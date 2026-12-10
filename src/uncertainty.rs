@@ -237,6 +237,9 @@ pub fn propagated_u(gradient: &[f64], us: &[f64], factors: &[Vec<(usize, f64)>])
 /// assert_eq!(welch_satterthwaite(&[(1.0, f64::INFINITY)]), f64::INFINITY);
 /// ```
 pub fn welch_satterthwaite(contributions: &[(f64, f64)]) -> f64 {
+    if contributions.iter().any(|(c, _)| c.is_nan()) {
+        return f64::NAN;
+    }
     let scale = contributions
         .iter()
         .fold(0.0_f64, |m, (c, _)| m.max(c.abs()));
@@ -443,6 +446,8 @@ mod tests {
         assert_eq!(welch_satterthwaite(&[(0.0, 0.0), (2.0, 3.0)]), 3.0);
         assert_eq!(welch_satterthwaite(&[]), f64::INFINITY);
         assert!(welch_satterthwaite(&[(1.0, f64::NAN), (1.0, 4.0)]).is_nan());
+        assert!(welch_satterthwaite(&[(f64::NAN, 4.0)]).is_nan());
+        assert!(welch_satterthwaite(&[(f64::NAN, 4.0), (1.0, 4.0)]).is_nan());
         assert_eq!(welch_satterthwaite(&[(0.0, f64::NAN), (1.0, 4.0)]), 4.0);
         assert!(close(welch_satterthwaite(&[(1e-100, 4.0)]), 4.0, 1e-12));
         assert!(close(welch_satterthwaite(&[(1e100, 4.0)]), 4.0, 1e-12));
