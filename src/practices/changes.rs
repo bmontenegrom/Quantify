@@ -128,28 +128,17 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
             q.given_k = crate::uncertainty::DEFAULT_K;
         }
     }
-    let filled = |p: &&super::PracticePart| definition.part_has_content(p);
-    let inherited = definition
-        .parts
-        .iter()
-        .filter(filled)
-        .any(|p| !p.expansion.as_ref().is_some_and(super::Expansion::is_valid));
-    let used = definition.parts.is_empty() || has_content(&definition.shared_view()) || inherited;
-    let practice_k = if used {
-        definition.k()
-    } else {
-        crate::uncertainty::DEFAULT_K
-    };
-    normal.expansion = (practice_k != crate::uncertainty::DEFAULT_K).then(|| super::Expansion {
+    let used = definition.parts.is_empty() || has_content(&definition.shared_view());
+    let k = |k: f64| super::Expansion {
         mode: "k".into(),
-        k: practice_k,
-    });
+        k,
+    };
+    normal.expansion =
+        (used && definition.k() != crate::uncertainty::DEFAULT_K).then(|| k(definition.k()));
     for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
-        let k = definition.part_view(original).k();
-        part.expansion = (filled(&original) && k != practice_k).then(|| super::Expansion {
-            mode: "k".into(),
-            k,
-        });
+        part.expansion = definition
+            .part_has_content(original)
+            .then(|| k(definition.part_view(original).k()));
     }
     normal
 }
@@ -163,8 +152,7 @@ fn has_content(view: &PracticeDefinition) -> bool {
 }
 
 fn k_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
-    let practice = published.k() != draft.k();
-    let mut changes: Vec<String> = practice
+    let mut changes: Vec<String> = (published.k() != draft.k())
         .then(|| "Cambia el factor de cobertura k".to_string())
         .into_iter()
         .collect();
@@ -172,8 +160,7 @@ fn k_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<
         let Some(old) = published.parts.iter().find(|p| p.id == new.id) else {
             continue;
         };
-        let own = old.expansion.is_some() || new.expansion.is_some();
-        if (own || !practice) && published.part_view(old).k() != draft.part_view(new).k() {
+        if old.expansion != new.expansion {
             changes.push(format!(
                 "Cambia el factor de cobertura k de la parte {}",
                 new.title

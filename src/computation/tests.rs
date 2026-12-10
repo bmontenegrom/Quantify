@@ -7130,6 +7130,18 @@ fn the_changes_compare_the_effective_k_and_name_the_part() {
         &def(Some(3.0), vec![part("a", a)]),
     );
     assert_eq!(shared.0, DraftChangeKind::Structural);
+    let moved = compare(&in_a(None, Some(3.0), None), &in_a(Some(3.0), None, None));
+    assert_eq!(moved, (DraftChangeKind::None, vec![]));
+    assert_eq!(
+        compare(
+            &in_a(Some(3.0), None, None),
+            &in_a(Some(3.0), Some(4.0), None)
+        ),
+        (
+            DraftChangeKind::Structural,
+            vec!["Cambia el factor de cobertura k de la parte Parte a".to_string()]
+        )
+    );
 }
 
 #[tokio::test]
