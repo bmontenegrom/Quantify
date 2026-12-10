@@ -29,7 +29,7 @@ pub struct ScaleSpec {
     pub u_cal_fixed: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct QuantityResult {
     pub n: usize,
     pub mean: f64,
@@ -246,7 +246,7 @@ pub fn welch_satterthwaite(contributions: &[(f64, f64)]) -> f64 {
         .sum::<f64>();
     let denominator = contributions
         .iter()
-        .filter(|&&(c, nu)| c != 0.0 && nu.is_finite())
+        .filter(|&&(c, nu)| c != 0.0 && nu != f64::INFINITY)
         .map(|(c, nu)| (c / scale).powi(4) / nu)
         .sum::<f64>();
     if scale == 0.0 || denominator == 0.0 {
@@ -442,6 +442,8 @@ mod tests {
         );
         assert_eq!(welch_satterthwaite(&[(0.0, 0.0), (2.0, 3.0)]), 3.0);
         assert_eq!(welch_satterthwaite(&[]), f64::INFINITY);
+        assert!(welch_satterthwaite(&[(1.0, f64::NAN), (1.0, 4.0)]).is_nan());
+        assert_eq!(welch_satterthwaite(&[(0.0, f64::NAN), (1.0, 4.0)]), 4.0);
         assert!(close(welch_satterthwaite(&[(1e-100, 4.0)]), 4.0, 1e-12));
         assert!(close(welch_satterthwaite(&[(1e100, 4.0)]), 4.0, 1e-12));
         let tiny = welch_satterthwaite(&[(3e-200, 4.0), (4e-200, 9.0)]);
