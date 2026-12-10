@@ -287,6 +287,13 @@ pub struct PracticeResult {
     #[serde(default = "default_true")]
     pub has_uncertainty: bool,
     pub compare_with: String,
+    #[serde(default = "two_tails")]
+    pub tails: String,
+    pub tolerance_u: Option<f64>,
+}
+
+fn two_tails() -> String {
+    "dos".into()
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]

@@ -5511,3 +5511,101 @@ async fn a_manager_sets_student_t_and_the_parts_inherit_it() {
     );
     assert!(definition["parts"][0]["expansion"].is_null());
 }
+
+#[tokio::test]
+async fn a_manager_sets_the_significance_tails_and_u_tolerance() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let uri = "/practices/p1-partes/compatibility";
+    for alpha in [json!(2), json!(0), json!("5")] {
+        let (status, body) = app
+            .post(
+                uri,
+                &teacher,
+                json!({ "compatibility": { "alpha": alpha } }),
+            )
+            .await;
+        assert!(status.is_client_error(), "{alpha}: {body}");
+    }
+    let (status, body) = app
+        .post(uri, &teacher, json!({ "compatibility": { "alpha": 3 } }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        json!("La significación tiene que ser 1 %; 5 % o 10 %.")
+    );
+    let (status, body) = app
+        .post(uri, &teacher, json!({ "compatibility": { "alpha": 1 } }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert_eq!(definition["compatibility"]["alpha"], json!(1.0));
+
+    let g1 = definition["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["symbol"] == "g1")
+        .unwrap()
+        .clone();
+    assert_eq!(g1["tails"], json!("dos"));
+    let result_uri = format!(
+        "/practices/p1-partes/results/{}",
+        g1["id"].as_str().unwrap()
+    );
+    let edit = |extra: Value| {
+        let mut body = json!({
+            "symbol": g1["symbol"], "name": g1["name"], "unit": g1["unit"], "formula": g1["formula"],
+            "is_final": g1["is_final"], "has_uncertainty": g1["has_uncertainty"],
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    for invalid in [json!({ "tails": "ambas" }), json!({ "tolerance_u": -1 })] {
+        let (status, body) = app.post(&result_uri, &teacher, edit(invalid)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (status, body) = app
+        .post(&result_uri, &teacher, edit(json!({ "tails": "mayor" })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["tails"], json!("mayor"));
+
+    let tolerance_uri = format!("{result_uri}/tolerance");
+    let (status, _) = app
+        .post(&tolerance_uri, &teacher, json!({ "tolerance_u": -2 }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app
+        .post(&tolerance_uri, &teacher, json!({ "tolerance_u": 4 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    let g1 = definition["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["symbol"] == "g1")
+        .unwrap();
+    assert_eq!(
+        (&g1["tails"], &g1["tolerance_u"], &g1["tolerance"]),
+        (&json!("mayor"), &json!(4.0), &g1["tolerance"].clone())
+    );
+
+    let (status, _) = app
+        .post(uri, &teacher, json!({ "compatibility": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert!(definition["compatibility"].is_null());
+}

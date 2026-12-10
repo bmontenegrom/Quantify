@@ -1260,6 +1260,28 @@ pub(super) async fn set_part_expansion(
     save_expansion(&state, &headers, &id, Some(&pid), body).await
 }
 
+#[derive(Debug, Deserialize)]
+pub(super) struct CompatibilityBody {
+    #[serde(default)]
+    compatibility: Option<practices::Compatibility>,
+}
+
+pub(super) async fn set_practice_compatibility(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<CompatibilityBody>,
+) -> Result<Json<Health>, AppError> {
+    require_manager(&state, &headers).await?;
+    if let Some(c) = &body.compatibility {
+        c.validate().map_err(AppError::bad_request)?;
+    }
+    if !practices::set_compatibility(&state.pool, &id, body.compatibility.as_ref()).await? {
+        return Err(AppError::not_found("practica no encontrada"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
 pub(super) async fn set_practice_regression_formulas(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -2081,6 +2103,8 @@ fn formula_problems_in(def: &practices::PracticeDefinition) -> Vec<ElementProble
         let input = ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: r.symbol.clone(),
             name: r.name.clone(),
             unit: r.unit.clone(),
@@ -2414,6 +2438,8 @@ fn with_new_result(
         is_final: input.is_final,
         has_uncertainty: input.has_uncertainty,
         compare_with: input.compare_with().unwrap_or("").to_string(),
+        tails: input.tails.clone().unwrap_or_else(|| "dos".into()),
+        tolerance_u: input.tolerance_u.flatten(),
     });
     if let Some(section) = after
         .sections
@@ -2548,7 +2574,12 @@ pub(super) async fn set_result_tolerance(
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
     require_manager(&state, &headers).await?;
-    let tolerance = match body.get("tolerance") {
+    let column = if body.get("tolerance_u").is_some() {
+        "tolerance_u"
+    } else {
+        "tolerance"
+    };
+    let tolerance = match body.get(column) {
         Some(serde_json::Value::Null) | None => None,
         Some(serde_json::Value::Number(n)) => {
             let v = n
@@ -2565,7 +2596,7 @@ pub(super) async fn set_result_tolerance(
             ))
         }
     };
-    if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, tolerance).await? {
+    if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, column, tolerance).await? {
         return Err(AppError::not_found("mensurando no encontrado"));
     }
     Ok(Json(Health { status: "ok" }))
@@ -2807,6 +2838,7 @@ fn validate_result(
             return Err(AppError::bad_request("tolerancia no puede ser negativa"));
         }
     }
+    input.validate_comparison().map_err(AppError::bad_request)?;
     computation::check_formula(input.formula.trim(), &result_scope(def))
         .map_err(|e| AppError::bad_request(e.to_string()))
 }
@@ -3354,6 +3386,7 @@ mod tests {
             current_version: None,
             determinations: None,
             expansion: None,
+            compatibility: None,
         };
         let input = |symbol: &str, formula: &str| IntermediateInput {
             display_symbol: None,
@@ -3447,6 +3480,7 @@ mod tests {
             current_version: None,
             determinations: None,
             expansion: None,
+            compatibility: None,
         };
         let input = |symbol: &str, formula: &str| AggregateInput {
             display_symbol: None,
@@ -3677,6 +3711,8 @@ mod tests {
         let input = ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "g".into(),
             name: "g".into(),
             unit: String::new(),
@@ -3939,10 +3975,13 @@ mod tests {
             current_version: None,
             determinations: None,
             expansion: None,
+            compatibility: None,
         };
         let r = |unit: &str| ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "M_medio".into(),
             name: "Coeficiente medio".into(),
             unit: unit.into(),
@@ -4577,6 +4616,8 @@ mod tests {
                 let input = |formula: &str| ResultInput {
                     display_symbol: None,
                     compare_with: None,
+                    tails: None,
+                    tolerance_u: None,
                     symbol: r.symbol.clone(),
                     name: r.name.clone(),
                     unit: r.unit.clone(),
@@ -4626,6 +4667,8 @@ mod tests {
         let input = |formula: &str| ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "R".into(),
             name: "R".into(),
             unit: String::new(),
@@ -5045,6 +5088,8 @@ mod tests {
         let input = |symbol: &str, formula: &str, compare_with: &str| ResultInput {
             display_symbol: None,
             compare_with: Some(compare_with.into()),
+            tails: None,
+            tolerance_u: None,
             symbol: symbol.into(),
             name: symbol.into(),
             unit: "V".into(),
@@ -5244,6 +5289,8 @@ mod tests {
         let input = ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "I_serie".into(),
             name: i_s.name.clone(),
             unit: i_s.unit.clone(),
@@ -5723,6 +5770,8 @@ mod tests {
         let input = |symbol: &str, formula: &str| ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: symbol.into(),
             name: symbol.into(),
             unit: "m".into(),

@@ -173,9 +173,37 @@ pub struct ResultInput {
     pub has_uncertainty: bool,
     #[serde(default)]
     pub compare_with: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tails: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tolerance_u: Option<Option<f64>>,
 }
 
+pub const TAILS: [&str; 3] = ["dos", "mayor", "menor"];
+pub const TAILS_ERROR: &str = "Las colas tienen que ser «dos», «mayor» o «menor».";
+pub const TOLERANCE_U_ERROR: &str = "La tolerancia de U no puede ser negativa.";
+
 impl ResultInput {
+    /// Revisa que las colas sean de la lista y que la tolerancia de U no sea negativa.
+    ///
+    /// ```
+    /// let input = |tails: &str, u: f64| serde_json::from_value::<quantify::practices::ResultInput>(serde_json::json!({"symbol": "g", "name": "g", "unit": "", "formula": "1", "tails": tails, "tolerance_u": u})).unwrap();
+    /// assert!(input("mayor", 5.0).validate_comparison().is_ok() && input("ambas", 5.0).validate_comparison().is_err() && input("dos", -1.0).validate_comparison().is_err());
+    /// ```
+    pub fn validate_comparison(&self) -> Result<(), &'static str> {
+        if self.tails.as_deref().is_some_and(|t| !TAILS.contains(&t)) {
+            return Err(TAILS_ERROR);
+        }
+        if self.tolerance_u.flatten().is_some_and(|u| u < 0.0) {
+            return Err(TOLERANCE_U_ERROR);
+        }
+        Ok(())
+    }
+
     /// El mensurando con el que se compara, sin espacios alrededor.
     ///
     /// ```
@@ -213,6 +241,36 @@ pub struct PracticeDefinition {
     pub determinations: Option<Determinations>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expansion: Option<Expansion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<Compatibility>,
+}
+
+pub const DEFAULT_ALPHA: f64 = 5.0;
+pub const ALPHAS: [f64; 3] = [1.0, 5.0, 10.0];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Compatibility {
+    pub alpha: f64,
+}
+
+impl Compatibility {
+    /// Revisa que la significación sea 1 %, 5 % o 10 %.
+    ///
+    /// ```
+    /// let c = |alpha| quantify::practices::Compatibility { alpha }.validate().is_ok();
+    /// assert!(c(1.0) && c(10.0) && !c(2.5));
+    /// ```
+    pub fn validate(&self) -> Result<(), String> {
+        if ALPHAS.contains(&self.alpha) {
+            Ok(())
+        } else {
+            Err("La significación tiene que ser 1 %; 5 % o 10 %.".into())
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.validate().is_ok()
+    }
 }
 
 const K_RANGE: &str = "El factor de cobertura k tiene que ser un número de 1 a 4.";
@@ -319,6 +377,20 @@ impl PracticeDefinition {
                 crate::uncertainty::DEFAULT_K,
             ))
     }
+
+    /// La significación de las pruebas de compatibilidad en %: la configurada si es válida, o 5.
+    ///
+    /// ```
+    /// use quantify::practices::{Compatibility, PracticeDefinition};
+    /// let a = |alpha| PracticeDefinition { compatibility: Some(Compatibility { alpha }), ..Default::default() }.alpha();
+    /// assert_eq!((PracticeDefinition::default().alpha(), a(1.0), a(3.0)), (5.0, 1.0, 5.0));
+    /// ```
+    pub fn alpha(&self) -> f64 {
+        self.compatibility
+            .as_ref()
+            .filter(|c| c.is_valid())
+            .map_or(DEFAULT_ALPHA, |c| c.alpha)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,6 +442,8 @@ pub struct PracticeConfig {
     pub determinations: Option<Determinations>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expansion: Option<Expansion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<Compatibility>,
 }
 
 impl PracticeConfig {
@@ -390,6 +464,7 @@ impl PracticeConfig {
         Self {
             determinations: field(&value, "determinations"),
             expansion: field(&value, "expansion").filter(Expansion::is_valid),
+            compatibility: field(&value, "compatibility").filter(Compatibility::is_valid),
         }
     }
 

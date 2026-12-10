@@ -235,6 +235,7 @@ fn check_student_result_symbols_accepts_finals_and_per_run() {
         current_version: None,
         determinations: None,
         expansion: None,
+        compatibility: None,
     };
     let sr = |symbol: &str| db::StudentResultInput {
         symbol: symbol.into(),
@@ -3579,6 +3580,8 @@ async fn curve_results_chain_and_skip_what_depends_on_series_values() {
     let input = |symbol: &str, formula: &str| crate::practices::ResultInput {
         display_symbol: None,
         compare_with: None,
+        tails: None,
+        tolerance_u: None,
         symbol: symbol.into(),
         name: symbol.into(),
         unit: "u".into(),
