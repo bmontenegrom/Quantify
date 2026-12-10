@@ -1670,6 +1670,9 @@ function renderResultsList(def, practiceId) {
 
   const rows = results.flatMap((r, i) => {
     const tolLabel = r.tolerance != null ? `${escapeHtml(String(r.tolerance))} %` : `<span class="submission-meta">—</span>`;
+    const tolU = r.tolerance_u != null ? `U: ${escapeHtml(String(r.tolerance_u))} %` : "";
+    const tails = r.compare_with ? new Map(TAILS).get(r.tails ?? "dos") ?? "Dos colas" : "";
+    const extra = [tolU, tails].filter(Boolean).join(" · ");
     const finalLabel = r.is_final ? "Sí" : "";
     const editing = isEditing("result", r.id);
     const baseRow = `
@@ -1678,7 +1681,7 @@ function renderResultsList(def, practiceId) {
         <td>${inlineMathHtml(r.name)}</td>
         <td>${r.unit ? unitHtml(r.unit) : '<span class="submission-meta">adimensional</span>'}${inputUnitsHint(def, r.symbol)}</td>
         <td><code>${escapeHtml(r.formula)}</code></td>
-        <td>${tolLabel}</td>
+        <td>${tolLabel}${extra ? `<br><span class="submission-meta">${extra}</span>` : ""}</td>
         <td>${finalLabel}</td>
         <td>${sectionSelectHtml(def, "results", r)}</td>
         <td class="directory-actions">
