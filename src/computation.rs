@@ -143,6 +143,7 @@ pub struct DerivedComputation {
     pub u: f64,
     pub u_expanded: f64,
     pub has_uncertainty: bool,
+    pub nu: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -187,6 +188,7 @@ pub struct PointResultComputation {
     pub values: Vec<f64>,
     pub u: Vec<f64>,
     pub u_expanded: Vec<f64>,
+    pub nu: Vec<f64>,
 }
 
 #[derive(Debug, Serialize)]

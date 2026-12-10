@@ -38,6 +38,16 @@ pub struct QuantityResult {
     pub u_b: f64,
     pub u_c: f64,
     pub u_expanded: f64,
+    #[serde(default = "infinite", deserialize_with = "nu_or_infinite")]
+    pub nu: f64,
+}
+
+fn infinite() -> f64 {
+    f64::INFINITY
+}
+
+fn nu_or_infinite<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(d)?.unwrap_or(f64::INFINITY))
 }
 
 /// Incertidumbre tipo A. Devuelve `(media, s_muestral, u_A)`.
@@ -168,6 +178,10 @@ pub fn measured_with(values: &[f64], k: f64, u_b: impl Fn(f64) -> f64) -> Quanti
         u_b,
         u_c,
         u_expanded: expand(u_c, k),
+        nu: welch_satterthwaite(&[
+            (u_a, values.len().saturating_sub(1) as f64),
+            (u_b, f64::INFINITY),
+        ]),
     }
 }
 
@@ -189,6 +203,7 @@ pub fn measured_given(value: f64, u_expanded: f64, k: f64) -> QuantityResult {
         u_b: u_c,
         u_c,
         u_expanded,
+        nu: f64::INFINITY,
     }
 }
 
@@ -218,6 +233,27 @@ pub fn propagated_u(gradient: &[f64], us: &[f64], factors: &[Vec<(usize, f64)>])
         })
         .sum::<f64>();
     (independent + shared).sqrt()
+}
+
+/// Grados de libertad efectivos de Welch–Satterthwaite para contribuciones `(c_i, ν_i)` en unidades de u.
+///
+/// ```
+/// use quantify::uncertainty::welch_satterthwaite;
+/// assert!((welch_satterthwaite(&[(1.0, 4.0), (1.0, 4.0)]) - 8.0).abs() < 1e-12);
+/// assert_eq!(welch_satterthwaite(&[(1.0, f64::INFINITY)]), f64::INFINITY);
+/// ```
+pub fn welch_satterthwaite(contributions: &[(f64, f64)]) -> f64 {
+    let u_c2 = contributions.iter().map(|(c, _)| c * c).sum::<f64>();
+    let denominator = contributions
+        .iter()
+        .filter(|&&(c, nu)| c != 0.0 && nu.is_finite())
+        .map(|(c, nu)| c.powi(4) / nu)
+        .sum::<f64>();
+    if u_c2 == 0.0 || denominator == 0.0 {
+        f64::INFINITY
+    } else {
+        u_c2 * u_c2 / denominator
+    }
 }
 
 pub(crate) fn unless_zero(w: f64, x: f64) -> f64 {
@@ -375,5 +411,49 @@ mod tests {
         assert!(close(r.u_b, 0.0, 1e-15));
         assert!(close(r.u_c, 1.0 / 3.0_f64.sqrt(), 1e-12));
         assert!(close(r.u_expanded, 2.0 / 3.0_f64.sqrt(), 1e-12));
+    }
+
+    #[test]
+    fn welch_satterthwaite_by_hand() {
+        let nu = welch_satterthwaite(&[(3.0, 4.0), (4.0, 9.0)]);
+        assert!(close(nu, 625.0 / (81.0 / 4.0 + 256.0 / 9.0), 1e-9));
+        let nu = welch_satterthwaite(&[(3.0, 4.0), (4.0, f64::INFINITY)]);
+        assert!(close(nu, 625.0 * 4.0 / 81.0, 1e-9));
+        let all_inf = [(3.0, f64::INFINITY), (4.0, f64::INFINITY)];
+        assert_eq!(welch_satterthwaite(&all_inf), f64::INFINITY);
+        assert_eq!(
+            welch_satterthwaite(&[(0.0, 4.0), (0.0, 1.0)]),
+            f64::INFINITY
+        );
+        assert_eq!(welch_satterthwaite(&[(0.0, 0.0), (2.0, 3.0)]), 3.0);
+        assert_eq!(welch_satterthwaite(&[]), f64::INFINITY);
+    }
+
+    #[test]
+    fn measured_nu_is_n_minus_one_without_type_b() {
+        let r = measured_quantity(&[1.0, 2.0, 3.0, 4.0, 6.0], None, DEFAULT_K);
+        assert!(close(r.nu, 4.0, 1e-9));
+        let with_b = measured_with(&[1.0, 2.0, 3.0, 4.0, 6.0], DEFAULT_K, |_| 1.0);
+        let by_hand = with_b.u_c.powi(4) / (with_b.u_a.powi(4) / 4.0);
+        assert!(close(with_b.nu, by_hand, 1e-9));
+        assert!(with_b.nu > 4.0);
+        assert_eq!(measured_quantity(&[2.0], None, DEFAULT_K).nu, f64::INFINITY);
+        assert_eq!(measured_given(10.0, 2.0, 2.0).nu, f64::INFINITY);
+    }
+
+    #[test]
+    fn nu_serializes_null_when_infinite_and_defaults_when_missing() {
+        let r = measured_given(10.0, 2.0, 2.0);
+        let json = serde_json::to_value(&r).unwrap();
+        assert!(json["nu"].is_null());
+        let back: QuantityResult = serde_json::from_value(json).unwrap();
+        assert_eq!(back.nu, f64::INFINITY);
+        let old = serde_json::json!({"n": 1, "mean": 1.0, "s": 0.0, "u_a": 0.0, "u_b": 0.0, "u_c": 0.0, "u_expanded": 0.0});
+        assert_eq!(
+            serde_json::from_value::<QuantityResult>(old).unwrap().nu,
+            f64::INFINITY
+        );
+        let finite = measured_quantity(&[1.0, 2.0, 3.0], None, DEFAULT_K);
+        assert_eq!(serde_json::to_value(&finite).unwrap()["nu"], 2.0);
     }
 }

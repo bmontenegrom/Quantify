@@ -7190,3 +7190,124 @@ async fn the_expansion_is_saved_over_a_config_that_is_not_an_object() {
         assert_eq!(def.k(), 3.0, "{config}");
     }
 }
+
+#[test]
+fn derived_nu_follows_welch_satterthwaite_from_each_quantity() {
+    let mut g = quantity("g");
+    g.is_given = true;
+    let quantities = vec![quantity("a"), quantity("b"), g];
+    let measurements = vec![
+        measurement("a", &[1.0, 3.0]),
+        measurement("b", &[2.0, 4.0, 6.0]),
+        MeasurementInput {
+            given_u: Some(0.4),
+            ..measurement("g", &[2.0])
+        },
+    ];
+    let analysis = compute(
+        &quantities,
+        &[result("Q", "a*b"), result("R", "a*g")],
+        &HashMap::new(),
+        &measurements,
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let nus: Vec<f64> = analysis.quantities.iter().map(|q| q.result.nu).collect();
+    assert!(close(nus[0], 1.0, 1e-12) && close(nus[1], 2.0, 1e-12));
+    assert_eq!(nus[2], f64::INFINITY);
+    let (c_a, c_b) = (4.0, 2.0 * 2.0 / 3.0_f64.sqrt());
+    let u2 = c_a * c_a + c_b * c_b;
+    let q = &analysis.derived[0];
+    assert!(close(q.u * q.u, u2, 1e-9));
+    assert!(close(
+        q.nu,
+        u2 * u2 / (c_a.powi(4) / 1.0 + c_b.powi(4) / 2.0),
+        1e-9
+    ));
+    let r = &analysis.derived[1];
+    let u2 = 2.0_f64.powi(2) + 0.4_f64.powi(2);
+    assert!(close(r.nu, u2 * u2 / 2.0_f64.powi(4), 1e-9), "{}", r.nu);
+    let json = serde_json::to_value(&analysis).unwrap();
+    assert!(json["quantities"][2]["result"]["nu"].is_null());
+    assert_eq!(json["quantities"][0]["result"]["nu"], 1.0);
+}
+
+#[test]
+fn a_shared_source_counts_with_infinite_degrees_of_freedom() {
+    let (dx, dx_m) = shared_on_axis("dx", &[0.19, 0.21]);
+    let (c, c_m) = shared_on_axis("c", &[1.0, 3.0, 5.0]);
+    let quantities = vec![quantity("px"), quantity("py"), dx, c];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+        measurement("py", &[2.0, 4.1, 5.9, 8.2]),
+        dx_m,
+        c_m,
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[],
+        &[result("w", "dx*c"), result("d", "dx")],
+        &[point_result("z", "dx*py")],
+        &[],
+        &HashMap::new(),
+        "px",
+        "dx*py",
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let w = a.derived.iter().find(|d| d.symbol == "w").unwrap();
+    let c_c = 0.2 * 2.0 / 3.0_f64.sqrt();
+    assert!(close(w.u, f64::hypot(3.0 * 0.01, c_c), 1e-12));
+    assert!(
+        close(w.nu, w.u.powi(4) * 2.0 / c_c.powi(4), 1e-9),
+        "{}",
+        w.nu
+    );
+    let d = a.derived.iter().find(|d| d.symbol == "d").unwrap();
+    assert_eq!(d.nu, f64::INFINITY);
+    assert!(a.point_results[0].nu.iter().all(|&nu| nu == f64::INFINITY));
+    let json = serde_json::to_value(&a.point_results[0]).unwrap();
+    assert!(json["nu"][0].is_null());
+}
+
+#[test]
+fn a_per_replica_intermediate_takes_n_minus_one_from_its_replicas() {
+    let (dx, dx_m) = shared_on_axis("dx", &[0.19, 0.21]);
+    let quantities = vec![quantity("px"), quantity("t"), dx];
+    let replicas = vec![vec![1.0, 3.0], vec![0.5, 1.5], vec![0.3, 0.9]];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0]),
+        MeasurementInput {
+            point_replicas: Some(replicas.clone()),
+            ..measurement("t", &[])
+        },
+        dx_m,
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[intermediate("v", "dx/t", false)],
+        &[],
+        &[],
+        &[],
+        &HashMap::new(),
+        "px",
+        "v",
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let v = &a.intermediates[0];
+    for (i, reps) in replicas.iter().enumerate() {
+        let per_replica: Vec<f64> = reps.iter().map(|t| 0.2 / t).collect();
+        let u_a = crate::uncertainty::type_a(&per_replica).2;
+        let expected = v.u[i].powi(4) / u_a.powi(4);
+        assert!(
+            close(v.nu[i], expected, 1e-6),
+            "{i}: {} vs {expected}",
+            v.nu[i]
+        );
+        assert!(v.nu[i] > 1.0);
+    }
+}
