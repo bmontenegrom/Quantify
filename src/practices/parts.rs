@@ -37,6 +37,8 @@ pub struct Resolved {
 pub struct Comparison {
     pub with: String,
     pub factor: f64,
+    #[serde(skip)]
+    pub convertible: bool,
 }
 
 /// Cuánto multiplica lo medido (en `quantity_unit`) para pasarlo a la unidad del mensurando.
@@ -405,11 +407,13 @@ impl PracticeDefinition {
                     .quantities
                     .iter()
                     .find(|q| q.symbol == r.compare_with)?;
+                let factor = comparison_conversion(&q.unit, &r.unit);
                 Some((
                     r.symbol.clone(),
                     Comparison {
                         with: r.compare_with.clone(),
-                        factor: comparison_conversion(&q.unit, &r.unit).unwrap_or(1.0),
+                        factor: factor.unwrap_or(1.0),
+                        convertible: factor.is_some(),
                     },
                 ))
             })

@@ -3044,14 +3044,23 @@ fn compatibilities(
             .find(|d| d.symbol == symbol)
             .map(|d| (d.value, d.u, d.nu))
     };
+    let shown: Vec<&FormAnalysis> = analyses
+        .iter()
+        .copied()
+        .filter(|a| a.regression.is_none())
+        .collect();
     let mut out = std::collections::BTreeMap::new();
-    for (symbol, comparison) in &comparisons {
-        let theoretical = analyses.iter().find_map(|a| derived_of(&a.derived, symbol));
+    for (symbol, comparison) in comparisons.iter().filter(|(_, c)| c.convertible) {
+        let theoretical = shown.iter().find_map(|a| {
+            let own =
+                std::ptr::eq(*a, analysis) || !analysis.derived.iter().any(|d| d.symbol == *symbol);
+            derived_of(&a.derived, symbol).filter(|_| own)
+        });
         out.extend(
             test(symbol, shared_quantity(&comparison.with), theoretical)
                 .map(|c| (symbol.clone(), c)),
         );
-        for a in &analyses {
+        for a in &shown {
             for (k, det) in a.determinations.iter().enumerate() {
                 let measured = det
                     .quantities

@@ -8071,3 +8071,77 @@ async fn the_compatibility_skips_what_the_comparison_table_does_not_show() {
     let keys: Vec<&str> = averaged.compatibility.keys().map(String::as_str).collect();
     assert_eq!(keys, ["t#1", "t#2", "t#3"]);
 }
+
+#[tokio::test]
+async fn the_compatibility_skips_regressions_and_unconvertible_units() {
+    let (pool, _dir) = setup().await;
+    let scalar = PracticeQuantity {
+        per_point: false,
+        ..quantity("k")
+    };
+    let def = |regression: bool| crate::practices::PracticeDefinition {
+        analysis_kind: regression.then(|| "regresion_lineal".into()),
+        x_formula: Some("px".into()),
+        y_formula: Some("py".into()),
+        quantities: vec![quantity("px"), quantity("py"), scalar.clone()],
+        results: vec![PracticeResult {
+            unit: "mm".into(),
+            compare_with: "k".into(),
+            ..result("s", if regression { "slope" } else { "px*0 + 2" })
+        }],
+        parts: vec![crate::practices::PracticePart {
+            id: "a".into(),
+            title: "A".into(),
+            ..Default::default()
+        }],
+        sections: vec![crate::practices::PracticeSection {
+            id: "s".into(),
+            part_id: Some("a".into()),
+            quantities: vec!["px".into(), "py".into()],
+            results: vec!["s".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let measurements = [
+        measurement("px", &[1.0, 2.0, 3.0]),
+        measurement("py", &[2.0, 4.0, 6.1]),
+        measurement("k", &[1.9, 2.0, 2.1]),
+    ];
+    for regression in [false, true] {
+        let a = analyze_definition(&pool, &def(regression), &measurements)
+            .await
+            .unwrap();
+        let part = &a.parts[0].analysis;
+        assert_eq!(part.regression.is_some(), regression);
+        assert!(a.quantities.iter().any(|q| q.symbol == "k"));
+        assert!(part.derived.iter().any(|d| d.symbol == "s"), "{part:?}");
+        assert_eq!(a.compatibility.contains_key("s"), !regression, "{a:?}");
+    }
+
+    let units = |quantity_unit: &str, result_unit: &str| crate::practices::PracticeDefinition {
+        quantities: vec![PracticeQuantity {
+            unit: quantity_unit.into(),
+            ..quantity("x")
+        }],
+        results: vec![PracticeResult {
+            unit: result_unit.into(),
+            compare_with: "x".into(),
+            ..result("t", "1")
+        }],
+        ..Default::default()
+    };
+    let measurements = [measurement("x", &[1.0, 1.2, 1.4])];
+    for (quantity_unit, result_unit, verdict) in [("K", "°C", false), ("pasos", "pasos", true)] {
+        let def = units(quantity_unit, result_unit);
+        assert_eq!(def.comparisons()["t"].factor, 1.0);
+        let a = analyze_definition(&pool, &def, &measurements)
+            .await
+            .unwrap();
+        assert_eq!(
+            a.compatibility.contains_key("t"),
+            verdict,
+            "{quantity_unit}"
+        );
+    }
+}

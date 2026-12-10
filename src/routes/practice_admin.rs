@@ -2489,6 +2489,12 @@ fn with_updated_result(
     if let Some(compare_with) = input.compare_with() {
         item.compare_with = compare_with.to_string();
     }
+    if let Some(tails) = input.tails() {
+        item.tails = tails.to_string();
+    }
+    if let Some(tolerance_u) = input.tolerance_u {
+        item.tolerance_u = tolerance_u;
+    }
     let new_symbol = item.symbol.clone();
     for symbol in after.sections.iter_mut().flat_map(|s| s.results.iter_mut()) {
         if *symbol == old_symbol {
