@@ -588,7 +588,6 @@ async fn golden_p1_estadistica_degrees_of_freedom_by_hand() {
 #[tokio::test]
 async fn golden_t_mode_by_hand() {
     let (pool, _dir, scales) = golden_setup().await;
-    let t95 = crate::uncertainty::Coverage::T(95.0);
     let run = |name: &'static str| {
         let (pool, scales) = (pool.clone(), scales.clone());
         async move {
@@ -601,26 +600,105 @@ async fn golden_t_mode_by_hand() {
                 .unwrap()
         }
     };
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
     let p1 = run("p1-estadistica-t").await;
-    let op2 = &p1.determinations[1];
-    let t = &op2.quantities[0].result;
-    assert_eq!(t.n, 5);
-    let factor = t.u_expanded / t.u_c;
-    assert!(factor > 2.5706 && factor < 2.7765, "{factor}");
-    assert!((factor - t95.factor(t.nu).unwrap()).abs() < 1e-12);
-    let g = op2.derived.iter().find(|d| d.symbol == "g").unwrap();
-    assert!((g.u_expanded - t95.factor(g.nu).unwrap() * g.u).abs() < 1e-12);
+    let l = &p1
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "L")
+        .unwrap()
+        .result;
+    assert!(close(l.u_c, 0.001) && close(l.u_expanded, 1.959963984540054 * 0.001));
+    let t = &p1.determinations[1].quantities[0].result;
+    let (u_a, u_b) = (0.001913112646970911, 0.001 / (2.0 * 3.0_f64.sqrt()));
+    let u_c = f64::hypot(u_a, u_b);
+    let nu = u_c.powi(4) / (u_a.powi(4) / 4.0);
+    assert!(close(t.u_c, u_c) && close(t.nu, nu) && close(nu, 4.184223011867908));
+    assert!(close(t.u_expanded, 2.7288936817964085 * u_c));
+    assert!(close(t.u_expanded, 0.005279780486571359));
 
     let p2 = run("p2-cc-t").await;
-    let r1 = p2.quantities.iter().find(|q| q.symbol == "R1").unwrap();
-    assert_eq!(r1.result.nu, f64::INFINITY);
-    assert!((r1.result.u_expanded - 1.959964 * r1.result.u_c).abs() < 1e-6 * r1.result.u_c);
-    let paralelo = p2.parts.iter().find(|p| p.title == "Paralelo").unwrap();
-    let req = paralelo
-        .analysis
-        .derived
+    let r1 = &p2
+        .quantities
         .iter()
-        .find(|d| d.symbol == "Req")
+        .find(|q| q.symbol == "R1")
+        .unwrap()
+        .result;
+    let u_r1 = (0.008 * 998.0 + 2.0) / 2.0;
+    assert!(close(r1.u_c, u_r1) && close(r1.u_expanded, 1.959963984540054 * u_r1));
+    let serie = &p2
+        .parts
+        .iter()
+        .find(|p| p.title == "Serie")
+        .unwrap()
+        .analysis;
+    let ra = &serie
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "RA_s")
+        .unwrap()
+        .result;
+    assert!(close(ra.u_c, 0.5) && close(ra.u_expanded, 0.979981992270027));
+}
+
+#[tokio::test]
+async fn a_regression_part_with_t_shows_the_shared_quantities_with_t() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let input = read_input(&golden_dir().join("p3-relajacion.input.json"));
+    let mut measurements = golden_measurements(&pool, &input, &input.practice_id, &scales).await;
+    let mut def = crate::practices::definition(&pool, &input.practice_id)
+        .await
+        .unwrap()
         .unwrap();
-    assert!((req.u_expanded - 1.959964 * req.u).abs() < 1e-6 * req.u);
+    def.quantities.push(crate::db::PracticeQuantity {
+        id: "c0".into(),
+        practice_id: input.practice_id.clone(),
+        symbol: "c0".into(),
+        name: "c0".into(),
+        repeated: true,
+        has_uncertainty: true,
+        ..Default::default()
+    });
+    measurements.push(MeasurementInput {
+        quantity_id: "c0".into(),
+        values: vec![1.0, 2.0, 3.0],
+        ..Default::default()
+    });
+    let part = def
+        .parts
+        .iter_mut()
+        .find(|p| p.title == "Parte 2: Desfasaje")
+        .unwrap();
+    part.expansion = Some(crate::uncertainty::Coverage::T(95.0).into());
+    let analysis = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let shared = &analysis
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "c0")
+        .unwrap()
+        .result;
+    let u = 1.0 / 3.0_f64.sqrt();
+    assert!((shared.u_expanded - 2.0 * u).abs() < 1e-12);
+    let regression = analysis
+        .parts
+        .iter()
+        .find(|p| p.title == "Parte 2: Desfasaje")
+        .unwrap();
+    assert_eq!(regression.analysis_kind, "regresion_lineal");
+    let c0 = &regression
+        .analysis
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "c0")
+        .unwrap()
+        .result;
+    assert!((c0.u_expanded - 4.302652729696142 * u).abs() < 1e-9);
+    let other = analysis
+        .parts
+        .iter()
+        .find(|p| p.title == "Parte 1: Relajación directa")
+        .unwrap();
+    assert!(other.analysis.quantities.iter().all(|q| q.symbol != "c0"));
 }

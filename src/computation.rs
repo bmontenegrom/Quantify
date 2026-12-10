@@ -121,7 +121,7 @@ impl MeasurementInput {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct QuantityComputation {
     pub quantity_id: String,
     pub symbol: String,

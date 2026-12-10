@@ -3096,10 +3096,34 @@ fn analyze_parts(
                 continue;
             }
         };
-        if view.coverage() == shared.coverage() {
+        let coverage = view.coverage();
+        if coverage == shared.coverage() {
             part_analysis
                 .quantities
                 .retain(|q| !shared_symbols.contains(&q.symbol.as_str()));
+        } else {
+            let missing: Vec<QuantityComputation> = analysis
+                .quantities
+                .iter()
+                .filter(|s| {
+                    !part_analysis
+                        .quantities
+                        .iter()
+                        .any(|q| q.symbol == s.symbol)
+                })
+                .map(|s| {
+                    let mut q = s.clone();
+                    q.result.u_expanded = expanded(
+                        coverage,
+                        q.result.u_c,
+                        q.result.nu,
+                        &q.symbol,
+                        &mut part_analysis.warnings,
+                    );
+                    q
+                })
+                .collect();
+            part_analysis.quantities.splice(0..0, missing);
         }
         part_analysis
             .derived
