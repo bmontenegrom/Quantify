@@ -1282,7 +1282,7 @@ function expansionText(expansion) {
 
 function expansionFormHtml(def, part) {
   const own = part ? part.expansion : def?.expansion;
-  const mode = own?.mode ?? (part ? "" : "k");
+  const mode = own ? (own.mode ?? "k") : part ? "" : "k";
   const partAttr = part ? ` data-part-id="${escapeHtml(part.id)}"` : "";
   const option = (value, label, selected) => `<option value="${value}"${selected ? " selected" : ""}>${label}</option>`;
   const confidence = own?.mode === "t" ? own.confidence : 95;
@@ -1296,7 +1296,7 @@ function expansionFormHtml(def, part) {
         </select>
       </label>
       <label data-expansion-field="k"${mode === "k" ? "" : " hidden"}>k (factor de cobertura)
-        <input name="k" type="number" min="1" max="4" step="any" value="${own?.mode === "k" ? own.k : 2}" title="U = k·u, de 1 a 4"${mode === "k" ? "" : " disabled"} />
+        <input name="k" type="number" min="1" max="4" step="any" value="${[own, def?.expansion].find((e) => e && e.mode !== "t")?.k ?? 2}" title="U = k·u, de 1 a 4"${mode === "k" ? "" : " disabled"} />
       </label>
       <label data-expansion-field="t"${mode === "t" ? "" : " hidden"}>Nivel de confianza
         <select name="confidence"${mode === "t" ? "" : " disabled"}>
