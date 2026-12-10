@@ -106,8 +106,24 @@ export function exactNumber(value, uncertainty = null) {
   return (decimalsOf(v) < places ? v.toFixed(places) : String(v)).replace(".", ",");
 }
 
-export const EXPANSION_K = 2;
-export const U_LABEL = `U (k = ${EXPANSION_K})`;
+export const kOf = (k) => (Number.isFinite(k) ? k : 2);
+
+export function uLabel(k) {
+  return `U (k = ${exactNumber(kOf(k))})`;
+}
+
+export function expandedWithK(quantities, k) {
+  return (quantities ?? []).map((q) =>
+    q.result?.u_expanded == null || !Number.isFinite(q.result.u_c)
+      ? q
+      : { ...q, result: { ...q.result, u_expanded: q.result.u_c * kOf(k) } },
+  );
+}
+
+export function definitionK(definition, partId = null) {
+  const part = partId ? (definition?.parts ?? []).find((p) => p.id === partId) : null;
+  return kOf(part?.expansion?.k ?? definition?.expansion?.k);
+}
 
 export function format(value) {
   return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5, useGrouping: false });
@@ -648,7 +664,7 @@ export function analysisSections(analysis) {
   if (!parts.length) return [{ title: null, analysis }];
   return [
     { title: "Datos compartidos", analysis },
-    ...parts.map((p) => ({ title: p.title, analysis: p.analysis })),
+    ...parts.map((p) => ({ title: p.title, analysis: p.analysis?.k == null && analysis.k != null ? { ...p.analysis, k: analysis.k } : p.analysis })),
   ];
 }
 

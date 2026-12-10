@@ -420,6 +420,7 @@ export function renderPracticesPage() {
         ? `<p class="submission-meta">El análisis se elige en cada parte, en «Partes».</p>`
         : renderAnalysisKindForm(practice, def)}
       ${!def?.parts?.length && statistical ? determinationsFormHtml(def, null, def?.determinations) : ""}
+      ${expansionFormHtml(def, null)}
     </section>
 
     ${renderLayoutSection(practice, def)}
@@ -490,6 +491,9 @@ export function renderPracticesPage() {
   practiceWorkspace.querySelector("#practice-regression-form")?.addEventListener("submit", savePracticeRegressionFormulas);
   practiceWorkspace.querySelectorAll("[data-determinations-form]").forEach((form) => {
     form.addEventListener("submit", (event) => saveDeterminations(event, practice.id));
+  });
+  practiceWorkspace.querySelectorAll("[data-expansion-form]").forEach((form) => {
+    form.addEventListener("submit", (event) => saveExpansion(event, practice.id));
   });
   practiceWorkspace.querySelector("#new-quantity-form")?.addEventListener("submit", saveNewQuantity);
   practiceWorkspace.querySelector("#new-result-form")?.addEventListener("submit", saveNewResult);
@@ -1263,6 +1267,21 @@ function determinationsFormHtml(def, part, d) {
   `;
 }
 
+function expansionFormHtml(def, part) {
+  const practiceK = def?.expansion?.k ?? 2;
+  const own = part ? part.expansion?.k : def?.expansion?.k;
+  const partAttr = part ? ` data-part-id="${escapeHtml(part.id)}"` : "";
+  const inherited = String(practiceK).replace(".", ",");
+  return `
+    <form class="detail-form detail-form-grid" data-expansion-form${partAttr}>
+      <label>k (factor de cobertura)
+        <input name="k" type="number" min="1" max="4" step="any" value="${own ?? (part ? "" : 2)}" placeholder="${part ? `hereda k = ${inherited}` : "2"}" title="U = k·u, de 1 a 4" />
+      </label>
+      <div class="detail-actions"><button type="submit">Guardar k</button></div>
+    </form>
+  `;
+}
+
 function adminSection({ step, id, title, count, help = "", list, addLabel, form }) {
   return `
     <section class="panel workspace-panel admin-section" data-guide-step="${step}">
@@ -1450,6 +1469,9 @@ function renderQuantityForm(qty, practiceId) {
       </label>
       <label data-for-roles="catedra">U fija
         <input name="default_u" type="number" min="0" step="any" value="${v("default_u")}" placeholder="solo con valor fijo" />
+      </label>
+      <label data-for-roles="catedra">k de la U dada
+        <input name="given_k" type="number" min="1" max="4" step="any" value="${v("given_k")}" placeholder="2" title="La U que da la cátedra se divide por este k" />
       </label>
       ${selectFieldHtml("Rótulo en el formulario", "label_mode", [
         ["nombre", "Nombre"],
@@ -1683,6 +1705,21 @@ async function saveDeterminations(event, practiceId) {
   }, count ? "Determinaciones guardadas" : "Determinaciones quitadas");
 }
 
+async function saveExpansion(event, practiceId) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const raw = form.elements.k.value;
+  const expansion = raw === "" ? null : { mode: "k", k: Number(raw) };
+  const part = form.dataset.partId;
+  const url = part
+    ? `/api/practices/${practiceId}/parts/${part}/expansion`
+    : `/api/practices/${practiceId}/expansion`;
+  await runPracticeAction(async () => {
+    await postJson(url, { expansion });
+    await reloadDefinition(practiceId);
+  }, expansion ? "Factor de cobertura guardado" : part ? "La parte hereda el k de la práctica" : "Factor de cobertura por defecto (k = 2)");
+}
+
 async function savePracticeRegressionFormulas(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -1744,6 +1781,7 @@ function quantityPayloadFromForm(form) {
     default_value: raw.default_value === "" || raw.default_value == null ? null : Number(raw.default_value),
     fixed: "fixed" in raw,
     default_u: "default_u" in raw ? (raw.default_u === "" ? null : Number(raw.default_u)) : undefined,
+    given_k: "given_k" in raw ? (raw.given_k === "" ? 2 : Number(raw.given_k)) : undefined,
   };
 }
 
@@ -1875,6 +1913,7 @@ function renderLayoutSection(practice, def) {
           ).join("")}
         </select>
         ${p.effective_kind === "estadistico" ? determinationsFormHtml(def, p, p.determinations) : ""}
+        ${expansionFormHtml(def, p)}
       </td>
       <td class="directory-actions">
         ${moveButtonsHtml("parts", p.id, i, parts.length)}

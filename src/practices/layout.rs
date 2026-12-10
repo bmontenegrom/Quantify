@@ -22,9 +22,13 @@ pub async fn parts_for(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|row| PracticePart {
-            determinations: super::PracticeConfig::parse(&row.config_json).determinations,
-            ..row.part
+        .map(|row| {
+            let config = super::PracticeConfig::parse(&row.config_json);
+            PracticePart {
+                determinations: config.determinations,
+                expansion: config.expansion,
+                ..row.part
+            }
         })
         .collect())
 }
@@ -101,6 +105,7 @@ pub async fn create_part(
         help_text: help_text.to_string(),
         effective_kind: "estadistico".into(),
         determinations: None,
+        expansion: None,
     })
 }
 

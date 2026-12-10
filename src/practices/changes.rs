@@ -113,12 +113,61 @@ fn without_determination_looks(definition: &PracticeDefinition) -> PracticeDefin
             d.display = Default::default();
         }
     };
-    let mut definition = definition.clone();
-    plain(&mut definition.determinations);
-    for part in &mut definition.parts {
+    let mut normal = with_effective_k(definition);
+    plain(&mut normal.determinations);
+    for part in &mut normal.parts {
         plain(&mut part.determinations);
     }
-    definition
+    normal
+}
+
+fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
+    let mut normal = definition.clone();
+    for q in &mut normal.quantities {
+        if !(q.is_given && q.has_uncertainty && super::valid_k(q.given_k)) {
+            q.given_k = crate::uncertainty::DEFAULT_K;
+        }
+    }
+    let used = definition.parts.is_empty() || has_content(&definition.shared_view());
+    let k = |k: f64| super::Expansion {
+        mode: "k".into(),
+        k,
+    };
+    normal.expansion =
+        (used && definition.k() != crate::uncertainty::DEFAULT_K).then(|| k(definition.k()));
+    for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
+        part.expansion = definition
+            .part_has_content(original)
+            .then(|| k(definition.part_view(original).k()));
+    }
+    normal
+}
+
+fn has_content(view: &PracticeDefinition) -> bool {
+    !(view.quantities.is_empty()
+        && view.results.is_empty()
+        && view.intermediates.is_empty()
+        && view.point_results.is_empty()
+        && view.aggregates.is_empty())
+}
+
+fn k_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
+    let mut changes: Vec<String> = (published.k() != draft.k())
+        .then(|| "Cambia el factor de cobertura k".to_string())
+        .into_iter()
+        .collect();
+    for new in &draft.parts {
+        let Some(old) = published.parts.iter().find(|p| p.id == new.id) else {
+            continue;
+        };
+        if old.expansion != new.expansion {
+            changes.push(format!(
+                "Cambia el factor de cobertura k de la parte {}",
+                new.title
+            ));
+        }
+    }
+    changes
 }
 
 fn structure(definition: &PracticeDefinition) -> anyhow::Result<Value> {
@@ -225,11 +274,21 @@ fn list_changes(
     if published.determinations != draft.determinations {
         changes.push("Cambian las determinaciones".to_string());
     }
+    changes.extend(k_changes(published, draft));
+    let without_k = |parts: &[super::PracticePart]| -> Vec<super::PracticePart> {
+        parts
+            .iter()
+            .map(|p| super::PracticePart {
+                expansion: None,
+                ..p.clone()
+            })
+            .collect()
+    };
     diff_items(
         "la parte",
         None,
-        &published.parts,
-        &draft.parts,
+        &without_k(&published.parts),
+        &without_k(&draft.parts),
         |p| Item {
             id: p.id.clone(),
             label: p.title.clone(),
@@ -394,7 +453,9 @@ pub fn change_kind(
         return Ok(DraftChangeKind::Structural);
     }
     Ok(
-        if shape(published, &VOLATILE_KEYS)? == shape(draft, &VOLATILE_KEYS)? {
+        if shape(&with_effective_k(published), &VOLATILE_KEYS)?
+            == shape(&with_effective_k(draft), &VOLATILE_KEYS)?
+        {
             DraftChangeKind::None
         } else {
             DraftChangeKind::Cosmetic

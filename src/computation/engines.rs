@@ -153,8 +153,8 @@ fn point_uncertainties<'a>(
         let per_point = replicas
             .iter()
             .map(|values| match &type_b {
-                Some(type_b) => uncertainty::measured_with(values, type_b),
-                None => uncertainty::measured_quantity(values, None),
+                Some(type_b) => uncertainty::measured_with(values, uncertainty::DEFAULT_K, type_b),
+                None => uncertainty::measured_quantity(values, None, uncertainty::DEFAULT_K),
             })
             .map(|r| (r.u_c, r.u_b))
             .collect();
@@ -174,6 +174,7 @@ struct RunCtx<'a> {
     means: Option<&'a HashMap<String, f64>>,
     exact: Option<&'a HashMap<&'a str, f64>>,
     factors: &'a [Vec<(&'a str, f64)>],
+    coverage: f64,
 }
 
 #[derive(Default)]
@@ -208,6 +209,7 @@ impl<'a> RunCtx<'a> {
         formulas: &'a HashMap<&'a str, &'a Node>,
         point_us: &'a PointUs<'a>,
         us: &'a HashMap<String, f64>,
+        coverage: f64,
     ) -> Self {
         Self {
             compiled,
@@ -223,6 +225,7 @@ impl<'a> RunCtx<'a> {
             means: None,
             exact: None,
             factors: &[],
+            coverage,
         }
     }
 
@@ -523,9 +526,7 @@ fn intermediate_uncertainties<'a>(
             state.reps.insert(symbol, r.replicas);
             out[k].values.push(value);
             out[k].u.push(u);
-            out[k]
-                .u_expanded
-                .push(uncertainty::expand(u, uncertainty::EXPANSION_K));
+            out[k].u_expanded.push(uncertainty::expand(u, run.coverage));
         }
         states.push(state);
     }
@@ -545,11 +546,13 @@ fn intermediate_uncertainties<'a>(
     (out, states)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_quantities(
     quantities: &[&PracticeQuantity],
     by_quantity: &HashMap<&str, &MeasurementInput>,
     scales: &HashMap<String, InstrumentScale>,
     operator: Option<usize>,
+    coverage: f64,
     means: &mut HashMap<String, f64>,
     us: &mut HashMap<String, f64>,
     warnings: &mut Vec<String>,
@@ -560,9 +563,9 @@ fn compute_quantities(
         let instrument = measurement.map_or((None, None), |m| m.instrument_for(operator));
         let values = quantity_values(measurement, operator);
         let result = if quantity.is_given {
-            given_result(quantity, measurement, values, warnings)
+            given_result(quantity, measurement, values, coverage, warnings)
         } else {
-            measured_result(quantity, instrument.1, values, scales, warnings)?
+            measured_result(quantity, instrument.1, values, scales, coverage, warnings)?
         };
         means.insert(quantity.symbol.clone(), result.mean);
         us.insert(quantity.symbol.clone(), result.u_c);
@@ -594,6 +597,7 @@ fn given_result(
     quantity: &PracticeQuantity,
     measurement: Option<&MeasurementInput>,
     values: &[f64],
+    coverage: f64,
     warnings: &mut Vec<String>,
 ) -> uncertainty::QuantityResult {
     let value = values.first().copied().unwrap_or(f64::NAN);
@@ -608,7 +612,14 @@ fn given_result(
             quantity.name, quantity.symbol
         ));
     }
-    uncertainty::measured_given(value, u_exp)
+    let given_k = Some(quantity.given_k)
+        .filter(|&k| crate::practices::valid_k(k))
+        .unwrap_or(uncertainty::DEFAULT_K);
+    let result = uncertainty::measured_given(value, u_exp, given_k);
+    uncertainty::QuantityResult {
+        u_expanded: uncertainty::expand(result.u_c, coverage),
+        ..result
+    }
 }
 
 fn measured_result(
@@ -616,6 +627,7 @@ fn measured_result(
     scale_id: Option<&str>,
     values: &[f64],
     scales: &HashMap<String, InstrumentScale>,
+    coverage: f64,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<uncertainty::QuantityResult> {
     if values.is_empty() {
@@ -626,8 +638,8 @@ fn measured_result(
     }
     Ok(
         match scale_type_b(quantity, scale_id, scales, !values.is_empty(), warnings)? {
-            Some(type_b) => uncertainty::measured_with(values, type_b),
-            None => uncertainty::measured_quantity(values, None),
+            Some(type_b) => uncertainty::measured_with(values, coverage, type_b),
+            None => uncertainty::measured_quantity(values, None, coverage),
         },
     )
 }
@@ -661,9 +673,11 @@ fn measured_result(
 ///     &HashMap::new(),
 ///     &[m("L", vec![1.0], Some(0.002)), m("T", vec![2.0, 2.0], None)],
 ///     None,
+///     3.0,
 /// )
 /// .unwrap();
 /// assert!((analysis.derived[0].value - std::f64::consts::PI.powi(2)).abs() < 1e-9);
+/// assert_eq!(analysis.derived[0].u_expanded, 3.0 * analysis.derived[0].u);
 /// ```
 pub fn compute(
     quantities: &[PracticeQuantity],
@@ -671,6 +685,7 @@ pub fn compute(
     scales: &HashMap<String, InstrumentScale>,
     measurements: &[MeasurementInput],
     determinations: Option<&crate::practices::Determinations>,
+    coverage: f64,
 ) -> anyhow::Result<FormAnalysis> {
     let mut warnings = Vec::new();
     let by_quantity: HashMap<&str, &MeasurementInput> = measurements
@@ -685,6 +700,7 @@ pub fn compute(
             scales,
             &by_quantity,
             determinations,
+            coverage,
             warnings,
         );
     }
@@ -697,12 +713,15 @@ pub fn compute(
         &by_quantity,
         scales,
         None,
+        coverage,
         &mut means,
         &mut us,
         &mut warnings,
     )?;
-    let (derived, _) = derive_results(results, &symbols, &means, &us, &[], &mut warnings)?;
+    let (derived, _) =
+        derive_results(results, &symbols, &means, &us, &[], coverage, &mut warnings)?;
     Ok(FormAnalysis {
+        k: coverage,
         quantities: computed,
         regression: None,
         scatters: Vec::new(),
@@ -813,6 +832,7 @@ fn compute_determinations(
     scales: &HashMap<String, InstrumentScale>,
     by_quantity: &HashMap<&str, &MeasurementInput>,
     determinations: &crate::practices::Determinations,
+    coverage: f64,
     mut warnings: Vec<String>,
 ) -> anyhow::Result<FormAnalysis> {
     let count = determinations.count.max(1) as usize;
@@ -826,12 +846,13 @@ fn compute_determinations(
         by_quantity,
         scales,
         None,
+        coverage,
         &mut ex.means,
         &mut ex.us,
         &mut warnings,
     )?;
     let per_quantities = (1..=count)
-        .map(|k| ex.quantities_at(k, &repeated, by_quantity, scales))
+        .map(|k| ex.quantities_at(k, &repeated, by_quantity, scales, coverage))
         .collect::<anyhow::Result<Vec<_>>>()?;
 
     let repeated_symbols = per_determination_symbols(quantities, results);
@@ -851,6 +872,7 @@ fn compute_determinations(
         &ex.means,
         &ex.us,
         &[],
+        coverage,
         &mut derive_warnings,
     )?;
     ex.regroup_warnings(derive_warnings, &expanded);
@@ -859,6 +881,7 @@ fn compute_determinations(
     let (by_determination, shared) = ex.split_by_determination(derived, results);
 
     Ok(FormAnalysis {
+        k: coverage,
         quantities: common_computed,
         regression: None,
         scatters: Vec::new(),
@@ -912,6 +935,7 @@ impl<'a> Expansion<'a> {
         repeated: &[&PracticeQuantity],
         by_quantity: &HashMap<&str, &MeasurementInput>,
         scales: &HashMap<String, InstrumentScale>,
+        coverage: f64,
     ) -> anyhow::Result<Vec<QuantityComputation>> {
         let mut local_means = HashMap::new();
         let mut local_us = HashMap::new();
@@ -921,6 +945,7 @@ impl<'a> Expansion<'a> {
             by_quantity,
             scales,
             Some(k - 1),
+            coverage,
             &mut local_means,
             &mut local_us,
             &mut local_warnings,
@@ -1707,10 +1732,7 @@ fn axis_point_us(
             let mut axis_u = |k: usize, value: f64| {
                 let r = run.run_u(&axes.axis_trees[k], false, i, ctx, state);
                 let (not_derivable, on_kink) = &mut flags[k];
-                uncertainty::expand(
-                    r.checked(value, not_derivable, on_kink),
-                    uncertainty::EXPANSION_K,
-                )
+                uncertainty::expand(r.checked(value, not_derivable, on_kink), run.coverage)
             };
             (axis_u(0, x), axis_u(1, y))
         })
@@ -1786,7 +1808,7 @@ fn point_result_outputs(
                 u_expanded: series
                     .u
                     .iter()
-                    .map(|&u| uncertainty::expand(u, uncertainty::EXPANSION_K))
+                    .map(|&u| uncertainty::expand(u, run.coverage))
                     .collect(),
                 values: series.values,
                 u: series.u,
@@ -1832,6 +1854,7 @@ struct AggregateInputs<'a> {
     us: &'a HashMap<String, f64>,
     line: &'a [Vec<(&'a str, f64)>],
     point_inputs: &'a PointInputs<'a>,
+    coverage: f64,
 }
 
 impl<'a> AggregateEnv<'a> {
@@ -2068,7 +2091,7 @@ impl<'a> AggregateEnv<'a> {
             unit: agg.unit.clone(),
             value,
             u,
-            u_expanded: uncertainty::expand(u, uncertainty::EXPANSION_K),
+            u_expanded: uncertainty::expand(u, inputs.coverage),
             has_uncertainty: agg.has_uncertainty,
         })
     }
@@ -2137,7 +2160,7 @@ fn aggregate_warning(agg: &PracticeAggregate, value: f64, u: f64, kink: bool) ->
 /// # };
 /// let analysis = compute_regresion(
 ///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
-///     &[m("x", vec![1.0, 2.0, 3.0]), m("y", vec![2.0, 4.0, 6.0])],
+///     &[m("x", vec![1.0, 2.0, 3.0]), m("y", vec![2.0, 4.0, 6.0])], 2.0,
 /// )
 /// .unwrap();
 /// assert!((analysis.regression.unwrap().slope - 2.0).abs() < 1e-12);
@@ -2153,6 +2176,7 @@ pub fn compute_regresion(
     x_formula: &str,
     y_formula: &str,
     measurements: &[MeasurementInput],
+    coverage: f64,
 ) -> anyhow::Result<FormAnalysis> {
     let (points, mut warnings, contexts, axis_trees) = build_points(
         quantities,
@@ -2181,6 +2205,7 @@ pub fn compute_regresion(
         &by_quantity,
         scales,
         None,
+        coverage,
         &mut means,
         &mut us,
         &mut warnings,
@@ -2201,8 +2226,15 @@ pub fn compute_regresion(
     };
     let loads = shared_loads(&shared, &us, &axes, &point_inputs, &mut warnings);
     let (line, u_slope_total, u_intercept_total) = line_factors(&fit, &loads);
-    let (derived, result_trees) =
-        derive_results(results, &allowed, &means, &us, &line, &mut warnings)?;
+    let (derived, result_trees) = derive_results(
+        results,
+        &allowed,
+        &means,
+        &us,
+        &line,
+        coverage,
+        &mut warnings,
+    )?;
 
     let mut extras: HashMap<&str, f64> = HashMap::new();
     extras.insert("slope", fit.slope);
@@ -2263,6 +2295,7 @@ pub fn compute_regresion(
             &formulas,
             &point_us,
             &us,
+            coverage,
         )
     };
     let (intermediates_out, mut states) =
@@ -2301,6 +2334,7 @@ pub fn compute_regresion(
         us: &us,
         line: &line,
         point_inputs: &run.inputs,
+        coverage,
     };
     let aggregates_out: Vec<AggregateComputation> = aggregates
         .iter()
@@ -2309,6 +2343,7 @@ pub fn compute_regresion(
     env.endpoint_mismatch_warnings(&per_point, &mut warnings);
 
     Ok(FormAnalysis {
+        k: coverage,
         quantities: Vec::new(),
         regression: Some(RegressionResult {
             points,
@@ -2354,7 +2389,7 @@ pub fn compute_regresion(
 /// let curve = CurveSpec { x_formula: "R", y_formula: "I*I*R", x_log: false };
 /// let (analysis, _) = compute_curva(
 ///     &[q("R"), q("I")], &[], &[curve],
-///     &[m("R", vec![1.0, 2.0]), m("I", vec![1.0, 0.5])],
+///     &[m("R", vec![1.0, 2.0]), m("I", vec![1.0, 0.5])], 2.0,
 /// )
 /// .unwrap();
 /// assert_eq!(analysis.scatters[0].points, vec![(1.0, 1.0), (2.0, 0.5)]);
@@ -2364,6 +2399,7 @@ pub fn compute_curva(
     intermediates: &[PracticeIntermediate],
     curves: &[CurveSpec],
     measurements: &[MeasurementInput],
+    coverage: f64,
 ) -> anyhow::Result<(FormAnalysis, Vec<PointContext>)> {
     let mut scatters = Vec::with_capacity(curves.len());
     let mut warnings = Vec::new();
@@ -2399,6 +2435,7 @@ pub fn compute_curva(
     }
 
     let analysis = FormAnalysis {
+        k: coverage,
         quantities: Vec::new(),
         regression: None,
         scatters,
@@ -2518,6 +2555,7 @@ fn derive_results(
     means_by_symbol: &HashMap<String, f64>,
     u_by_symbol: &HashMap<String, f64>,
     factors: &[Vec<(&str, f64)>],
+    coverage: f64,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<(Vec<DerivedComputation>, CompiledResults)> {
     let mut scope = allowed.to_vec();
@@ -2567,7 +2605,7 @@ fn derive_results(
                 formula: result.formula.clone(),
                 value,
                 u,
-                u_expanded: uncertainty::expand(u, uncertainty::EXPANSION_K),
+                u_expanded: uncertainty::expand(u, coverage),
             });
         }
     }
@@ -2902,6 +2940,7 @@ fn run_kind_raw(
             scales,
             measurements,
             definition.determinations.as_ref(),
+            definition.k(),
         ),
     }
 }
@@ -2929,6 +2968,7 @@ fn run_regresion(
         x_formula,
         y_formula,
         measurements,
+        definition.k(),
     )
 }
 
@@ -2954,7 +2994,9 @@ fn run_curva(
         &definition.intermediates,
         &curves,
         measurements,
+        definition.k(),
     )?;
+    let coverage = analysis.k;
     let scalar_qtys: Vec<&PracticeQuantity> = definition
         .quantities
         .iter()
@@ -2972,6 +3014,7 @@ fn run_curva(
         &by_quantity,
         scales,
         None,
+        coverage,
         &mut means,
         &mut us,
         &mut analysis.warnings,
@@ -3011,6 +3054,7 @@ fn run_curva(
         &formulas,
         &point_us,
         &us,
+        coverage,
     );
     (analysis.intermediates, _) =
         intermediate_uncertainties(&run, &contexts, &mut analysis.warnings);
@@ -3034,6 +3078,7 @@ fn run_curva(
         &means,
         &us,
         &[],
+        coverage,
         &mut analysis.warnings,
     )?
     .0;

@@ -1,9 +1,9 @@
-import { U_LABEL, escapeHtml, symbolHtml, unitHtml, measureText, measureParts, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
+import { uLabel, escapeHtml, symbolHtml, unitHtml, measureText, measureParts, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
 
-export function measuredVsTheoreticalMarkup(quantities, derived, pairs) {
+export function measuredVsTheoreticalMarkup(quantities, derived, pairs, k) {
   const rows = compareMeasuredVsTheoretical(quantities, derived, pairs);
   if (!rows.length) return "";
-  const uTag = rows.some((r) => r.exp.u > 0 || r.teo.u > 0) ? ` (± ${U_LABEL})` : "";
+  const uTag = rows.some((r) => r.exp.u > 0 || r.teo.u > 0) ? ` (± ${uLabel(k)})` : "";
   return `
     <h3>Medido vs teórico (automático)</h3>
     <p class="submission-meta">Cada magnitud medida comparada con el valor teórico que calcula el programa (con su U propagada).</p>
@@ -40,10 +40,10 @@ function partSuffix(title) {
   return title ? ` — ${escapeHtml(title)}` : "";
 }
 
-export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, title = null) {
+export function comparisonMarkup(autoDerived, studentResults, tolerances = {}, title = null, k) {
   const rows = compareResults(autoDerived, studentResults, tolerances);
   if (!rows.length) return "";
-  const uTag = rows.some((r) => r.hasUncertainty && (r.auto.u > 0 || r.student?.u > 0)) ? ` (± ${U_LABEL})` : "";
+  const uTag = rows.some((r) => r.hasUncertainty && (r.auto.u > 0 || r.student?.u > 0)) ? ` (± ${uLabel(k)})` : "";
   const hasVerdicts = rows.some((r) => r.verdict != null);
   const verdictCell = (r) => {
     if (!hasVerdicts) return "";
@@ -93,7 +93,7 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
   if (!hasAny) return "";
   const num = (v) => (v == null || !Number.isFinite(v) ? "—" : escapeHtml(format(v)));
   const headCells = pointResults
-    .map((p) => `<th>${symbolHtml(p.symbol)} auto${p.u_expanded?.some((u) => u > 0) ? ` (± ${U_LABEL})` : ""}</th><th>tuyo</th><th>Δ %</th>`)
+    .map((p) => `<th>${symbolHtml(p.symbol)} auto${p.u_expanded?.some((u) => u > 0) ? ` (± ${uLabel(analysis.k)})` : ""}</th><th>tuyo</th><th>Δ %</th>`)
     .join("");
   const rows = Array.from({ length: n }, (_, k) => {
     const cells = pointResults
@@ -122,13 +122,13 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
     </div>`;
 }
 
-export function quantitiesTableMarkup(quantities) {
+export function quantitiesTableMarkup(quantities, k) {
   if (!quantities.length) return `<p class="submission-meta">Sin magnitudes cargadas.</p>`;
   return `
     <div class="data-table-wrap">
       <table class="data-table">
         <thead>
-          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${U_LABEL}</th></tr>
+          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>${uLabel(k)}</th></tr>
         </thead>
         <tbody>
           ${quantities

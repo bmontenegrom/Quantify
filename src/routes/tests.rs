@@ -5166,3 +5166,215 @@ async fn duplicating_a_course_without_general_keeps_its_groups() {
         .unwrap();
     assert_eq!(names, vec!["Martes".to_string()]);
 }
+
+#[tokio::test]
+async fn a_manager_sets_the_k_of_the_practice_its_parts_and_given_quantities() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (status, old) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{old}");
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let k = |k: f64| json!({ "expansion": { "mode": "k", "k": k } });
+    let uri = "/practices/p1-partes/expansion";
+
+    let (status, _) = app.post(uri, &helper, k(3.0)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for invalid in [
+        k(0.5),
+        k(4.5),
+        json!({ "expansion": { "mode": "t", "k": 2 } }),
+    ] {
+        let (status, body) = app.post(uri, &teacher, invalid).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let changes = |body: Value| -> Vec<String> {
+        serde_json::from_value(body["changes"].clone()).unwrap_or_default()
+    };
+    let (_, draft) = app
+        .get("/practices/p1-partes/draft-changes", Some(&teacher))
+        .await;
+    assert!(changes(draft).is_empty());
+    let without_mode = json!({ "expansion": { "k": 3 } });
+    let (status, body) = app.post(uri, &teacher, without_mode).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, draft) = app
+        .get("/practices/p1-partes/draft-changes", Some(&teacher))
+        .await;
+    assert!(changes(draft).contains(&"Cambia el factor de cobertura k".to_string()));
+
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert_eq!(definition["expansion"]["k"], json!(3.0));
+    let part = &definition["parts"][0];
+    let part_uri = format!(
+        "/practices/p1-partes/parts/{}/expansion",
+        part["id"].as_str().unwrap()
+    );
+    let (status, _) = app.post(&part_uri, &helper, k(1.5)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app.post(&part_uri, &teacher, k(5.0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post(
+            "/practices/p1-partes/parts/nada/expansion",
+            &teacher,
+            k(1.5),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = app.post(&part_uri, &teacher, k(1.5)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, draft) = app
+        .get("/practices/p1-partes/draft-changes", Some(&teacher))
+        .await;
+    let part_change = format!(
+        "Cambia el factor de cobertura k de la parte {}",
+        part["title"].as_str().unwrap()
+    );
+    assert!(changes(draft).contains(&part_change));
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert_eq!(definition["parts"][0]["expansion"]["k"], json!(1.5));
+    let (status, _) = app
+        .post(&part_uri, &teacher, json!({ "expansion": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert!(definition["parts"][0]["expansion"].is_null());
+
+    let (status, body) = app.post(&part_uri, &teacher, k(1.5)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, draft) = app
+        .get("/practices/p1-partes/draft-changes", Some(&teacher))
+        .await;
+    let (status, body) = app
+        .post(
+            "/practices/p1-partes/versions",
+            &teacher,
+            json!({ "expected_fingerprint": draft["fingerprint"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["new_version"], json!(true), "{body}");
+    let other_id = app.new_student(&teacher, "otro@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &other_id).await;
+    let other = app.login(("otro@quantify.local", "clave-segura")).await;
+    let (status, new) = app.form_submission(&other, &course_id, &group_id, 2).await;
+    assert_eq!(status, StatusCode::OK, "{new}");
+    let part_id = part["id"].as_str().unwrap();
+    let ks = |submission: Value, session: Session| {
+        let app = &app;
+        async move {
+            let (status, analysis) = app
+                .post(
+                    "/practices/p1-partes/analyze-preview",
+                    &session,
+                    json!({
+                        "measurements": measurements_input(&submission["measurements"]),
+                        "submission_id": submission["id"],
+                    }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{analysis}");
+            let part = analysis["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["part_id"] == part_id)
+                .unwrap()
+                .clone();
+            (analysis["k"].clone(), part["analysis"]["k"].clone())
+        }
+    };
+    assert_eq!(ks(old, student).await, (json!(2.0), json!(2.0)));
+    assert_eq!(ks(new, other).await, (json!(3.0), json!(1.5)));
+
+    let mut length = definition["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "L")
+        .unwrap()
+        .clone();
+    let quantity_uri = format!(
+        "/practices/p1-partes/quantities/{}",
+        length["id"].as_str().unwrap()
+    );
+    length["given_k"] = json!(5.0);
+    let (status, _) = app.post(&quantity_uri, &helper, length.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app.post(&quantity_uri, &teacher, length.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    length["given_k"] = json!(1.0);
+    let (status, body) = app.post(&quantity_uri, &teacher, length.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["given_k"], json!(1.0));
+    let (status, analysis) = app
+        .post(
+            "/practices/p1-partes/analyze-preview",
+            &teacher,
+            json!({
+                "draft": true,
+                "measurements": [{ "quantity_id": length["id"], "values": [1.0], "given_u": 2.0 }],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{analysis}");
+    let l = analysis["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "L")
+        .unwrap();
+    assert_eq!(
+        (
+            l["result"]["u_c"].clone(),
+            l["result"]["u_expanded"].clone()
+        ),
+        (json!(2.0), json!(6.0))
+    );
+
+    let given = |given_k: f64| {
+        json!({
+            "symbol": "D", "name": "Diámetro", "unit": "m", "repeated": false, "quantity": null, "is_given": true,
+            "has_uncertainty": true, "given_k": given_k,
+        })
+    };
+    let (status, _) = app
+        .post("/practices/p1-partes/quantities", &teacher, given(5.0))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, created) = app
+        .post("/practices/p1-partes/quantities", &teacher, given(1.5))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["given_k"], json!(1.5));
+    let (_, analysis) = app
+        .post(
+            "/practices/p1-partes/analyze-preview",
+            &teacher,
+            json!({
+                "draft": true,
+                "measurements": [{ "quantity_id": created["id"], "values": [1.0], "given_u": 3.0 }],
+            }),
+        )
+        .await;
+    let d = analysis["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "D")
+        .unwrap();
+    assert_eq!(d["result"]["u_c"], json!(2.0), "{d}");
+}

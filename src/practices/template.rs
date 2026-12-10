@@ -3,7 +3,7 @@ use super::crud::{
     insert_result,
 };
 use super::{
-    AggregateInput, CurveInput, Determinations, IntermediateInput, PointResultInput,
+    AggregateInput, CurveInput, Determinations, Expansion, IntermediateInput, PointResultInput,
     PracticeDefinition, QuantityInput, ResultInput,
 };
 use crate::db::Practice;
@@ -32,6 +32,8 @@ pub struct PracticeTemplate {
     pub y_formula: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
     #[serde(default)]
     pub parts: Vec<TemplatePart>,
     #[serde(default)]
@@ -55,6 +57,8 @@ pub struct PracticeTemplate {
 pub struct TemplatePart {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     pub title: String,
@@ -172,6 +176,7 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
         x_formula: def.x_formula.clone(),
         y_formula: def.y_formula.clone(),
         determinations: def.determinations.clone(),
+        expansion: def.expansion.clone(),
         parts: def
             .parts
             .iter()
@@ -185,6 +190,7 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
                 analysis_kind: p.analysis_kind.clone(),
                 help_text: p.help_text.clone(),
                 determinations: p.determinations.clone(),
+                expansion: p.expansion.clone(),
             })
             .collect(),
         sections: def
@@ -223,6 +229,7 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
                 per_determination: q.per_determination,
                 fixed: q.fixed,
                 default_u: q.default_u.map(Some),
+                given_k: (q.given_k != crate::uncertainty::DEFAULT_K).then_some(q.given_k),
             })
             .collect(),
         results: def
@@ -408,6 +415,12 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
     {
         d.validate()?;
     }
+    for e in std::iter::once(&t.expansion)
+        .chain(t.parts.iter().map(|p| &p.expansion))
+        .flatten()
+    {
+        e.validate()?;
+    }
     if t.determinations.is_some() && !t.parts.is_empty() {
         return Err("Una práctica con partes configura las determinaciones en cada parte.".into());
     }
@@ -424,7 +437,7 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
     if let Some((q, problem)) = t
         .quantities
         .iter()
-        .find_map(|q| Some((q, q.fixed_problem()?)))
+        .find_map(|q| Some((q, q.fixed_problem().or_else(|| q.given_k_problem())?)))
     {
         return Err(format!("La magnitud \"{}\": {problem}", q.symbol));
     }
@@ -619,6 +632,7 @@ async fn write_template(
     .bind(
         super::PracticeConfig {
             determinations: t.determinations.clone(),
+            expansion: t.expansion.clone(),
         }
         .to_json(),
     )
@@ -645,6 +659,7 @@ async fn write_template(
         .bind(
             super::PracticeConfig {
                 determinations: part.determinations.clone(),
+                expansion: part.expansion.clone(),
             }
             .to_json(),
         )

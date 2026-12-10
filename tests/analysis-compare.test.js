@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { U_LABEL } from "../static/lib.js";
 import { measuredVsTheoreticalMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup } from "../static/analysis-compare.js";
 
 test("la comparación por corrida aplica la regla al automático y muestra lo cargado tal cual", () => {
@@ -14,7 +13,7 @@ test("la comparación por corrida aplica la regla al automático y muestra lo ca
   assert.ok(html.includes("<td>2,5 ± ?</td><td>2,512345</td>"), html);
   assert.ok(html.includes("auto (± U (k = 2))</th>"), html);
   const sinU = pointResultsComparisonMarkup({ point_results: [{ symbol: "v", values: [2.5], u_expanded: [0] }] }, [{ symbol: "v#0", value: 2.5 }]);
-  assert.ok(!sinU.includes(U_LABEL), sinU);
+  assert.ok(!sinU.includes("U (k = "), sinU);
 });
 
 test("la tabla de magnitudes muestra — como U de una magnitud sin incertidumbre", () => {

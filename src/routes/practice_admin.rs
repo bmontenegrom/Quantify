@@ -1205,6 +1205,61 @@ pub(super) async fn set_part_determinations(
     save_determinations(&state, &headers, &id, Some(&pid), body).await
 }
 
+#[derive(Debug, Deserialize)]
+pub(super) struct ExpansionBody {
+    #[serde(default)]
+    expansion: Option<practices::Expansion>,
+}
+
+async fn save_expansion(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+    part_id: Option<&str>,
+    body: ExpansionBody,
+) -> Result<Json<Health>, AppError> {
+    require_manager(state, headers).await?;
+    if let Some(e) = &body.expansion {
+        e.validate().map_err(AppError::bad_request)?;
+    }
+    let def = load_definition(state, id).await?;
+    let mut after = def.clone();
+    match part_id {
+        None => after.expansion = body.expansion.clone(),
+        Some(pid) => {
+            after
+                .parts
+                .iter_mut()
+                .find(|p| p.id == pid)
+                .ok_or_else(|| AppError::not_found("parte no encontrada"))?
+                .expansion = body.expansion.clone();
+        }
+    }
+    guard_change(&def, &after, "cambiar el factor de cobertura k")?;
+    if !practices::set_expansion(&state.pool, id, part_id, body.expansion.as_ref()).await? {
+        return Err(AppError::not_found("practica no encontrada"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+pub(super) async fn set_practice_expansion(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<ExpansionBody>,
+) -> Result<Json<Health>, AppError> {
+    save_expansion(&state, &headers, &id, None, body).await
+}
+
+pub(super) async fn set_part_expansion(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((id, pid)): Path<(String, String)>,
+    Json(body): Json<ExpansionBody>,
+) -> Result<Json<Health>, AppError> {
+    save_expansion(&state, &headers, &id, Some(&pid), body).await
+}
+
 pub(super) async fn set_practice_regression_formulas(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -1276,6 +1331,7 @@ fn with_updated_quantity(
     q.fixed = input.fixed;
     q.default_value = input.default_value.unwrap_or(q.default_value);
     q.default_u = input.default_u.unwrap_or(q.default_u);
+    q.given_k = input.given_k.unwrap_or(q.given_k);
     if let Some(mode) = &input.label_mode {
         q.label_mode.clone_from(mode);
     }
@@ -1907,6 +1963,7 @@ fn quantity_problems(def: &practices::PracticeDefinition) -> Vec<ElementProblem>
                 per_determination: q.per_determination,
                 fixed: q.fixed,
                 default_u: Some(q.default_u),
+                given_k: Some(q.given_k),
             };
             let error = validate_quantity(&input).err()?;
             Some(ElementProblem {
@@ -2664,7 +2721,7 @@ fn validate_quantity(input: &QuantityInput) -> Result<(), AppError> {
             "El cronómetro solo aplica a una magnitud física \"tiempo\" que no sea un dato dado.",
         ));
     }
-    if let Some(problem) = input.fixed_problem() {
+    if let Some(problem) = input.fixed_problem().or_else(|| input.given_k_problem()) {
         return Err(AppError::bad_request(problem));
     }
     Ok(())
@@ -3296,6 +3353,7 @@ mod tests {
             display_symbols: Default::default(),
             current_version: None,
             determinations: None,
+            expansion: None,
         };
         let input = |symbol: &str, formula: &str| IntermediateInput {
             display_symbol: None,
@@ -3388,6 +3446,7 @@ mod tests {
             display_symbols: Default::default(),
             current_version: None,
             determinations: None,
+            expansion: None,
         };
         let input = |symbol: &str, formula: &str| AggregateInput {
             display_symbol: None,
@@ -3879,6 +3938,7 @@ mod tests {
             display_symbols: Default::default(),
             current_version: None,
             determinations: None,
+            expansion: None,
         };
         let r = |unit: &str| ResultInput {
             display_symbol: None,

@@ -43,7 +43,9 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   apreciación o fabricante) y calibración; exportable e importable.
 
 **Incertidumbres**
-- Tipo A (`s/√n`), tipo B según la escala del instrumento, combinada y expandida (`k = 2`).
+- Tipo A (`s/√n`), tipo B según la escala del instrumento, combinada y expandida con un factor de
+  cobertura k configurable por práctica y por parte (1 a 4, `k = 2` por defecto); cada dato de
+  cátedra con U declara el k con el que se dio.
 - Propagación analítica con números duales (derivadas exactas, sin diferencias finitas), con las
   correlaciones como fuentes compartidas: una magnitud que entra por varios caminos cuenta una vez.
 - U de los mensurandos, de las intermedias y derivadas por punto (tabla "Por corrida") y de los

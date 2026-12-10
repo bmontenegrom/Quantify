@@ -189,6 +189,7 @@ async fn analysis_value(
         .unwrap_or_else(|e| panic!("{practice_id}: analyze falló: {e:#}"));
     let mut value = serde_json::to_value(&analysis).unwrap();
     strip_ids(&mut value);
+    strip_k(&mut value, 2.0);
     value
 }
 
@@ -422,4 +423,110 @@ async fn determinations_keep_the_numbers_of_the_hand_written_practices() {
 
 fn close_enough(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * b.abs().max(1e-12)
+}
+
+fn scaled_u(
+    path: &str,
+    scaled: &Value,
+    base: &Value,
+    hits: &mut std::collections::BTreeSet<String>,
+) {
+    let close = |a: &Value, b: &Value| match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => (a - 1.5 * b).abs() <= 1e-9 * b.abs().max(1.0),
+        _ => a == b,
+    };
+    match (scaled, base) {
+        (Value::Object(s), Value::Object(b)) => {
+            assert_eq!(s.len(), b.len(), "{path}");
+            for (key, value) in s {
+                let path = format!("{path}.{key}");
+                if key == "u_expanded" || key == "u_points" {
+                    let flat = |v: &Value| -> Vec<Value> {
+                        match v {
+                            Value::Array(items) => items
+                                .iter()
+                                .flat_map(|i| i.as_array().cloned().unwrap_or(vec![i.clone()]))
+                                .collect(),
+                            v => vec![v.clone()],
+                        }
+                    };
+                    let (s, b) = (flat(value), flat(&b[key]));
+                    assert!(
+                        s.len() == b.len() && s.iter().zip(&b).all(|(s, b)| close(s, b)),
+                        "{path}: {s:?} no es 1,5 × {b:?}"
+                    );
+                    let kind = path
+                        .split('.')
+                        .rev()
+                        .find(|s| s.parse::<usize>().is_err() && *s != "result" && *s != key);
+                    hits.insert(if key == "u_points" {
+                        key.clone()
+                    } else {
+                        kind.unwrap_or("").to_string()
+                    });
+                } else {
+                    scaled_u(&path, value, &b[key], hits);
+                }
+            }
+        }
+        (Value::Array(s), Value::Array(b)) => {
+            assert_eq!(s.len(), b.len(), "{path}");
+            for (i, (s, b)) in s.iter().zip(b).enumerate() {
+                scaled_u(&format!("{path}.{i}"), s, b, hits);
+            }
+        }
+        _ => assert_eq!(scaled, base, "{path}"),
+    }
+}
+
+fn strip_k(analysis: &mut Value, k: f64) {
+    let map = analysis.as_object_mut().unwrap();
+    assert_eq!(map.remove("k"), Some(serde_json::json!(k)));
+    for part in map
+        .get_mut("parts")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        strip_k(&mut part["analysis"], k);
+    }
+}
+
+#[tokio::test]
+async fn the_practice_k_expands_every_uncertainty() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let k3 = crate::practices::Expansion {
+        mode: "k".into(),
+        k: 3.0,
+    };
+    let mut hits = std::collections::BTreeSet::new();
+    for input_path in &golden_inputs() {
+        let input = read_input(input_path);
+        let id = input.practice_id.as_str();
+        let measurements = golden_measurements(&pool, &input, id, &scales).await;
+        let base = analysis_value(&pool, id, &measurements).await;
+        crate::practices::set_expansion(&pool, id, None, Some(&k3))
+            .await
+            .unwrap();
+        let def = crate::practices::definition(&pool, id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(def.k(), 3.0);
+        let analysis = analyze(&pool, id, &measurements).await.unwrap();
+        let mut scaled = serde_json::to_value(&analysis).unwrap();
+        strip_ids(&mut scaled);
+        strip_k(&mut scaled, 3.0);
+        scaled_u(id, &scaled, &base, &mut hits);
+    }
+    for kind in [
+        "quantities",
+        "derived",
+        "aggregates",
+        "u_points",
+        "point_results",
+        "intermediates",
+    ] {
+        assert!(hits.contains(kind), "ningún golden cubre {kind}: {hits:?}");
+    }
 }

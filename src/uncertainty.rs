@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-pub const EXPANSION_K: f64 = 2.0;
+pub const DEFAULT_K: f64 = 2.0;
+
+const MANUFACTURER_K: f64 = 2.0;
 
 const SQRT_3: f64 = 1.732_050_807_568_877_2;
 const SQRT_6: f64 = 2.449_489_742_783_178;
@@ -107,7 +109,7 @@ pub fn type_b(spec: &ScaleSpec, value: f64) -> f64 {
             let u_spec = (spec.spec_pct_reading / 100.0) * value.abs()
                 + spec.spec_step_coeff * spec.step
                 + spec.spec_fixed;
-            u_spec / EXPANSION_K
+            u_spec / MANUFACTURER_K
         }
     };
     let u_cal = (spec.u_cal_pct / 100.0) * value.abs();
@@ -132,18 +134,18 @@ pub fn expand(u: f64, k: f64) -> f64 {
     k * u
 }
 
-/// Calcula el resultado completo de una magnitud medida con `values` replicas
+/// Calcula el resultado completo de una magnitud medida con `values` replicas, expandido con `k`.
 ///
 /// ```
 /// // Sin instrumento (sin tipo B): u_c == u_A y U = 2 * u_A.
-/// let r = quantify::uncertainty::measured_quantity(&[1.0, 2.0, 3.0], None);
+/// let r = quantify::uncertainty::measured_quantity(&[1.0, 2.0, 3.0], None, 2.0);
 /// assert_eq!(r.n, 3);
 /// assert_eq!(r.mean, 2.0);
 /// assert_eq!(r.u_b, 0.0);
 /// assert!((r.u_expanded - 2.0 / 3.0_f64.sqrt()).abs() < 1e-12);
 /// ```
-pub fn measured_quantity(values: &[f64], spec: Option<&ScaleSpec>) -> QuantityResult {
-    measured_with(values, |mean| {
+pub fn measured_quantity(values: &[f64], spec: Option<&ScaleSpec>, k: f64) -> QuantityResult {
+    measured_with(values, k, |mean| {
         spec.map(|sp| type_b(sp, mean)).unwrap_or(0.0)
     })
 }
@@ -151,10 +153,10 @@ pub fn measured_quantity(values: &[f64], spec: Option<&ScaleSpec>) -> QuantityRe
 /// Como [`measured_quantity`], con el tipo B calculado por `u_b` a partir de la media.
 ///
 /// ```
-/// let r = quantify::uncertainty::measured_with(&[2.0, 2.0], |media| media / 100.0);
-/// assert_eq!((r.mean, r.u_b), (2.0, 0.02));
+/// let r = quantify::uncertainty::measured_with(&[2.0, 2.0], 3.0, |media| media / 100.0);
+/// assert_eq!((r.mean, r.u_b, r.u_expanded), (2.0, 0.02, 0.06));
 /// ```
-pub fn measured_with(values: &[f64], u_b: impl Fn(f64) -> f64) -> QuantityResult {
+pub fn measured_with(values: &[f64], k: f64, u_b: impl Fn(f64) -> f64) -> QuantityResult {
     let (mean, s, u_a) = type_a(values);
     let u_b = u_b(mean);
     let u_c = combine(u_a, u_b);
@@ -165,22 +167,20 @@ pub fn measured_with(values: &[f64], u_b: impl Fn(f64) -> f64) -> QuantityResult
         u_a,
         u_b,
         u_c,
-        u_expanded: expand(u_c, EXPANSION_K),
+        u_expanded: expand(u_c, k),
     }
 }
 
-/// Resultado de una magnitud dada por la cátedra como `valor ± U` (incertidumbre expandida).
+/// Resultado de una magnitud dada por la cátedra como `valor ± U`, con U expandida con su propio `k`.
 ///
 /// ```
-/// use quantify::uncertainty::{measured_given, EXPANSION_K};
-/// let r = measured_given(10.0, 2.0);
-/// assert_eq!(r.mean, 10.0);
-/// assert_eq!(r.u_expanded, 2.0);
-/// assert!((r.u_c - 1.0).abs() < 1e-12); // u_c = U/k = 2/2
-/// assert_eq!(r.u_a, 0.0);
+/// use quantify::uncertainty::measured_given;
+/// let r = measured_given(10.0, 2.0, 2.0);
+/// assert_eq!((r.mean, r.u_expanded, r.u_c, r.u_a), (10.0, 2.0, 1.0, 0.0));
+/// assert_eq!(measured_given(10.0, 2.0, 1.0).u_c, 2.0);
 /// ```
-pub fn measured_given(value: f64, u_expanded: f64) -> QuantityResult {
-    let u_c = u_expanded / EXPANSION_K;
+pub fn measured_given(value: f64, u_expanded: f64, k: f64) -> QuantityResult {
+    let u_c = u_expanded / k;
     QuantityResult {
         n: 1,
         mean: value,
@@ -350,7 +350,7 @@ mod tests {
     #[test]
     fn combine_and_expand() {
         assert!(close(combine(3.0, 4.0), 5.0, 1e-12));
-        assert!(close(expand(2.5, EXPANSION_K), 5.0, 1e-12));
+        assert!(close(expand(2.5, DEFAULT_K), 5.0, 1e-12));
     }
 
     #[test]
@@ -371,7 +371,7 @@ mod tests {
             u_cal_pct: 0.0,
             u_cal_fixed: 0.0,
         };
-        let r = measured_quantity(&[1.0, 2.0, 3.0], Some(&spec));
+        let r = measured_quantity(&[1.0, 2.0, 3.0], Some(&spec), DEFAULT_K);
         assert!(close(r.u_b, 0.0, 1e-15));
         assert!(close(r.u_c, 1.0 / 3.0_f64.sqrt(), 1e-12));
         assert!(close(r.u_expanded, 2.0 / 3.0_f64.sqrt(), 1e-12));

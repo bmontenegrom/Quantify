@@ -43,5 +43,6 @@ export function applyConstant(form, index) {
   set("quantity", c.quantity ?? "");
   set("default_value", String(c.value));
   set("default_u", c.u == null ? "" : String(c.u));
+  set("given_k", "");
   set("fixed", true);
 }

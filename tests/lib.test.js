@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  uLabel,
+  definitionK,
+  expandedWithK,
   analysisSections,
   determinationsFor,
   symbolPart,
@@ -1183,4 +1186,33 @@ test("exactNumber: todos los dígitos, coma decimal y potencia de 10 si es muy g
   assert.equal(exactNumber(8.5, 0.1), "8,5");
   assert.equal(exactNumber(1, 2e-7), "1");
   assert.equal(exactNumber(6.02214076e23, 0.0001), "6,02214076 × 10²³");
+});
+
+test("uLabel muestra el k con coma decimal y cae a 2 si falta", () => {
+  assert.equal(uLabel(2), "U (k = 2)");
+  assert.equal(uLabel(1.96), "U (k = 1,96)");
+  assert.equal(uLabel(1.234567), "U (k = 1,234567)");
+  assert.equal(uLabel(undefined), "U (k = 2)");
+  assert.equal(uLabel(NaN), "U (k = 2)");
+});
+
+test("definitionK usa el k de la parte, si no el de la práctica, si no 2", () => {
+  const def = { expansion: { mode: "k", k: 3 }, parts: [{ id: "a", expansion: { mode: "k", k: 1.5 } }, { id: "b" }] };
+  assert.equal(definitionK(def, "a"), 1.5);
+  assert.equal(definitionK(def, "b"), 3);
+  assert.equal(definitionK(def), 3);
+  assert.equal(definitionK({}), 2);
+});
+
+test("analysisSections hereda el k del análisis en las partes que no lo traen", () => {
+  const [, a, b] = analysisSections({ k: 3, parts: [{ title: "A", analysis: {} }, { title: "B", analysis: { k: 1.5 } }] });
+  assert.equal(a.analysis.k, 3);
+  assert.equal(b.analysis.k, 1.5);
+});
+
+test("expandedWithK reexpande las compartidas con el k de la parte (práctica k = 2, parte k = 3)", () => {
+  const q = (u_c, u_expanded) => ({ symbol: "x", result: { mean: 1, u_c, u_expanded } });
+  const [a, b] = expandedWithK([q(0.1, 0.2), q(0.1, null)], 3);
+  assert.ok(Math.abs(a.result.u_expanded - 0.3) < 1e-12);
+  assert.equal(b.result.u_expanded, null);
 });

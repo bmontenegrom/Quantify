@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   columnSections,
+  fixedGivenHtml,
   instrumentSelectorsHtml,
   retiredInstrumentNote,
   inputUnits,
@@ -134,4 +135,9 @@ test("isFixedGiven: un dato fijo sin valor se carga como cualquier dato", () => 
   assert.equal(isFixedGiven({ is_given: true, fixed: true, default_value: 0 }), true);
   assert.equal(isFixedGiven({ is_given: true, fixed: true, default_value: null }), false);
   assert.equal(isFixedGiven({ is_given: true, fixed: false, default_value: 1 }), false);
+});
+
+test("fixedGivenHtml muestra el k con el que la cátedra dio la U", () => {
+  const q = { id: "q", is_given: true, fixed: true, has_uncertainty: true, default_value: 1, default_u: 0.002, given_k: 1.96, unit: "" };
+  assert.ok(fixedGivenHtml(q, "d").includes("± 0,002 (k = 1,96)"));
 });

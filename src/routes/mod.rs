@@ -278,6 +278,11 @@ fn practice_edit_routes(state: SharedState) -> Router<SharedState> {
             "/practices/{id}/parts/{pid}/determinations",
             post(set_part_determinations),
         )
+        .route("/practices/{id}/expansion", post(set_practice_expansion))
+        .route(
+            "/practices/{id}/parts/{pid}/expansion",
+            post(set_part_expansion),
+        )
         .route("/practices/{id}/quantities", post(create_quantity))
         .route(
             "/practices/{id}/quantities/{qid}",

@@ -209,6 +209,7 @@ pub struct LiveValue {
 
 #[derive(Debug, Serialize)]
 pub struct FormAnalysis {
+    pub k: f64,
     pub quantities: Vec<QuantityComputation>,
     pub regression: Option<RegressionResult>,
     pub scatters: Vec<ScatterResult>,
