@@ -133,7 +133,7 @@ pub struct QuantityComputation {
     pub result: crate::uncertainty::QuantityResult,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DerivedComputation {
     pub symbol: String,
     pub name: String,

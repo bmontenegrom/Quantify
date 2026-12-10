@@ -7641,7 +7641,10 @@ fn an_expansion_is_k_or_t_with_a_listed_confidence() {
         "Con t de Student no se indica factor k."
     );
     assert!(message(e("k", Some(9.0), None)).contains("de 1 a 4"));
-    assert!(message(e("t", None, Some(80.0))).contains("nivel de confianza"));
+    assert_eq!(
+        message(e("t", None, Some(80.0))),
+        "El nivel de confianza de t de Student tiene que ser 68,27 %; 90 %; 95 %; 95,45 % o 99 %."
+    );
     let saved: crate::practices::Expansion = serde_json::from_str(r#"{"mode":"k","k":3}"#).unwrap();
     assert_eq!(saved, expansion(3.0));
     assert_eq!(
@@ -7802,4 +7805,97 @@ async fn a_part_with_t_keeps_its_shared_quantities_expanded_with_t() {
             q.symbol
         );
     }
+}
+
+#[test]
+fn missing_data_does_not_add_the_t_fallback_warning() {
+    let mut l = quantity("L");
+    l.unit = "A".into();
+    let mut g = quantity("G");
+    g.is_given = true;
+    let scales = HashMap::from([("s1".to_string(), fab_scale())]);
+    let a = compute(
+        &[l, g],
+        &[result("A", "L + 1")],
+        &scales,
+        &[
+            MeasurementInput {
+                scale_id: Some("s1".into()),
+                ..measurement("L", &[])
+            },
+            MeasurementInput {
+                given_u: Some(0.2),
+                ..measurement("G", &[])
+            },
+        ],
+        None,
+        T95,
+    )
+    .unwrap();
+    let derived = &a.derived[0];
+    assert!(derived.u > 0.0 && derived.nu.is_nan(), "{derived:?}");
+    assert_eq!(derived.u_expanded, 2.0 * derived.u);
+    let given = &a
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "G")
+        .unwrap()
+        .result;
+    assert!(given.u_c > 0.0 && given.nu.is_nan());
+    assert_eq!(given.u_expanded, 2.0 * given.u_c);
+    assert!(
+        a.warnings
+            .iter()
+            .all(|w| !w.contains("sin grados de libertad")),
+        "{:?}",
+        a.warnings
+    );
+    assert!(a.warnings.iter().any(|w| w.contains("no tiene lecturas")));
+    assert!(a.warnings.iter().any(|w| w.contains("no tiene valor")));
+}
+
+#[test]
+fn a_practice_k_change_is_reported_once_for_parts_that_inherit_it() {
+    use crate::practices::{
+        compare_definitions, PracticeDefinition, PracticePart, PracticeSection,
+    };
+    let def = |k: f64| PracticeDefinition {
+        expansion: Some(expansion(k)),
+        quantities: ["x", "y", "z"]
+            .iter()
+            .map(|s| PracticeQuantity {
+                id: (*s).into(),
+                symbol: (*s).into(),
+                ..Default::default()
+            })
+            .collect(),
+        parts: ["a", "b", "c"]
+            .iter()
+            .map(|id| PracticePart {
+                id: (*id).into(),
+                title: format!("Parte {id}"),
+                ..Default::default()
+            })
+            .collect(),
+        sections: [("a", "x"), ("b", "y"), ("c", "z")]
+            .iter()
+            .map(|(part, q)| PracticeSection {
+                id: format!("s{part}"),
+                part_id: Some((*part).into()),
+                quantities: vec![(*q).into()],
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let changes = compare_definitions(&def(2.0), &def(3.0)).unwrap().changes;
+    let expanded: Vec<&String> = changes
+        .iter()
+        .filter(|c| c.contains("incertidumbre expandida"))
+        .collect();
+    assert_eq!(
+        expanded,
+        vec!["Cambia la incertidumbre expandida (k = 2 → k = 3)"],
+        "{changes:?}"
+    );
 }

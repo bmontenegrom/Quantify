@@ -218,7 +218,7 @@ pub struct PracticeDefinition {
 const K_RANGE: &str = "El factor de cobertura k tiene que ser un número de 1 a 4.";
 
 const CONFIDENCE_LEVELS: &str =
-    "El nivel de confianza de t de Student tiene que ser 68,27, 90, 95, 95,45 o 99 %.";
+    "El nivel de confianza de t de Student tiene que ser 68,27 %; 90 %; 95 %; 95,45 % o 99 %.";
 
 pub(crate) fn valid_k(k: f64) -> bool {
     (1.0..=4.0).contains(&k)

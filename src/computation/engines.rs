@@ -123,15 +123,27 @@ fn u_at(point_us: &PointUs, symbol: &str, i: usize) -> (f64, f64, f64) {
         .unwrap_or((f64::NAN, f64::NAN, f64::INFINITY))
 }
 
-fn expanded(coverage: Coverage, u: f64, nu: f64, symbol: &str, warnings: &mut Vec<String>) -> f64 {
-    let k = coverage.factor(nu).unwrap_or_else(|| {
-        let w = format!("{symbol}: sin grados de libertad para t, U con k = 2.");
-        if u.is_finite() && u > 0.0 && !warnings.contains(&w) {
-            warnings.push(w);
-        }
-        uncertainty::DEFAULT_K
-    });
-    uncertainty::expand(u, k)
+fn expanded_quietly(coverage: Coverage, u: f64, nu: f64) -> f64 {
+    uncertainty::expand(u, coverage.factor(nu).unwrap_or(uncertainty::DEFAULT_K))
+}
+
+fn expanded(
+    coverage: Coverage,
+    (u, nu): (f64, f64),
+    fit_undefined: bool,
+    symbol: &str,
+    warnings: &mut Vec<String>,
+) -> f64 {
+    let w = format!("{symbol}: sin grados de libertad para t, U con k = 2.");
+    if fit_undefined
+        && coverage.factor(nu).is_none()
+        && u.is_finite()
+        && u > 0.0
+        && !warnings.contains(&w)
+    {
+        warnings.push(w);
+    }
+    expanded_quietly(coverage, u, nu)
 }
 
 fn point_uncertainties<'a>(
@@ -198,6 +210,7 @@ struct RunU {
     u: f64,
     nu: f64,
     kink: bool,
+    fit_undefined: bool,
     missing: bool,
     replicas: Vec<f64>,
 }
@@ -325,6 +338,7 @@ impl<'a> RunCtx<'a> {
             u,
             nu,
             kink: propagated.kink,
+            fit_undefined: propagated.fit_undefined,
             missing: missing.get(),
             replicas,
         }
@@ -559,9 +573,13 @@ fn intermediate_uncertainties<'a>(
             out[k].u.push(u);
             let nu = uncertainty::nu_of(u, r.nu);
             out[k].nu.push(nu);
-            out[k]
-                .u_expanded
-                .push(expanded(run.coverage, u, nu, &it.symbol, warnings));
+            out[k].u_expanded.push(expanded(
+                run.coverage,
+                (u, nu),
+                r.fit_undefined,
+                &it.symbol,
+                warnings,
+            ));
         }
         states.push(state);
     }
@@ -602,12 +620,7 @@ fn compute_quantities(
         } else {
             measured_result(quantity, instrument.1, values, scales, warnings)?
         };
-        let sink = if result.n == 0 {
-            &mut Vec::new()
-        } else {
-            &mut *warnings
-        };
-        result.u_expanded = expanded(coverage, result.u_c, result.nu, &quantity.symbol, sink);
+        result.u_expanded = expanded_quietly(coverage, result.u_c, result.nu);
         means.insert(quantity.symbol.clone(), result.mean);
         us.insert(quantity.symbol.clone(), (result.u_c, result.nu));
         computed.push(QuantityComputation {
@@ -1846,6 +1859,7 @@ struct PointResultSeries {
     values: Vec<f64>,
     u: Vec<f64>,
     nu: Vec<f64>,
+    fit_undefined: Vec<bool>,
     not_derivable: bool,
     on_kink: bool,
 }
@@ -1861,6 +1875,7 @@ fn point_series(
         values: Vec::new(),
         u: Vec::new(),
         nu: Vec::new(),
+        fit_undefined: Vec::new(),
         not_derivable: false,
         on_kink: false,
     };
@@ -1872,6 +1887,7 @@ fn point_series(
         let u = r.checked(value, &mut series.not_derivable, &mut series.on_kink);
         series.u.push(u);
         series.nu.push(uncertainty::nu_of(u, r.nu));
+        series.fit_undefined.push(r.fit_undefined);
         series.values.push(value);
     }
     series
@@ -1907,7 +1923,10 @@ fn point_result_outputs(
                     .u
                     .iter()
                     .zip(&series.nu)
-                    .map(|(&u, &nu)| expanded(run.coverage, u, nu, &pr.symbol, warnings))
+                    .zip(&series.fit_undefined)
+                    .map(|((&u, &nu), &fit)| {
+                        expanded(run.coverage, (u, nu), fit, &pr.symbol, warnings)
+                    })
                     .collect(),
                 values: series.values,
                 u: series.u,
@@ -2144,6 +2163,7 @@ impl<'a> AggregateEnv<'a> {
                 u: 0.0,
                 nu: f64::INFINITY,
                 kink: false,
+                fit_undefined: false,
             },
             (Some(tree), true) => self.propagate_with_replicas(tree, inputs),
             (None, true) => Propagated {
@@ -2151,6 +2171,7 @@ impl<'a> AggregateEnv<'a> {
                 u: f64::NAN,
                 nu: f64::NAN,
                 kink: false,
+                fit_undefined: false,
             },
         }
     }
@@ -2204,7 +2225,13 @@ impl<'a> AggregateEnv<'a> {
             unit: agg.unit.clone(),
             value,
             u,
-            u_expanded: expanded(inputs.coverage, u, nu, &agg.symbol, warnings),
+            u_expanded: expanded(
+                inputs.coverage,
+                (u, nu),
+                propagated.fit_undefined,
+                &agg.symbol,
+                warnings,
+            ),
             has_uncertainty: agg.has_uncertainty,
             nu,
         })
@@ -2468,6 +2495,7 @@ pub fn compute_regresion(
         .collect();
     env.endpoint_mismatch_warnings(&per_point, &mut warnings);
     let (nu_slope, nu_intercept) = (fit_nu(fit.u_slope), fit_nu(fit.u_intercept));
+    let fit_undefined = nu_fit.is_nan();
 
     Ok(FormAnalysis {
         k: coverage.k(),
@@ -2480,19 +2508,25 @@ pub fn compute_regresion(
             intercept: fit.intercept,
             u_slope: fit.u_slope,
             u_intercept: fit.u_intercept,
-            u_slope_expanded: expanded(coverage, fit.u_slope, nu_slope, "pendiente", &mut warnings),
+            u_slope_expanded: expanded(
+                coverage,
+                (fit.u_slope, nu_slope),
+                fit_undefined,
+                "pendiente",
+                &mut warnings,
+            ),
             u_intercept_expanded: expanded(
                 coverage,
-                fit.u_intercept,
-                nu_intercept,
+                (fit.u_intercept, nu_intercept),
+                fit_undefined,
                 "intercepto",
                 &mut warnings,
             ),
             u_slope_total_expanded: totals.u_slope.map(|u| {
                 expanded(
                     coverage,
-                    u,
-                    totals.nu_slope.unwrap_or(f64::NAN),
+                    (u, totals.nu_slope.unwrap_or(f64::NAN)),
+                    fit_undefined,
                     "pendiente total",
                     &mut warnings,
                 )
@@ -2500,8 +2534,8 @@ pub fn compute_regresion(
             u_intercept_total_expanded: totals.u_intercept.map(|u| {
                 expanded(
                     coverage,
-                    u,
-                    totals.nu_intercept.unwrap_or(f64::NAN),
+                    (u, totals.nu_intercept.unwrap_or(f64::NAN)),
+                    fit_undefined,
                     "intercepto total",
                     &mut warnings,
                 )
@@ -2623,6 +2657,7 @@ struct Propagated {
     u: f64,
     nu: f64,
     kink: bool,
+    fit_undefined: bool,
 }
 
 type Us = HashMap<String, (f64, f64)>;
@@ -2756,6 +2791,9 @@ fn propagate(
             uncertainty::nu_of(u, uncertainty::welch_satterthwaite(&contributions))
         },
         kink: outcome.kink,
+        fit_undefined: sources
+            .iter()
+            .any(|&(source, _, nu, sensitive)| source.is_empty() && sensitive && nu.is_nan()),
     }
 }
 
@@ -2803,7 +2841,13 @@ fn derive_results(
             };
             let propagated = propagate(tree, &formulas, &leaf, factors);
             notes[i] = result_note(result, &propagated);
-            let Propagated { value, u, nu, .. } = propagated;
+            let Propagated {
+                value,
+                u,
+                nu,
+                fit_undefined,
+                ..
+            } = propagated;
             if !result.has_uncertainty {
                 exact.insert(result.symbol.as_str(), value);
             }
@@ -2820,7 +2864,7 @@ fn derive_results(
                 formula: result.formula.clone(),
                 value,
                 u,
-                u_expanded: expanded(coverage, u, nu, &result.symbol, warnings),
+                u_expanded: expanded(coverage, (u, nu), fit_undefined, &result.symbol, warnings),
                 nu,
             });
         }
@@ -3118,13 +3162,7 @@ fn analyze_parts(
                 })
                 .map(|s| {
                     let mut q = s.clone();
-                    q.result.u_expanded = expanded(
-                        coverage,
-                        q.result.u_c,
-                        q.result.nu,
-                        &q.symbol,
-                        &mut part_analysis.warnings,
-                    );
+                    q.result.u_expanded = expanded_quietly(coverage, q.result.u_c, q.result.nu);
                     q
                 })
                 .collect();
@@ -3133,6 +3171,17 @@ fn analyze_parts(
         part_analysis
             .derived
             .retain(|d| !shared_results.contains(&d.symbol.as_str()));
+        if coverage != shared.coverage() {
+            let derived: Vec<DerivedComputation> = analysis
+                .derived
+                .iter()
+                .map(|d| DerivedComputation {
+                    u_expanded: expanded_quietly(coverage, d.u, d.nu),
+                    ..d.clone()
+                })
+                .collect();
+            part_analysis.derived.splice(0..0, derived);
+        }
         part_analysis
             .warnings
             .retain(|w| !analysis.warnings.contains(w));

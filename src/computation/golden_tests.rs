@@ -674,6 +674,35 @@ async fn a_regression_part_with_t_shows_the_shared_quantities_with_t() {
         values: vec![1.0, 2.0, 3.0],
         ..Default::default()
     });
+    let r = def
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "R")
+        .unwrap()
+        .clone();
+    def.quantities.push(crate::db::PracticeQuantity {
+        id: "c1".into(),
+        symbol: "c1".into(),
+        name: "c1".into(),
+        unit: r.unit.clone(),
+        ..def.quantities.last().unwrap().clone()
+    });
+    let r_measurement = measurements.iter().find(|m| m.quantity_id == r.id).unwrap();
+    measurements.push(MeasurementInput {
+        quantity_id: "c1".into(),
+        instrument_id: r_measurement.instrument_id.clone(),
+        scale_id: r_measurement.scale_id.clone(),
+        ..Default::default()
+    });
+    def.results.push(crate::db::PracticeResult {
+        id: "d0".into(),
+        practice_id: input.practice_id.clone(),
+        symbol: "d0".into(),
+        name: "d0".into(),
+        formula: "2*c0".into(),
+        has_uncertainty: true,
+        ..Default::default()
+    });
     let part = def
         .parts
         .iter_mut()
@@ -705,10 +734,39 @@ async fn a_regression_part_with_t_shows_the_shared_quantities_with_t() {
         .unwrap()
         .result;
     assert!((c0.u_expanded - 4.302652729696142 * u).abs() < 1e-9);
+    let d0 = regression
+        .analysis
+        .derived
+        .iter()
+        .find(|d| d.symbol == "d0")
+        .unwrap();
+    assert!((d0.u - 2.0 * u).abs() < 1e-12 && (d0.nu - 2.0).abs() < 1e-9);
+    assert!((d0.u_expanded - 4.302652729696142 * 2.0 * u).abs() < 1e-9);
+    let c1 = &regression
+        .analysis
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "c1")
+        .unwrap()
+        .result;
+    assert!(c1.n == 0 && c1.u_c > 0.0 && c1.nu.is_nan());
+    assert_eq!(c1.u_expanded, 2.0 * c1.u_c);
+    let warnings: Vec<&String> = analysis
+        .warnings
+        .iter()
+        .chain(analysis.parts.iter().flat_map(|p| &p.analysis.warnings))
+        .collect();
+    assert!(
+        warnings
+            .iter()
+            .all(|w| !w.contains("sin grados de libertad")),
+        "{warnings:?}"
+    );
     let other = analysis
         .parts
         .iter()
         .find(|p| p.title == "Parte 1: Relajación directa")
         .unwrap();
     assert!(other.analysis.quantities.iter().all(|q| q.symbol != "c0"));
+    assert!(other.analysis.derived.iter().all(|d| d.symbol != "d0"));
 }

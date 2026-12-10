@@ -159,33 +159,44 @@ fn coverage_text(c: crate::uncertainty::Coverage) -> String {
 fn k_changes(original: [&PracticeDefinition; 2], normal: [&PracticeDefinition; 2]) -> Vec<String> {
     let [published, draft] = original;
     let change = |from, to| format!("({} → {})", coverage_text(from), coverage_text(to));
-    let (from, to) = (published.coverage(), draft.coverage());
-    let mut changes: Vec<String> = (normal[0].expansion != normal[1].expansion && from != to)
-        .then(|| format!("Cambia la incertidumbre expandida {}", change(from, to)))
-        .into_iter()
-        .collect();
+    let practice_changed = published.coverage() != draft.coverage();
+    let mut inherited = normal[0].expansion != normal[1].expansion;
+    let mut parts = Vec::new();
     for new in &normal[1].parts {
         let Some(old) = normal[0].parts.iter().find(|p| p.id == new.id) else {
             continue;
         };
-        let view = |def: &PracticeDefinition| {
-            def.parts
-                .iter()
-                .find(|p| p.id == new.id)
-                .map(|p| def.part_view(p).coverage())
-        };
-        let (Some(from), Some(to)) = (view(published), view(draft)) else {
+        let find = |def: &PracticeDefinition| def.parts.iter().find(|p| p.id == new.id).cloned();
+        let (Some(old_part), Some(new_part)) = (find(published), find(draft)) else {
             continue;
         };
-        if old.expansion != new.expansion && from != to {
-            changes.push(format!(
+        let (from, to) = (
+            published.part_view(&old_part).coverage(),
+            draft.part_view(&new_part).coverage(),
+        );
+        if old.expansion == new.expansion || from == to {
+            continue;
+        }
+        let own = [&old_part, &new_part]
+            .iter()
+            .any(|p| p.expansion.as_ref().is_some_and(super::Expansion::is_valid));
+        if own || !practice_changed {
+            parts.push(format!(
                 "Cambia la incertidumbre expandida de la parte {} {}",
                 new.title,
                 change(from, to)
             ));
+        } else {
+            inherited = true;
         }
     }
-    changes
+    let practice = (practice_changed && inherited).then(|| {
+        format!(
+            "Cambia la incertidumbre expandida {}",
+            change(published.coverage(), draft.coverage())
+        )
+    });
+    practice.into_iter().chain(parts).collect()
 }
 
 fn structure(definition: &PracticeDefinition) -> anyhow::Result<Value> {
