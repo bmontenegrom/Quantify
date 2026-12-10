@@ -4538,6 +4538,29 @@ async fn compatibility_settings_are_versioned_and_travel_in_templates() {
         ]
     );
 
+    sqlx::query(
+        "UPDATE practice_results SET formula = '2*L', tolerance = 3.0          WHERE practice_id = ?1 AND symbol = 'g2'",
+    )
+    .bind(practice)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let structural = changes(pool.clone()).await;
+    assert_eq!(structural.kind, DraftChangeKind::Structural);
+    for expected in [
+        "Cambia la fórmula de g2",
+        "Cambia la significación (5 % → 1 %)",
+        "Cambian las colas de g1",
+        "Cambia la tolerancia de U de g1",
+        "Cambia la tolerancia de g2",
+    ] {
+        assert!(
+            structural.changes.iter().any(|c| c == expected),
+            "{expected}: {:?}",
+            structural.changes
+        );
+    }
+
     let exported = export_template(&pool, practice, ExportSource::Borrador)
         .await
         .unwrap()

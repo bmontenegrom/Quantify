@@ -557,6 +557,7 @@ pub fn compare_definitions(
         .concat(),
         DraftChangeKind::Structural => [
             list_changes(published, draft)?,
+            tolerance_changes(published, draft),
             display_changes(published, draft),
         ]
         .concat(),
