@@ -16,6 +16,7 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
+statrs = { version = "0.19.1", default-features = false, features = ["std"] }
 subtle = "2"
 sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "chrono", "uuid"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs"] }

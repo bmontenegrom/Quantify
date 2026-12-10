@@ -217,6 +217,9 @@ pub struct PracticeDefinition {
 
 const K_RANGE: &str = "El factor de cobertura k tiene que ser un número de 1 a 4.";
 
+const CONFIDENCE_LEVELS: &str =
+    "El nivel de confianza de t de Student tiene que ser 68,27, 90, 95, 95,45 o 99 %.";
+
 pub(crate) fn valid_k(k: f64) -> bool {
     (1.0..=4.0).contains(&k)
 }
@@ -225,7 +228,10 @@ pub(crate) fn valid_k(k: f64) -> bool {
 pub struct Expansion {
     #[serde(default = "k_mode")]
     pub mode: String,
-    pub k: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub k: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
 }
 
 fn k_mode() -> String {
@@ -237,37 +243,70 @@ impl Expansion {
         self.validate().is_ok()
     }
 
-    /// Revisa que sea `{"mode": "k"}` con 1 ≤ k ≤ 4.
+    /// Revisa que sea `{"mode": "k", "k"}` con 1 ≤ k ≤ 4 o `{"mode": "t", "confidence"}` con un nivel de la lista.
     ///
     /// ```
-    /// let e = |mode: &str, k| quantify::practices::Expansion { mode: mode.into(), k };
-    /// assert!(e("k", 1.96).validate().is_ok() && e("k", 4.5).validate().is_err() && e("t", 2.0).validate().is_err());
+    /// let e = |mode: &str, k, confidence| quantify::practices::Expansion { mode: mode.into(), k, confidence };
+    /// assert!(e("k", Some(1.96), None).validate().is_ok() && e("k", Some(4.5), None).validate().is_err() && e("t", None, Some(95.0)).validate().is_ok());
     /// ```
     pub fn validate(&self) -> Result<(), String> {
-        if self.mode != "k" {
-            return Err("La incertidumbre expandida solo se configura con un factor k.".into());
+        match (self.mode.as_str(), self.k, self.confidence) {
+            ("k", Some(k), None) if valid_k(k) => Ok(()),
+            ("k", _, _) => Err(K_RANGE.into()),
+            ("t", None, Some(p)) if crate::uncertainty::CONFIDENCE_LEVELS.contains(&p) => Ok(()),
+            ("t", _, _) => Err(CONFIDENCE_LEVELS.into()),
+            _ => Err(
+                "La incertidumbre expandida se configura con un factor k o con t de Student."
+                    .into(),
+            ),
         }
-        if !valid_k(self.k) {
-            return Err(K_RANGE.into());
+    }
+
+    pub fn coverage(&self) -> Option<crate::uncertainty::Coverage> {
+        use crate::uncertainty::Coverage;
+        self.validate().ok()?;
+        match self.mode.as_str() {
+            "t" => self.confidence.map(Coverage::T),
+            _ => self.k.map(Coverage::K),
         }
-        Ok(())
+    }
+}
+
+impl From<crate::uncertainty::Coverage> for Expansion {
+    fn from(c: crate::uncertainty::Coverage) -> Self {
+        use crate::uncertainty::Coverage;
+        match c {
+            Coverage::K(k) => Expansion {
+                mode: "k".into(),
+                k: Some(k),
+                confidence: None,
+            },
+            Coverage::T(p) => Expansion {
+                mode: "t".into(),
+                k: None,
+                confidence: Some(p),
+            },
+        }
     }
 }
 
 impl PracticeDefinition {
-    /// El k con que se expanden las incertidumbres: el configurado si es válido, o 2.
+    /// Cómo se expanden las incertidumbres: la expansión configurada si es válida, o k = 2.
     ///
     /// ```
     /// use quantify::practices::{Expansion, PracticeDefinition};
-    /// let k = |mode: &str, k| PracticeDefinition { expansion: Some(Expansion { mode: mode.into(), k }), ..Default::default() }.k();
-    /// assert_eq!((PracticeDefinition::default().k(), k("k", 3.0)), (2.0, 3.0));
-    /// assert_eq!((k("k", 9.0), k("t", 3.0), k("k", f64::NAN)), (2.0, 2.0, 2.0));
+    /// use quantify::uncertainty::Coverage;
+    /// let c = |mode: &str, k, confidence| PracticeDefinition { expansion: Some(Expansion { mode: mode.into(), k, confidence }), ..Default::default() }.coverage();
+    /// assert_eq!((PracticeDefinition::default().coverage(), c("k", Some(3.0), None), c("t", None, Some(95.0))), (Coverage::K(2.0), Coverage::K(3.0), Coverage::T(95.0)));
+    /// assert_eq!((c("k", Some(9.0), None), c("t", Some(3.0), None), c("t", None, Some(80.0))), (Coverage::K(2.0), Coverage::K(2.0), Coverage::K(2.0)));
     /// ```
-    pub fn k(&self) -> f64 {
+    pub fn coverage(&self) -> crate::uncertainty::Coverage {
         self.expansion
             .as_ref()
-            .filter(|e| e.is_valid())
-            .map_or(crate::uncertainty::DEFAULT_K, |e| e.k)
+            .and_then(Expansion::coverage)
+            .unwrap_or(crate::uncertainty::Coverage::K(
+                crate::uncertainty::DEFAULT_K,
+            ))
     }
 }
 
@@ -327,7 +366,7 @@ impl PracticeConfig {
     ///
     /// ```
     /// let c = quantify::practices::PracticeConfig::parse(r#"{"determinations":{"count":3,"label":"Medida"},"expansion":{"mode":"k","k":3}}"#);
-    /// assert_eq!((c.determinations.unwrap().count, c.expansion.unwrap().k), (3, 3.0));
+    /// assert_eq!((c.determinations.unwrap().count, c.expansion.unwrap().k), (3, Some(3.0)));
     /// ```
     pub fn parse(json: &str) -> Self {
         let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();

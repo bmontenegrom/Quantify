@@ -6662,10 +6662,7 @@ async fn p1_partes_measurements(pool: &SqlitePool) -> Vec<MeasurementInput> {
 }
 
 fn expansion(k: f64) -> crate::practices::Expansion {
-    crate::practices::Expansion {
-        mode: "k".into(),
-        k,
-    }
+    crate::uncertainty::Coverage::K(k).into()
 }
 
 #[tokio::test]
@@ -6785,7 +6782,10 @@ async fn the_expansion_is_parsed_validated_and_kept_beside_the_determinations() 
         .await
         .unwrap()
         .unwrap();
-    assert_eq!((def.k(), def.determinations), (2.5, Some(determinations)));
+    assert_eq!(
+        (def.coverage().k(), def.determinations),
+        (2.5, Some(determinations))
+    );
     crate::practices::set_expansion(&pool, "p1-partes", None, None)
         .await
         .unwrap();
@@ -6793,7 +6793,7 @@ async fn the_expansion_is_parsed_validated_and_kept_beside_the_determinations() 
         .await
         .unwrap()
         .unwrap();
-    assert!(def.determinations.is_some() && def.expansion.is_none() && def.k() == 2.0);
+    assert!(def.determinations.is_some() && def.expansion.is_none() && def.coverage().k() == 2.0);
 }
 
 #[tokio::test]
@@ -6827,11 +6827,11 @@ async fn export_and_import_keep_the_k_of_the_practice_parts_and_given_quantities
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(def.k(), 3.0);
+    assert_eq!(def.coverage().k(), 3.0);
     let ks: Vec<Option<f64>> = def
         .parts
         .iter()
-        .map(|p| p.expansion.as_ref().map(|e| e.k))
+        .map(|p| p.expansion.as_ref().and_then(|e| e.k))
         .collect();
     assert_eq!(ks, [Some(1.5), None, None]);
     let given_k = |s: &str| {
@@ -6985,7 +6985,7 @@ async fn set_config_starts_over_an_empty_or_unreadable_config() {
         .unwrap();
     let part = def.parts.iter().find(|p| p.id == "p1-partes-op1").unwrap();
     assert_eq!(
-        (def.k(), part.expansion.clone()),
+        (def.coverage().k(), part.expansion.clone()),
         (3.0, Some(expansion(1.5)))
     );
 }
@@ -7055,8 +7055,9 @@ async fn an_invalid_expansion_is_neither_saved_nor_exported() {
     for bad in [
         expansion(5.0),
         crate::practices::Expansion {
-            mode: "t".into(),
-            k: 2.0,
+            mode: "x".into(),
+            k: Some(2.0),
+            confidence: None,
         },
     ] {
         let err = crate::practices::set_expansion(&pool, "p1-partes", None, Some(&bad))
@@ -7207,7 +7208,7 @@ async fn the_expansion_is_saved_over_a_config_that_is_not_an_object() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(def.k(), 3.0, "{config}");
+        assert_eq!(def.coverage().k(), 3.0, "{config}");
     }
 }
 
@@ -7569,5 +7570,193 @@ fn a_two_point_fit_leaves_the_total_and_its_results_undefined() {
     assert!(r.nu_intercept_total.unwrap().is_nan());
     for d in &a.derived {
         assert!(d.nu.is_nan(), "{d:?}");
+    }
+}
+
+const T95: crate::uncertainty::Coverage = crate::uncertainty::Coverage::T(95.0);
+
+#[test]
+fn an_expansion_is_k_or_t_with_a_listed_confidence() {
+    let e = |mode: &str, k: Option<f64>, confidence: Option<f64>| crate::practices::Expansion {
+        mode: mode.into(),
+        k,
+        confidence,
+    };
+    for ok in [
+        e("k", Some(1.0), None),
+        e("k", Some(4.0), None),
+        e("t", None, Some(68.27)),
+        e("t", None, Some(90.0)),
+        e("t", None, Some(95.45)),
+        e("t", None, Some(99.0)),
+    ] {
+        assert!(ok.validate().is_ok(), "{ok:?}");
+    }
+    for bad in [
+        e("k", None, None),
+        e("k", Some(0.5), None),
+        e("k", Some(2.0), Some(95.0)),
+        e("t", None, None),
+        e("t", None, Some(80.0)),
+        e("t", Some(2.0), Some(95.0)),
+        e("z", Some(2.0), None),
+    ] {
+        assert!(bad.validate().is_err(), "{bad:?}");
+    }
+    let saved: crate::practices::Expansion = serde_json::from_str(r#"{"mode":"k","k":3}"#).unwrap();
+    assert_eq!(saved, expansion(3.0));
+    assert_eq!(
+        serde_json::to_value(crate::practices::Expansion::from(T95)).unwrap(),
+        serde_json::json!({"mode": "t", "confidence": 95.0})
+    );
+}
+
+#[test]
+fn a_quantity_with_five_readings_expands_with_t_of_four() {
+    let a = compute(
+        &[quantity("a")],
+        &[],
+        &HashMap::new(),
+        &[measurement("a", &[1.0, 2.0, 3.0, 4.0, 6.0])],
+        None,
+        T95,
+    )
+    .unwrap();
+    let r = &a.quantities[0].result;
+    assert!(close(r.u_expanded, 2.7764 * r.u_c, 1e-4 * r.u_c));
+    assert_eq!((a.k, a.confidence), (2.0, Some(95.0)));
+    assert!(close(a.z.unwrap(), 1.959964, 1e-6));
+    let json = serde_json::to_value(&a).unwrap();
+    assert!(json.get("confidence").is_some());
+    let k = compute(
+        &[quantity("a")],
+        &[],
+        &HashMap::new(),
+        &[measurement("a", &[1.0, 2.0])],
+        None,
+        3.0,
+    )
+    .unwrap();
+    let json = serde_json::to_value(&k).unwrap();
+    assert!(json.get("confidence").is_none() && json.get("z").is_none());
+}
+
+#[test]
+fn a_result_without_degrees_of_freedom_falls_back_to_k_two_with_a_warning() {
+    let mut c = quantity("c");
+    c.per_point = false;
+    let a = compute_regresion(
+        &[quantity("px"), quantity("py"), c],
+        &[],
+        &[result("m", "slope")],
+        &[],
+        &[],
+        &HashMap::new(),
+        "px",
+        "py*c",
+        &[
+            measurement("px", &[0.0, 1.0]),
+            measurement("py", &[1.0, 3.0]),
+            measurement("c", &[9.9, 10.1]),
+        ],
+        T95,
+    )
+    .unwrap();
+    let m = &a.derived[0];
+    assert!(m.nu.is_nan() && m.u > 0.0);
+    assert_eq!(m.u_expanded, 2.0 * m.u);
+    let r = a.regression.as_ref().unwrap();
+    assert_eq!(
+        r.u_slope_total_expanded.unwrap(),
+        2.0 * r.u_slope_total.unwrap()
+    );
+    let warning = "m: sin grados de libertad para t, U con k = 2.";
+    assert_eq!(
+        a.warnings.iter().filter(|w| *w == warning).count(),
+        1,
+        "{:?}",
+        a.warnings
+    );
+    assert!(a.warnings.iter().any(|w| w.starts_with("pendiente total:")));
+}
+
+#[test]
+fn a_six_point_fit_expands_the_slope_with_t_of_four() {
+    let fit = |coverage: crate::uncertainty::Coverage| {
+        compute_regresion(
+            &[quantity("px"), quantity("py")],
+            &[],
+            &[],
+            &[],
+            &[],
+            &HashMap::new(),
+            "px",
+            "py",
+            &[
+                measurement("px", &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+                measurement("py", &[2.1, 3.9, 6.2, 7.8, 10.1, 12.2]),
+            ],
+            coverage,
+        )
+        .unwrap()
+    };
+    let t = fit(T95);
+    let r = t.regression.as_ref().unwrap();
+    assert!(close(
+        r.u_slope_expanded,
+        2.7764 * r.u_slope,
+        1e-4 * r.u_slope
+    ));
+    assert!(close(
+        r.u_intercept_expanded,
+        2.7764 * r.u_intercept,
+        1e-4 * r.u_intercept
+    ));
+    let z = t.z.unwrap();
+    let k = fit(crate::uncertainty::Coverage::K(2.0));
+    for (bar, base) in r
+        .u_points
+        .iter()
+        .zip(&k.regression.as_ref().unwrap().u_points)
+    {
+        assert!(close(bar.1, z / 2.0 * base.1, 1e-12), "{bar:?} {base:?}");
+    }
+    let k = k.regression.unwrap();
+    assert_eq!(k.u_slope_expanded, 2.0 * k.u_slope);
+}
+
+#[tokio::test]
+async fn a_part_with_t_keeps_its_shared_quantities_expanded_with_t() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    let measurements = p1_partes_measurements(&pool).await;
+    let t = crate::practices::Expansion::from(T95);
+    assert!(
+        crate::practices::set_expansion(&pool, "p1-partes", Some("p1-partes-op1"), Some(&t))
+            .await
+            .unwrap()
+    );
+    let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
+    assert!(!analysis.quantities.is_empty());
+    let part = |title: &str| analysis.parts.iter().find(|p| p.title == title).unwrap();
+    let has_shared = |title: &str| {
+        analysis.quantities.iter().all(|s| {
+            part(title)
+                .analysis
+                .quantities
+                .iter()
+                .any(|q| q.symbol == s.symbol)
+        })
+    };
+    assert!(has_shared("Operador 1") && !has_shared("Operador 2"));
+    let op1 = &part("Operador 1").analysis;
+    assert_eq!(op1.confidence, Some(95.0));
+    for q in &op1.quantities {
+        let k = T95.factor(q.result.nu).unwrap_or(2.0);
+        assert!(
+            close(q.result.u_expanded, k * q.result.u_c, 1e-12),
+            "{}",
+            q.symbol
+        );
     }
 }

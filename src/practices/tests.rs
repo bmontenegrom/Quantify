@@ -4427,12 +4427,7 @@ async fn a_fixed_given_uses_the_definition_and_ignores_the_client() {
 
 #[test]
 fn aggregates_belong_to_the_series_part_and_use_its_k() {
-    let k = |k| {
-        Some(Expansion {
-            mode: "k".into(),
-            k,
-        })
-    };
+    let k = |k| Some(Expansion::from(crate::uncertainty::Coverage::K(k)));
     let def = PracticeDefinition {
         analysis_kind: Some("regresion_lineal".into()),
         expansion: k(2.0),
@@ -4459,5 +4454,5 @@ fn aggregates_belong_to_the_series_part_and_use_its_k() {
     let part = def.resolved().symbol_parts.get("g_med").cloned();
     assert_eq!(part.as_deref(), Some("serie"));
     let serie = def.parts.iter().find(|p| p.id == "serie").unwrap();
-    assert_eq!(def.part_view(serie).k(), 3.0);
+    assert_eq!(def.part_view(serie).coverage().k(), 3.0);
 }

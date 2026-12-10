@@ -173,6 +173,7 @@
           "r_squared": 0.9999499702584531,
           "slope": 0.0009943636333428563,
           "u_intercept": 0.007202521583268458,
+          "u_intercept_expanded": 0.014405043166536858,
           "u_points": [
             [
               0.0,
@@ -192,6 +193,7 @@
             ]
           ],
           "u_slope": 4.9734210535596445e-6,
+          "u_slope_expanded": 9.946842107119248e-6,
           "x_label": "2*pi*f",
           "y_label": "b / math::sqrt(a*a - b*b)"
         },

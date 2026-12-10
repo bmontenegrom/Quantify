@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { uLabel, kOf, expandedWithK, definitionK, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { uLabel, definitionK, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
@@ -201,7 +201,7 @@ export function formAnalysisMarkup(analysis, pairs) {
   const [shared, ...parts] = sections;
   const sharedQuantities = shared.analysis.quantities ?? [];
   const partShared = (s) =>
-    kOf(s.analysis.k) === kOf(shared.analysis.k) ? sharedQuantities : expandedWithK(sharedQuantities, s.analysis.k);
+    (s.analysis.quantities ?? []).some((q) => sharedQuantities.some((c) => c.symbol === q.symbol)) ? [] : sharedQuantities;
   const sharedHasData =
     (shared.analysis.quantities?.length ?? 0) + (shared.analysis.derived?.length ?? 0) > 0;
   return [...(sharedHasData ? [shared] : []), ...parts]

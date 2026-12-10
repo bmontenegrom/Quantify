@@ -23,6 +23,31 @@ struct GoldenMeasurement {
 struct GoldenInput {
     practice_id: String,
     measurements: Vec<GoldenMeasurement>,
+    #[serde(default)]
+    expansion: Option<crate::practices::Expansion>,
+}
+
+async fn apply_expansion(pool: &sqlx::SqlitePool, input: &GoldenInput) {
+    crate::practices::set_expansion(pool, &input.practice_id, None, input.expansion.as_ref())
+        .await
+        .unwrap();
+}
+
+async fn negate_positions(pool: &sqlx::SqlitePool, practice_id: &str) {
+    for table in [
+        "practice_quantities",
+        "practice_results",
+        "practice_parts",
+        "practice_sections",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET position = -position WHERE practice_id = ?1"
+        )))
+        .bind(practice_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
 }
 
 fn golden_dir() -> PathBuf {
@@ -219,6 +244,7 @@ async fn golden_practices_match_after_export_import() {
     for input_path in golden_inputs() {
         let input = read_input(&input_path);
         let source = &input.practice_id;
+        apply_expansion(&pool, &input).await;
         let template = crate::practices::export_template(
             &pool,
             source,
@@ -279,6 +305,7 @@ async fn golden_practices_match() {
     let mut failures = Vec::new();
     for input_path in &inputs {
         let input = read_input(input_path);
+        apply_expansion(&pool, &input).await;
         let measurements = golden_measurements(&pool, &input, &input.practice_id, &scales).await;
         let mut actual = analysis_value(&pool, &input.practice_id, &measurements).await;
         let expected_path = expected_path(input_path);
@@ -302,21 +329,9 @@ async fn golden_practices_match() {
             failures.push(format!("{}: {d}", input.practice_id));
         }
 
-        for table in [
-            "practice_quantities",
-            "practice_results",
-            "practice_parts",
-            "practice_sections",
-        ] {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "UPDATE {table} SET position = -position WHERE practice_id = ?1"
-            )))
-            .bind(&input.practice_id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
+        negate_positions(&pool, &input.practice_id).await;
         let mut reordered = analysis_value(&pool, &input.practice_id, &measurements).await;
+        negate_positions(&pool, &input.practice_id).await;
         sorted_lists(&mut reordered);
         sorted_lists(&mut actual);
         if let Some(d) = diff("", &reordered, &actual) {
@@ -440,7 +455,7 @@ fn scaled_u(
             assert_eq!(s.len(), b.len(), "{path}");
             for (key, value) in s {
                 let path = format!("{path}.{key}");
-                if key == "u_expanded" || key == "u_points" {
+                if key.ends_with("_expanded") || key == "u_points" {
                     let flat = |v: &Value| -> Vec<Value> {
                         match v {
                             Value::Array(items) => items
@@ -495,13 +510,13 @@ fn strip_k(analysis: &mut Value, k: f64) {
 #[tokio::test]
 async fn the_practice_k_expands_every_uncertainty() {
     let (pool, _dir, scales) = golden_setup().await;
-    let k3 = crate::practices::Expansion {
-        mode: "k".into(),
-        k: 3.0,
-    };
+    let k3: crate::practices::Expansion = crate::uncertainty::Coverage::K(3.0).into();
     let mut hits = std::collections::BTreeSet::new();
     for input_path in &golden_inputs() {
         let input = read_input(input_path);
+        if input.expansion.is_some() {
+            continue;
+        }
         let id = input.practice_id.as_str();
         let measurements = golden_measurements(&pool, &input, id, &scales).await;
         let base = analysis_value(&pool, id, &measurements).await;
@@ -512,7 +527,7 @@ async fn the_practice_k_expands_every_uncertainty() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(def.k(), 3.0);
+        assert_eq!(def.coverage().k(), 3.0);
         let analysis = analyze(&pool, id, &measurements).await.unwrap();
         let mut scaled = serde_json::to_value(&analysis).unwrap();
         strip_ids(&mut scaled);
@@ -568,4 +583,44 @@ async fn golden_p1_estadistica_degrees_of_freedom_by_hand() {
         .find(|d| d.symbol == "gamma")
         .unwrap();
     assert_eq!(gamma.nu, f64::INFINITY);
+}
+
+#[tokio::test]
+async fn golden_t_mode_by_hand() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let t95 = crate::uncertainty::Coverage::T(95.0);
+    let run = |name: &'static str| {
+        let (pool, scales) = (pool.clone(), scales.clone());
+        async move {
+            let input = read_input(&golden_dir().join(format!("{name}.input.json")));
+            apply_expansion(&pool, &input).await;
+            let measurements =
+                golden_measurements(&pool, &input, &input.practice_id, &scales).await;
+            analyze(&pool, &input.practice_id, &measurements)
+                .await
+                .unwrap()
+        }
+    };
+    let p1 = run("p1-estadistica-t").await;
+    let op2 = &p1.determinations[1];
+    let t = &op2.quantities[0].result;
+    assert_eq!(t.n, 5);
+    let factor = t.u_expanded / t.u_c;
+    assert!(factor > 2.5706 && factor < 2.7765, "{factor}");
+    assert!((factor - t95.factor(t.nu).unwrap()).abs() < 1e-12);
+    let g = op2.derived.iter().find(|d| d.symbol == "g").unwrap();
+    assert!((g.u_expanded - t95.factor(g.nu).unwrap() * g.u).abs() < 1e-12);
+
+    let p2 = run("p2-cc-t").await;
+    let r1 = p2.quantities.iter().find(|q| q.symbol == "R1").unwrap();
+    assert_eq!(r1.result.nu, f64::INFINITY);
+    assert!((r1.result.u_expanded - 1.959964 * r1.result.u_c).abs() < 1e-6 * r1.result.u_c);
+    let paralelo = p2.parts.iter().find(|p| p.title == "Paralelo").unwrap();
+    let req = paralelo
+        .analysis
+        .derived
+        .iter()
+        .find(|d| d.symbol == "Req")
+        .unwrap();
+    assert!((req.u_expanded - 1.959964 * req.u).abs() < 1e-6 * req.u);
 }

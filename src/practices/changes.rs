@@ -129,16 +129,13 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
         }
     }
     let used = definition.parts.is_empty() || has_content(&definition.shared_view());
-    let k = |k: f64| super::Expansion {
-        mode: "k".into(),
-        k,
-    };
+    let default = crate::uncertainty::Coverage::K(crate::uncertainty::DEFAULT_K);
     normal.expansion =
-        (used && definition.k() != crate::uncertainty::DEFAULT_K).then(|| k(definition.k()));
+        (used && definition.coverage() != default).then(|| definition.coverage().into());
     for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
         part.expansion = definition
             .part_has_content(original)
-            .then(|| k(definition.part_view(original).k()));
+            .then(|| definition.part_view(original).coverage().into());
     }
     normal
 }
@@ -152,7 +149,7 @@ fn has_content(view: &PracticeDefinition) -> bool {
 }
 
 fn k_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
-    let mut changes: Vec<String> = (published.k() != draft.k())
+    let mut changes: Vec<String> = (published.coverage() != draft.coverage())
         .then(|| "Cambia el factor de cobertura k".to_string())
         .into_iter()
         .collect();
