@@ -5988,6 +5988,26 @@ async fn course_managers_load_reference_values_by_level() {
         app.delete(&delete_url, &teacher).await.0,
         StatusCode::NOT_FOUND
     );
+    let (status, _) = app
+        .post(
+            &url,
+            &teacher,
+            json!({ "result_symbol": symbol, "group_id": group, "subgroup_number": 3, "value": 9.4 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(resolve(true, Some(3)).await), 9.4);
+    for count in [2, 4] {
+        let (status, body) = app
+            .post(
+                &format!("/academic/groups/{group}"),
+                &teacher,
+                json!({ "name": "Grupo 1", "subgroup_count": count, "group_type": "regular" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    assert_eq!(value(resolve(true, Some(3)).await), 9.6);
     sqlx::query("DELETE FROM lab_groups WHERE id = ?1")
         .bind(&group)
         .execute(&app.pool)
