@@ -134,14 +134,11 @@ fn expanded(
     symbol: &str,
     warnings: &mut Vec<String>,
 ) -> f64 {
-    let w = format!("{symbol}: sin grados de libertad para t, U con k = 2.");
-    if fit_undefined
-        && coverage.factor(nu).is_none()
-        && u.is_finite()
-        && u > 0.0
-        && !warnings.contains(&w)
-    {
-        warnings.push(w);
+    if fit_undefined && coverage.factor(nu).is_none() && u.is_finite() && u > 0.0 {
+        let w = format!("{symbol}: sin grados de libertad para t, U con k = 2.");
+        if !warnings.contains(&w) {
+            warnings.push(w);
+        }
     }
     expanded_quietly(coverage, u, nu)
 }

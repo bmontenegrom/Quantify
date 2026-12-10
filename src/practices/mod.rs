@@ -217,8 +217,17 @@ pub struct PracticeDefinition {
 
 const K_RANGE: &str = "El factor de cobertura k tiene que ser un número de 1 a 4.";
 
-const CONFIDENCE_LEVELS: &str =
-    "El nivel de confianza de t de Student tiene que ser 68,27 %; 90 %; 95 %; 95,45 % o 99 %.";
+fn confidence_levels_error() -> String {
+    let levels: Vec<String> = crate::uncertainty::CONFIDENCE_LEVELS
+        .iter()
+        .map(|p| format!("{} %", p.to_string().replace('.', ",")))
+        .collect();
+    let (last, rest) = levels.split_last().unwrap();
+    format!(
+        "El nivel de confianza de t de Student tiene que ser {} o {last}.",
+        rest.join("; ")
+    )
+}
 
 pub(crate) fn valid_k(k: f64) -> bool {
     (1.0..=4.0).contains(&k)
@@ -256,7 +265,7 @@ impl Expansion {
             ("k", _, _) => Err(K_RANGE.into()),
             ("t", None, Some(p)) if crate::uncertainty::CONFIDENCE_LEVELS.contains(&p) => Ok(()),
             ("t", Some(_), _) => Err("Con t de Student no se indica factor k.".into()),
-            ("t", _, _) => Err(CONFIDENCE_LEVELS.into()),
+            ("t", _, _) => Err(confidence_levels_error()),
             _ => Err(
                 "La incertidumbre expandida se configura con un factor k o con t de Student."
                     .into(),
