@@ -497,6 +497,7 @@ export function renderPracticesPage() {
     form.elements.mode.addEventListener("change", () => {
       form.querySelectorAll("[data-expansion-field]").forEach((field) => {
         field.hidden = field.dataset.expansionField !== form.elements.mode.value;
+        field.querySelector("input, select").disabled = field.hidden;
       });
     });
   });
@@ -1295,10 +1296,10 @@ function expansionFormHtml(def, part) {
         </select>
       </label>
       <label data-expansion-field="k"${mode === "k" ? "" : " hidden"}>k (factor de cobertura)
-        <input name="k" type="number" min="1" max="4" step="any" value="${own?.mode === "k" ? own.k : 2}" title="U = k·u, de 1 a 4" />
+        <input name="k" type="number" min="1" max="4" step="any" value="${own?.mode === "k" ? own.k : 2}" title="U = k·u, de 1 a 4"${mode === "k" ? "" : " disabled"} />
       </label>
       <label data-expansion-field="t"${mode === "t" ? "" : " hidden"}>Nivel de confianza
-        <select name="confidence">
+        <select name="confidence"${mode === "t" ? "" : " disabled"}>
           ${CONFIDENCE_LEVELS.map((p) => option(p, `${commaNumber(p)} %`, p === confidence)).join("")}
         </select>
       </label>

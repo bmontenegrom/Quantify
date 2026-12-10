@@ -5445,4 +5445,57 @@ async fn a_manager_sets_student_t_and_the_parts_inherit_it() {
     for part in analysis["parts"].as_array().unwrap() {
         assert_eq!(part["analysis"]["confidence"], json!(95.0), "{part}");
     }
+
+    let part_uri = format!(
+        "/practices/p1-partes/parts/{}/expansion",
+        definition["parts"][0]["id"].as_str().unwrap()
+    );
+    let (status, body) = app
+        .post(
+            &part_uri,
+            &teacher,
+            json!({ "expansion": { "mode": "t", "confidence": 97 } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = app
+        .post(
+            &part_uri,
+            &teacher,
+            json!({ "expansion": { "mode": "t", "confidence": 99 } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app
+        .post(
+            uri,
+            &teacher,
+            json!({ "expansion": { "mode": "t", "confidence": 99 } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, draft) = app
+        .get("/practices/p1-partes/draft-changes", Some(&teacher))
+        .await;
+    let changes: Vec<String> = serde_json::from_value(draft["changes"].clone()).unwrap();
+    assert!(
+        changes.contains(&"Cambia la incertidumbre expandida (t 95 % → t 99 %)".to_string()),
+        "{changes:?}"
+    );
+    let (status, body) = app
+        .post(
+            "/practices/p1-partes/versions",
+            &teacher,
+            json!({ "expected_fingerprint": draft["fingerprint"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["new_version"], json!(true), "{body}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert_eq!(
+        definition["parts"][0]["expansion"],
+        json!({ "mode": "t", "confidence": 99.0 })
+    );
 }
