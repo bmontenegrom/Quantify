@@ -5,6 +5,7 @@
       "formula": "(rho_e - rho_f)*2*g/(9*slope)",
       "has_uncertainty": true,
       "name": "Viscosidad de la glicerina",
+      "nu": 1.002007687491433,
       "symbol": "mu",
       "u": 0.039477219911751626,
       "u_expanded": 0.07895443982350325,
@@ -15,6 +16,11 @@
   "intermediates": [
     {
       "name": "Velocidad limite",
+      "nu": [
+        4.0,
+        4.0,
+        4.0
+      ],
       "symbol": "v",
       "u": [
         0.000036588783541287716,
@@ -37,6 +43,11 @@
   "point_results": [
     {
       "name": "Numero de Reynolds",
+      "nu": [
+        1.0329474157932508,
+        1.031790541297646,
+        1.032417566510261
+      ],
       "symbol": "Re",
       "unit": "",
       "values": [
@@ -59,6 +70,8 @@
   "quantities": [],
   "regression": {
     "intercept": -0.0006082558237970048,
+    "nu_intercept": 1.0,
+    "nu_slope": 1.0,
     "points": [
       [
         1e-6,

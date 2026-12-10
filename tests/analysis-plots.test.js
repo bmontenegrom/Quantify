@@ -40,3 +40,21 @@ test("regressionMarkup expande pendiente y ordenada con el k del análisis", () 
   assert.ok(html.includes("1,0 ± 0,6"), html);
   assert.equal(html.match(/± U \(k = 3\)/g).length, 2);
 });
+
+test("regressionMarkup muestra ν_eff del ajuste y del total solo a quien revisa", async () => {
+  const { state } = await import("../static/state.js");
+  const reg = { ...base, u_slope_total: 0.15, u_intercept_total: 0.25, shared: ["dx"], nu_slope: 1, nu_intercept: 1.5, nu_slope_total: 7.3, nu_intercept_total: null };
+  try {
+    state.user = { role: "admin" };
+    const html = regressionMarkup(reg);
+    assert.equal(html.match(/ν_eff = 1</g).length, 2);
+    assert.ok(html.includes("ν_eff = 7<") && html.includes("ν_eff = ∞<"), html);
+    assert.ok(!regressionMarkup(base).includes("ν_eff"));
+    const zero = regressionMarkup({ ...reg, u_slope: 0, u_intercept: 0, u_slope_total: 0, u_intercept_total: 0 });
+    assert.ok(!zero.includes("ν_eff"), zero);
+    state.user = { role: "estudiante" };
+    assert.ok(!regressionMarkup(reg).includes("ν"));
+  } finally {
+    state.user = null;
+  }
+});

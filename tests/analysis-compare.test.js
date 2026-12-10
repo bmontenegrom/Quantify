@@ -55,3 +55,49 @@ test("la comparación por corrida calcula Δ % salvo con automático 0", () => {
   assert.match(html, /<td>2,2<\/td><td>10 %<\/td>/);
   assert.match(html, /<td>0,1<\/td><td>—<\/td>/);
 });
+
+test("ν y ν_eff solo para quien revisa; ausente o NaN no muestra nada", async () => {
+  const { state } = await import("../static/state.js");
+  const { derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup, comparisonMarkup, pointResultsComparisonMarkup } = await import("../static/analysis-compare.js");
+  const q = (nu) => ({ symbol: "x", unit: "m", result: { n: 3, mean: 1, s: 0.1, u_a: 0.05, u_b: 0.01, u_c: 0.051, u_expanded: 0.1, ...(nu === undefined ? {} : { nu }) } });
+  const d = (nu) => ({ symbol: "g", unit: "", formula: "x", value: 9.8, u_expanded: 0.2, has_uncertainty: true, ...(nu === undefined ? {} : { nu }) });
+  const p = { symbol: "v", unit: "", values: [1, 2, 3], u_expanded: [0.1, 0.1, 0.1], nu: [4.7, null, "NaN"] };
+  const views = () => ({
+    quantities: quantitiesTableMarkup([q(2), q(null)], 2),
+    derived: derivedBlockMarkup([d(5.9)], "M", 2),
+    derivedInf: derivedBlockMarkup([d(null)], "M", 2),
+    derivedNone: derivedBlockMarkup([d(undefined)], "M", 2),
+    points: pointResultsMarkup([p], 2),
+    aggregates: aggregatesMarkup([{ ...d(8.2), name: "G" }], 2),
+    comparison: comparisonMarkup([d(3)], [{ symbol: "g", value: 9.7 }], {}, null, 2),
+    pointComparison: pointResultsComparisonMarkup({ point_results: [p] }, [{ symbol: "v#0", value: 1 }]),
+  });
+  try {
+    state.user = { role: "docente" };
+    const t = views();
+    assert.ok(t.quantities.includes("<th>ν</th>") && t.quantities.includes("<td>2</td>") && t.quantities.includes("<td>∞</td>"), t.quantities);
+    assert.ok(!quantitiesTableMarkup([q(undefined)], 2).includes("<th>ν</th>"));
+    assert.ok(t.derived.includes("ν_eff = 5<"), t.derived);
+    assert.ok(t.derivedInf.includes("ν_eff = ∞<"), t.derivedInf);
+    assert.ok(!t.derivedNone.includes("ν_eff"), t.derivedNone);
+    assert.ok(t.points.includes("ν_eff = 4<") && t.points.includes("ν_eff = ∞<"), t.points);
+    assert.equal(t.points.match(/ν_eff/g).length, 2);
+    assert.ok(t.aggregates.includes("ν_eff = 8<"), t.aggregates);
+    assert.ok(t.comparison.includes("ν_eff = 3<"), t.comparison);
+    assert.ok(t.pointComparison.includes("ν_eff = 4<"), t.pointComparison);
+    assert.ok(!derivedBlockMarkup([{ ...d(5), u_expanded: 0 }], "M", 2).includes("ν_eff"));
+    assert.ok(!aggregatesMarkup([{ ...d(5), name: "G", u_expanded: 0 }], 2).includes("ν_eff"));
+    assert.ok(!comparisonMarkup([{ ...d(5), u_expanded: 0 }], [{ symbol: "g", value: 9.7 }], {}, null, 2).includes("ν_eff"));
+    const zeroQ = { ...q(null), result: { ...q(null).result, u_expanded: 0 } };
+    assert.ok(quantitiesTableMarkup([zeroQ], 2).includes("<td>∞</td>"), "sin U muestra ν = ∞");
+    const zeroP = { symbol: "v", unit: "", values: [1], u_expanded: [0], nu: [null] };
+    assert.ok(!pointResultsMarkup([zeroP], 2).includes("ν_eff"));
+    assert.ok(!pointResultsComparisonMarkup({ point_results: [zeroP] }, [{ symbol: "v#0", value: 1 }]).includes("ν_eff"));
+    state.user = { role: "estudiante" };
+    for (const [name, html] of Object.entries(views())) {
+      assert.ok(!html.includes("ν"), `${name}: ${html}`);
+    }
+  } finally {
+    state.user = null;
+  }
+});

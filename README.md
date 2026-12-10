@@ -48,6 +48,9 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   cátedra con U declara el k con el que se dio.
 - Propagación analítica con números duales (derivadas exactas, sin diferencias finitas), con las
   correlaciones como fuentes compartidas: una magnitud que entra por varios caminos cuenta una vez.
+- Grados de libertad efectivos (Welch–Satterthwaite) de cada resultado con U: tipo A `n − 1`, tipo B
+  y datos de cátedra ∞, pendiente y ordenada del ajuste `n − 2`. El docente ve la columna ν y
+  `ν_eff` junto a cada U; U no cambia.
 - U de los mensurandos, de las intermedias y derivadas por punto (tabla "Por corrida") y de los
   agregados; las intermedias por réplica respetan que las lecturas de una réplica se tomaron juntas.
 - Regresión lineal con pendiente, ordenada, sus incertidumbres y R²; interpolación inversa con la U

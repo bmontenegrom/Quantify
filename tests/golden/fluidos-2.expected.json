@@ -3,6 +3,7 @@
     {
       "has_uncertainty": false,
       "name": "Numero de Reynolds maximo",
+      "nu": null,
       "symbol": "Re_max",
       "u": 0.0,
       "u_expanded": 0.0,
@@ -12,6 +13,7 @@
     {
       "has_uncertainty": false,
       "name": "Numero de Reynolds minimo",
+      "nu": null,
       "symbol": "Re_min",
       "u": 0.0,
       "u_expanded": 0.0,
@@ -21,6 +23,7 @@
     {
       "has_uncertainty": false,
       "name": "Numero de Reynolds medio",
+      "nu": null,
       "symbol": "Re_medio",
       "u": 0.0,
       "u_expanded": 0.0,
@@ -30,6 +33,7 @@
     {
       "has_uncertainty": false,
       "name": "Coeficiente de perdidas teorico",
+      "nu": null,
       "symbol": "M_teorico",
       "u": 0.0,
       "u_expanded": 0.0,
@@ -42,6 +46,7 @@
       "formula": "2*g*(slope*R_cap^2/(2*R_recip^2))^2 - 2",
       "has_uncertainty": true,
       "name": "Coeficiente medio de perdidas",
+      "nu": 11.112412748665253,
       "symbol": "M_medio",
       "u": 0.0001812344155787393,
       "u_expanded": 0.0003624688311574786,
@@ -53,6 +58,8 @@
   "quantities": [],
   "regression": {
     "intercept": -0.08073243179496004,
+    "nu_intercept": 3.0,
+    "nu_slope": 3.0,
     "points": [
       [
         0.0,

@@ -108,6 +108,17 @@ export function exactNumber(value, uncertainty = null) {
 
 export const kOf = (k) => (Number.isFinite(k) ? k : 2);
 
+export function nuText(nu) {
+  if (nu === undefined || nu === "NaN") return null;
+  if (nu === null || nu > 1e6) return "∞";
+  return Number.isFinite(nu) ? String(Math.floor(nu + 1e-9)) : null;
+}
+
+export function nuEffHtml(nu) {
+  const text = nuText(nu);
+  return text == null ? "" : ` <span class="submission-meta nu-eff">ν_eff = ${text}</span>`;
+}
+
 export function uLabel(k) {
   return `U (k = ${exactNumber(kOf(k))})`;
 }
@@ -627,7 +638,7 @@ export function compareResults(autoDerived, studentResults, tolerances = {}) {
       name: d.name,
       unit: d.unit,
       hasUncertainty: hasUncertainty(d),
-      auto: { value: d.value, u: d.u_expanded },
+      auto: { value: d.value, u: d.u_expanded, ...("nu" in d ? { nu: d.nu } : {}) },
       student: s ? { value: sv, u: su } : null,
       dValue: sv == null ? null : sv - d.value,
       dValuePct,

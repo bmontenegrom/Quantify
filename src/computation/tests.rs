@@ -1981,6 +1981,9 @@ fn a_finite_value_with_no_uncertainty_gets_its_own_warning() {
     let r = a.derived.iter().find(|d| d.symbol == "r").unwrap();
     assert_eq!(r.value, 0.0);
     assert!(!r.u.is_finite());
+    assert!(r.nu.is_nan());
+    let json = serde_json::to_value(r).unwrap();
+    assert!(json["u"].is_null() && json["nu"].is_null());
     let warning = a.warnings.iter().find(|w| w.contains("\"r\"")).unwrap();
     assert!(warning.contains("no se puede calcular"), "{warning}");
     assert!(!warning.contains("division por cero"), "{warning}");
@@ -4240,7 +4243,22 @@ fn determinations_match_separate_symbols_and_a_hand_written_average() {
             k + 1
         );
         assert_eq!(det.derived[0].formula, "4*pi^2*L/T^2");
+        let dof = (replicas[k].len() - 1) as f64;
+        assert!(close(det.quantities[0].result.nu, dof, 1e-12));
+        let separate_nu = s.derived.iter().find(|d| d.symbol == format!("g{}", k + 1));
+        let expected_nu = separate_nu.unwrap().nu;
+        assert!(close(det.derived[0].nu, expected_nu, 1e-6 * expected_nu));
+        assert!(det.derived[0].nu.is_finite());
+        let json = serde_json::to_value(det).unwrap();
+        assert!(json["derived"][0]["nu"].is_number());
     }
+    let g_medio_nu =
+        |list: &[DerivedComputation]| list.iter().find(|d| d.symbol == "g_medio").unwrap().nu;
+    assert!(close(
+        g_medio_nu(&a.derived),
+        g_medio_nu(&s.derived),
+        1e-6 * g_medio_nu(&s.derived)
+    ));
     let (value, u) = by_symbol(&a.derived, "g_medio");
     let (expected, expected_u) = by_symbol(&s.derived, "g_medio");
     assert!(close(value, expected, 1e-9 * expected));
@@ -4885,6 +4903,7 @@ fn point_uncertainties_reuse_the_last_reading_and_survive_a_bad_scale() {
     assert!(t2.u.iter().all(|u| close(*u, 2.0, 1e-12)), "{:?}", t2.u);
     let rw = a.point_results.iter().find(|p| p.symbol == "rw").unwrap();
     assert!(rw.u.iter().all(|u| u.is_nan()));
+    assert!(rw.nu.iter().all(|nu| nu.is_nan()), "{:?}", rw.nu);
     assert!(
         a.warnings
             .iter()
@@ -5558,6 +5577,7 @@ fn a_missing_input_u_does_not_blame_the_intermediate_formula() {
         &measurements,
     );
     assert!(intermediate_u(&a, "r").u[0].is_nan());
+    assert!(intermediate_u(&a, "r").nu[0].is_nan());
     assert!(
         a.warnings.iter().any(|w| w.contains("\"V\"")),
         "{:?}",
@@ -7188,5 +7208,366 @@ async fn the_expansion_is_saved_over_a_config_that_is_not_an_object() {
             .unwrap()
             .unwrap();
         assert_eq!(def.k(), 3.0, "{config}");
+    }
+}
+
+#[test]
+fn derived_nu_follows_welch_satterthwaite_from_each_quantity() {
+    let mut g = quantity("g");
+    g.is_given = true;
+    let quantities = vec![quantity("a"), quantity("b"), g];
+    let measurements = vec![
+        measurement("a", &[1.0, 3.0]),
+        measurement("b", &[2.0, 4.0, 6.0]),
+        MeasurementInput {
+            given_u: Some(0.4),
+            ..measurement("g", &[2.0])
+        },
+    ];
+    let analysis = compute(
+        &quantities,
+        &[result("Q", "a*b"), result("R", "a*g")],
+        &HashMap::new(),
+        &measurements,
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let nus: Vec<f64> = analysis.quantities.iter().map(|q| q.result.nu).collect();
+    assert!(close(nus[0], 1.0, 1e-12) && close(nus[1], 2.0, 1e-12));
+    assert_eq!(nus[2], f64::INFINITY);
+    let (c_a, c_b) = (4.0, 2.0 * 2.0 / 3.0_f64.sqrt());
+    let u2 = c_a * c_a + c_b * c_b;
+    let q = &analysis.derived[0];
+    assert!(close(q.u * q.u, u2, 1e-9));
+    assert!(close(
+        q.nu,
+        u2 * u2 / (c_a.powi(4) / 1.0 + c_b.powi(4) / 2.0),
+        1e-9
+    ));
+    let r = &analysis.derived[1];
+    let u2 = 2.0_f64.powi(2) + 0.4_f64.powi(2);
+    assert!(close(r.nu, u2 * u2 / 2.0_f64.powi(4), 1e-9), "{}", r.nu);
+    let json = serde_json::to_value(&analysis).unwrap();
+    assert!(json["quantities"][2]["result"]["nu"].is_null());
+    assert_eq!(json["quantities"][0]["result"]["nu"], 1.0);
+}
+
+#[test]
+fn a_shared_source_carries_its_own_degrees_of_freedom() {
+    let (dx, dx_m) = shared_on_axis("dx", &[0.19, 0.21]);
+    let (c, c_m) = shared_on_axis("c", &[1.0, 3.0, 5.0]);
+    let quantities = vec![quantity("px"), quantity("py"), dx, c];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+        measurement("py", &[2.0, 4.1, 5.9, 8.2]),
+        dx_m,
+        c_m,
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[],
+        &[result("w", "dx*c"), result("d", "dx")],
+        &[point_result("z", "dx*py")],
+        &[],
+        &HashMap::new(),
+        "px",
+        "dx*py",
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let w = a.derived.iter().find(|d| d.symbol == "w").unwrap();
+    let c_c = 0.2 * 2.0 / 3.0_f64.sqrt();
+    assert!(close(w.u, f64::hypot(3.0 * 0.01, c_c), 1e-12));
+    let expected = w.u.powi(4) / (c_c.powi(4) / 2.0 + (3.0 * 0.01_f64).powi(4) / 1.0);
+    assert!(close(w.nu, expected, 1e-9), "{} vs {expected}", w.nu);
+    let d = a.derived.iter().find(|d| d.symbol == "d").unwrap();
+    assert!(close(d.nu, 1.0, 1e-9), "{}", d.nu);
+    assert!(
+        a.point_results[0].nu.iter().all(|&nu| close(nu, 1.0, 1e-9)),
+        "{:?}",
+        a.point_results[0].nu
+    );
+}
+
+#[test]
+fn a_per_replica_intermediate_takes_n_minus_one_from_its_replicas() {
+    let (dx, dx_m) = shared_on_axis("dx", &[0.19, 0.21]);
+    let quantities = vec![quantity("px"), quantity("t"), dx];
+    let replicas = vec![vec![1.0, 3.0], vec![0.5, 1.5], vec![0.3, 0.9]];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0]),
+        MeasurementInput {
+            point_replicas: Some(replicas.clone()),
+            ..measurement("t", &[])
+        },
+        dx_m,
+    ];
+    let a = compute_regresion(
+        &quantities,
+        &[intermediate("v", "dx/t", false)],
+        &[],
+        &[],
+        &[],
+        &HashMap::new(),
+        "px",
+        "v",
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let v = &a.intermediates[0];
+    for (i, reps) in replicas.iter().enumerate() {
+        let per_replica: Vec<f64> = reps.iter().map(|t| 0.2 / t).collect();
+        let u_a = crate::uncertainty::type_a(&per_replica).2;
+        let shared = v.u[i].powi(2) - u_a.powi(2);
+        let expected = v.u[i].powi(4) / (u_a.powi(4) + shared.powi(2));
+        assert!(
+            close(v.nu[i], expected, 1e-6),
+            "{i}: {} vs {expected}",
+            v.nu[i]
+        );
+        assert!(v.nu[i] > 1.0);
+    }
+}
+
+#[test]
+fn nu_is_undefined_when_u_is() {
+    let mut g = quantity("g");
+    g.is_given = true;
+    let a = compute(
+        &[quantity("a"), g],
+        &[result("Q", "a + g")],
+        &HashMap::new(),
+        &[measurement("a", &[1.0, 3.0]), measurement("g", &[])],
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let q = &a.derived[0];
+    assert!(q.value.is_nan() && q.u.is_nan() && q.nu.is_nan(), "{q:?}");
+    let json = serde_json::to_value(q).unwrap();
+    assert!(json["u"].is_null() && json["nu"].is_null());
+}
+
+#[test]
+fn regression_degrees_of_freedom_are_n_minus_2() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    let results = vec![result("m", "slope"), result("b0", "intercept")];
+    let measurements = vec![
+        measurement("px", &[0.0, 1.0, 2.0, 3.0, 4.0]),
+        measurement("py", &[1.1, 2.9, 5.2, 6.8, 9.1]),
+    ];
+    let a = reg(&quantities, &[], &results, "px", "py", &measurements).unwrap();
+    let r = a.regression.as_ref().unwrap();
+    assert_eq!(r.nu_slope, 3.0);
+    assert_eq!(r.nu_intercept, 3.0);
+    assert_eq!(r.nu_slope_total, None);
+    assert_eq!(r.nu_intercept_total, None);
+    let nu = |s: &str| a.derived.iter().find(|d| d.symbol == s).unwrap().nu;
+    assert!(close(nu("m"), 3.0, 1e-9), "{}", nu("m"));
+    assert!(close(nu("b0"), 3.0, 1e-9), "{}", nu("b0"));
+}
+
+#[test]
+fn regression_with_a_shared_quantity_combines_its_degrees_of_freedom() {
+    let mut c = quantity("c");
+    c.per_point = false;
+    let quantities = vec![quantity("px"), quantity("py"), c];
+    let measurements = vec![
+        measurement("px", &[0.0, 1.0, 2.0, 3.0]),
+        measurement("py", &[1.1, 2.9, 5.2, 6.8]),
+        measurement("c", &[9.9, 10.1]),
+    ];
+    let a = reg(
+        &quantities,
+        &[],
+        &[result("m", "slope")],
+        "px",
+        "py*c",
+        &measurements,
+    )
+    .unwrap();
+    let r = a.regression.as_ref().unwrap();
+    assert_eq!(r.nu_slope, 2.0);
+    let load = r.slope / 10.0 * 0.1;
+    let total = f64::hypot(r.u_slope, load);
+    assert!(close(r.u_slope_total.unwrap(), total, 1e-12));
+    let expected = total.powi(4) / (r.u_slope.powi(4) / 2.0 + load.powi(4) / 1.0);
+    let nu = r.nu_slope_total.unwrap();
+    assert!(nu > 1.0 && nu < f64::INFINITY);
+    assert!(close(nu, expected, 1e-9), "{nu} vs {expected}");
+    let m = a.derived.iter().find(|d| d.symbol == "m").unwrap();
+    assert!(close(m.nu, expected, 1e-9), "{} vs {expected}", m.nu);
+}
+
+#[test]
+fn aggregates_combine_replica_dispersion_with_welch_satterthwaite() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    let measurements = vec![
+        MeasurementInput {
+            point_replicas: Some(vec![vec![0.9, 1.1], vec![1.9, 2.1], vec![2.8, 3.2]]),
+            ..measurement("px", &[])
+        },
+        measurement("py", &[2.0, 4.1, 5.9]),
+    ];
+    let aggregates = vec![
+        aggregate("span", "px_last - px_first"),
+        aggregate("first", "px_first"),
+        PracticeAggregate {
+            has_uncertainty: false,
+            ..aggregate("exact", "px_first")
+        },
+    ];
+    let a = with_aggregates(
+        &quantities,
+        &[],
+        &aggregates,
+        &HashMap::new(),
+        &measurements,
+    );
+    let nu = |s: &str| a.aggregates.iter().find(|g| g.symbol == s).unwrap().nu;
+    let (u_first, u_last) = (0.1_f64, 0.2_f64);
+    let expected = (u_first.powi(2) + u_last.powi(2)).powi(2) / (u_first.powi(4) + u_last.powi(4));
+    assert!(
+        close(nu("span"), expected, 1e-9),
+        "{} vs {expected}",
+        nu("span")
+    );
+    assert!(close(nu("first"), 1.0, 1e-9), "{}", nu("first"));
+    assert_eq!(nu("exact"), f64::INFINITY);
+}
+
+#[test]
+fn an_exact_fit_has_infinite_degrees_of_freedom_and_two_points_have_none() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    let fit = |px: &[f64], py: &[f64]| {
+        let measurements = vec![measurement("px", px), measurement("py", py)];
+        let a = reg(&quantities, &[], &[], "px", "py", &measurements).unwrap();
+        let r = a.regression.unwrap();
+        assert_eq!((r.u_slope, r.u_intercept), (0.0, 0.0));
+        (r.nu_slope, r.nu_intercept)
+    };
+    let (slope, intercept) = fit(&[0.0, 1.0], &[1.0, 3.0]);
+    assert!(slope.is_nan() && intercept.is_nan());
+    let (slope, intercept) = fit(&[0.0, 1.0, 2.0], &[1.0, 3.0, 5.0]);
+    assert_eq!((slope, intercept), (f64::INFINITY, f64::INFINITY));
+}
+
+#[test]
+fn an_aggregate_combines_replica_dispersion_with_a_propagated_input() {
+    let mut c = quantity("c");
+    c.per_point = false;
+    let quantities = vec![quantity("px"), quantity("py"), c];
+    let measurements = vec![
+        MeasurementInput {
+            point_replicas: Some(vec![vec![0.9, 1.1], vec![1.9, 2.1], vec![2.8, 3.2]]),
+            ..measurement("px", &[])
+        },
+        measurement("py", &[2.0, 4.1, 5.9]),
+        measurement("c", &[9.0, 10.0, 11.0]),
+    ];
+    let a = with_aggregates(
+        &quantities,
+        &[],
+        &[aggregate("prod", "px_first * c")],
+        &HashMap::new(),
+        &measurements,
+    );
+    let g = a.aggregates.iter().find(|g| g.symbol == "prod").unwrap();
+    let (u_a, nu_a) = (1.0_f64, 1.0);
+    let (u_c, nu_c) = (1.0 / 3.0_f64.sqrt(), 2.0);
+    assert!(close(g.u, f64::hypot(u_a, u_c), 1e-12), "{}", g.u);
+    let expected = (u_a.powi(2) + u_c.powi(2)).powi(2) / (u_a.powi(4) / nu_a + u_c.powi(4) / nu_c);
+    assert!(close(expected, 32.0 / 19.0, 1e-12));
+    assert!(close(g.nu, expected, 1e-9), "{} vs {expected}", g.nu);
+}
+
+#[test]
+fn json_writes_infinite_nu_as_null_and_leaves_out_undefined_nu() {
+    let empty =
+        serde_json::to_value(crate::uncertainty::measured_quantity(&[], None, 2.0)).unwrap();
+    assert!(empty.get("nu").is_none());
+    let given = serde_json::to_value(crate::uncertainty::measured_given(1.0, 0.2, 2.0)).unwrap();
+    assert!(given["nu"].is_null());
+    let series = PointResultComputation {
+        symbol: "v".into(),
+        name: "v".into(),
+        unit: "".into(),
+        values: vec![1.0; 3],
+        u: vec![0.1; 3],
+        u_expanded: vec![0.2; 3],
+        nu: vec![3.0, f64::INFINITY, f64::NAN],
+    };
+    let json = serde_json::to_value(&series).unwrap();
+    assert_eq!(json["nu"], serde_json::json!([3.0, null, "NaN"]));
+}
+
+#[test]
+fn an_input_with_undefined_nu_and_zero_u_does_not_contribute_to_nu() {
+    let a = compute(
+        &[quantity("a"), quantity("b")],
+        &[result("Q", "a + b"), result("R", "a + 0*b")],
+        &HashMap::new(),
+        &[measurement("a", &[1.0, 3.0]), measurement("b", &[])],
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let b = &a
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "b")
+        .unwrap()
+        .result;
+    let q = &a.derived[0];
+    assert!(b.nu.is_nan(), "{b:?}");
+    assert!(q.u.is_finite() && close(q.nu, 1.0, 1e-9), "{q:?}");
+    assert!(close(a.derived[1].nu, 1.0, 1e-9), "{:?}", a.derived[1]);
+}
+
+#[test]
+fn an_exact_result_with_an_undefined_value_has_undefined_nu() {
+    let mut exact = result("Q", "a / 0");
+    exact.has_uncertainty = false;
+    let a = compute(
+        &[quantity("a")],
+        &[exact],
+        &HashMap::new(),
+        &[measurement("a", &[1.0, 3.0])],
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let q = &a.derived[0];
+    assert!(!q.value.is_finite() && q.nu.is_nan(), "{q:?}");
+}
+
+#[test]
+fn a_two_point_fit_leaves_the_total_and_its_results_undefined() {
+    let mut c = quantity("c");
+    c.per_point = false;
+    let quantities = vec![quantity("px"), quantity("py"), c];
+    let measurements = vec![
+        measurement("px", &[0.0, 1.0]),
+        measurement("py", &[1.0, 3.0]),
+        measurement("c", &[9.9, 10.1]),
+    ];
+    let a = reg(
+        &quantities,
+        &[],
+        &[result("m", "slope"), result("b0", "intercept")],
+        "px",
+        "py*c",
+        &measurements,
+    )
+    .unwrap();
+    let r = a.regression.as_ref().unwrap();
+    assert!(r.nu_slope.is_nan() && r.nu_intercept.is_nan());
+    assert!(r.u_slope_total.unwrap().is_finite() && r.nu_slope_total.unwrap().is_nan());
+    assert!(r.nu_intercept_total.unwrap().is_nan());
+    for d in &a.derived {
+        assert!(d.nu.is_nan(), "{d:?}");
     }
 }

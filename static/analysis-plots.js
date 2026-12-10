@@ -1,4 +1,5 @@
 import { kOf, uLabel, escapeHtml, format, measureText, regressionPlot, scatterPlot } from "./lib.js";
+import { nuEff } from "./analysis-compare.js";
 
 let plotCount = 0;
 const uTag = (u, k) => (u > 0 ? ` <span class="submission-meta">± ${uLabel(k)}</span>` : "");
@@ -10,11 +11,11 @@ export function regressionMarkup(regression, k) {
     <div class="metrics">
       <div class="metric">
         <div class="metric-label">Pendiente${uTag(Math.max(regression.u_slope ?? 0, regression.u_slope_total ?? 0), k)}</div>
-        ${lineUncertainty(regression, regression.slope, regression.u_slope, regression.u_slope_total, kOf(k))}
+        ${lineUncertainty(regression, regression.slope, regression.u_slope, regression.u_slope_total, kOf(k), regression.nu_slope, regression.nu_slope_total)}
       </div>
       <div class="metric">
         <div class="metric-label">Intercepto${uTag(Math.max(regression.u_intercept ?? 0, regression.u_intercept_total ?? 0), k)}</div>
-        ${lineUncertainty(regression, regression.intercept, regression.u_intercept, regression.u_intercept_total, kOf(k))}
+        ${lineUncertainty(regression, regression.intercept, regression.u_intercept, regression.u_intercept_total, kOf(k), regression.nu_intercept, regression.nu_intercept_total)}
       </div>
       <div class="metric">
         <div class="metric-label">R²</div>
@@ -32,12 +33,12 @@ export function regressionMarkup(regression, k) {
   `;
 }
 
-function lineUncertainty(regression, value, uFit, uTotal, k) {
-  const fit = `<div class="metric-value metric-text">${escapeHtml(measureText(value, k * uFit))}</div>`;
+function lineUncertainty(regression, value, uFit, uTotal, k, nuFit, nuTotal) {
+  const fit = `<div class="metric-value metric-text">${escapeHtml(measureText(value, k * uFit))}${uFit > 0 ? nuEff(nuFit) : ""}</div>`;
   if (uTotal == null) return fit;
   const names = (regression.shared ?? []).map(escapeHtml).join(", ");
   return `${fit}<div class="submission-meta">ajuste</div>
-        <div class="metric-value metric-text">${escapeHtml(measureText(value, k * uTotal))}</div><div class="submission-meta">total (incluye ${names})</div>`;
+        <div class="metric-value metric-text">${escapeHtml(measureText(value, k * uTotal))}${uTotal > 0 ? nuEff(nuTotal) : ""}</div><div class="submission-meta">total (incluye ${names})</div>`;
 }
 
 function plotSvg(plot, { ariaLabel, lineMarkup = "", xText, yLabel }) {

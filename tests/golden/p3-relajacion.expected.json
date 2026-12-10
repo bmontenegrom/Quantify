@@ -10,6 +10,7 @@
             "formula": "(R + Rint) * C",
             "has_uncertainty": true,
             "name": "Tiempo de relajacion teorico",
+            "nu": null,
             "symbol": "tau_teorico",
             "u": 0.012534348063136507,
             "u_expanded": 0.025068696126273014,
@@ -20,6 +21,7 @@
             "formula": "tmedio / math::ln(2)",
             "has_uncertainty": true,
             "name": "Tiempo de relajacion experimental",
+            "nu": null,
             "symbol": "tau_exp",
             "u": 0.002380446817440429,
             "u_expanded": 0.004760893634880858,
@@ -34,6 +36,7 @@
             "result": {
               "mean": 9980.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 49.92,
@@ -51,6 +54,7 @@
             "result": {
               "mean": 50.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.5,
@@ -68,6 +72,7 @@
             "result": {
               "mean": 0.0000471,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 1.2275000000000001e-6,
@@ -85,6 +90,7 @@
             "result": {
               "mean": 0.5,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0025,
@@ -102,6 +108,7 @@
             "result": {
               "mean": 0.33,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0016500000000000002,
@@ -131,6 +138,7 @@
             "formula": "slope",
             "has_uncertainty": true,
             "name": "Constante de tiempo RC (desfasaje)",
+            "nu": 2.0,
             "symbol": "tau",
             "u": 4.973421053429599e-6,
             "u_expanded": 9.946842106859197e-6,
@@ -142,6 +150,8 @@
         "quantities": [],
         "regression": {
           "intercept": 0.004274896560570118,
+          "nu_intercept": 2.0,
+          "nu_slope": 2.0,
           "points": [
             [
               314.1592653589793,
