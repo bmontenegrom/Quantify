@@ -798,6 +798,7 @@ pub fn compute(
         aggregates: Vec::new(),
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     })
 }
 
@@ -968,6 +969,7 @@ fn compute_determinations(
         aggregates: Vec::new(),
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     })
 }
 
@@ -2564,6 +2566,7 @@ pub fn compute_regresion(
         aggregates: aggregates_out,
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     })
 }
 
@@ -2645,6 +2648,7 @@ pub fn compute_curva(
         aggregates: Vec::new(),
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     };
     Ok((analysis, contexts))
 }
@@ -2989,10 +2993,60 @@ pub async fn analyze_definition(
     }
     let scales = load_scales(pool, measurements).await?;
     check_scales(measurements, &scales)?;
-    if definition.parts.is_empty() {
-        return run_kind(definition, &scales, measurements);
-    }
-    analyze_parts(definition, &scales, measurements)
+    let mut analysis = if definition.parts.is_empty() {
+        run_kind(definition, &scales, measurements)?
+    } else {
+        analyze_parts(definition, &scales, measurements)?
+    };
+    analysis.compatibility = compatibilities(definition, &analysis);
+    Ok(analysis)
+}
+
+fn compatibilities(
+    definition: &crate::practices::PracticeDefinition,
+    analysis: &FormAnalysis,
+) -> std::collections::BTreeMap<String, crate::uncertainty::Compatibility> {
+    let analyses: Vec<&FormAnalysis> = std::iter::once(analysis)
+        .chain(analysis.parts.iter().map(|p| &p.analysis))
+        .collect();
+    definition
+        .comparisons()
+        .into_iter()
+        .filter_map(|(symbol, comparison)| {
+            let measured = analyses
+                .iter()
+                .flat_map(|a| &a.quantities)
+                .find(|q| q.symbol == comparison.with)?;
+            let (value, u, nu) = analyses.iter().find_map(|a| {
+                a.derived
+                    .iter()
+                    .find(|d| d.symbol == symbol)
+                    .map(|d| (d.value, d.u, d.nu))
+                    .or_else(|| {
+                        a.aggregates
+                            .iter()
+                            .find(|g| g.symbol == symbol)
+                            .map(|g| (g.value, g.u, g.nu))
+                    })
+            })?;
+            let tails = definition
+                .results
+                .iter()
+                .find(|r| r.symbol == symbol)
+                .map_or("dos", |r| r.tails.as_str());
+            let m = &measured.result;
+            crate::uncertainty::compatibility(
+                m.mean * comparison.factor - value,
+                m.u_c * comparison.factor.abs(),
+                m.nu,
+                u,
+                nu,
+                tails,
+                definition.alpha(),
+            )
+            .map(|c| (symbol, c))
+        })
+        .collect()
 }
 
 fn check_measurement(

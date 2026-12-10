@@ -1,6 +1,56 @@
 {
   "aggregates": [],
   "confidence": 95.0,
+  "compatibility": {
+    "VR1_p_t": {
+      "alpha": 5.0,
+      "compatible": true,
+      "critical": 1.9599639845400538,
+      "nu": null,
+      "statistic": 0.04213520425923235,
+      "tails": "dos"
+    },
+    "VR1_s_t": {
+      "alpha": 5.0,
+      "compatible": true,
+      "critical": 1.9599639845400538,
+      "nu": null,
+      "statistic": 0.20859954650482113,
+      "tails": "dos"
+    },
+    "VR2_p_t": {
+      "alpha": 5.0,
+      "compatible": true,
+      "critical": 1.9599639845400538,
+      "nu": null,
+      "statistic": -0.03685863451848248,
+      "tails": "dos"
+    },
+    "VR2_s_t": {
+      "alpha": 5.0,
+      "compatible": true,
+      "critical": 1.9599639845400538,
+      "nu": null,
+      "statistic": 0.44079298709861775,
+      "tails": "dos"
+    },
+    "VR3_p_t": {
+      "alpha": 5.0,
+      "compatible": true,
+      "critical": 1.9599639845400538,
+      "nu": null,
+      "statistic": -0.03685863451848248,
+      "tails": "dos"
+    },
+    "VR3_s_t": {
+      "alpha": 5.0,
+      "compatible": true,
+      "critical": 1.9599639845400538,
+      "nu": null,
+      "statistic": -0.46072750766521364,
+      "tails": "dos"
+    }
+  },
   "derived": [],
   "parts": [
     {

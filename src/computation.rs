@@ -247,6 +247,8 @@ pub struct FormAnalysis {
     pub warnings: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartAnalysis>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub compatibility: std::collections::BTreeMap<String, crate::uncertainty::Compatibility>,
 }
 
 #[derive(Debug, Serialize)]

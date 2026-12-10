@@ -7900,3 +7900,92 @@ fn a_practice_k_change_is_reported_once_for_parts_that_inherit_it() {
         "{changes:?}"
     );
 }
+
+fn compared_definition(tails: &str) -> crate::practices::PracticeDefinition {
+    crate::practices::PracticeDefinition {
+        quantities: vec![quantity("x")],
+        results: vec![PracticeResult {
+            unit: "cm".into(),
+            compare_with: "x".into(),
+            tails: tails.into(),
+            ..result("t", "1/10")
+        }],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn the_analysis_tests_the_compatibility_of_each_comparison() {
+    let (pool, _dir) = setup().await;
+    let measurements = [measurement("x", &[1.0, 1.2, 1.4])];
+    let def = compared_definition("dos");
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let c = &a.compatibility["t"];
+    assert!(close(c.statistic, 3f64.sqrt(), 1e-9), "{c:?}");
+    assert!(close(c.critical, 4.302653, 1e-6), "{c:?}");
+    assert_eq!(
+        (c.nu, c.tails.as_str(), c.alpha, c.compatible),
+        (2.0, "dos", 5.0, true)
+    );
+
+    let def = crate::practices::PracticeDefinition {
+        compatibility: Some(crate::practices::Compatibility { alpha: 10.0 }),
+        ..compared_definition("mayor")
+    };
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let c = &a.compatibility["t"];
+    assert!(close(c.critical, 1.885618, 1e-6), "{c:?}");
+    assert_eq!(
+        (c.tails.as_str(), c.alpha, c.compatible),
+        ("mayor", 10.0, true)
+    );
+    let json = serde_json::to_value(&a).unwrap();
+    assert_eq!(json["compatibility"]["t"]["nu"], 2.0);
+
+    let def = crate::practices::PracticeDefinition {
+        results: vec![result("t", "1")],
+        ..compared_definition("dos")
+    };
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    assert!(a.compatibility.is_empty());
+    assert!(serde_json::to_value(&a)
+        .unwrap()
+        .get("compatibility")
+        .is_none());
+}
+
+#[tokio::test]
+async fn the_compatibility_finds_a_part_quantity_against_a_shared_result() {
+    use crate::practices::{PracticePart, PracticeSection};
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::PracticeDefinition {
+        parts: vec![PracticePart {
+            id: "a".into(),
+            title: "A".into(),
+            ..Default::default()
+        }],
+        sections: vec![PracticeSection {
+            id: "s".into(),
+            part_id: Some("a".into()),
+            quantities: vec!["x".into()],
+            ..Default::default()
+        }],
+        ..compared_definition("menor")
+    };
+    let a = analyze_definition(&pool, &def, &[measurement("x", &[1.0, 1.2, 1.4])])
+        .await
+        .unwrap();
+    assert!(a.quantities.is_empty() && a.derived.iter().any(|d| d.symbol == "t"));
+    assert_eq!(a.parts.len(), 1);
+    let c = &a.compatibility["t"];
+    assert!(close(c.statistic, 3f64.sqrt(), 1e-9), "{c:?}");
+    assert!(close(c.critical, 2.919986, 1e-6), "{c:?}");
+    assert_eq!((c.tails.as_str(), c.compatible), ("menor", true));
+    assert!(a.parts[0].analysis.compatibility.is_empty());
+}
