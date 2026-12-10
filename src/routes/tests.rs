@@ -5380,3 +5380,69 @@ async fn a_manager_sets_the_k_of_the_practice_its_parts_and_given_quantities() {
         .unwrap();
     assert_eq!(d["result"]["u_c"], json!(2.0), "{d}");
 }
+
+#[tokio::test]
+async fn a_manager_sets_student_t_and_the_parts_inherit_it() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let uri = "/practices/p1-partes/expansion";
+    for (invalid, error) in [
+        (
+            json!({ "expansion": { "mode": "t", "confidence": 97 } }),
+            "68,27 %",
+        ),
+        (
+            json!({ "expansion": { "mode": "t", "confidence": 95, "k": 2 } }),
+            "no se indica factor k",
+        ),
+        (
+            json!({ "expansion": { "mode": "x", "k": 2 } }),
+            "con un factor k o con t de Student",
+        ),
+    ] {
+        let (status, body) = app.post(uri, &teacher, invalid).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body["error"].as_str().unwrap().contains(error), "{body}");
+    }
+    let t95 = json!({ "expansion": { "mode": "t", "confidence": 95 } });
+    let (status, body) = app.post(uri, &teacher, t95).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, draft) = app
+        .get("/practices/p1-partes/draft-changes", Some(&teacher))
+        .await;
+    let changes: Vec<String> = serde_json::from_value(draft["changes"].clone()).unwrap();
+    assert!(
+        changes.contains(&"Cambia la incertidumbre expandida (k = 2 → t 95 %)".to_string()),
+        "{changes:?}"
+    );
+    let (status, body) = app
+        .post(
+            "/practices/p1-partes/versions",
+            &teacher,
+            json!({ "expected_fingerprint": draft["fingerprint"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["new_version"], json!(true), "{body}");
+
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert_eq!(
+        definition["expansion"],
+        json!({ "mode": "t", "confidence": 95.0 })
+    );
+    assert!(definition["parts"][0]["expansion"].is_null());
+    let (status, analysis) = app
+        .post(
+            "/practices/p1-partes/analyze-preview",
+            &teacher,
+            json!({ "draft": true, "measurements": [] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{analysis}");
+    for part in analysis["parts"].as_array().unwrap() {
+        assert_eq!(part["analysis"]["confidence"], json!(95.0), "{part}");
+    }
+}

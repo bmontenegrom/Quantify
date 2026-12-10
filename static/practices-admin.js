@@ -494,6 +494,11 @@ export function renderPracticesPage() {
   });
   practiceWorkspace.querySelectorAll("[data-expansion-form]").forEach((form) => {
     form.addEventListener("submit", (event) => saveExpansion(event, practice.id));
+    form.elements.mode.addEventListener("change", () => {
+      form.querySelectorAll("[data-expansion-field]").forEach((field) => {
+        field.hidden = field.dataset.expansionField !== form.elements.mode.value;
+      });
+    });
   });
   practiceWorkspace.querySelector("#new-quantity-form")?.addEventListener("submit", saveNewQuantity);
   practiceWorkspace.querySelector("#new-result-form")?.addEventListener("submit", saveNewResult);
@@ -1267,17 +1272,37 @@ function determinationsFormHtml(def, part, d) {
   `;
 }
 
+const CONFIDENCE_LEVELS = [68.27, 90, 95, 95.45, 99];
+const commaNumber = (n) => String(n).replace(".", ",");
+
+function expansionText(expansion) {
+  return expansion?.mode === "t" ? `t ${commaNumber(expansion.confidence)} %` : `k = ${commaNumber(expansion?.k ?? 2)}`;
+}
+
 function expansionFormHtml(def, part) {
-  const practiceK = def?.expansion?.k ?? 2;
-  const own = part ? part.expansion?.k : def?.expansion?.k;
+  const own = part ? part.expansion : def?.expansion;
+  const mode = own?.mode ?? (part ? "" : "k");
   const partAttr = part ? ` data-part-id="${escapeHtml(part.id)}"` : "";
-  const inherited = String(practiceK).replace(".", ",");
+  const option = (value, label, selected) => `<option value="${value}"${selected ? " selected" : ""}>${label}</option>`;
+  const confidence = own?.mode === "t" ? own.confidence : 95;
   return `
     <form class="detail-form detail-form-grid" data-expansion-form${partAttr}>
-      <label>k (factor de cobertura)
-        <input name="k" type="number" min="1" max="4" step="any" value="${own ?? (part ? "" : 2)}" placeholder="${part ? `hereda k = ${inherited}` : "2"}" title="U = k·u, de 1 a 4" />
+      <label>Incertidumbre expandida
+        <select name="mode" data-expansion-mode>
+          ${part ? option("", `Hereda de la práctica (${expansionText(def?.expansion)})`, mode === "") : ""}
+          ${option("k", "Factor k", mode === "k")}
+          ${option("t", "t de Student", mode === "t")}
+        </select>
       </label>
-      <div class="detail-actions"><button type="submit">Guardar k</button></div>
+      <label data-expansion-field="k"${mode === "k" ? "" : " hidden"}>k (factor de cobertura)
+        <input name="k" type="number" min="1" max="4" step="any" value="${own?.mode === "k" ? own.k : 2}" title="U = k·u, de 1 a 4" />
+      </label>
+      <label data-expansion-field="t"${mode === "t" ? "" : " hidden"}>Nivel de confianza
+        <select name="confidence">
+          ${CONFIDENCE_LEVELS.map((p) => option(p, `${commaNumber(p)} %`, p === confidence)).join("")}
+        </select>
+      </label>
+      <div class="detail-actions"><button type="submit">Guardar</button></div>
     </form>
   `;
 }
@@ -1708,16 +1733,29 @@ async function saveDeterminations(event, practiceId) {
 async function saveExpansion(event, practiceId) {
   event.preventDefault();
   const form = event.currentTarget;
-  const raw = form.elements.k.value;
-  const expansion = raw === "" ? null : { mode: "k", k: Number(raw) };
+  const { mode, k, confidence } = form.elements;
+  const expansion =
+    mode.value === "t"
+      ? { mode: "t", confidence: Number(confidence.value) }
+      : mode.value === "k" && k.value !== ""
+        ? { mode: "k", k: Number(k.value) }
+        : null;
   const part = form.dataset.partId;
   const url = part
     ? `/api/practices/${practiceId}/parts/${part}/expansion`
     : `/api/practices/${practiceId}/expansion`;
+  const message =
+    expansion?.mode === "t"
+      ? "Nivel de confianza guardado"
+      : expansion
+        ? "Factor de cobertura guardado"
+        : part
+          ? "La parte hereda la incertidumbre expandida de la práctica"
+          : "Factor de cobertura por defecto (k = 2)";
   await runPracticeAction(async () => {
     await postJson(url, { expansion });
     await reloadDefinition(practiceId);
-  }, expansion ? "Factor de cobertura guardado" : part ? "La parte hereda el k de la práctica" : "Factor de cobertura por defecto (k = 2)");
+  }, message);
 }
 
 async function savePracticeRegressionFormulas(event) {
