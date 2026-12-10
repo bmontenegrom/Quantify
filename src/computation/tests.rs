@@ -1981,6 +1981,9 @@ fn a_finite_value_with_no_uncertainty_gets_its_own_warning() {
     let r = a.derived.iter().find(|d| d.symbol == "r").unwrap();
     assert_eq!(r.value, 0.0);
     assert!(!r.u.is_finite());
+    assert!(r.nu.is_nan());
+    let json = serde_json::to_value(r).unwrap();
+    assert!(json["u"].is_null() && json["nu"].is_null());
     let warning = a.warnings.iter().find(|w| w.contains("\"r\"")).unwrap();
     assert!(warning.contains("no se puede calcular"), "{warning}");
     assert!(!warning.contains("division por cero"), "{warning}");
@@ -4900,6 +4903,7 @@ fn point_uncertainties_reuse_the_last_reading_and_survive_a_bad_scale() {
     assert!(t2.u.iter().all(|u| close(*u, 2.0, 1e-12)), "{:?}", t2.u);
     let rw = a.point_results.iter().find(|p| p.symbol == "rw").unwrap();
     assert!(rw.u.iter().all(|u| u.is_nan()));
+    assert!(rw.nu.iter().all(|nu| nu.is_nan()), "{:?}", rw.nu);
     assert!(
         a.warnings
             .iter()
@@ -5573,6 +5577,7 @@ fn a_missing_input_u_does_not_blame_the_intermediate_formula() {
         &measurements,
     );
     assert!(intermediate_u(&a, "r").u[0].is_nan());
+    assert!(intermediate_u(&a, "r").nu[0].is_nan());
     assert!(
         a.warnings.iter().any(|w| w.contains("\"V\"")),
         "{:?}",
@@ -7325,4 +7330,23 @@ fn a_per_replica_intermediate_takes_n_minus_one_from_its_replicas() {
         );
         assert!(v.nu[i] > 1.0);
     }
+}
+
+#[test]
+fn nu_is_undefined_when_u_is() {
+    let mut g = quantity("g");
+    g.is_given = true;
+    let a = compute(
+        &[quantity("a"), g],
+        &[result("Q", "a + g")],
+        &HashMap::new(),
+        &[measurement("a", &[1.0, 3.0]), measurement("g", &[])],
+        None,
+        crate::uncertainty::DEFAULT_K,
+    )
+    .unwrap();
+    let q = &a.derived[0];
+    assert!(q.value.is_nan() && q.u.is_nan() && q.nu.is_nan(), "{q:?}");
+    let json = serde_json::to_value(q).unwrap();
+    assert!(json["u"].is_null() && json["nu"].is_null());
 }

@@ -178,10 +178,13 @@ pub fn measured_with(values: &[f64], k: f64, u_b: impl Fn(f64) -> f64) -> Quanti
         u_b,
         u_c,
         u_expanded: expand(u_c, k),
-        nu: welch_satterthwaite(&[
-            (u_a, values.len().saturating_sub(1) as f64),
-            (u_b, f64::INFINITY),
-        ]),
+        nu: nu_of(
+            u_c,
+            welch_satterthwaite(&[
+                (u_a, values.len().saturating_sub(1) as f64),
+                (u_b, f64::INFINITY),
+            ]),
+        ),
     }
 }
 
@@ -259,6 +262,21 @@ pub fn welch_satterthwaite(contributions: &[(f64, f64)]) -> f64 {
         f64::INFINITY
     } else {
         u_c2 * u_c2 / denominator
+    }
+}
+
+/// El ν que acompaña a `u`: indefinido (NaN) si `u` no es finita; en JSON ambos NaN e ∞ salen `null`, así que `null` es ∞ solo si `u` es un número.
+///
+/// ```
+/// use quantify::uncertainty::nu_of;
+/// assert!(nu_of(f64::NAN, 4.0).is_nan());
+/// assert_eq!(nu_of(0.5, f64::INFINITY), f64::INFINITY);
+/// ```
+pub fn nu_of(u: f64, nu: f64) -> f64 {
+    if u.is_finite() {
+        nu
+    } else {
+        f64::NAN
     }
 }
 

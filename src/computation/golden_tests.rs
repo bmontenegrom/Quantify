@@ -530,3 +530,46 @@ async fn the_practice_k_expands_every_uncertainty() {
         assert!(hits.contains(kind), "ningún golden cubre {kind}: {hits:?}");
     }
 }
+
+#[tokio::test]
+async fn golden_p1_estadistica_degrees_of_freedom_by_hand() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let input = read_input(&golden_dir().join("p1-estadistica.input.json"));
+    let measurements = golden_measurements(&pool, &input, &input.practice_id, &scales).await;
+    let analysis = analyze(&pool, &input.practice_id, &measurements)
+        .await
+        .unwrap();
+    for q in &analysis.quantities {
+        assert_eq!(q.result.nu, f64::INFINITY, "{}", q.symbol);
+    }
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
+    assert_eq!(analysis.determinations.len(), 3);
+    for (k, det) in analysis.determinations.iter().enumerate() {
+        let t = &det.quantities[0].result;
+        let derived = |s: &str| det.derived.iter().find(|d| d.symbol == s).unwrap();
+        if t.n == 0 {
+            assert_eq!(t.nu, f64::INFINITY);
+            assert!(derived("g").nu.is_nan() && derived("Q").nu.is_nan());
+            continue;
+        }
+        let nu_t = t.u_c.powi(4) / (t.u_a.powi(4) / (t.n - 1) as f64);
+        assert!(close(t.nu, nu_t), "operador {}: {} vs {nu_t}", k + 1, t.nu);
+        for (symbol, power) in [("g", 2.0), ("Q", 1.0)] {
+            let d = derived(symbol);
+            let c_t = power * d.value * t.u_c / t.mean;
+            let nu = d.u.powi(4) * nu_t / c_t.powi(4);
+            assert!(
+                close(d.nu, nu),
+                "{symbol} operador {}: {} vs {nu}",
+                k + 1,
+                d.nu
+            );
+        }
+    }
+    let gamma = analysis
+        .derived
+        .iter()
+        .find(|d| d.symbol == "gamma")
+        .unwrap();
+    assert_eq!(gamma.nu, f64::INFINITY);
+}

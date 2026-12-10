@@ -540,7 +540,7 @@ fn intermediate_uncertainties<'a>(
             state.reps.insert(symbol, r.replicas);
             out[k].values.push(value);
             out[k].u.push(u);
-            out[k].nu.push(r.nu);
+            out[k].nu.push(uncertainty::nu_of(u, r.nu));
             out[k].u_expanded.push(uncertainty::expand(u, run.coverage));
         }
         states.push(state);
@@ -1791,10 +1791,9 @@ fn point_series(
         bound.extend(extras);
         let value = eval_compiled(tree, &bound);
         let r = run.run_u(tree, false, i, ctx, state);
-        series
-            .u
-            .push(r.checked(value, &mut series.not_derivable, &mut series.on_kink));
-        series.nu.push(r.nu);
+        let u = r.checked(value, &mut series.not_derivable, &mut series.on_kink);
+        series.u.push(u);
+        series.nu.push(uncertainty::nu_of(u, r.nu));
         series.values.push(value);
     }
     series
@@ -2065,7 +2064,7 @@ impl<'a> AggregateEnv<'a> {
             (None, true) => Propagated {
                 value,
                 u: f64::NAN,
-                nu: f64::INFINITY,
+                nu: f64::NAN,
                 kink: false,
             },
         }
@@ -2594,7 +2593,7 @@ fn propagate(
     Propagated {
         value,
         u,
-        nu: uncertainty::welch_satterthwaite(&contributions),
+        nu: uncertainty::nu_of(u, uncertainty::welch_satterthwaite(&contributions)),
         kink: outcome.kink,
     }
 }
