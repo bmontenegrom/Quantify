@@ -1285,7 +1285,7 @@ function expansionFormHtml(def, part) {
   const mode = own ? (own.mode ?? "k") : part ? "" : "k";
   const partAttr = part ? ` data-part-id="${escapeHtml(part.id)}"` : "";
   const option = (value, label, selected) => `<option value="${value}"${selected ? " selected" : ""}>${label}</option>`;
-  const confidence = own?.mode === "t" ? own.confidence : 95;
+  const confidence = [own, def?.expansion].find((e) => e?.mode === "t")?.confidence ?? 95;
   return `
     <form class="detail-form detail-form-grid" data-expansion-form${partAttr}>
       <label>Incertidumbre expandida

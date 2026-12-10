@@ -192,3 +192,25 @@ test("con una parte en t, un resultado compartido se compara con el alumno una s
   const partTable = tables.find((t) => t.startsWith(" — Parte A"));
   assert.ok(partTable && partTable.includes("U (t, 95 %)") && !partTable.includes("1,1 ± "), partTable);
 });
+
+test("con la misma cobertura, un teórico compartido emparejado con una magnitud de la parte aparece en la parte", async () => {
+  globalThis.window ??= { addEventListener() {}, location: { hash: "" } };
+  globalThis.document ??= new Proxy({}, { get: () => () => null });
+  globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+  const { formAnalysisMarkup } = await import("../static/analysis.js");
+  const Q = (symbol, u) => ({ symbol, name: symbol, unit: "m", result: { n: 3, mean: 1, s: 0.1, u_a: 0.05, u_b: 0, u_c: 0.1, u_expanded: u } });
+  const D = (symbol, u) => ({ symbol, unit: "m", formula: "x", value: 1.1, u_expanded: u, has_uncertainty: true });
+  const analysis = {
+    k: 2,
+    quantities: [Q("L", 0.2)],
+    derived: [D("G", 0.3), D("F", 0.5)],
+    parts: [{ title: "Parte A", analysis: { k: 2, quantities: [Q("T", 0.1)], derived: [] } }],
+  };
+  const pairs = new Map([["G", { with: "T" }], ["F", { with: "L" }]]);
+  const [shared, part] = formAnalysisMarkup(analysis, pairs).split('<section class="analysis-part">').slice(1);
+  const rows = (html) => (html.includes("Medido vs teórico") ? html.slice(html.indexOf("Medido vs teórico")).match(/<tr>\s*<td class="directory-primary">/g).length : 0);
+  assert.equal(rows(shared), 1, shared);
+  assert.equal(rows(part), 1, part);
+  assert.ok(part.includes("<td>1,00 ± 0,10</td>") && part.includes("<td>1,1 ± 0,3</td>"), part);
+  assert.ok(!part.includes("1,1 ± 0,5"), part);
+});

@@ -201,9 +201,10 @@ export function formAnalysisMarkup(analysis, pairs) {
   const [shared, ...parts] = sections;
   const sharedQuantities = shared.analysis.quantities ?? [];
   const sharedMeasured = new Set(sharedQuantities.map((q) => q.symbol));
-  const sharedTheoretical = new Set((shared.analysis.derived ?? []).map((d) => d.symbol));
+  const sharedDerived = shared.analysis.derived ?? [];
+  const sharedTheoretical = new Set(sharedDerived.map((d) => d.symbol));
   const theoretical = (s) =>
-    (s.theoretical ?? s.analysis.derived ?? []).filter(
+    (s.theoretical ?? [...sharedDerived, ...(s.analysis.derived ?? [])]).filter(
       (d) => !(sharedTheoretical.has(d.symbol) && sharedMeasured.has(pairs.get(d.symbol)?.with)),
     );
   const sharedHasData =
