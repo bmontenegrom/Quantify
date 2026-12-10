@@ -7254,7 +7254,7 @@ fn derived_nu_follows_welch_satterthwaite_from_each_quantity() {
 }
 
 #[test]
-fn a_shared_source_counts_with_infinite_degrees_of_freedom() {
+fn a_shared_source_carries_its_own_degrees_of_freedom() {
     let (dx, dx_m) = shared_on_axis("dx", &[0.19, 0.21]);
     let (c, c_m) = shared_on_axis("c", &[1.0, 3.0, 5.0]);
     let quantities = vec![quantity("px"), quantity("py"), dx, c];
@@ -7280,16 +7280,15 @@ fn a_shared_source_counts_with_infinite_degrees_of_freedom() {
     let w = a.derived.iter().find(|d| d.symbol == "w").unwrap();
     let c_c = 0.2 * 2.0 / 3.0_f64.sqrt();
     assert!(close(w.u, f64::hypot(3.0 * 0.01, c_c), 1e-12));
-    assert!(
-        close(w.nu, w.u.powi(4) * 2.0 / c_c.powi(4), 1e-9),
-        "{}",
-        w.nu
-    );
+    let expected = w.u.powi(4) / (c_c.powi(4) / 2.0 + (3.0 * 0.01_f64).powi(4) / 1.0);
+    assert!(close(w.nu, expected, 1e-9), "{} vs {expected}", w.nu);
     let d = a.derived.iter().find(|d| d.symbol == "d").unwrap();
-    assert_eq!(d.nu, f64::INFINITY);
-    assert!(a.point_results[0].nu.iter().all(|&nu| nu == f64::INFINITY));
-    let json = serde_json::to_value(&a.point_results[0]).unwrap();
-    assert!(json["nu"][0].is_null());
+    assert!(close(d.nu, 1.0, 1e-9), "{}", d.nu);
+    assert!(
+        a.point_results[0].nu.iter().all(|&nu| close(nu, 1.0, 1e-9)),
+        "{:?}",
+        a.point_results[0].nu
+    );
 }
 
 #[test]
@@ -7322,7 +7321,8 @@ fn a_per_replica_intermediate_takes_n_minus_one_from_its_replicas() {
     for (i, reps) in replicas.iter().enumerate() {
         let per_replica: Vec<f64> = reps.iter().map(|t| 0.2 / t).collect();
         let u_a = crate::uncertainty::type_a(&per_replica).2;
-        let expected = v.u[i].powi(4) / u_a.powi(4);
+        let shared = v.u[i].powi(2) - u_a.powi(2);
+        let expected = v.u[i].powi(4) / (u_a.powi(4) + shared.powi(2));
         assert!(
             close(v.nu[i], expected, 1e-6),
             "{i}: {} vs {expected}",
@@ -7349,4 +7349,92 @@ fn nu_is_undefined_when_u_is() {
     assert!(q.value.is_nan() && q.u.is_nan() && q.nu.is_nan(), "{q:?}");
     let json = serde_json::to_value(q).unwrap();
     assert!(json["u"].is_null() && json["nu"].is_null());
+}
+
+#[test]
+fn regression_degrees_of_freedom_are_n_minus_2() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    let results = vec![result("m", "slope"), result("b0", "intercept")];
+    let measurements = vec![
+        measurement("px", &[0.0, 1.0, 2.0, 3.0, 4.0]),
+        measurement("py", &[1.1, 2.9, 5.2, 6.8, 9.1]),
+    ];
+    let a = reg(&quantities, &[], &results, "px", "py", &measurements).unwrap();
+    let r = a.regression.as_ref().unwrap();
+    assert_eq!(r.nu_slope, 3.0);
+    assert_eq!(r.nu_intercept, 3.0);
+    assert_eq!(r.nu_slope_total, None);
+    assert_eq!(r.nu_intercept_total, None);
+    let nu = |s: &str| a.derived.iter().find(|d| d.symbol == s).unwrap().nu;
+    assert!(close(nu("m"), 3.0, 1e-9), "{}", nu("m"));
+    assert!(close(nu("b0"), 3.0, 1e-9), "{}", nu("b0"));
+}
+
+#[test]
+fn regression_with_a_shared_quantity_combines_its_degrees_of_freedom() {
+    let mut c = quantity("c");
+    c.per_point = false;
+    let quantities = vec![quantity("px"), quantity("py"), c];
+    let measurements = vec![
+        measurement("px", &[0.0, 1.0, 2.0, 3.0]),
+        measurement("py", &[1.1, 2.9, 5.2, 6.8]),
+        measurement("c", &[9.9, 10.1]),
+    ];
+    let a = reg(
+        &quantities,
+        &[],
+        &[result("m", "slope")],
+        "px",
+        "py*c",
+        &measurements,
+    )
+    .unwrap();
+    let r = a.regression.as_ref().unwrap();
+    assert_eq!(r.nu_slope, 2.0);
+    let load = r.slope / 10.0 * 0.1;
+    let total = f64::hypot(r.u_slope, load);
+    assert!(close(r.u_slope_total.unwrap(), total, 1e-12));
+    let expected = total.powi(4) / (r.u_slope.powi(4) / 2.0 + load.powi(4) / 1.0);
+    let nu = r.nu_slope_total.unwrap();
+    assert!(nu > 1.0 && nu < f64::INFINITY);
+    assert!(close(nu, expected, 1e-9), "{nu} vs {expected}");
+    let m = a.derived.iter().find(|d| d.symbol == "m").unwrap();
+    assert!(close(m.nu, expected, 1e-9), "{} vs {expected}", m.nu);
+}
+
+#[test]
+fn aggregates_combine_replica_dispersion_with_welch_satterthwaite() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    let measurements = vec![
+        MeasurementInput {
+            point_replicas: Some(vec![vec![0.9, 1.1], vec![1.9, 2.1], vec![2.8, 3.2]]),
+            ..measurement("px", &[])
+        },
+        measurement("py", &[2.0, 4.1, 5.9]),
+    ];
+    let aggregates = vec![
+        aggregate("span", "px_last - px_first"),
+        aggregate("first", "px_first"),
+        PracticeAggregate {
+            has_uncertainty: false,
+            ..aggregate("exact", "px_first")
+        },
+    ];
+    let a = with_aggregates(
+        &quantities,
+        &[],
+        &aggregates,
+        &HashMap::new(),
+        &measurements,
+    );
+    let nu = |s: &str| a.aggregates.iter().find(|g| g.symbol == s).unwrap().nu;
+    let (u_first, u_last) = (0.1_f64, 0.2_f64);
+    let expected = (u_first.powi(2) + u_last.powi(2)).powi(2) / (u_first.powi(4) + u_last.powi(4));
+    assert!(
+        close(nu("span"), expected, 1e-9),
+        "{} vs {expected}",
+        nu("span")
+    );
+    assert!(close(nu("first"), 1.0, 1e-9), "{}", nu("first"));
+    assert_eq!(nu("exact"), f64::INFINITY);
 }

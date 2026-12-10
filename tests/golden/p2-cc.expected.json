@@ -10,6 +10,7 @@
             "formula": "Vg_s / (R1 + R2 + R3 + RA_s)",
             "has_uncertainty": true,
             "name": "Corriente teorica",
+            "nu": null,
             "symbol": "I_s",
             "u": 8.947229252414257e-6,
             "u_expanded": 0.000017894458504828514,
@@ -20,6 +21,7 @@
             "formula": "Vg_s * R1 / (R1 + R2 + R3 + RA_s)",
             "has_uncertainty": true,
             "name": "Voltaje teorico en R1",
+            "nu": null,
             "symbol": "VR1_s_t",
             "u": 0.010978391384667174,
             "u_expanded": 0.021956782769334347,
@@ -30,6 +32,7 @@
             "formula": "Vg_s * R2 / (R1 + R2 + R3 + RA_s)",
             "has_uncertainty": true,
             "name": "Voltaje teorico en R2",
+            "nu": null,
             "symbol": "VR2_s_t",
             "u": 0.025605564017886228,
             "u_expanded": 0.051211128035772456,
@@ -40,6 +43,7 @@
             "formula": "Vg_s * R3 / (R1 + R2 + R3 + RA_s)",
             "has_uncertainty": true,
             "name": "Voltaje teorico en R3",
+            "nu": null,
             "symbol": "VR3_s_t",
             "u": 0.029242470697779195,
             "u_expanded": 0.05848494139555839,
@@ -54,6 +58,7 @@
             "result": {
               "mean": 10.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.035,
@@ -71,6 +76,7 @@
             "result": {
               "mean": 10.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.5,
@@ -88,6 +94,7 @@
             "result": {
               "mean": 1.536,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0048400000000000006,
@@ -105,6 +112,7 @@
             "result": {
               "mean": 3.379,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0184475,
@@ -122,6 +130,7 @@
             "result": {
               "mean": 5.069,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.022672499999999998,
@@ -151,6 +160,7 @@
             "formula": "R1 + RA_p + R2*R3/(R2+R3)",
             "has_uncertainty": true,
             "name": "Resistencia equivalente",
+            "nu": null,
             "symbol": "Req",
             "u": 9.214845280546514,
             "u_expanded": 18.42969056109303,
@@ -161,6 +171,7 @@
             "formula": "Vg_p / (R1 + RA_p + R2*R3/(R2+R3))",
             "has_uncertainty": true,
             "name": "Corriente teorica",
+            "nu": null,
             "symbol": "I_p",
             "u": 0.000022727221442848946,
             "u_expanded": 0.00004545444288569789,
@@ -171,6 +182,7 @@
             "formula": "Vg_p * R1 / (R1 + RA_p + R2*R3/(R2+R3))",
             "has_uncertainty": true,
             "name": "Voltaje teorico en R1",
+            "nu": null,
             "symbol": "VR1_p_t",
             "u": 0.024079217930235684,
             "u_expanded": 0.04815843586047137,
@@ -181,6 +193,7 @@
             "formula": "Vg_p * (R2*R3/(R2+R3)) / (R1 + RA_p + R2*R3/(R2+R3))",
             "has_uncertainty": true,
             "name": "Voltaje teorico en R2",
+            "nu": null,
             "symbol": "VR2_p_t",
             "u": 0.027387593994944736,
             "u_expanded": 0.05477518798988947,
@@ -191,6 +204,7 @@
             "formula": "Vg_p * (R2*R3/(R2+R3)) / (R1 + RA_p + R2*R3/(R2+R3))",
             "has_uncertainty": true,
             "name": "Voltaje teorico en R3",
+            "nu": null,
             "symbol": "VR3_p_t",
             "u": 0.027387593994944736,
             "u_expanded": 0.05477518798988947,
@@ -205,6 +219,7 @@
             "result": {
               "mean": 10.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.035,
@@ -222,6 +237,7 @@
             "result": {
               "mean": 10.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.5,
@@ -239,6 +255,7 @@
             "result": {
               "mean": 4.292,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.02073,
@@ -256,6 +273,7 @@
             "result": {
               "mean": 5.665,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0241625,
@@ -273,6 +291,7 @@
             "result": {
               "mean": 5.665,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0241625,
@@ -302,6 +321,7 @@
             "formula": "RA_c + R2*R3/(R2+R3)",
             "has_uncertainty": false,
             "name": "Resistencia de maxima transferencia teorica (Rth)",
+            "nu": null,
             "symbol": "RP_max_t",
             "u": 7.745534813737881,
             "u_expanded": 15.491069627475762,
@@ -312,6 +332,7 @@
             "formula": "Vg_c*Vg_c/(4*(RA_c + R2*R3/(R2+R3)))",
             "has_uncertainty": false,
             "name": "Potencia maxima teorica",
+            "nu": null,
             "symbol": "P_max_t",
             "u": 0.00005047452507333078,
             "u_expanded": 0.00010094905014666156,
@@ -322,6 +343,7 @@
             "formula": "P_max",
             "has_uncertainty": false,
             "name": "Potencia maxima experimental (de la tabla)",
+            "nu": null,
             "symbol": "P_max_e",
             "u": 0.0,
             "u_expanded": 0.0,
@@ -332,6 +354,7 @@
             "formula": "R_at_P_max",
             "has_uncertainty": false,
             "name": "Resistencia de maxima transferencia experimental",
+            "nu": null,
             "symbol": "RP_max_e",
             "u": 0.0,
             "u_expanded": 0.0,
@@ -342,6 +365,14 @@
         "intermediates": [
           {
             "name": "Potencia disipada en R",
+            "nu": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
             "symbol": "P",
             "u": [
               0.0,
@@ -377,6 +408,7 @@
             "result": {
               "mean": 5.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0225,
@@ -394,6 +426,7 @@
             "result": {
               "mean": 10.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.5,
@@ -455,6 +488,7 @@
       "result": {
         "mean": 998.0,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 4.992,
@@ -472,6 +506,7 @@
       "result": {
         "mean": 2190.0,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 18.759999999999998,
@@ -489,6 +524,7 @@
       "result": {
         "mean": 3310.0,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 23.240000000000002,

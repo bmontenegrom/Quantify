@@ -173,7 +173,7 @@ struct RunCtx<'a> {
     us: &'a Us,
     means: Option<&'a HashMap<String, f64>>,
     exact: Option<&'a HashMap<&'a str, f64>>,
-    factors: &'a [Vec<(&'a str, f64)>],
+    factors: &'a [Factor<'a>],
     coverage: f64,
 }
 
@@ -317,7 +317,7 @@ impl<'a> RunCtx<'a> {
 }
 
 struct ReplicaPoints {
-    type_a: Vec<f64>,
+    type_a: Vec<(f64, f64)>,
     varied: std::collections::HashSet<String>,
 }
 
@@ -350,7 +350,8 @@ fn per_replica_points(
             .map(|r| replica_value(tree, deps, &order, fixed.clone(), &varying, r))
             .collect();
         if values.iter().all(|v| v.is_finite()) {
-            out.type_a.push(uncertainty::type_a(&values).2);
+            out.type_a
+                .push((uncertainty::type_a(&values).2, (n - 1) as f64));
             out.varied.extend(
                 leaves
                     .iter()
@@ -459,6 +460,7 @@ fn replica_value<'a>(
 struct Load<'a> {
     symbol: &'a str,
     u: f64,
+    nu: f64,
     slope: f64,
     intercept: f64,
 }
@@ -1591,21 +1593,21 @@ fn shared_loads<'q>(
         .iter()
         .map(|q| q.symbol.as_str())
         .filter_map(|m| {
-            let u = us
+            let (u, nu) = us
                 .get(m)
-                .map(|&(u, _)| u)
-                .filter(|u| u.is_finite() && *u > 0.0)?;
+                .copied()
+                .filter(|(u, _)| u.is_finite() && *u > 0.0)?;
             if !on_axes.contains(m) {
                 return None;
             }
-            shared_load(m, u, axes, inputs, warnings)
+            shared_load(m, (u, nu), axes, inputs, warnings)
         })
         .collect()
 }
 
 fn shared_load<'q>(
     m: &'q str,
-    u: f64,
+    (u, nu): (f64, f64),
     axes: &AxisFit,
     inputs: &PointInputs,
     warnings: &mut Vec<String>,
@@ -1636,39 +1638,87 @@ fn shared_load<'q>(
     Some(Load {
         symbol: m,
         u,
+        nu,
         slope,
         intercept,
     })
 }
 
-type LineFactors<'a> = Vec<Vec<(&'a str, f64)>>;
+struct Factor<'a> {
+    loads: Vec<(&'a str, f64)>,
+    nu: f64,
+    source: &'a str,
+}
+
+struct LineTotals {
+    u_slope: Option<f64>,
+    u_intercept: Option<f64>,
+    nu_slope: Option<f64>,
+    nu_intercept: Option<f64>,
+}
 
 fn line_factors<'q>(
     fit: &analysis::LinearRegression,
+    nu_fit: f64,
     loads: &[Load<'q>],
-) -> (LineFactors<'q>, Option<f64>, Option<f64>) {
+) -> (Vec<Factor<'q>>, LineTotals) {
     let mut line = vec![
-        vec![
-            ("slope", fit.u_slope),
-            ("intercept", -fit.mean_x * fit.u_slope),
-        ],
-        vec![("intercept", fit.u_mean_y)],
+        Factor {
+            loads: vec![
+                ("slope", fit.u_slope),
+                ("intercept", -fit.mean_x * fit.u_slope),
+            ],
+            nu: nu_fit,
+            source: "",
+        },
+        Factor {
+            loads: vec![("intercept", fit.u_mean_y)],
+            nu: nu_fit,
+            source: "",
+        },
     ];
-    let (mut u_slope, mut u_intercept) = (fit.u_slope, fit.u_intercept);
+    let mut slope_parts = vec![(fit.u_slope, nu_fit)];
+    let mut intercept_parts = vec![(fit.u_intercept, nu_fit)];
     for l in loads {
-        line.push(vec![
-            ("slope", l.slope * l.u),
-            ("intercept", l.intercept * l.u),
-            (l.symbol, l.u),
-        ]);
-        u_slope = uncertainty::combine(u_slope, l.slope * l.u);
-        u_intercept = uncertainty::combine(u_intercept, l.intercept * l.u);
+        line.push(Factor {
+            loads: vec![
+                ("slope", l.slope * l.u),
+                ("intercept", l.intercept * l.u),
+                (l.symbol, l.u),
+            ],
+            nu: l.nu,
+            source: l.symbol,
+        });
+        slope_parts.push((l.slope * l.u, l.nu));
+        intercept_parts.push((l.intercept * l.u, l.nu));
     }
-    if loads.is_empty() {
-        (line, None, None)
+    let total = |parts: &[(f64, f64)]| {
+        let u = parts[1..]
+            .iter()
+            .fold(parts[0].0, |u, &(c, _)| uncertainty::combine(u, c));
+        (
+            u,
+            uncertainty::nu_of(u, uncertainty::welch_satterthwaite(parts)),
+        )
+    };
+    let totals = if loads.is_empty() {
+        LineTotals {
+            u_slope: None,
+            u_intercept: None,
+            nu_slope: None,
+            nu_intercept: None,
+        }
     } else {
-        (line, Some(u_slope), Some(u_intercept))
-    }
+        let (u_slope, nu_slope) = total(&slope_parts);
+        let (u_intercept, nu_intercept) = total(&intercept_parts);
+        LineTotals {
+            u_slope: Some(u_slope),
+            u_intercept: Some(u_intercept),
+            nu_slope: Some(nu_slope),
+            nu_intercept: Some(nu_intercept),
+        }
+    };
+    (line, totals)
 }
 
 fn point_result_symbols(
@@ -1873,7 +1923,7 @@ struct AggregateInputs<'a> {
     formulas: &'a HashMap<&'a str, &'a Node>,
     exact: &'a HashMap<&'a str, f64>,
     us: &'a Us,
-    line: &'a [Vec<(&'a str, f64)>],
+    line: &'a [Factor<'a>],
     point_inputs: &'a PointInputs<'a>,
     coverage: f64,
 }
@@ -2039,10 +2089,13 @@ impl<'a> AggregateEnv<'a> {
             _ => leaf(s),
         };
         let mut propagated = propagate(tree, &deps, &leaf_b, inputs.line);
-        propagated.u = by_point
-            .type_a
+        let mut parts = by_point.type_a;
+        let u = parts
             .iter()
-            .fold(propagated.u, |u, &a| uncertainty::combine(u, a));
+            .fold(propagated.u, |u, &(a, _)| uncertainty::combine(u, a));
+        parts.push((propagated.u, propagated.nu));
+        propagated.u = u;
+        propagated.nu = uncertainty::nu_of(propagated.u, uncertainty::welch_satterthwaite(&parts));
         propagated
     }
 
@@ -2120,6 +2173,7 @@ impl<'a> AggregateEnv<'a> {
             u,
             u_expanded: uncertainty::expand(u, inputs.coverage),
             has_uncertainty: agg.has_uncertainty,
+            nu: uncertainty::nu_of(u, propagated.nu),
         })
     }
 
@@ -2252,7 +2306,8 @@ pub fn compute_regresion(
         compiled: &compiled_intermediates,
     };
     let loads = shared_loads(&shared, &us, &axes, &point_inputs, &mut warnings);
-    let (line, u_slope_total, u_intercept_total) = line_factors(&fit, &loads);
+    let nu_fit = points.len().saturating_sub(2) as f64;
+    let (line, totals) = line_factors(&fit, nu_fit, &loads);
     let (derived, result_trees) = derive_results(
         results,
         &allowed,
@@ -2378,8 +2433,12 @@ pub fn compute_regresion(
             intercept: fit.intercept,
             u_slope: fit.u_slope,
             u_intercept: fit.u_intercept,
-            u_slope_total,
-            u_intercept_total,
+            u_slope_total: totals.u_slope,
+            u_intercept_total: totals.u_intercept,
+            nu_slope: uncertainty::nu_of(fit.u_slope, nu_fit),
+            nu_intercept: uncertainty::nu_of(fit.u_intercept, nu_fit),
+            nu_slope_total: totals.nu_slope,
+            nu_intercept_total: totals.nu_intercept,
             shared: loads.iter().map(|l| l.symbol.to_string()).collect(),
             r_squared: fit.r_squared,
             u_points,
@@ -2536,7 +2595,7 @@ fn propagate(
     tree: &Node,
     formulas: &HashMap<&str, &Node>,
     leaf: &dyn Fn(&str) -> (f64, f64, f64),
-    factors: &[Vec<(&str, f64)>],
+    factors: &[Factor],
 ) -> Propagated {
     let (order, vars) = dependencies(tree, formulas);
     let leaves: Vec<(f64, f64, f64)> = vars.iter().map(|v| leaf(v)).collect();
@@ -2547,6 +2606,7 @@ fn propagate(
         .iter()
         .map(|factor| {
             factor
+                .loads
                 .iter()
                 .filter_map(|&(s, load)| Some((position(s)?, load)))
                 .collect()
@@ -2576,19 +2636,24 @@ fn propagate(
     } else {
         f64::NAN
     };
+    let mut sources: Vec<(&str, f64, f64)> = Vec::new();
+    for (loads, factor) in factor_loads.iter().zip(factors) {
+        let c = loads
+            .iter()
+            .map(|&(i, l)| uncertainty::unless_zero(outcome.d[i], l))
+            .sum::<f64>();
+        match sources.iter_mut().find(|(s, ..)| *s == factor.source) {
+            Some(entry) => entry.1 = uncertainty::combine(entry.1, c),
+            None => sources.push((factor.source, c, factor.nu)),
+        }
+    }
     let contributions: Vec<(f64, f64)> = outcome
         .d
         .iter()
         .zip(&us)
         .zip(&leaves)
         .map(|((&g, &u), l)| (uncertainty::unless_zero(g, u), l.2))
-        .chain(factor_loads.iter().map(|factor| {
-            let c = factor
-                .iter()
-                .map(|&(i, l)| uncertainty::unless_zero(outcome.d[i], l))
-                .sum::<f64>();
-            (c, f64::INFINITY)
-        }))
+        .chain(sources.iter().map(|&(_, c, nu)| (c, nu)))
         .collect();
     Propagated {
         value,
@@ -2603,7 +2668,7 @@ fn derive_results(
     allowed: &[String],
     means_by_symbol: &HashMap<String, f64>,
     u_by_symbol: &Us,
-    factors: &[Vec<(&str, f64)>],
+    factors: &[Factor],
     coverage: f64,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<(Vec<DerivedComputation>, CompiledResults)> {

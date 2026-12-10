@@ -34,7 +34,7 @@ fn golden_dir() -> PathBuf {
 fn strip_ids(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            for key in ["quantity_id", "instrument_id", "scale_id", "nu"] {
+            for key in ["quantity_id", "instrument_id", "scale_id"] {
                 map.remove(key);
             }
             map.values_mut().for_each(strip_ids);
