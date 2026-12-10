@@ -8028,3 +8028,46 @@ async fn the_compatibility_tests_each_determination() {
         assert_eq!((c.nu, c.compatible), (2.0, true));
     }
 }
+
+#[tokio::test]
+async fn the_compatibility_skips_what_the_comparison_table_does_not_show() {
+    let (pool, _dir) = setup().await;
+    let per = |symbol: &str| PracticeQuantity {
+        per_determination: true,
+        ..quantity(symbol)
+    };
+    let def = |y: PracticeQuantity, average: bool| crate::practices::PracticeDefinition {
+        quantities: vec![per("x"), y],
+        results: vec![PracticeResult {
+            unit: "cm".into(),
+            compare_with: "x".into(),
+            ..result("t", "y/10")
+        }],
+        determinations: Some(determinations(average)),
+        ..Default::default()
+    };
+    let replicas = |symbol: &str| MeasurementInput {
+        operator_replicas: Some(vec![vec![1.0, 1.2, 1.4]; 3]),
+        ..measurement(symbol, &[])
+    };
+    let common = analyze_definition(
+        &pool,
+        &def(quantity("y"), false),
+        &[replicas("x"), measurement("y", &[1.0, 1.0, 1.0])],
+    )
+    .await
+    .unwrap();
+    assert!(common.derived.iter().any(|d| d.symbol == "t"));
+    assert!(
+        common.compatibility.is_empty(),
+        "{:?}",
+        common.compatibility
+    );
+
+    let averaged = analyze_definition(&pool, &def(per("y"), true), &[replicas("x"), replicas("y")])
+        .await
+        .unwrap();
+    assert!(averaged.derived.iter().any(|d| d.symbol == "t_medio"));
+    let keys: Vec<&str> = averaged.compatibility.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["t#1", "t#2", "t#3"]);
+}

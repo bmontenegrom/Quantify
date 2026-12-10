@@ -984,29 +984,22 @@ pub async fn set_regression_formulas(
     Ok(result.rows_affected() > 0)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToleranceColumn {
-    Value,
-    Uncertainty,
-}
-
 pub async fn set_result_tolerance(
     pool: &SqlitePool,
     result_id: &str,
     practice_id: &str,
-    column: ToleranceColumn,
-    tolerance: Option<f64>,
+    tolerance: Option<Option<f64>>,
+    tolerance_u: Option<Option<f64>>,
 ) -> anyhow::Result<bool> {
-    let column = match column {
-        ToleranceColumn::Value => "tolerance",
-        ToleranceColumn::Uncertainty => "tolerance_u",
-    };
-    let result = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE practice_results SET {column} = ?2 WHERE id = ?1 AND practice_id = ?3"
-    )))
+    let result = sqlx::query(
+        "UPDATE practice_results SET          tolerance = CASE WHEN ?3 THEN ?4 ELSE tolerance END,          tolerance_u = CASE WHEN ?5 THEN ?6 ELSE tolerance_u END          WHERE id = ?1 AND practice_id = ?2",
+    )
     .bind(result_id)
-    .bind(tolerance)
     .bind(practice_id)
+    .bind(tolerance.is_some())
+    .bind(tolerance.flatten())
+    .bind(tolerance_u.is_some())
+    .bind(tolerance_u.flatten())
     .execute(pool)
     .await?;
     Ok(result.rows_affected() > 0)

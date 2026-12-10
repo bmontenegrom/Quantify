@@ -1032,12 +1032,12 @@ pub(super) struct AnalyzePreviewBody {
 async fn preview_definition(
     state: &SharedState,
     headers: &HeaderMap,
+    user: &db::AuthUser,
     id: &str,
     body: &AnalyzePreviewBody,
 ) -> Result<practices::PracticeDefinition, AppError> {
-    let user = current_user(state, headers).await?;
     if body.draft || body.submission_id.is_none() {
-        ensure_student_can_see(state, &user, id, &["publicada"]).await?;
+        ensure_student_can_see(state, user, id, &["publicada"]).await?;
     }
     if body.draft {
         require_staff(state, headers).await?;
@@ -1045,7 +1045,7 @@ async fn preview_definition(
     Ok(match &body.submission_id {
         _ if body.draft => load_definition(state, id).await?,
         Some(submission_id) => {
-            ensure_submission_access(state, &user, submission_id).await?;
+            ensure_submission_access(state, user, submission_id).await?;
             practices::submission_definition(&state.pool, submission_id)
                 .await?
                 .filter(|d| d.practice_id == id)
@@ -1067,12 +1067,13 @@ pub(super) async fn analyze_preview(
     Path(id): Path<String>,
     Json(body): Json<AnalyzePreviewBody>,
 ) -> Result<Json<computation::FormAnalysis>, AppError> {
-    let definition = preview_definition(&state, &headers, &id, &body).await?;
+    let user = current_user(&state, &headers).await?;
+    let definition = preview_definition(&state, &headers, &user, &id, &body).await?;
     let measurements = computation::with_fixed_values(&definition.quantities, &body.measurements);
     let mut analysis = computation::analyze_definition(&state.pool, &definition, &measurements)
         .await
         .map_err(AppError::from_domain_or_db)?;
-    if !current_user(&state, &headers).await?.role.is_staff() {
+    if !user.role.is_staff() {
         analysis.compatibility.clear();
     }
     Ok(Json(analysis))
@@ -1084,7 +1085,8 @@ pub(super) async fn live_values(
     Path(id): Path<String>,
     Json(body): Json<AnalyzePreviewBody>,
 ) -> Result<Json<Vec<Vec<computation::LiveValue>>>, AppError> {
-    let view = preview_definition(&state, &headers, &id, &body)
+    let user = current_user(&state, &headers).await?;
+    let view = preview_definition(&state, &headers, &user, &id, &body)
         .await?
         .point_view();
     let measurements = computation::with_fixed_values(&view.quantities, &body.measurements);
@@ -2599,20 +2601,18 @@ pub(super) async fn set_result_tolerance(
     require_manager(&state, &headers).await?;
     let keys = [
         (
-            practices::ToleranceColumn::Value,
             "tolerance",
             "La tolerancia",
             "tolerancia no puede ser negativa",
         ),
         (
-            practices::ToleranceColumn::Uncertainty,
             "tolerance_u",
             "La tolerancia de U",
             practices::TOLERANCE_U_ERROR,
         ),
     ];
-    let mut changes = Vec::new();
-    for (column, key, what, negative) in keys {
+    let mut changes = [None, None];
+    for ((key, what, negative), change) in keys.into_iter().zip(&mut changes) {
         let tolerance = match body.get(key) {
             None => continue,
             Some(serde_json::Value::Null) => None,
@@ -2627,19 +2627,18 @@ pub(super) async fn set_result_tolerance(
                 )))
             }
         };
-        changes.push((column, tolerance));
+        *change = Some(tolerance);
     }
-    if changes.is_empty() {
+    if changes == [None, None] {
         return Err(AppError::bad_request(
             "Falta la tolerancia (tolerance) o la tolerancia de U (tolerance_u).",
         ));
     }
-    for (column, tolerance) in changes {
-        if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, column, tolerance)
-            .await?
-        {
-            return Err(AppError::not_found("mensurando no encontrado"));
-        }
+    let [tolerance, tolerance_u] = changes;
+    if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, tolerance, tolerance_u)
+        .await?
+    {
+        return Err(AppError::not_found("mensurando no encontrado"));
     }
     Ok(Json(Health { status: "ok" }))
 }
