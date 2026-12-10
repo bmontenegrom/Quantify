@@ -7438,3 +7438,48 @@ fn aggregates_combine_replica_dispersion_with_welch_satterthwaite() {
     assert!(close(nu("first"), 1.0, 1e-9), "{}", nu("first"));
     assert_eq!(nu("exact"), f64::INFINITY);
 }
+
+#[test]
+fn an_exact_fit_has_infinite_degrees_of_freedom() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    for (px, py) in [
+        (&[0.0, 1.0][..], &[1.0, 3.0][..]),
+        (&[0.0, 1.0, 2.0][..], &[1.0, 3.0, 5.0][..]),
+    ] {
+        let measurements = vec![measurement("px", px), measurement("py", py)];
+        let a = reg(&quantities, &[], &[], "px", "py", &measurements).unwrap();
+        let r = a.regression.unwrap();
+        assert_eq!((r.u_slope, r.u_intercept), (0.0, 0.0));
+        assert_eq!(r.nu_slope, f64::INFINITY);
+        assert_eq!(r.nu_intercept, f64::INFINITY);
+    }
+}
+
+#[test]
+fn an_aggregate_combines_replica_dispersion_with_a_propagated_input() {
+    let mut c = quantity("c");
+    c.per_point = false;
+    let quantities = vec![quantity("px"), quantity("py"), c];
+    let measurements = vec![
+        MeasurementInput {
+            point_replicas: Some(vec![vec![0.9, 1.1], vec![1.9, 2.1], vec![2.8, 3.2]]),
+            ..measurement("px", &[])
+        },
+        measurement("py", &[2.0, 4.1, 5.9]),
+        measurement("c", &[9.0, 10.0, 11.0]),
+    ];
+    let a = with_aggregates(
+        &quantities,
+        &[],
+        &[aggregate("prod", "px_first * c")],
+        &HashMap::new(),
+        &measurements,
+    );
+    let g = a.aggregates.iter().find(|g| g.symbol == "prod").unwrap();
+    let (u_a, nu_a) = (1.0_f64, 1.0);
+    let (u_c, nu_c) = (1.0 / 3.0_f64.sqrt(), 2.0);
+    assert!(close(g.u, f64::hypot(u_a, u_c), 1e-12), "{}", g.u);
+    let expected = (u_a.powi(2) + u_c.powi(2)).powi(2) / (u_a.powi(4) / nu_a + u_c.powi(4) / nu_c);
+    assert!(close(expected, 32.0 / 19.0, 1e-12));
+    assert!(close(g.nu, expected, 1e-9), "{} vs {expected}", g.nu);
+}

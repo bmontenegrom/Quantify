@@ -2306,7 +2306,17 @@ pub fn compute_regresion(
         compiled: &compiled_intermediates,
     };
     let loads = shared_loads(&shared, &us, &axes, &point_inputs, &mut warnings);
-    let nu_fit = points.len().saturating_sub(2) as f64;
+    let nu_fit = match points.len() {
+        n if n > 2 => (n - 2) as f64,
+        _ => f64::NAN,
+    };
+    let fit_nu = |u: f64| {
+        if u == 0.0 {
+            f64::INFINITY
+        } else {
+            uncertainty::nu_of(u, nu_fit)
+        }
+    };
     let (line, totals) = line_factors(&fit, nu_fit, &loads);
     let (derived, result_trees) = derive_results(
         results,
@@ -2435,8 +2445,8 @@ pub fn compute_regresion(
             u_intercept: fit.u_intercept,
             u_slope_total: totals.u_slope,
             u_intercept_total: totals.u_intercept,
-            nu_slope: uncertainty::nu_of(fit.u_slope, nu_fit),
-            nu_intercept: uncertainty::nu_of(fit.u_intercept, nu_fit),
+            nu_slope: fit_nu(fit.u_slope),
+            nu_intercept: fit_nu(fit.u_intercept),
             nu_slope_total: totals.nu_slope,
             nu_intercept_total: totals.nu_intercept,
             shared: loads.iter().map(|l| l.symbol.to_string()).collect(),
