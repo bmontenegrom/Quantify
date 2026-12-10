@@ -156,3 +156,39 @@ test("una parte en t con la práctica en k no repite lo compartido y compara con
   assert.equal(mvt.match(/<tr>\s*<td class="directory-primary">/g).length, 1, mvt);
   assert.ok(mvt.includes("<td>1,00 ± 0,25</td>") && mvt.includes("<td>1,1 ± 0,4</td>"), mvt);
 });
+
+test("con una parte en t, un resultado compartido se compara con el alumno una sola vez y con la U de la práctica", async () => {
+  globalThis.window ??= { addEventListener() {}, location: { hash: "" } };
+  globalThis.document ??= new Proxy({}, { get: () => () => null });
+  globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+  const { state } = await import("../static/state.js");
+  const { renderAnalysis } = await import("../static/analysis.js");
+  const d0 = (u) => ({ symbol: "d0", unit: "m", formula: "x", value: 1.1, u_expanded: u, has_uncertainty: true, is_final: true });
+  const submission = {
+    id: 1,
+    entry_mode: "form",
+    student_results: [{ symbol: "d0", value: 1.2, u_expanded: 0.3 }, { symbol: "h", value: 2, u_expanded: 0.1 }],
+    analysis: {
+      k: 2,
+      quantities: [],
+      derived: [d0(0.3)],
+      parts: [{ title: "Parte A", analysis: { k: 2, confidence: 95, z: 1.96, quantities: [], derived: [d0(0.35), { ...d0(0.4), symbol: "h", value: 2 }] } }],
+    },
+  };
+  const definition = { results: [{ symbol: "d0", name: "d0", is_final: true }], parts: [{ id: "a", title: "Parte A" }] };
+  const target = { innerHTML: "", classList: { remove() {} }, querySelector: () => null, querySelectorAll: () => [] };
+  try {
+    state.user = { role: "estudiante" };
+    renderAnalysis(target, submission, false, definition);
+  } finally {
+    state.user = null;
+  }
+  const tables = target.innerHTML.split("<h3>Comparación: tus cálculos vs automático").slice(1).map((t) => t.slice(0, t.indexOf("</table>")));
+  const d0Rows = tables.filter((t) => t.includes("<strong>d<sub>0</sub></strong>") || t.includes("<strong>d0</strong>"));
+  assert.equal(d0Rows.length, 1, target.innerHTML);
+  assert.ok(d0Rows[0].startsWith(" — Datos compartidos"), d0Rows[0]);
+  assert.ok(d0Rows[0].includes("U (k = 2)") && d0Rows[0].includes("1,1 ± 0,3"), d0Rows[0]);
+  assert.ok(!d0Rows[0].includes("0,35") && !d0Rows[0].includes("0,4"), d0Rows[0]);
+  const partTable = tables.find((t) => t.startsWith(" — Parte A"));
+  assert.ok(partTable && partTable.includes("U (t, 95 %)") && !partTable.includes("1,1 ± "), partTable);
+});
