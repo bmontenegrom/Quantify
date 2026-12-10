@@ -1254,4 +1254,7 @@ test("analysisSections hereda el k del análisis en las partes que no lo traen",
   const [, a, b] = analysisSections({ k: 3, parts: [{ title: "A", analysis: {} }, { title: "B", analysis: { k: 1.5 } }] });
   assert.equal(a.analysis.k, 3);
   assert.equal(b.analysis.k, 1.5);
+  const [, c, d] = analysisSections({ k: 2, confidence: 95, parts: [{ title: "C", analysis: {} }, { title: "D", analysis: { k: 3 } }] });
+  assert.equal(c.analysis.confidence, 95);
+  assert.equal(d.analysis.confidence, undefined);
 });

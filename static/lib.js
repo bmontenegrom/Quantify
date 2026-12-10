@@ -671,7 +671,7 @@ export function analysisSections(analysis) {
   return [
     { title: "Datos compartidos", analysis },
     ...parts.map((p) => {
-      const part = p.analysis?.k == null && analysis.k != null ? { ...p.analysis, k: analysis.k } : p.analysis;
+      const part = p.analysis?.k == null && analysis.k != null ? { ...p.analysis, k: analysis.k, confidence: analysis.confidence } : p.analysis;
       if (![...(part?.quantities ?? []), ...(part?.derived ?? [])].some(isShared)) return { title: p.title, analysis: part };
       const own = (list) => (list ?? []).filter((x) => !isShared(x));
       return {
