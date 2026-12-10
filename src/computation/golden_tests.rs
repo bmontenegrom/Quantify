@@ -615,7 +615,7 @@ async fn golden_t_mode_by_hand() {
     assert!(
         p1.warnings
             .iter()
-            .all(|w| !w.contains("sin grados de libertad")),
+            .all(|w| !w.contains("grados de libertad para t")),
         "{:?}",
         p1.warnings
     );
@@ -759,7 +759,7 @@ async fn a_regression_part_with_t_shows_the_shared_quantities_with_t() {
     assert!(
         warnings
             .iter()
-            .all(|w| !w.contains("sin grados de libertad")),
+            .all(|w| !w.contains("grados de libertad para t")),
         "{warnings:?}"
     );
     let other = analysis

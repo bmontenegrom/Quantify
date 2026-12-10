@@ -252,9 +252,10 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     valor: 400), por práctica y por parte, con la misma herencia que k. Cada U (magnitudes,
     derivados, determinaciones, intermedias, por corrida, agregados y regresión, ajuste y total) es
     `t(ν_eff, p)·u_c` con `statrs` 0.19.1; con ν > 10⁵ se usa el cuantil normal y con ν indefinido
-    U = 2·u_c. El aviso «X: sin grados de libertad para t, U con k = 2» sale cuando ν queda indefinido
-    por el ajuste (por ejemplo, una regresión con 2 puntos); si falta un dato no sale, porque ese
-    caso ya tiene su propio aviso. El análisis trae
+    U = 2·u_c. Un solo aviso por análisis, «Sin grados de libertad para t (A, B, pendiente total):
+    U con k = 2.», lista los resultados cuyo ν queda indefinido por el ajuste (por ejemplo, una
+    regresión con 2 puntos); si falta un dato no sale, porque ese caso ya tiene su propio aviso.
+    El análisis trae
     `confidence` y `z` (cuantil normal) en modo t, y la regresión `u_slope_expanded`,
     `u_intercept_expanded` y sus `_total_expanded`; las barras de error usan `± z·u`. Si la
     cobertura de una parte difiere de la compartida, la parte trae las magnitudes y resultados

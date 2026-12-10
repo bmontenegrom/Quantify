@@ -7712,18 +7712,17 @@ fn a_result_without_degrees_of_freedom_falls_back_to_k_two_with_a_warning() {
         r.u_slope_total_expanded.unwrap(),
         2.0 * r.u_slope_total.unwrap()
     );
-    let warning = "m: sin grados de libertad para t, U con k = 2.";
+    let fallback: Vec<&String> = a
+        .warnings
+        .iter()
+        .filter(|w| w.contains("grados de libertad para t"))
+        .collect();
     assert_eq!(
-        a.warnings.iter().filter(|w| *w == warning).count(),
-        1,
+        fallback,
+        ["Sin grados de libertad para t (m, pendiente total, intercepto total): U con k = 2."],
         "{:?}",
         a.warnings
     );
-    assert!(a.warnings.iter().any(|w| w.starts_with("pendiente total:")));
-    assert!(a
-        .warnings
-        .iter()
-        .any(|w| w.starts_with("intercepto total:")));
 }
 
 #[test]
@@ -7846,7 +7845,7 @@ fn missing_data_does_not_add_the_t_fallback_warning() {
     assert!(
         a.warnings
             .iter()
-            .all(|w| !w.contains("sin grados de libertad")),
+            .all(|w| !w.contains("grados de libertad para t")),
         "{:?}",
         a.warnings
     );

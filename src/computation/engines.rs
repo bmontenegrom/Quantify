@@ -135,12 +135,30 @@ fn expanded(
     warnings: &mut Vec<String>,
 ) -> f64 {
     if fit_undefined && coverage.factor(nu).is_none() && u.is_finite() && u > 0.0 {
-        let w = format!("{symbol}: sin grados de libertad para t, U con k = 2.");
+        let w = format!("{symbol}{T_FALLBACK}");
         if !warnings.contains(&w) {
             warnings.push(w);
         }
     }
     expanded_quietly(coverage, u, nu)
+}
+
+const T_FALLBACK: &str = ": sin grados de libertad para t, U con k = 2.";
+
+fn merge_t_fallback_warnings(warnings: &mut Vec<String>) {
+    let Some(at) = warnings.iter().position(|w| w.ends_with(T_FALLBACK)) else {
+        return;
+    };
+    let symbols: Vec<&str> = warnings
+        .iter()
+        .filter_map(|w| w.strip_suffix(T_FALLBACK))
+        .collect();
+    let merged = format!(
+        "Sin grados de libertad para t ({}): U con k = 2.",
+        symbols.join(", ")
+    );
+    warnings.retain(|w| !w.ends_with(T_FALLBACK));
+    warnings.insert(at, merged);
 }
 
 fn point_uncertainties<'a>(
@@ -2493,6 +2511,25 @@ pub fn compute_regresion(
     env.endpoint_mismatch_warnings(&per_point, &mut warnings);
     let (nu_slope, nu_intercept) = (fit_nu(fit.u_slope), fit_nu(fit.u_intercept));
     let fit_undefined = nu_fit.is_nan();
+    let u_slope_total_expanded = totals.u_slope.map(|u| {
+        expanded(
+            coverage,
+            (u, totals.nu_slope.unwrap_or(f64::NAN)),
+            fit_undefined,
+            "pendiente total",
+            &mut warnings,
+        )
+    });
+    let u_intercept_total_expanded = totals.u_intercept.map(|u| {
+        expanded(
+            coverage,
+            (u, totals.nu_intercept.unwrap_or(f64::NAN)),
+            fit_undefined,
+            "intercepto total",
+            &mut warnings,
+        )
+    });
+    merge_t_fallback_warnings(&mut warnings);
 
     Ok(FormAnalysis {
         k: coverage.k(),
@@ -2505,38 +2542,10 @@ pub fn compute_regresion(
             intercept: fit.intercept,
             u_slope: fit.u_slope,
             u_intercept: fit.u_intercept,
-            u_slope_expanded: expanded(
-                coverage,
-                (fit.u_slope, nu_slope),
-                fit_undefined,
-                "pendiente",
-                &mut warnings,
-            ),
-            u_intercept_expanded: expanded(
-                coverage,
-                (fit.u_intercept, nu_intercept),
-                fit_undefined,
-                "intercepto",
-                &mut warnings,
-            ),
-            u_slope_total_expanded: totals.u_slope.map(|u| {
-                expanded(
-                    coverage,
-                    (u, totals.nu_slope.unwrap_or(f64::NAN)),
-                    fit_undefined,
-                    "pendiente total",
-                    &mut warnings,
-                )
-            }),
-            u_intercept_total_expanded: totals.u_intercept.map(|u| {
-                expanded(
-                    coverage,
-                    (u, totals.nu_intercept.unwrap_or(f64::NAN)),
-                    fit_undefined,
-                    "intercepto total",
-                    &mut warnings,
-                )
-            }),
+            u_slope_expanded: expanded_quietly(coverage, fit.u_slope, nu_slope),
+            u_intercept_expanded: expanded_quietly(coverage, fit.u_intercept, nu_intercept),
+            u_slope_total_expanded,
+            u_intercept_total_expanded,
             u_slope_total: totals.u_slope,
             u_intercept_total: totals.u_intercept,
             nu_slope,
