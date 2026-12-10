@@ -5466,6 +5466,17 @@ async fn a_manager_sets_student_t_and_the_parts_inherit_it() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert_eq!(
+        definition["parts"][0]["expansion"],
+        json!({ "mode": "t", "confidence": 99.0 })
+    );
+    let (status, body) = app
+        .post(&part_uri, &teacher, json!({ "expansion": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app
         .post(
             uri,
@@ -5478,9 +5489,9 @@ async fn a_manager_sets_student_t_and_the_parts_inherit_it() {
         .get("/practices/p1-partes/draft-changes", Some(&teacher))
         .await;
     let changes: Vec<String> = serde_json::from_value(draft["changes"].clone()).unwrap();
-    assert!(
-        changes.contains(&"Cambia la incertidumbre expandida (t 95 % → t 99 %)".to_string()),
-        "{changes:?}"
+    assert_eq!(
+        changes,
+        vec!["Cambia la incertidumbre expandida (t 95 % → t 99 %)".to_string()]
     );
     let (status, body) = app
         .post(
@@ -5495,7 +5506,8 @@ async fn a_manager_sets_student_t_and_the_parts_inherit_it() {
         .get("/practices/p1-partes/definition", Some(&teacher))
         .await;
     assert_eq!(
-        definition["parts"][0]["expansion"],
+        definition["expansion"],
         json!({ "mode": "t", "confidence": 99.0 })
     );
+    assert!(definition["parts"][0]["expansion"].is_null());
 }
