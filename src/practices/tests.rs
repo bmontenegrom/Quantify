@@ -4511,27 +4511,48 @@ async fn compatibility_settings_are_versioned_and_travel_in_templates() {
         .await
         .unwrap();
     assert_eq!(changes(pool.clone()).await.kind, DraftChangeKind::None);
+    let update = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(sql)
+                .bind(practice)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    update(
+        "UPDATE practice_results SET tolerance_u = 2.0 WHERE practice_id = ?1 AND symbol = 'g1'",
+    )
+    .await;
+    let cosmetic = changes(pool.clone()).await;
+    assert_eq!(cosmetic.kind, DraftChangeKind::Cosmetic);
+    assert_eq!(cosmetic.changes, ["Cambia la tolerancia de U de g1"]);
+
+    update("UPDATE practice_results SET tails = 'mayor' WHERE practice_id = ?1 AND symbol = 'g1'")
+        .await;
+    let tails = changes(pool.clone()).await;
+    assert_eq!(tails.kind, DraftChangeKind::Structural);
+    assert_eq!(
+        tails.changes,
+        ["Cambian las colas de g1", "Cambia la tolerancia de U de g1"]
+    );
+    update("UPDATE practice_results SET tails = 'dos' WHERE practice_id = ?1 AND symbol = 'g1'")
+        .await;
     set_compatibility(&pool, practice, Some(&Compatibility { alpha: 1.0 }))
         .await
         .unwrap();
-    sqlx::query(
-        "UPDATE practice_results SET tails = 'mayor', tolerance_u = 2.0 \
-         WHERE practice_id = ?1 AND symbol = 'g1'",
-    )
-    .bind(practice)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let cosmetic = changes(pool.clone()).await;
-    assert_eq!(cosmetic.kind, DraftChangeKind::Cosmetic);
+    let alpha = changes(pool.clone()).await;
+    assert_eq!(alpha.kind, DraftChangeKind::Structural);
     assert_eq!(
-        cosmetic.changes,
+        alpha.changes,
         [
             "Cambia la significación (5 % → 1 %)",
-            "Cambian las colas de g1",
             "Cambia la tolerancia de U de g1"
         ]
     );
+    update("UPDATE practice_results SET tails = 'mayor' WHERE practice_id = ?1 AND symbol = 'g1'")
+        .await;
 
     sqlx::query(
         "UPDATE practice_results SET formula = '2*L', tolerance = 3.0 \

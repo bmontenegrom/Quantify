@@ -1069,9 +1069,12 @@ pub(super) async fn analyze_preview(
 ) -> Result<Json<computation::FormAnalysis>, AppError> {
     let definition = preview_definition(&state, &headers, &id, &body).await?;
     let measurements = computation::with_fixed_values(&definition.quantities, &body.measurements);
-    let analysis = computation::analyze_definition(&state.pool, &definition, &measurements)
+    let mut analysis = computation::analyze_definition(&state.pool, &definition, &measurements)
         .await
         .map_err(AppError::from_domain_or_db)?;
+    if !current_user(&state, &headers).await?.role.is_staff() {
+        analysis.compatibility.clear();
+    }
     Ok(Json(analysis))
 }
 

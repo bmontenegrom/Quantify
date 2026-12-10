@@ -5529,6 +5529,14 @@ async fn a_manager_sets_the_significance_tails_and_u_tolerance() {
         assert!(status.is_client_error(), "{alpha}: {body}");
     }
     let (status, body) = app
+        .post(
+            uri,
+            &teacher,
+            json!({ "compatibility": { "alpha": 5, "alhpa": 1 } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = app
         .post(uri, &teacher, json!({ "compatibility": { "alpha": 3 } }))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -5695,4 +5703,77 @@ async fn a_manager_sets_the_significance_tails_and_u_tolerance() {
         .get("/practices/p1-partes/definition", Some(&teacher))
         .await;
     assert!(definition["compatibility"].is_null());
+}
+
+#[tokio::test]
+async fn only_staff_see_the_compatibility_verdict() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    let section = definition["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["quantities"].as_array().unwrap().contains(&json!("T1")))
+        .unwrap()["id"]
+        .clone();
+    let (status, body) = app
+        .post(
+            "/practices/p1-partes/results",
+            &teacher,
+            json!({ "symbol": "T_t", "name": "T teórico", "unit": "s", "formula": "5", "compare_with": "T1", "section_id": section }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, draft) = app
+        .get("/practices/p1-partes/draft-changes", Some(&teacher))
+        .await;
+    let (status, body) = app
+        .post(
+            "/practices/p1-partes/versions",
+            &teacher,
+            json!({ "expected_fingerprint": draft["fingerprint"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let student = app.login(STUDENT).await;
+    let (status, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &teacher,
+            json!({ "status": "aprobada", "score": 9.0, "teacher_comment": "", "results_visible": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let preview = json!({
+        "measurements": measurements_input(&created["measurements"]),
+        "submission_id": id,
+    });
+    for (session, staff) in [(&teacher, true), (&student, false)] {
+        let (status, detail) = app.get(&format!("/submissions/{id}"), Some(session)).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert!(detail["analysis"].is_object(), "{detail}");
+        assert_eq!(
+            detail["analysis"].get("compatibility").is_some(),
+            staff,
+            "{detail}"
+        );
+        let (status, analysis) = app
+            .post(
+                "/practices/p1-partes/analyze-preview",
+                session,
+                preview.clone(),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{analysis}");
+        assert_eq!(analysis.get("compatibility").is_some(), staff, "{analysis}");
+    }
 }

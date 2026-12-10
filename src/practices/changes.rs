@@ -5,7 +5,7 @@ use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const COSMETIC_KEYS: [&str; 13] = [
+const COSMETIC_KEYS: [&str; 11] = [
     "description",
     "name",
     "title",
@@ -16,9 +16,7 @@ const COSMETIC_KEYS: [&str; 13] = [
     "input_widget",
     "compare_with",
     "show_live",
-    "tails",
     "tolerance_u",
-    "compatibility",
 ];
 const VOLATILE_KEYS: [&str; 3] = ["status", "current_version", "position"];
 const FREELY_ORDERED: [&str; 5] = [
@@ -250,7 +248,7 @@ fn diff_items<T: Serialize>(
     key: impl Fn(&T) -> Item,
     changes: &mut Vec<String>,
 ) -> anyhow::Result<()> {
-    let ignored = [COSMETIC_KEYS.as_slice(), &["position"]].concat();
+    let ignored = [COSMETIC_KEYS.as_slice(), &["position", "tails"]].concat();
     let old: Vec<(Item, &T)> = before.iter().map(|x| (key(x), x)).collect();
     let new: Vec<Item> = after.iter().map(&key).collect();
     for (item, value) in new.iter().zip(after) {

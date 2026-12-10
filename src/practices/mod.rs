@@ -259,6 +259,7 @@ pub const DEFAULT_ALPHA: f64 = 5.0;
 pub const ALPHAS: [f64; 3] = [1.0, 5.0, 10.0];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Compatibility {
     pub alpha: f64,
 }

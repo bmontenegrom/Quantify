@@ -64,6 +64,11 @@ fn gate_analysis(
         submission.analysis = serde_json::Value::Null;
         submission.result_tolerances.clear();
     }
+    if !user.role.is_staff() {
+        if let Some(analysis) = submission.analysis.as_object_mut() {
+            analysis.remove("compatibility");
+        }
+    }
     submission
 }
 

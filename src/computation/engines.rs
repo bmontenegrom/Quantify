@@ -3046,14 +3046,7 @@ fn compatibilities(
     };
     let mut out = std::collections::BTreeMap::new();
     for (symbol, comparison) in &comparisons {
-        let theoretical = analyses.iter().find_map(|a| {
-            derived_of(&a.derived, symbol).or_else(|| {
-                a.aggregates
-                    .iter()
-                    .find(|g| g.symbol == *symbol)
-                    .map(|g| (g.value, g.u, g.nu))
-            })
-        });
+        let theoretical = analyses.iter().find_map(|a| derived_of(&a.derived, symbol));
         out.extend(
             test(symbol, shared_quantity(&comparison.with), theoretical)
                 .map(|c| (symbol.clone(), c)),
