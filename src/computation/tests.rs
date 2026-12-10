@@ -7945,6 +7945,10 @@ async fn the_analysis_tests_the_compatibility_of_each_comparison() {
     );
     let json = serde_json::to_value(&a).unwrap();
     assert_eq!(json["compatibility"]["t"]["nu"], 2.0);
+    assert_eq!(
+        (c.with.as_str(), &json["compatibility"]["t"]["with"]),
+        ("x", &serde_json::json!("x"))
+    );
 
     let def = crate::practices::PracticeDefinition {
         results: vec![result("t", "1")],

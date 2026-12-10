@@ -1176,14 +1176,26 @@ async fn result_tolerances_for(
     submission_id: &str,
     column: &str,
 ) -> anyhow::Result<HashMap<String, f64>> {
-    Ok(sqlx::query_as::<_, (String, f64)>(sqlx::AssertSqlSafe(format!(
-        "SELECT json_extract(r.value, '$.symbol'), json_extract(r.value, '$.{column}')          FROM submissions s JOIN practices p ON p.id = s.practice_id          JOIN practice_versions v ON v.id = COALESCE(s.practice_version_id, p.current_version_id),          json_each(v.definition_json, '$.results') r          WHERE s.id = ?1 AND json_extract(r.value, '$.{column}') IS NOT NULL          UNION ALL          SELECT pr.symbol, pr.{column} FROM submissions s          JOIN practices p ON p.id = s.practice_id          JOIN practice_results pr ON pr.practice_id = s.practice_id          WHERE s.id = ?1 AND pr.{column} IS NOT NULL          AND COALESCE(s.practice_version_id, p.current_version_id) IS NULL"
-    )))
-    .bind(submission_id)
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .collect())
+    Ok(
+        sqlx::query_as::<_, (String, f64)>(sqlx::AssertSqlSafe(format!(
+            "SELECT json_extract(r.value, '$.symbol'), json_extract(r.value, '$.{column}') \
+         FROM submissions s JOIN practices p ON p.id = s.practice_id \
+         JOIN practice_versions v ON v.id = COALESCE(s.practice_version_id, p.current_version_id), \
+         json_each(v.definition_json, '$.results') r \
+         WHERE s.id = ?1 AND json_extract(r.value, '$.{column}') IS NOT NULL \
+         UNION ALL \
+         SELECT pr.symbol, pr.{column} FROM submissions s \
+         JOIN practices p ON p.id = s.practice_id \
+         JOIN practice_results pr ON pr.practice_id = s.practice_id \
+         WHERE s.id = ?1 AND pr.{column} IS NOT NULL \
+         AND COALESCE(s.practice_version_id, p.current_version_id) IS NULL"
+        )))
+        .bind(submission_id)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect(),
+    )
 }
 
 pub async fn measurements_for(

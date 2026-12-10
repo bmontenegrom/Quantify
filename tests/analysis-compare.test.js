@@ -228,8 +228,8 @@ test("medido vs teórico: el veredicto de compatibilidad solo lo ve quien revisa
   ];
   const pairs = new Map([["I_t", { with: "I", factor: 1 }], ["J_t", { with: "I", factor: 1 }]]);
   const compatibility = {
-    I_t: { statistic: -0.894, critical: 2.776, nu: 4, tails: "dos", alpha: 5, compatible: true },
-    J_t: { statistic: 3.2, critical: 1.645, tails: "mayor", alpha: 5, compatible: false },
+    I_t: { statistic: -0.894, critical: 2.776, nu: 4, tails: "dos", alpha: 5, compatible: true, with: "I" },
+    J_t: { statistic: 3.2, critical: 1.645, tails: "mayor", alpha: 5, compatible: false, with: "I" },
   };
   const det = { k: 2, quantities, derived: [], determinations: [{ label: "D1", quantities: [], derived: [derived[0]] }] };
   try {
@@ -242,6 +242,7 @@ test("medido vs teórico: el veredicto de compatibilidad solo lo ve quien revisa
     const defined = measuredVsTheoreticalMarkup(quantities, derived.slice(0, 1), pairs, undefined, compatibility);
     assert.ok(defined.includes("α = 5 %, dos colas; t = Δ/√(u₁² + u₂²)</p>"), defined);
     assert.ok(!measuredVsTheoreticalMarkup(quantities, derived, pairs).includes("Veredicto"));
+    assert.ok(!measuredVsTheoreticalMarkup(quantities, derived, pairs, undefined, { I_t: { ...compatibility.I_t, with: "K" } }).includes("Veredicto"));
     const perDet = formAnalysisMarkup({ ...det, compatibility: { "I_t#1": compatibility.I_t } }, pairs);
     assert.ok(perDet.includes("verdict-pass"), perDet);
     assert.ok(!formAnalysisMarkup({ ...det, compatibility: { I_t: compatibility.I_t } }, pairs).includes("Veredicto"));

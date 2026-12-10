@@ -757,7 +757,7 @@ export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Ma
       dValuePct: relPct(ev, d.value),
       dU: eu == null || d.u_expanded == null || !Number.isFinite(eu) ? null : eu - d.u_expanded,
       dUPct: relPct(eu, d.u_expanded),
-      compatibility: compatibility?.[d.symbol + suffix] ?? null,
+      compatibility: [compatibility?.[d.symbol + suffix]].find((c) => c?.with === pair.with) ?? null,
     });
     return rows;
   }, []);

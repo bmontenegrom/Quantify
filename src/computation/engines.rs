@@ -3031,6 +3031,10 @@ fn set_compatibilities(
             tails,
             alpha,
         )
+        .map(|c| crate::uncertainty::Compatibility {
+            with: comparison.with.clone(),
+            ..c
+        })
     };
     let section = |a: &FormAnalysis,
                    measured: Vec<&QuantityComputation>,

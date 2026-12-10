@@ -421,7 +421,7 @@ export function renderPracticesPage() {
         : renderAnalysisKindForm(practice, def)}
       ${!def?.parts?.length && statistical ? determinationsFormHtml(def, null, def?.determinations) : ""}
       ${expansionFormHtml(def, null)}
-      ${compatibilityFormHtml(def)}
+      ${hasCompatibilityTest(def) ? compatibilityFormHtml(def) : ""}
     </section>
 
     ${renderLayoutSection(practice, def)}
@@ -1318,6 +1318,11 @@ function expansionFormHtml(def, part) {
 
 const ALPHAS = [1, 5, 10];
 const TAILS = [["dos", "Dos colas"], ["mayor", "Medido mayor"], ["menor", "Medido menor"]];
+
+function hasCompatibilityTest(def) {
+  const kinds = [def?.analysis_kind, ...(def?.parts ?? []).map((p) => p.effective_kind)];
+  return (def?.results ?? []).some((r) => r.compare_with) && kinds.some((k) => k !== "regresion_lineal");
+}
 
 function compatibilityFormHtml(def) {
   const alpha = def?.compatibility?.alpha ?? 5;

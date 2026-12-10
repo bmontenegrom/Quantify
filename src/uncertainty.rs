@@ -342,6 +342,8 @@ pub struct Compatibility {
     pub tails: String,
     pub alpha: f64,
     pub compatible: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub with: String,
 }
 
 /// Prueba t de compatibilidad de `delta` (medido − teórico) con u estándar, ν de Welch–Satterthwaite y colas `dos`, `mayor` o `menor`.
@@ -395,6 +397,7 @@ pub fn compatibility(
         tails: tails.to_string(),
         alpha,
         compatible,
+        with: String::new(),
     })
 }
 

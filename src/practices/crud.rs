@@ -992,7 +992,10 @@ pub async fn set_result_tolerance(
     tolerance_u: Option<Option<f64>>,
 ) -> anyhow::Result<bool> {
     let result = sqlx::query(
-        "UPDATE practice_results SET          tolerance = CASE WHEN ?3 THEN ?4 ELSE tolerance END,          tolerance_u = CASE WHEN ?5 THEN ?6 ELSE tolerance_u END          WHERE id = ?1 AND practice_id = ?2",
+        "UPDATE practice_results SET \
+         tolerance = CASE WHEN ?3 THEN ?4 ELSE tolerance END, \
+         tolerance_u = CASE WHEN ?5 THEN ?6 ELSE tolerance_u END \
+         WHERE id = ?1 AND practice_id = ?2",
     )
     .bind(result_id)
     .bind(practice_id)
