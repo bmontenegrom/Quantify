@@ -2518,7 +2518,7 @@ pub fn compute_regresion_weighted(
             )?;
             let (fit, chi_squared) =
                 analysis::weighted_linear_regression("x", "y", &points, &u_y).ok_or_else(no_fit)?;
-            let weights: Vec<f64> = u_y.iter().map(|u| 1.0 / (u * u)).collect();
+            let weights = analysis::relative_weights(&u_y);
             (fit, Some(weights), chi_squared)
         }
     };

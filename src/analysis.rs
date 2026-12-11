@@ -298,7 +298,11 @@ pub fn weighted_linear_regression(
     {
         return None;
     }
-    let w: Vec<f64> = u_y.iter().map(|u| 1.0 / (u * u)).collect();
+    let w = relative_weights(u_y);
+    if w.iter().any(|w| !(w.is_finite() && *w > 0.0)) {
+        return None;
+    }
+    let u_min = u_y.iter().copied().fold(f64::INFINITY, f64::min);
     let sum_w = w.iter().sum::<f64>();
     let weighted_mean = |f: fn(&(f64, f64)) -> f64| {
         points.iter().zip(&w).map(|(p, w)| w * f(p)).sum::<f64>() / sum_w
@@ -318,15 +322,21 @@ pub fn weighted_linear_regression(
     }
     let slope = weighted_sum(&|x, y| (x - mean_x) * (y - mean_y)) / ss_xx;
     let intercept = mean_y - slope * mean_x;
-    let chi_squared = weighted_sum(&|x, y| (y - mean_y - slope * (x - mean_x)).powi(2));
+    let residual = |x: f64, y: f64| y - mean_y - slope * (x - mean_x);
+    let chi_squared = points
+        .iter()
+        .zip(u_y)
+        .map(|(&(x, y), u)| (residual(x, y) / u).powi(2))
+        .sum::<f64>();
+    let ss_res = weighted_sum(&|x, y| residual(x, y).powi(2));
     let ss_tot = weighted_sum(&|_, y| (y - mean_y).powi(2));
     let r_squared = if ss_tot == 0.0 {
         1.0
     } else {
-        1.0 - chi_squared / ss_tot
+        1.0 - ss_res / ss_tot
     };
-    let u_slope = 1.0 / ss_xx.sqrt();
-    let u_mean_y = 1.0 / sum_w.sqrt();
+    let u_slope = u_min / ss_xx.sqrt();
+    let u_mean_y = u_min / sum_w.sqrt();
     let fit = LinearRegression {
         x_column: x_name.to_string(),
         y_column: y_name.to_string(),
@@ -338,7 +348,28 @@ pub fn weighted_linear_regression(
         mean_x,
         u_mean_y,
     };
-    Some((fit, (points.len() > 2).then_some(chi_squared)))
+    let finite = [
+        slope,
+        intercept,
+        r_squared,
+        chi_squared,
+        u_slope,
+        fit.u_intercept,
+    ]
+    .iter()
+    .all(|v| v.is_finite());
+    finite.then_some((fit, (points.len() > 2).then_some(chi_squared)))
+}
+
+/// Pesos 1/u² relativos a la u más chica (w = (u_min/u)²), para no desbordar con u extremas.
+///
+/// ```
+/// let w = quantify::analysis::relative_weights(&[1e-160, 2e-160]);
+/// assert_eq!(w, vec![1.0, 0.25]);
+/// ```
+pub fn relative_weights(u: &[f64]) -> Vec<f64> {
+    let u_min = u.iter().copied().fold(f64::INFINITY, f64::min);
+    u.iter().map(|u| (u_min / u).powi(2)).collect()
 }
 
 /// Como `line_sensitivity`, pero para el ajuste ponderado con pesos fijos `w`.
@@ -504,6 +535,24 @@ mod tests {
         assert!(weighted_linear_regression("x", "y", &points, &[f64::NAN, 1.0]).is_none());
         let (_, chi2) = weighted_linear_regression("x", "y", &points, &[1.0, 1.0]).unwrap();
         assert!(chi2.is_none());
+    }
+
+    #[test]
+    fn weighted_fit_survives_extreme_but_finite_u() {
+        let points = [(0.0, 1.0), (1.0, 3.0), (2.0, 5.0)];
+        let (unit, _) = weighted_linear_regression("x", "y", &points, &[1.0, 1.0, 2.0]).unwrap();
+        for scale in [1e-160, 1e160] {
+            let u_y = [scale, scale, 2.0 * scale];
+            let (fit, chi2) = weighted_linear_regression("x", "y", &points, &u_y).unwrap();
+            assert!((fit.slope - unit.slope).abs() < 1e-12);
+            assert!((fit.intercept - unit.intercept).abs() < 1e-12);
+            assert!((fit.u_slope / scale - unit.u_slope).abs() < 1e-12);
+            assert!((fit.u_intercept / scale - unit.u_intercept).abs() < 1e-12);
+            assert!(chi2.unwrap().is_finite());
+        }
+        let off = [(0.0, 1.0), (1.0, 3.0), (2.0, 5.5)];
+        assert!(weighted_linear_regression("x", "y", &off, &[1e-160; 3]).is_none());
+        assert!(weighted_linear_regression("x", "y", &points, &[1e-200, 1e200, 1.0]).is_none());
     }
 
     #[test]
