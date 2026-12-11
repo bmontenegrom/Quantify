@@ -23,6 +23,7 @@ pub struct ListedReference {
     pub result_symbol: String,
     pub result_name: String,
     pub result_unit: String,
+    pub orphan: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,10 +79,18 @@ pub async fn list_references(
     };
     let references = sqlx::query_as::<_, ListedReference>(sqlx::AssertSqlSafe(format!(
         "SELECT rv.id, rv.result_id, rv.group_id, rv.subgroup_number, rv.value, rv.u_expanded, \
-         rv.k, pr.symbol AS result_symbol, pr.name AS result_name, pr.unit AS result_unit \
-         FROM reference_values rv JOIN ({}) pr ON pr.id = rv.result_id \
+         rv.k, COALESCE(pr.symbol, json_extract(old.value, '$.symbol'), rv.result_id) \
+         AS result_symbol, COALESCE(pr.name, json_extract(old.value, '$.name'), rv.result_id) \
+         AS result_name, COALESCE(pr.unit, json_extract(old.value, '$.unit'), '') AS result_unit, \
+         pr.id IS NULL AS orphan \
+         FROM reference_values rv LEFT JOIN ({}) pr ON pr.id = rv.result_id \
+         LEFT JOIN lab_groups g ON g.id = rv.group_id \
+         LEFT JOIN json_each((SELECT jv.definition_json FROM practice_versions jv, \
+         json_each(jv.definition_json, '$.results') jr WHERE jv.practice_id = ?2 \
+         AND json_extract(jr.value, '$.id') = rv.result_id ORDER BY jv.number DESC LIMIT 1), \
+         '$.results') old ON pr.id IS NULL AND json_extract(old.value, '$.id') = rv.result_id \
          WHERE rv.course_id = ?1 AND rv.practice_id = ?2 \
-         ORDER BY pr.symbol, rv.group_id IS NOT NULL, rv.group_id, rv.subgroup_number",
+         ORDER BY result_symbol, rv.group_id IS NOT NULL, g.name, rv.subgroup_number",
         practice_results_sql("?2")
     )))
     .bind(course_id)

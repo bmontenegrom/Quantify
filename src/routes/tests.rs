@@ -6134,6 +6134,48 @@ async fn reference_values_follow_their_result_and_need_an_enabled_practice() {
     .execute(&app.pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO practice_versions (id, practice_id, number, definition_json, published_at) \
+         VALUES ('vieja', 'p1-partes', -1, ?1, '2026-01-01T00:00:00Z')",
+    )
+    .bind(
+        json!({ "results": [{ "id": "viejo", "symbol": "V", "name": "Viejo", "unit": "m" }] })
+            .to_string(),
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO reference_values (id, course_id, practice_id, result_id, value) \
+         VALUES ('de-version-vieja', ?1, 'p1-partes', 'viejo', 2)",
+    )
+    .bind(&course)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (_, body) = app.get(&url, Some(&teacher)).await;
+    let listed = body["references"].as_array().unwrap();
+    assert_eq!(listed.len(), 4, "{body}");
+    let orphan = |id: &str| listed.iter().find(|r| r["id"] == id).unwrap();
+    assert_eq!(orphan("huerfana")["orphan"], true);
+    assert_eq!(orphan("huerfana")["result_symbol"], "fantasma");
+    assert_eq!(orphan("huerfana")["result_unit"], "");
+    let old = orphan("de-version-vieja");
+    assert_eq!(
+        (&old["orphan"], &old["result_symbol"]),
+        (&json!(true), &json!("V"))
+    );
+    assert_eq!(
+        (&old["result_name"], &old["result_unit"]),
+        (&json!("Viejo"), &json!("m"))
+    );
+    assert_eq!(orphan(q_reference["id"].as_str().unwrap())["orphan"], false);
+    for id in ["huerfana", "de-version-vieja"] {
+        assert_eq!(
+            app.delete(&format!("{url}/{id}"), &teacher).await.0,
+            StatusCode::OK
+        );
+    }
     let (_, body) = app.get(&url, Some(&teacher)).await;
     assert_eq!(body["references"].as_array().unwrap().len(), 2);
 
