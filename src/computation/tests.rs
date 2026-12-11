@@ -8430,57 +8430,22 @@ fn weighted_regression_needs_u_of_y_in_every_point() {
 }
 
 #[test]
-fn weighted_regression_weighs_with_the_u_of_a_per_point_given_quantity() {
-    let ys = [2.0, 40.0, 61.0, 79.0];
-    let g = PracticeQuantity {
-        is_given: true,
-        given_k: 2.0,
-        ..quantity("g")
-    };
-    let given = MeasurementInput {
-        given_u: Some(3.0),
-        ..measurement("g", &[1.0, 2.0, 3.0, 4.0])
-    };
-    let a = weighted_reg(&ys, true, Some((g.clone(), given.clone())), "py + g").unwrap();
-    let reg = a.regression.as_ref().unwrap();
-    assert!(reg.weighted, "{:?}", a.warnings);
-    assert!(reg.shared.is_empty(), "{:?}", reg.shared);
-    let u_y: Vec<f64> = weighted_u_y(&ys).iter().map(|u| u.hypot(1.5)).collect();
-    let (fit, _) =
-        crate::analysis::weighted_linear_regression("x", "y", &reg.points, &u_y).unwrap();
-    assert!(close(reg.slope, fit.slope, 1e-12));
-    assert!(close(reg.u_slope, fit.u_slope, 1e-12));
-    assert_eq!(reg.u_slope_total, None);
-
-    let plain = compute_regresion(
-        &[
-            quantity("px"),
-            PracticeQuantity {
-                unit: "A".into(),
-                ..quantity("py")
-            },
-            g,
+fn weighted_regression_with_y_from_a_given_quantity_only_falls_back_to_the_plain_fit() {
+    let a = weighted_with(
+        vec![
+            (quantity("px"), measurement("px", &[1.0, 2.0, 3.0, 4.0])),
+            given_per_point("h", &[5.0, 6.0, 7.0, 8.0], Some(3.0)),
         ],
         &[],
-        &[],
-        &[],
-        &[],
-        &[("s1".to_string(), fab_scale())].into(),
         "px",
-        "py + g",
-        &[
-            measurement("px", &[1.0, 2.0, 3.0, 4.0]),
-            MeasurementInput {
-                instrument_id: Some("i1".into()),
-                scale_id: Some("s1".into()),
-                ..measurement("py", &ys)
-            },
-            given,
-        ],
-        crate::uncertainty::DEFAULT_K,
-    )
-    .unwrap();
-    assert_eq!(plain.regression.unwrap().shared, vec!["g".to_string()]);
+        "h",
+    );
+    assert_plain_fallback(
+        a,
+        &[5.0, 6.0, 7.0, 8.0],
+        "h",
+        "No se pudo hacer el ajuste ponderado: en el punto 1 la incertidumbre de y vale 0 (sin instrumento, réplicas iguales o la fórmula del eje y no cambia ahí). Se muestra el ajuste común.",
+    );
 }
 
 #[test]
@@ -8907,4 +8872,158 @@ async fn export_and_import_keep_the_regression_only_where_there_is_a_regression(
     let def = import(template).await;
     assert!(def.regression.is_none());
     assert!(def.parts.iter().all(|p| p.regression.is_none()));
+}
+
+fn instrumented(symbol: &str, values: &[f64]) -> (PracticeQuantity, MeasurementInput) {
+    (
+        PracticeQuantity {
+            unit: "A".into(),
+            ..quantity(symbol)
+        },
+        MeasurementInput {
+            instrument_id: Some("i1".into()),
+            scale_id: Some("s1".into()),
+            ..measurement(symbol, values)
+        },
+    )
+}
+
+fn given_per_point(
+    symbol: &str,
+    values: &[f64],
+    u: Option<f64>,
+) -> (PracticeQuantity, MeasurementInput) {
+    (
+        PracticeQuantity {
+            is_given: true,
+            given_k: 2.0,
+            ..quantity(symbol)
+        },
+        MeasurementInput {
+            given_u: u,
+            ..measurement(symbol, values)
+        },
+    )
+}
+
+fn weighted_with(
+    inputs: Vec<(PracticeQuantity, MeasurementInput)>,
+    results: &[PracticeResult],
+    x: &str,
+    y: &str,
+) -> FormAnalysis {
+    let (quantities, measurements): (Vec<_>, Vec<_>) = inputs.into_iter().unzip();
+    compute_regresion_weighted(
+        &quantities,
+        &[],
+        results,
+        &[],
+        &[],
+        &[("s1".to_string(), fab_scale())].into(),
+        x,
+        y,
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+        true,
+        5.0,
+    )
+    .unwrap()
+}
+
+fn u_a(value: f64) -> f64 {
+    type_b_in(&fab_scale(), "A", value).0
+}
+
+#[test]
+fn weighted_regression_weighs_only_with_u_of_py_and_keeps_the_given_quantity_as_shared() {
+    let (px, py, g) = (
+        [1.0, 2.0, 3.0, 4.0],
+        [2.0, 4.1, 5.9, 8.2],
+        [2.0, 5.0, 7.0, 9.0],
+    );
+    let a = weighted_with(
+        vec![
+            (quantity("px"), measurement("px", &px)),
+            instrumented("py", &py),
+            given_per_point("g", &g, Some(0.4)),
+        ],
+        &[],
+        "px",
+        "py*g",
+    );
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted, "{:?}", a.warnings);
+    let points: Vec<(f64, f64)> = (0..4).map(|i| (px[i], py[i] * g[0])).collect();
+    assert_eq!(reg.points, points);
+    let u_y: Vec<f64> = (0..4).map(|i| g[0] * u_a(py[i])).collect();
+    let (fit, _) = crate::analysis::weighted_linear_regression("x", "y", &points, &u_y).unwrap();
+    assert!(
+        close(reg.slope, fit.slope, 1e-12),
+        "{} {}",
+        reg.slope,
+        fit.slope
+    );
+    assert!(close(reg.u_slope, fit.u_slope, 1e-12));
+    assert_eq!(reg.shared, vec!["g".to_string()]);
+    let expected = reg.u_slope.hypot(reg.slope / g[0] * 0.2);
+    assert!(close(reg.u_slope_total.unwrap(), expected, 1e-9));
+}
+
+#[test]
+fn weighted_regression_treats_what_the_x_axis_uses_as_exact() {
+    let (h, v) = ([1.0, 2.0, 3.0, 4.0], [3.0, 4.5, 5.4, 6.1]);
+    let a = weighted_with(
+        vec![instrumented("h", &h), instrumented("v", &v)],
+        &[],
+        "h",
+        "v*v/h",
+    );
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted, "{:?}", a.warnings);
+    let points: Vec<(f64, f64)> = (0..4).map(|i| (h[i], v[i] * v[i] / h[i])).collect();
+    let u_y: Vec<f64> = (0..4).map(|i| 2.0 * v[i] / h[i] * u_a(v[i])).collect();
+    let (fit, _) = crate::analysis::weighted_linear_regression("x", "y", &points, &u_y).unwrap();
+    assert!(close(reg.slope, fit.slope, 1e-12));
+    assert!(close(reg.u_slope, fit.u_slope, 1e-12));
+}
+
+#[test]
+fn a_result_with_a_given_quantity_keeps_its_correlation_with_the_slope() {
+    let py = [2.0, 4.1, 5.9, 8.2];
+    let a = weighted_with(
+        vec![
+            (quantity("px"), measurement("px", &[1.0, 2.0, 3.0, 4.0])),
+            instrumented("py", &py),
+            given_per_point("g", &[2.0, 2.0, 2.0, 2.0], Some(0.4)),
+        ],
+        &[result("R", "slope*g")],
+        "px",
+        "py*g",
+    );
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted && reg.shared == ["g"], "{:?}", a.warnings);
+    let r = a.derived.iter().find(|d| d.symbol == "R").unwrap();
+    let expected = (2.0 * reg.u_slope).hypot(2.0 * reg.slope * 0.2);
+    assert!(close(r.u, expected, 1e-9), "{} {expected}", r.u);
+}
+
+#[test]
+fn weighted_regression_warns_when_a_weight_comes_from_a_kink() {
+    let px = [1.0, 2.0, 3.0, 4.0];
+    let a = weighted_with(
+        vec![
+            (quantity("px"), measurement("px", &px)),
+            instrumented("py", &[2.0, 5.0, 9.0, 12.0]),
+        ],
+        &[],
+        "px",
+        "math::abs(py - 5)",
+    );
+    assert!(a.regression.as_ref().unwrap().weighted, "{:?}", a.warnings);
+    assert!(
+        a.warnings.iter().any(|w| w
+            == "El ajuste ponderado toma la incertidumbre de y en un quiebre de la fórmula del eje y (punto 2); el peso de ese punto es aproximado."),
+        "{:?}",
+        a.warnings
+    );
 }

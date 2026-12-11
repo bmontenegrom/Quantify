@@ -1881,7 +1881,8 @@ fn axis_point_us(
     u_points
 }
 
-#[allow(clippy::too_many_arguments)]
+type WeightedUs = (Vec<(f64, f64)>, Option<String>);
+
 fn y_point_us(
     quantities: &[PracticeQuantity],
     measurements: &[MeasurementInput],
@@ -1889,9 +1890,8 @@ fn y_point_us(
     scales: &HashMap<String, InstrumentScale>,
     means: &HashMap<String, f64>,
     axes: &AxisFit,
-    given_us: &Us,
     coverage: Coverage,
-) -> Result<Vec<(f64, f64)>, String> {
+) -> Result<WeightedUs, String> {
     let mut ignored = Vec::new();
     let per_point: Vec<&PracticeQuantity> = quantities
         .iter()
@@ -1902,15 +1902,20 @@ fn y_point_us(
         .iter()
         .map(|(it, tree)| (it.symbol.as_str(), tree))
         .collect();
+    let on_x = dependencies(&axes.axis_trees[0], &formulas).1;
     let on_y = dependencies(&axes.axis_trees[1], &formulas).1;
     let mut causes = Vec::new();
-    let point_us = used_point_us(
+    let mut point_us = used_point_us(
         &per_point,
         |s| on_y.contains(&s),
         by_quantity,
         scales,
         &mut causes,
     );
+    for (_, us) in point_us.iter_mut().filter(|(s, _)| on_x.contains(s)) {
+        us.fill((0.0, 0.0, f64::INFINITY));
+    }
+    let no_shared = Us::new();
     let run = RunCtx {
         means: Some(means),
         ..RunCtx::new(
@@ -1919,20 +1924,25 @@ fn y_point_us(
             axes.compiled,
             &formulas,
             &point_us,
-            given_us,
+            &no_shared,
             coverage,
         )
     };
     let (_, states) = intermediate_uncertainties(&run, axes.contexts, &mut ignored);
-    axes.contexts
+    let mut kinks = Vec::new();
+    let u_y = axes
+        .contexts
         .iter()
         .zip(&states)
         .zip(axes.points)
         .enumerate()
         .map(|(i, ((ctx, state), &(_, y)))| {
-            let mut not_derivable = false;
+            let (mut not_derivable, mut on_kink) = (false, false);
             let r = run.run_u(&axes.axis_trees[1], false, i, ctx, state);
-            let u = r.checked(y, &mut not_derivable, &mut false);
+            let u = r.checked(y, &mut not_derivable, &mut on_kink);
+            if on_kink {
+                kinks.push((i + 1).to_string());
+            }
             if u.is_finite() && u > 0.0 {
                 Ok((u, r.nu))
             } else if not_derivable {
@@ -1956,7 +1966,23 @@ fn y_point_us(
                 ))
             }
         })
-        .collect()
+        .collect::<Result<Vec<_>, String>>()?;
+    let kink_warning = (!kinks.is_empty()).then(|| {
+        format!(
+            "El ajuste ponderado toma la incertidumbre de y en un quiebre de la fórmula del eje y (punto {}); el peso de ese punto es aproximado.",
+            kinks.join(", ")
+        )
+    });
+    Ok((u_y, kink_warning))
+}
+
+fn weighted_fit_failure(u_y: &[f64]) -> String {
+    let weights = analysis::relative_weights(u_y);
+    weighted_fallback(if weights.iter().all(|w| w.is_finite() && *w > 0.0) {
+        "no se pudo calcular el ajuste ponderado con esos pesos"
+    } else {
+        "las incertidumbres de y son demasiado dispares"
+    })
 }
 
 fn weighted_fallback(reason: &str) -> String {
@@ -2541,31 +2567,20 @@ pub fn compute_regresion_weighted(
         axis_trees: &axis_trees,
         compiled: &compiled_intermediates,
     };
-    let axis_formulas: HashMap<&str, &Node> = compiled_intermediates
-        .iter()
-        .map(|(it, tree)| (it.symbol.as_str(), tree))
-        .collect();
-    let on_x = dependencies(&axis_trees[0], &axis_formulas).1;
-    let in_weights = |q: &PracticeQuantity| q.per_point && !on_x.contains(&q.symbol.as_str());
-    let given_us: Us = us
-        .iter()
-        .filter(|(s, _)| shared.iter().any(|q| in_weights(q) && &q.symbol == *s))
-        .map(|(s, u)| (s.clone(), *u))
-        .collect();
     let weighted_fit = weighted.then(|| {
-        let u_y = y_point_us(
+        let (u_y, kink_warning) = y_point_us(
             quantities,
             measurements,
             &by_quantity,
             scales,
             &means,
             &axes,
-            &given_us,
             coverage,
         )?;
         let (u_y, nu_y): (Vec<f64>, Vec<f64>) = u_y.into_iter().unzip();
         let (fit, chi_squared) = analysis::weighted_linear_regression("x", "y", &points, &u_y)
-            .ok_or_else(|| weighted_fallback("las incertidumbres de y son demasiado dispares"))?;
+            .ok_or_else(|| weighted_fit_failure(&u_y))?;
+        warnings.extend(kink_warning);
         let weights = analysis::relative_weights(&u_y);
         let nus = analysis::weighted_fit_nus(&points, &u_y, &nu_y);
         Ok::<_, String>((fit, (weights, nus), chi_squared))
@@ -2591,13 +2606,8 @@ pub fn compute_regresion_weighted(
     allowed.push("slope".into());
     allowed.push("intercept".into());
     let point_inputs = PointInputs::new(quantities, measurements);
-    let line_shared: Vec<&PracticeQuantity> = shared
-        .iter()
-        .copied()
-        .filter(|q| !(weighted && in_weights(q)))
-        .collect();
     let loads = shared_loads(
-        &line_shared,
+        &shared,
         &us,
         &axes,
         weights.as_ref().map(|(w, _)| w.as_slice()),
@@ -3796,6 +3806,18 @@ mod tests {
         assert!(any_nan((inf, f64::NAN, inf)));
         assert!(any_nan((f64::NAN, inf, inf)));
         assert!(any_nan((inf, inf, f64::NAN)));
+    }
+
+    #[test]
+    fn a_failed_weighted_fit_says_disparate_only_when_the_weights_underflow() {
+        assert_eq!(
+            weighted_fit_failure(&[1.0, 1e-200]),
+            "No se pudo hacer el ajuste ponderado: las incertidumbres de y son demasiado dispares. Se muestra el ajuste común."
+        );
+        assert_eq!(
+            weighted_fit_failure(&[1.0, 2.0]),
+            "No se pudo hacer el ajuste ponderado: no se pudo calcular el ajuste ponderado con esos pesos. Se muestra el ajuste común."
+        );
     }
 
     #[test]
