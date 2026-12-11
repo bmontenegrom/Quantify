@@ -8365,8 +8365,44 @@ fn weighted_regression_warns_when_points_scatter_beyond_their_u() {
 }
 
 #[test]
-fn weighted_regression_needs_u_of_y_in_every_point() {
+fn weighted_regression_rejects_zero_u_of_y() {
     let e = weighted_reg(&[2.0, 40.0, 61.0], false, None, "py").unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "El ajuste ponderado necesita incertidumbre de y distinta de cero: en el punto 1 vale 0 (sin instrumento, réplicas iguales o la fórmula del eje y no cambia ahí)."
+    );
+}
+
+#[test]
+fn weighted_regression_needs_u_of_y_in_every_point() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0]),
+        MeasurementInput {
+            instrument_id: Some("i1".into()),
+            scale_id: Some("s1".into()),
+            ..measurement("py", &[2.0, 4.0, 6.0])
+        },
+    ];
+    let bad = InstrumentScale {
+        b_model: "raro".into(),
+        ..fab_scale()
+    };
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), bad)].into();
+    let e = compute_regresion_weighted(
+        &quantities,
+        &[],
+        &[],
+        &[],
+        &[],
+        &scales,
+        "px",
+        "py",
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+        true,
+    )
+    .unwrap_err();
     assert_eq!(
         e.to_string(),
         "El ajuste ponderado necesita la incertidumbre de y en todos los puntos (el punto 1 no la tiene)."

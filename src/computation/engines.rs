@@ -1929,6 +1929,11 @@ fn y_point_us(
                     "El ajuste ponderado no puede calcular la incertidumbre de y en el punto {}: la fórmula del eje y no es derivable ahí.",
                     i + 1
                 ))
+            } else if u == 0.0 {
+                Err(anyhow::anyhow!(
+                    "El ajuste ponderado necesita incertidumbre de y distinta de cero: en el punto {} vale 0 (sin instrumento, réplicas iguales o la fórmula del eje y no cambia ahí).",
+                    i + 1
+                ))
             } else {
                 Err(anyhow::anyhow!(
                     "El ajuste ponderado necesita la incertidumbre de y en todos los puntos (el punto {} no la tiene).",
