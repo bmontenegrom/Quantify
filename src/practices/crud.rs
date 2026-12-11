@@ -809,15 +809,6 @@ pub async fn update_result(
     result_id: &str,
     input: ResultInput,
 ) -> anyhow::Result<Option<PracticeResult>> {
-    let mut tx = crate::db::begin_write(pool).await?;
-    sqlx::query(
-        "UPDATE reference_values SET result_symbol = ?2 WHERE (practice_id, result_symbol) = \
-         (SELECT practice_id, symbol FROM practice_results WHERE id = ?1)",
-    )
-    .bind(result_id)
-    .bind(input.symbol.trim())
-    .execute(&mut *tx)
-    .await?;
     let rows = sqlx::query(
         "UPDATE practice_results \
              SET symbol = ?2, name = ?3, unit = ?4, formula = ?5, is_final = ?6, \
@@ -842,30 +833,20 @@ pub async fn update_result(
     .bind(input.tails())
     .bind(input.tolerance_u.is_some())
     .bind(input.tolerance_u.flatten())
-    .execute(&mut *tx)
+    .execute(pool)
     .await?
     .rows_affected();
     if rows == 0 {
         return Ok(None);
     }
-    tx.commit().await?;
     Ok(Some(fetch_result(pool, result_id).await?))
 }
 
 pub async fn delete_result(pool: &SqlitePool, result_id: &str) -> anyhow::Result<bool> {
-    let mut tx = crate::db::begin_write(pool).await?;
-    sqlx::query(
-        "DELETE FROM reference_values WHERE (practice_id, result_symbol) = \
-         (SELECT practice_id, symbol FROM practice_results WHERE id = ?1)",
-    )
-    .bind(result_id)
-    .execute(&mut *tx)
-    .await?;
     let result = sqlx::query("DELETE FROM practice_results WHERE id = ?1")
         .bind(result_id)
-        .execute(&mut *tx)
+        .execute(pool)
         .await?;
-    tx.commit().await?;
     Ok(result.rows_affected() > 0)
 }
 

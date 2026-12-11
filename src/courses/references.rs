@@ -7,7 +7,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Reference {
     pub id: String,
-    pub result_symbol: String,
+    pub result_id: String,
     pub group_id: Option<String>,
     pub subgroup_number: Option<i64>,
     pub value: f64,
@@ -23,7 +23,7 @@ pub struct PracticeReferences {
 
 #[derive(Debug, Deserialize)]
 pub struct UpsertReference {
-    pub result_symbol: String,
+    pub result_id: String,
     #[serde(default)]
     pub group_id: Option<String>,
     #[serde(default)]
@@ -35,7 +35,7 @@ pub struct UpsertReference {
     pub k: Option<f64>,
 }
 
-const COLUMNS: &str = "id, result_symbol, group_id, subgroup_number, value, u_expanded, k";
+const COLUMNS: &str = "id, result_id, group_id, subgroup_number, value, u_expanded, k";
 
 pub async fn list_references(
     pool: &SqlitePool,
@@ -43,7 +43,8 @@ pub async fn list_references(
     practice_id: &str,
 ) -> anyhow::Result<Option<PracticeReferences>> {
     let show: Option<bool> = sqlx::query_scalar(
-        "SELECT show_reference FROM course_practices WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE",
+        "SELECT show_reference FROM course_practices \
+         WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE",
     )
     .bind(course_id)
     .bind(practice_id)
@@ -54,7 +55,8 @@ pub async fn list_references(
     };
     let references = sqlx::query_as::<_, Reference>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM reference_values WHERE course_id = ?1 AND practice_id = ?2 \
-         ORDER BY result_symbol, group_id IS NOT NULL, group_id, subgroup_number"
+         AND result_id IN (SELECT id FROM practice_results WHERE practice_id = ?2) \
+         ORDER BY result_id, group_id IS NOT NULL, group_id, subgroup_number"
     )))
     .bind(course_id)
     .bind(practice_id)
@@ -73,12 +75,14 @@ pub async fn upsert_reference(
     input: UpsertReference,
 ) -> anyhow::Result<Option<Reference>> {
     let mut tx = crate::db::begin_write(pool).await?;
-    let in_course: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM course_practices WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE")
-            .bind(course_id)
-            .bind(practice_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let in_course: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM course_practices \
+         WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE",
+    )
+    .bind(course_id)
+    .bind(practice_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     if in_course.is_none() {
         return Ok(None);
     }
@@ -97,13 +101,13 @@ pub async fn upsert_reference(
         anyhow::bail!("El factor de cobertura k tiene que estar entre 1 y 4.");
     }
     let result: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM practice_results WHERE practice_id = ?1 AND symbol = ?2")
+        sqlx::query_as("SELECT 1 FROM practice_results WHERE practice_id = ?1 AND id = ?2")
             .bind(practice_id)
-            .bind(&input.result_symbol)
+            .bind(&input.result_id)
             .fetch_optional(&mut *tx)
             .await?;
     if result.is_none() {
-        anyhow::bail!("{} no es un resultado de la práctica.", input.result_symbol);
+        anyhow::bail!("El resultado no es de esta práctica.");
     }
     match (&input.group_id, input.subgroup_number) {
         (None, Some(_)) => anyhow::bail!("Un subgrupo necesita su grupo."),
@@ -125,16 +129,16 @@ pub async fn upsert_reference(
         }
     }
     let reference = sqlx::query_as::<_, Reference>(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO reference_values (id, course_id, practice_id, result_symbol, group_id, \
+        "INSERT INTO reference_values (id, course_id, practice_id, result_id, group_id, \
          subgroup_number, value, u_expanded, k) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
-         ON CONFLICT(course_id, practice_id, result_symbol, COALESCE(group_id, ''), \
+         ON CONFLICT(course_id, practice_id, result_id, COALESCE(group_id, ''), \
          COALESCE(subgroup_number, 0)) DO UPDATE SET value = excluded.value, \
          u_expanded = excluded.u_expanded, k = excluded.k RETURNING {COLUMNS}"
     )))
     .bind(Uuid::new_v4().to_string())
     .bind(course_id)
     .bind(practice_id)
-    .bind(&input.result_symbol)
+    .bind(&input.result_id)
     .bind(&input.group_id)
     .bind(input.subgroup_number)
     .bind(input.value)
@@ -155,7 +159,9 @@ pub async fn delete_reference(
     let mut tx = crate::db::begin_write(pool).await?;
     super::ensure_course_open(&mut tx, course_id).await?;
     let deleted = sqlx::query(
-        "DELETE FROM reference_values WHERE id = ?1 AND course_id = ?2 AND practice_id = ?3",
+        "DELETE FROM reference_values WHERE id = ?1 AND course_id = ?2 AND practice_id = ?3 \
+         AND EXISTS (SELECT 1 FROM course_practices \
+         WHERE course_id = ?2 AND practice_id = ?3 AND enabled = TRUE)",
     )
     .bind(id)
     .bind(course_id)
@@ -194,7 +200,7 @@ pub async fn set_show_reference(
 /// ```no_run
 /// # async fn f(pool: &sqlx::SqlitePool) -> anyhow::Result<()> {
 /// let refs = quantify::db::resolve_references(pool, "curso", "practica", Some("grupo"), Some(1)).await?;
-/// let g = refs.get("g").map(|r| r.value);
+/// let g = refs.get("id-del-resultado").map(|r| r.value);
 /// # Ok(()) }
 /// ```
 pub async fn resolve_references(
@@ -215,8 +221,5 @@ pub async fn resolve_references(
     .bind(subgroup_number)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| (r.result_symbol.clone(), r))
-        .collect())
+    Ok(rows.into_iter().map(|r| (r.result_id.clone(), r)).collect())
 }

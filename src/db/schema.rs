@@ -805,7 +805,7 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
             id TEXT PRIMARY KEY,
             course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
             practice_id TEXT NOT NULL REFERENCES practices(id) ON DELETE CASCADE,
-            result_symbol TEXT NOT NULL,
+            result_id TEXT NOT NULL,
             group_id TEXT REFERENCES lab_groups(id) ON DELETE CASCADE,
             subgroup_number INTEGER,
             value REAL NOT NULL,
@@ -819,7 +819,7 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     .await?;
     sqlx::query(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_reference_values_level ON reference_values \
-         (course_id, practice_id, result_symbol, COALESCE(group_id, ''), COALESCE(subgroup_number, 0))",
+         (course_id, practice_id, result_id, COALESCE(group_id, ''), COALESCE(subgroup_number, 0))",
     )
     .execute(pool)
     .await?;

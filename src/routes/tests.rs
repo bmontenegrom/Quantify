@@ -5801,8 +5801,8 @@ async fn course_managers_load_reference_values_by_level() {
     let admin = app.login(ADMIN).await;
     let teacher = app.login(TEACHER).await;
     let (course, group) = app.course_with_student(&teacher).await;
-    let symbol: String = sqlx::query_scalar(
-        "SELECT symbol FROM practice_results WHERE practice_id = 'p1-partes' ORDER BY position LIMIT 1",
+    let result: String = sqlx::query_scalar(
+        "SELECT id FROM practice_results WHERE practice_id = 'p1-partes' ORDER BY position LIMIT 1",
     )
     .fetch_one(&app.pool)
     .await
@@ -5816,7 +5816,7 @@ async fn course_managers_load_reference_values_by_level() {
         .post(
             &url,
             &teacher,
-            json!({ "result_symbol": symbol, "value": 9.8, "u_expanded": 0.1 }),
+            json!({ "result_id": result, "value": 9.8, "u_expanded": 0.1 }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{first}");
@@ -5826,7 +5826,7 @@ async fn course_managers_load_reference_values_by_level() {
         .post(
             &url,
             &teacher,
-            json!({ "result_symbol": symbol, "value": 9.7, "k": 1 }),
+            json!({ "result_id": result, "value": 9.7, "k": 1 }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{again}");
@@ -5837,7 +5837,7 @@ async fn course_managers_load_reference_values_by_level() {
         .post(
             &url,
             &teacher,
-            json!({ "result_symbol": symbol, "group_id": group, "value": 9.6 }),
+            json!({ "result_id": result, "group_id": group, "value": 9.6 }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -5845,7 +5845,7 @@ async fn course_managers_load_reference_values_by_level() {
         .post(
             &url,
             &teacher,
-            json!({ "result_symbol": symbol, "group_id": group, "subgroup_number": 2,
+            json!({ "result_id": result, "group_id": group, "subgroup_number": 2,
                     "value": 9.5, "u_expanded": 0.2, "k": 4 }),
         )
         .await;
@@ -5860,14 +5860,14 @@ async fn course_managers_load_reference_values_by_level() {
         )
         .await;
     for invalid in [
-        json!({ "result_symbol": symbol, "value": 1, "u_expanded": -0.1 }),
-        json!({ "result_symbol": symbol, "value": 1, "k": 0.5 }),
-        json!({ "result_symbol": symbol, "value": 1, "k": 4.5 }),
-        json!({ "result_symbol": "nada", "value": 1 }),
-        json!({ "result_symbol": symbol, "value": 1, "group_id": other_group["id"] }),
-        json!({ "result_symbol": symbol, "value": 1, "group_id": group, "subgroup_number": 5 }),
-        json!({ "result_symbol": symbol, "value": 1, "group_id": group, "subgroup_number": 0 }),
-        json!({ "result_symbol": symbol, "value": 1, "subgroup_number": 1 }),
+        json!({ "result_id": result, "value": 1, "u_expanded": -0.1 }),
+        json!({ "result_id": result, "value": 1, "k": 0.5 }),
+        json!({ "result_id": result, "value": 1, "k": 4.5 }),
+        json!({ "result_id": "nada", "value": 1 }),
+        json!({ "result_id": result, "value": 1, "group_id": other_group["id"] }),
+        json!({ "result_id": result, "value": 1, "group_id": group, "subgroup_number": 5 }),
+        json!({ "result_id": result, "value": 1, "group_id": group, "subgroup_number": 0 }),
+        json!({ "result_id": result, "value": 1, "subgroup_number": 1 }),
     ] {
         let (status, body) = app.post(&url, &teacher, invalid.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid} {body}");
@@ -5877,7 +5877,7 @@ async fn course_managers_load_reference_values_by_level() {
         &course,
         "p1-partes",
         db::UpsertReference {
-            result_symbol: symbol.clone(),
+            result_id: result.clone(),
             group_id: None,
             subgroup_number: None,
             value: f64::INFINITY,
@@ -5896,7 +5896,7 @@ async fn course_managers_load_reference_values_by_level() {
     let delete_url = format!("{url}/{}", sub["id"].as_str().unwrap());
     for session in [&plain, &student] {
         assert_eq!(app.get(&url, Some(session)).await.0, StatusCode::FORBIDDEN);
-        let body = json!({ "result_symbol": symbol, "value": 1 });
+        let body = json!({ "result_id": result, "value": 1 });
         assert_eq!(app.post(&url, session, body).await.0, StatusCode::FORBIDDEN);
         assert_eq!(
             app.post(&show_url, session, json!({ "show": true }))
@@ -5918,7 +5918,7 @@ async fn course_managers_load_reference_values_by_level() {
         app.post(
             &missing,
             &teacher,
-            json!({ "result_symbol": symbol, "value": 1 })
+            json!({ "result_id": result, "value": 1 })
         )
         .await
         .0,
@@ -5945,7 +5945,7 @@ async fn course_managers_load_reference_values_by_level() {
     assert_eq!(body["show_reference"], true);
     assert_eq!(body["references"].as_array().unwrap().len(), 3);
 
-    let value = |refs: std::collections::HashMap<String, db::Reference>| refs[&symbol].value;
+    let value = |refs: std::collections::HashMap<String, db::Reference>| refs[&result].value;
     let resolve = |in_group: bool, n: Option<i64>| {
         let (pool, course, group) = (app.pool.clone(), course.clone(), group.clone());
         async move {
@@ -6017,7 +6017,7 @@ async fn course_managers_load_reference_values_by_level() {
         .post(
             &url,
             &teacher,
-            json!({ "result_symbol": symbol, "group_id": group, "subgroup_number": 3, "value": 9.4 }),
+            json!({ "result_id": result, "group_id": group, "subgroup_number": 3, "value": 9.4 }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -6050,21 +6050,30 @@ async fn reference_values_follow_their_result_and_need_an_enabled_practice() {
     let teacher = app.login(TEACHER).await;
     let (course, _) = app.course_with_student(&teacher).await;
     let url = format!("/academic/courses/{course}/practices/p1-partes/references");
-    let (status, body) = app
-        .post(&url, &teacher, json!({ "result_symbol": "Q", "value": 3 }))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
     let (_, definition) = app
         .get("/practices/p1-partes/definition", Some(&teacher))
         .await;
-    let q = definition["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["symbol"] == "Q")
-        .unwrap()
-        .clone();
-    let result_uri = format!("/practices/p1-partes/results/{}", q["id"].as_str().unwrap());
+    let result = |symbol: &str| {
+        definition["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["symbol"] == symbol)
+            .unwrap()
+            .clone()
+    };
+    let q = result("Q");
+    let q_id = q["id"].as_str().unwrap().to_string();
+    for (id, value) in [
+        (q_id.clone(), 3.0),
+        (result("g1")["id"].as_str().unwrap().into(), 9.8),
+    ] {
+        let (status, body) = app
+            .post(&url, &teacher, json!({ "result_id": id, "value": value }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let result_uri = format!("/practices/p1-partes/results/{q_id}");
     let (status, body) = app
         .post(
             &result_uri,
@@ -6076,12 +6085,31 @@ async fn reference_values_follow_their_result_and_need_an_enabled_practice() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let published = crate::practices::current_version(&app.pool, "p1-partes")
+        .await
+        .unwrap()
+        .unwrap()
+        .definition;
+    let published_q = published.results.iter().find(|r| r.id == q_id).unwrap();
+    assert_eq!(published_q.symbol, "Q");
+    let resolved = db::resolve_references(&app.pool, &course, "p1-partes", None, None)
+        .await
+        .unwrap();
+    assert_eq!(resolved[&published_q.id].value, 3.0);
     let (_, body) = app.get(&url, Some(&teacher)).await;
-    assert_eq!(body["references"][0]["result_symbol"], "Qf");
+    assert_eq!(body["references"].as_array().unwrap().len(), 2);
+
     let (status, body) = app.delete(&result_uri, &teacher).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, body) = app.get(&url, Some(&teacher)).await;
-    assert_eq!(body["references"], json!([]));
+    let listed = body["references"].as_array().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_ne!(listed[0]["result_id"], json!(q_id));
+    let resolved = db::resolve_references(&app.pool, &course, "p1-partes", None, None)
+        .await
+        .unwrap();
+    assert_eq!(resolved[&q_id].value, 3.0);
+    let g1_reference = format!("{url}/{}", listed[0]["id"].as_str().unwrap());
 
     let (status, _) = app
         .post(
@@ -6092,14 +6120,14 @@ async fn reference_values_follow_their_result_and_need_an_enabled_practice() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = app
-        .post(
-            &url,
-            &teacher,
-            json!({ "result_symbol": "g1", "value": 9.8 }),
-        )
+        .post(&url, &teacher, json!({ "result_id": q_id, "value": 9.8 }))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(app.get(&url, Some(&teacher)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.delete(&g1_reference, &teacher).await.0,
+        StatusCode::NOT_FOUND
+    );
     let (status, _) = app
         .post(
             &format!("/academic/courses/{course}/practices/p1-partes/show-reference"),
