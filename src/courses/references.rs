@@ -122,7 +122,10 @@ pub async fn upsert_reference(
         return Ok(None);
     }
     super::ensure_course_open(&mut tx, course_id).await?;
-    let k = input.k.unwrap_or(2.0);
+    let k = input
+        .k
+        .filter(|_| input.u_expanded.is_some())
+        .unwrap_or(2.0);
     if !input.value.is_finite() {
         anyhow::bail!("El valor de referencia tiene que ser un número finito.");
     }
@@ -250,6 +253,8 @@ pub async fn resolve_references(
     let rows = sqlx::query_as::<_, Reference>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM reference_values WHERE course_id = ?1 AND practice_id = ?2 \
          AND (group_id IS NULL OR (group_id = ?3 AND (subgroup_number IS NULL OR subgroup_number = ?4))) \
+         AND EXISTS (SELECT 1 FROM course_practices cp WHERE cp.course_id = ?1 \
+         AND cp.practice_id = ?2 AND cp.enabled = TRUE) \
          ORDER BY group_id IS NOT NULL, subgroup_number IS NOT NULL"
     )))
     .bind(course_id)

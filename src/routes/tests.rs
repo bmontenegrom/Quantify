@@ -5833,6 +5833,21 @@ async fn course_managers_load_reference_values_by_level() {
     assert_eq!(again["id"], first["id"]);
     assert_eq!(again["value"], 9.7);
     assert_eq!(again["u_expanded"], Value::Null);
+    assert_eq!(again["k"], 2.0);
+    for k in [0.5, 4.5] {
+        let (status, body) = app
+            .post(
+                &url,
+                &teacher,
+                json!({ "result_id": result, "value": 9.7, "k": k }),
+            )
+            .await;
+        assert_eq!(
+            (status, &body["k"]),
+            (StatusCode::OK, &json!(2.0)),
+            "{body}"
+        );
+    }
     let (status, _) = app
         .post(
             &url,
@@ -5861,8 +5876,8 @@ async fn course_managers_load_reference_values_by_level() {
         .await;
     for invalid in [
         json!({ "result_id": result, "value": 1, "u_expanded": -0.1 }),
-        json!({ "result_id": result, "value": 1, "k": 0.5 }),
-        json!({ "result_id": result, "value": 1, "k": 4.5 }),
+        json!({ "result_id": result, "value": 1, "u_expanded": 0.1, "k": 0.5 }),
+        json!({ "result_id": result, "value": 1, "u_expanded": 0.1, "k": 4.5 }),
         json!({ "result_id": "nada", "value": 1 }),
         json!({ "result_id": result, "value": 1, "group_id": other_group["id"] }),
         json!({ "result_id": result, "value": 1, "group_id": group, "subgroup_number": 5 }),
@@ -6001,7 +6016,7 @@ async fn course_managers_load_reference_values_by_level() {
             (json!(new_group), json!(2), json!(9.5)),
         ]
     );
-    assert_eq!(copied[0]["k"], 1.0);
+    assert_eq!(copied[0]["k"], 2.0);
     assert_eq!(copied[2]["k"], 4.0);
     assert!(copied
         .iter()
@@ -6394,4 +6409,12 @@ async fn the_submission_compares_with_its_most_specific_reference() {
     let (_, detail) = app.get(&detail_url, Some(&student)).await;
     assert!(!has_references(&detail), "{detail}");
     assert_eq!(detail["show_reference"], false);
+    let (_, detail) = app.get(&detail_url, Some(&teacher)).await;
+    assert!(!has_references(&detail), "{detail}");
+    assert!(
+        db::resolve_references(&app.pool, &course, "p1-partes", Some(&group), Some(1))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

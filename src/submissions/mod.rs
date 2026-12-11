@@ -1241,15 +1241,6 @@ fn references_for(
     let alpha = definition.alpha();
     let repeated = definition.determination_results();
     let averaged = definition.averaged_results();
-    let sections: Vec<&serde_json::Value> = std::iter::once(analysis)
-        .chain(
-            analysis["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|p| &p["analysis"]),
-        )
-        .collect();
     let mut out = std::collections::BTreeMap::new();
     for result in &definition.results {
         let Some(reference) = refs.get(&result.id) else {
@@ -1272,21 +1263,15 @@ fn references_for(
                     .find(|p| p["part_id"] == part)
             })
             .map(|p| &p["analysis"]);
-        let candidates: Vec<&serde_json::Value> = match part {
-            Some(_) => part_section
-                .into_iter()
-                .chain(sections.iter().copied())
-                .collect(),
-            None => vec![analysis],
+        let section = match part {
+            Some(_) => part_section,
+            None => Some(analysis),
         };
         let found = target.as_deref().and_then(|target| {
-            candidates.iter().find_map(|section| {
-                section["derived"]
-                    .as_array()?
-                    .iter()
-                    .find(|d| d["symbol"] == target)
-                    .map(|d| (d, section["k"].as_f64()))
-            })
+            section?["derived"]
+                .as_array()?
+                .iter()
+                .find(|d| d["symbol"] == target)
         });
         let row_for = |value: f64, u: f64, nu: f64, u_expanded: Option<f64>| {
             let (deviation_pct, compatibility) = crate::uncertainty::reference_row(
@@ -1305,15 +1290,22 @@ fn references_for(
                 compatibility,
             }
         };
-        let section_k = found
-            .map_or_else(
-                || part_section.unwrap_or(analysis)["k"].as_f64(),
-                |(_, k)| k,
-            )
-            .filter(|k| k.is_finite() && *k > 0.0);
-        let mut factor = section_k.unwrap_or(2.0);
+        let mut factor = section
+            .and_then(|section| section["k"].as_f64())
+            .filter(|k| k.is_finite() && *k > 0.0)
+            .unwrap_or_else(|| {
+                let coverage = part
+                    .and_then(|part| definition.parts.iter().find(|p| p.id == part))
+                    .and_then(|p| p.expansion.as_ref())
+                    .and_then(crate::practices::Expansion::coverage)
+                    .unwrap_or_else(|| definition.coverage());
+                match coverage {
+                    crate::uncertainty::Coverage::K(k) => k,
+                    crate::uncertainty::Coverage::T(_) => 2.0,
+                }
+            });
         let mut app_nu = f64::INFINITY;
-        let app = found.and_then(|(d, _)| {
+        let app = found.and_then(|d| {
             let has_u = d["has_uncertainty"].as_bool().unwrap_or(true);
             if has_u {
                 app_nu = match d.get("nu") {
@@ -2337,5 +2329,82 @@ mod tests {
         assert!(out["t"].app.is_none());
         let t = out["t"].student.as_ref().unwrap().compatibility.as_ref();
         assert!((t.unwrap().statistic - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_result_of_a_part_uses_only_its_part() {
+        use crate::practices::{Expansion, PracticeDefinition, PracticePart, PracticeSection};
+        let refs: HashMap<String, crate::db::Reference> = [(
+            "rr".to_string(),
+            crate::db::Reference {
+                id: "rr".into(),
+                result_id: "rr".into(),
+                group_id: None,
+                subgroup_number: None,
+                value: 4.0,
+                u_expanded: None,
+                k: 2.0,
+            },
+        )]
+        .into_iter()
+        .collect();
+        let part = |id: &str, k: f64| PracticePart {
+            id: id.into(),
+            expansion: Some(Expansion {
+                mode: "k".into(),
+                k: Some(k),
+                confidence: None,
+            }),
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![crate::db::PracticeResult {
+                id: "rr".into(),
+                symbol: "r".into(),
+                formula: "1".into(),
+                has_uncertainty: true,
+                ..Default::default()
+            }],
+            parts: vec![part("p1", 2.0), part("p2", 4.0)],
+            sections: vec![PracticeSection {
+                part_id: Some("p2".into()),
+                results: vec!["r".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let r = serde_json::json!({ "symbol": "r", "value": 4.0, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null });
+        let students = [StudentResult {
+            symbol: "r".into(),
+            value: 4.5,
+            u_expanded: Some(0.6),
+        }];
+        let statistic = |analysis: serde_json::Value| {
+            let out = references_for(&definition, &analysis, &students, &refs);
+            assert!(out["r"].app.is_none());
+            out["r"]
+                .student
+                .as_ref()
+                .unwrap()
+                .compatibility
+                .as_ref()
+                .unwrap()
+                .statistic
+        };
+        let computed_elsewhere = statistic(serde_json::json!({
+            "k": 2.0,
+            "derived": [r],
+            "parts": [
+                { "part_id": "p1", "analysis": { "k": 2.0, "derived": [r] } },
+                { "part_id": "p2", "analysis": { "k": 3.0, "derived": [] } }
+            ]
+        }));
+        assert!((computed_elsewhere - 2.5).abs() < 1e-9);
+        let part_missing = statistic(serde_json::json!({
+            "k": 2.0,
+            "derived": [r],
+            "parts": [{ "part_id": "p1", "analysis": { "k": 2.0, "derived": [r] } }]
+        }));
+        assert!((part_missing - 0.5 / 0.15).abs() < 1e-9);
     }
 }
