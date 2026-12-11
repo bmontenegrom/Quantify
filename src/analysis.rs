@@ -351,10 +351,7 @@ pub fn weighted_linear_regression(
     let finite = [slope, intercept, r_squared, u_slope, fit.u_intercept]
         .iter()
         .all(|v| v.is_finite());
-    finite.then_some((
-        fit,
-        (points.len() > 2 && chi_squared.is_finite()).then_some(chi_squared),
-    ))
+    finite.then_some((fit, (points.len() > 2).then_some(chi_squared)))
 }
 
 /// Grados de libertad (Welch–Satterthwaite) de la pendiente, de ȳ_w y de la ordenada del ajuste ponderado,
@@ -584,7 +581,7 @@ mod tests {
         }
         let off = [(0.0, 1.0), (1.0, 3.0), (2.0, 5.5)];
         let (fit, chi2) = weighted_linear_regression("x", "y", &off, &[1e-160; 3]).unwrap();
-        assert!(fit.slope.is_finite() && chi2.is_none());
+        assert!(fit.slope.is_finite() && chi2 == Some(f64::INFINITY));
         assert!(weighted_linear_regression("x", "y", &points, &[1e-200, 1e200, 1.0]).is_none());
     }
 

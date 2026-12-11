@@ -8405,7 +8405,7 @@ fn weighted_regression_needs_u_of_y_in_every_point() {
     .unwrap_err();
     assert_eq!(
         e.to_string(),
-        "El ajuste ponderado necesita la incertidumbre de y en todos los puntos (el punto 1 no la tiene)."
+        "El ajuste ponderado necesita la incertidumbre de y en todos los puntos (el punto 1 no la tiene). \"py\" (py): la escala tiene un modelo de incertidumbre desconocido: raro; los resultados que la usan quedan sin incertidumbre."
     );
 }
 

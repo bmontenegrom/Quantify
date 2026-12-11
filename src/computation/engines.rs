@@ -1714,6 +1714,10 @@ struct LineTotals {
     nu_intercept: Option<f64>,
 }
 
+fn any_nan((a, b, c): (f64, f64, f64)) -> bool {
+    a.is_nan() || b.is_nan() || c.is_nan()
+}
+
 fn line_factors<'q>(
     fit: &analysis::LinearRegression,
     (nu_slope, nu_mean_y, nu_intercept): (f64, f64, f64),
@@ -1761,9 +1765,7 @@ fn line_factors<'q>(
         (u, nu)
     };
     let undefined = |sensitivity: fn(&Load) -> f64| {
-        [nu_slope, nu_mean_y, nu_intercept]
-            .iter()
-            .any(|nu| nu.is_nan())
+        any_nan((nu_slope, nu_mean_y, nu_intercept))
             || loads.iter().any(|l| l.nu.is_nan() && sensitivity(l) != 0.0)
     };
     let totals = if loads.is_empty() {
@@ -1893,12 +1895,20 @@ fn y_point_us(
         .iter()
         .filter(|q| q.measured_per_point())
         .collect();
-    let point_us = used_point_us(&per_point, |_| true, by_quantity, scales, &mut ignored);
     let formulas: HashMap<&str, &Node> = axes
         .compiled
         .iter()
         .map(|(it, tree)| (it.symbol.as_str(), tree))
         .collect();
+    let on_y = dependencies(&axes.axis_trees[1], &formulas).1;
+    let mut causes = Vec::new();
+    let point_us = used_point_us(
+        &per_point,
+        |s| on_y.contains(&s),
+        by_quantity,
+        scales,
+        &mut causes,
+    );
     let no_shared = Us::new();
     let run = RunCtx {
         means: Some(means),
@@ -1936,8 +1946,9 @@ fn y_point_us(
                 ))
             } else {
                 Err(anyhow::anyhow!(
-                    "El ajuste ponderado necesita la incertidumbre de y en todos los puntos (el punto {} no la tiene).",
-                    i + 1
+                    "El ajuste ponderado necesita la incertidumbre de y en todos los puntos (el punto {} no la tiene).{}",
+                    i + 1,
+                    causes.iter().map(|c| format!(" {c}")).collect::<String>()
                 ))
             }
         })
@@ -1950,7 +1961,11 @@ fn chi_squared_warning(chi_squared: f64, dof: u32) -> Option<String> {
     (chi_squared > limit).then(|| {
         format!(
             "Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = {}, ν = {dof}).",
-            format!("{chi_squared:.3}").replace('.', ",")
+            if chi_squared.is_finite() {
+                format!("{chi_squared:.3}").replace('.', ",")
+            } else {
+                "∞".to_string()
+            }
         )
     })
 }
@@ -2685,7 +2700,7 @@ pub fn compute_regresion_weighted(
         .collect();
     env.endpoint_mismatch_warnings(&per_point, &mut warnings);
     let (nu_slope, nu_intercept) = (fit_nu(fit.u_slope, nus.0), fit_nu(fit.u_intercept, nus.2));
-    let fit_undefined = nus.0.is_nan() || nus.2.is_nan();
+    let fit_undefined = any_nan(nus);
     let u_slope_total_expanded = totals.u_slope.map(|u| {
         expanded(
             coverage,
@@ -2732,7 +2747,7 @@ pub fn compute_regresion_weighted(
             x_label: x_formula.to_string(),
             y_label: y_formula.to_string(),
             weighted,
-            chi_squared,
+            chi_squared: chi_squared.filter(|c| c.is_finite()),
             chi_squared_dof,
         }),
         scatters: Vec::new(),
@@ -3738,6 +3753,23 @@ async fn load_scales(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_is_undefined_if_any_of_its_nus_is() {
+        let inf = f64::INFINITY;
+        assert!(!any_nan((inf, 3.0, inf)));
+        assert!(any_nan((inf, f64::NAN, inf)));
+        assert!(any_nan((f64::NAN, inf, inf)));
+        assert!(any_nan((inf, inf, f64::NAN)));
+    }
+
+    #[test]
+    fn an_overflowing_chi_squared_still_warns() {
+        assert_eq!(
+            chi_squared_warning(f64::INFINITY, 2).as_deref(),
+            Some("Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = ∞, ν = 2).")
+        );
+    }
 
     #[test]
     fn a_source_whose_factors_disagree_on_nu_is_undefined() {
