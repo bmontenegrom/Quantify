@@ -6465,11 +6465,24 @@ async fn a_manager_turns_the_weighted_regression_on_and_off() {
             body["error"],
             json!("El ajuste ponderado solo se puede elegir en una regresión lineal.")
         );
-        let (status, body) = app
-            .post(not_regression, &teacher, json!({ "regression": null }))
-            .await;
-        assert_eq!(status, StatusCode::OK, "{not_regression}: {body}");
+        for common in [json!(null), json!({ "weighted": false })] {
+            let (status, body) = app
+                .post(not_regression, &teacher, json!({ "regression": common }))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{not_regression}: {body}");
+        }
     }
+    let off = json!({ "regression": { "weighted": false } });
+    let (status, body) = app.post(uri, &teacher, off).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, definition) = app
+        .get("/practices/fluidos-1/definition", Some(&teacher))
+        .await;
+    assert!(definition.get("regression").is_none(), "{definition}");
+    let (_, draft) = app
+        .get("/practices/fluidos-1/draft-changes", Some(&teacher))
+        .await;
+    assert_eq!(draft["kind"], json!("none"), "{draft}");
     let request = axum::http::Request::post(uri)
         .header(header::COOKIE, &teacher.cookie)
         .header("x-csrf-token", &teacher.csrf)

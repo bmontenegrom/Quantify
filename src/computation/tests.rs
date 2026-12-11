@@ -8484,6 +8484,56 @@ fn weighted_regression_weighs_with_the_u_of_a_per_point_given_quantity() {
 }
 
 #[test]
+fn weighted_regression_keeps_a_per_point_given_quantity_of_the_x_axis_as_shared() {
+    let ys = [2.0, 40.0, 61.0, 79.0];
+    let a = compute_regresion_weighted(
+        &[
+            quantity("px"),
+            PracticeQuantity {
+                unit: "A".into(),
+                ..quantity("py")
+            },
+            PracticeQuantity {
+                is_given: true,
+                given_k: 2.0,
+                ..quantity("g")
+            },
+        ],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[("s1".to_string(), fab_scale())].into(),
+        "px*g",
+        "py",
+        &[
+            measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+            MeasurementInput {
+                instrument_id: Some("i1".into()),
+                scale_id: Some("s1".into()),
+                ..measurement("py", &ys)
+            },
+            MeasurementInput {
+                given_u: Some(0.2),
+                ..measurement("g", &[1.0, 1.0, 1.0, 1.0])
+            },
+        ],
+        crate::uncertainty::DEFAULT_K,
+        true,
+        5.0,
+    )
+    .unwrap();
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted, "{:?}", a.warnings);
+    assert_eq!(reg.shared, vec!["g".to_string()]);
+    let points: Vec<(f64, f64)> = reg.points.clone();
+    let (fit, _) =
+        crate::analysis::weighted_linear_regression("x", "y", &points, &weighted_u_y(&ys)).unwrap();
+    assert!(close(reg.u_slope, fit.u_slope, 1e-12));
+    assert!(reg.u_slope_total.unwrap() > reg.u_slope * 1.01);
+}
+
+#[test]
 fn weighted_regression_shared_quantity_moves_the_line_with_the_weighted_sensitivity() {
     let mut c = quantity("c");
     c.per_point = false;
@@ -8782,40 +8832,79 @@ fn changing_the_regression_is_a_structural_change() {
         flat("estadistico", Some(weighted(true))),
     );
     assert_eq!(statistic.kind, DraftChangeKind::None);
+    let regression_line = |changes: Vec<String>| -> Vec<String> {
+        changes
+            .into_iter()
+            .filter(|c| c.starts_with("Cambia la regresión"))
+            .collect()
+    };
+    let adds_parts = compare(
+        flat(REGRESSION_KIND, Some(weighted(true))),
+        def(Some(weighted(true)), None, None),
+    );
+    assert!(regression_line(adds_parts.changes).is_empty());
+    let adds_weighted_part = compare(
+        flat(REGRESSION_KIND, None),
+        def(None, Some(weighted(true)), None),
+    );
+    assert_eq!(
+        regression_line(adds_weighted_part.changes),
+        ["Cambia la regresión de la parte A (común → ponderada)"]
+    );
+    let kind_changes = compare(
+        flat("estadistico", None),
+        flat(REGRESSION_KIND, Some(weighted(true))),
+    );
+    assert!(regression_line(kind_changes.changes).is_empty());
 }
 
 #[tokio::test]
-async fn export_and_import_keep_the_regression() {
+async fn export_and_import_keep_the_regression_only_where_there_is_a_regression() {
     let (pool, _dir) = setup().await;
     p1_partes(&pool).await;
-    crate::practices::set_regression(&pool, "p1-partes", None, Some(&weighted(true)))
+    let export = |id: &'static str| {
+        let pool = pool.clone();
+        async move {
+            crate::practices::export_template(&pool, id, crate::practices::ExportSource::Borrador)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    let import = |mut template: crate::practices::PracticeTemplate| {
+        let pool = pool.clone();
+        async move {
+            template.name = format!("Copia {}", template.name);
+            let copy = crate::practices::import_template(&pool, &template, "u1")
+                .await
+                .unwrap();
+            crate::practices::definition(&pool, &copy.id)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    crate::practices::set_regression(&pool, "fluidos-1", None, Some(&weighted(true)))
         .await
         .unwrap();
-    crate::practices::set_regression(
-        &pool,
-        "p1-partes",
-        Some("p1-partes-op1"),
-        Some(&weighted(false)),
-    )
-    .await
-    .unwrap();
-    let mut template = crate::practices::export_template(
-        &pool,
-        "p1-partes",
-        crate::practices::ExportSource::Borrador,
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    template.name = "Copia".into();
-    let copy = crate::practices::import_template(&pool, &template, "u1")
-        .await
-        .unwrap();
-    let def = crate::practices::definition(&pool, &copy.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let template = export("fluidos-1").await;
+    assert_eq!(template.regression, Some(weighted(true)));
+    assert_eq!(import(template).await.regression, Some(weighted(true)));
+    let mut template = export("fluidos-1").await;
+    template.parts = vec![crate::practices::TemplatePart {
+        title: "Serie".into(),
+        analysis_kind: Some(crate::practices::REGRESSION_KIND.into()),
+        regression: Some(weighted(false)),
+        ..Default::default()
+    }];
+    let def = import(template).await;
     assert_eq!(def.regression, Some(weighted(true)));
-    let own: Vec<_> = def.parts.iter().map(|p| p.regression.clone()).collect();
-    assert_eq!(own, [Some(weighted(false)), None, None]);
+    assert_eq!(def.parts[0].regression, Some(weighted(false)));
+
+    let mut template = export("p1-partes").await;
+    template.regression = Some(weighted(true));
+    template.parts[0].regression = Some(weighted(true));
+    let def = import(template).await;
+    assert!(def.regression.is_none());
+    assert!(def.parts.iter().all(|p| p.regression.is_none()));
 }

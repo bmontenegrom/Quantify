@@ -1298,7 +1298,10 @@ async fn save_regression(
 ) -> Result<Json<Health>, AppError> {
     require_manager(state, headers).await?;
     let body: RegressionBody = parse_body(body)?;
-    let def = load_definition(state, id).await?;
+    let mut tx = crate::db::begin_write(&state.pool).await?;
+    let def = practices::definition_in(&mut tx, id)
+        .await?
+        .ok_or_else(|| AppError::not_found("practica no encontrada"))?;
     let mut after = def.clone();
     let kind = match part_id {
         None => {
@@ -1315,15 +1318,14 @@ async fn save_regression(
             def.part_kind(part)
         }
     };
-    if body.regression.is_some() && kind != practices::REGRESSION_KIND {
+    if body.regression.as_ref().is_some_and(|r| r.weighted) && kind != practices::REGRESSION_KIND {
         return Err(AppError::bad_request(
             "El ajuste ponderado solo se puede elegir en una regresión lineal.",
         ));
     }
     guard_change(&def, &after, "cambiar la regresión")?;
-    if !practices::set_regression(&state.pool, id, part_id, body.regression.as_ref()).await? {
-        return Err(AppError::not_found("practica no encontrada"));
-    }
+    practices::set_regression(&mut *tx, id, part_id, body.regression.as_ref()).await?;
+    tx.commit().await?;
     Ok(Json(Health { status: "ok" }))
 }
 

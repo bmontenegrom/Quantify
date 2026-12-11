@@ -922,12 +922,13 @@ pub async fn set_expansion(
 }
 
 pub async fn set_regression(
-    pool: &SqlitePool,
+    conn: impl sqlx::SqliteExecutor<'_>,
     practice_id: &str,
     part_id: Option<&str>,
     regression: Option<&super::RegressionConfig>,
 ) -> anyhow::Result<bool> {
-    set_config(pool, practice_id, part_id, "regression", regression).await
+    let regression = regression.filter(|r| part_id.is_some() || r.weighted);
+    set_config(conn, practice_id, part_id, "regression", regression).await
 }
 
 pub async fn set_compatibility(
@@ -942,7 +943,7 @@ pub async fn set_compatibility(
 }
 
 async fn set_config(
-    pool: &SqlitePool,
+    conn: impl sqlx::SqliteExecutor<'_>,
     practice_id: &str,
     part_id: Option<&str>,
     key: &str,
@@ -966,7 +967,7 @@ async fn set_config(
     .bind(id)
     .bind(key)
     .bind(value)
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(result.rows_affected() > 0)
 }

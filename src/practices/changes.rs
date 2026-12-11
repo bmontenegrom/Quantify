@@ -156,30 +156,42 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
     normal
 }
 
+fn regression_views(def: &PracticeDefinition) -> Vec<(Option<&super::PracticePart>, bool)> {
+    if def.parts.is_empty() {
+        let regression = def.analysis_kind.as_deref() == Some(super::REGRESSION_KIND);
+        return regression
+            .then_some((None, def.regression.is_some()))
+            .into_iter()
+            .collect();
+    }
+    def.parts
+        .iter()
+        .filter(|p| def.part_kind(p) == super::REGRESSION_KIND)
+        .map(|p| (Some(p), p.regression.is_some()))
+        .collect()
+}
+
 fn regression_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
-    let label = |r: &Option<super::RegressionConfig>| match r {
-        Some(_) => "ponderada",
-        None => "común",
-    };
-    let practice = (published.regression != draft.regression).then(|| {
-        format!(
-            "Cambia la regresión ({} → {})",
-            label(&published.regression),
-            label(&draft.regression)
-        )
-    });
-    let parts = draft.parts.iter().filter_map(|new| {
-        let old = published.parts.iter().find(|p| p.id == new.id)?;
-        (old.regression != new.regression).then(|| {
-            format!(
-                "Cambia la regresión de la parte {} ({} → {})",
-                new.title,
-                label(&old.regression),
-                label(&new.regression)
-            )
+    if published.analysis_kind != draft.analysis_kind {
+        return Vec::new();
+    }
+    let label = |weighted: bool| if weighted { "ponderada" } else { "común" };
+    let before = regression_views(published);
+    regression_views(draft)
+        .into_iter()
+        .filter_map(|(part, weighted)| {
+            let old = before
+                .iter()
+                .find(|(p, _)| p.map(|p| &p.id) == part.map(|p| &p.id))
+                .or_else(|| before.first())
+                .is_some_and(|(_, w)| *w);
+            let change = format!("({} → {})", label(old), label(weighted));
+            (old != weighted).then(|| match part {
+                Some(p) => format!("Cambia la regresión de la parte {} {change}", p.title),
+                None => format!("Cambia la regresión {change}"),
+            })
         })
-    });
-    practice.into_iter().chain(parts).collect()
+        .collect()
 }
 
 fn has_content(view: &PracticeDefinition) -> bool {

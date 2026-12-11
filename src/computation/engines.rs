@@ -2541,9 +2541,15 @@ pub fn compute_regresion_weighted(
         axis_trees: &axis_trees,
         compiled: &compiled_intermediates,
     };
+    let axis_formulas: HashMap<&str, &Node> = compiled_intermediates
+        .iter()
+        .map(|(it, tree)| (it.symbol.as_str(), tree))
+        .collect();
+    let on_x = dependencies(&axis_trees[0], &axis_formulas).1;
+    let in_weights = |q: &PracticeQuantity| q.per_point && !on_x.contains(&q.symbol.as_str());
     let given_us: Us = us
         .iter()
-        .filter(|(s, _)| shared.iter().any(|q| q.per_point && &q.symbol == *s))
+        .filter(|(s, _)| shared.iter().any(|q| in_weights(q) && &q.symbol == *s))
         .map(|(s, u)| (s.clone(), *u))
         .collect();
     let weighted_fit = weighted.then(|| {
@@ -2588,7 +2594,7 @@ pub fn compute_regresion_weighted(
     let line_shared: Vec<&PracticeQuantity> = shared
         .iter()
         .copied()
-        .filter(|q| !(weighted && q.per_point))
+        .filter(|q| !(weighted && in_weights(q)))
         .collect();
     let loads = shared_loads(
         &line_shared,

@@ -636,6 +636,8 @@ async fn write_template(
 ) -> anyhow::Result<()> {
     check_template(t).map_err(anyhow::Error::msg)?;
     let (kind, part_kinds) = stored_kinds(t);
+    let regression_kind = |k: Option<&str>| k == Some(super::REGRESSION_KIND);
+    let effective_kinds = effective_part_kinds(t);
     sqlx::query(
         "INSERT INTO practices (id, name, description, analysis_kind, x_formula, y_formula, \
          status, created_by, created_at, config_json) \
@@ -655,14 +657,23 @@ async fn write_template(
             determinations: t.determinations.clone(),
             expansion: t.expansion.clone(),
             compatibility: t.compatibility.clone(),
-            regression: t.regression.clone(),
+            regression: t
+                .regression
+                .clone()
+                .filter(|_| regression_kind(kind.as_deref())),
         }
         .to_json(),
     )
     .execute(&mut *tx)
     .await?;
     let mut parts = Vec::new();
-    for (position, (part, part_kind)) in t.parts.iter().zip(&part_kinds).enumerate() {
+    for (position, ((part, part_kind), effective)) in t
+        .parts
+        .iter()
+        .zip(&part_kinds)
+        .zip(&effective_kinds)
+        .enumerate()
+    {
         let keyed = part_key(part).map(|key| format!("{id}-{key}"));
         let part_id = match keyed {
             Some(candidate) if !part_exists(tx, &candidate).await? => candidate,
@@ -684,7 +695,10 @@ async fn write_template(
                 determinations: part.determinations.clone(),
                 expansion: part.expansion.clone(),
                 compatibility: None,
-                regression: part.regression.clone(),
+                regression: part
+                    .regression
+                    .clone()
+                    .filter(|_| regression_kind(Some(effective))),
             }
             .to_json(),
         )
