@@ -8267,3 +8267,134 @@ async fn the_compatibility_ignores_the_u_of_what_has_no_uncertainty() {
         .unwrap();
     assert!(none.compatibility.is_empty(), "{:?}", none.compatibility);
 }
+
+fn weighted_reg(
+    ys: &[f64],
+    with_instrument: bool,
+    extra: Option<(PracticeQuantity, MeasurementInput)>,
+    y_formula: &str,
+) -> anyhow::Result<FormAnalysis> {
+    let xs: Vec<f64> = (1..=ys.len()).map(|i| i as f64).collect();
+    let mut quantities = vec![
+        quantity("px"),
+        PracticeQuantity {
+            unit: "A".into(),
+            ..quantity("py")
+        },
+    ];
+    let mut measurements = vec![
+        measurement("px", &xs),
+        MeasurementInput {
+            instrument_id: with_instrument.then(|| "i1".into()),
+            scale_id: with_instrument.then(|| "s1".into()),
+            ..measurement("py", ys)
+        },
+    ];
+    if let Some((q, m)) = extra {
+        quantities.push(q);
+        measurements.push(m);
+    }
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), fab_scale())].into();
+    compute_regresion_weighted(
+        &quantities,
+        &[],
+        &[],
+        &[],
+        &[],
+        &scales,
+        "px",
+        y_formula,
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+        true,
+    )
+}
+
+fn weighted_u_y(ys: &[f64]) -> Vec<f64> {
+    ys.iter()
+        .map(|&y| type_b_in(&fab_scale(), "A", y).0)
+        .collect()
+}
+
+#[test]
+fn weighted_regression_uses_instrument_u_as_weights() {
+    let ys = [2.0, 40.0, 61.0, 79.0];
+    let a = weighted_reg(&ys, true, None, "py").unwrap();
+    let reg = a.regression.as_ref().unwrap();
+    let points: Vec<(f64, f64)> = ys
+        .iter()
+        .enumerate()
+        .map(|(i, &y)| (i as f64 + 1.0, y))
+        .collect();
+    let (fit, chi2) =
+        crate::analysis::weighted_linear_regression("x", "y", &points, &weighted_u_y(&ys)).unwrap();
+    assert!(close(reg.slope, fit.slope, 1e-12));
+    assert!(close(reg.u_slope, fit.u_slope, 1e-12));
+    assert!(reg.weighted);
+    assert_eq!(reg.chi_squared, chi2);
+    assert_eq!(reg.chi_squared_dof, Some(2));
+    assert!(reg.nu_slope.is_infinite());
+    let json = serde_json::to_value(reg).unwrap();
+    assert!(json["nu_slope"].is_null());
+    assert_eq!(json["weighted"], true);
+    assert_eq!(json["chi_squared_dof"], 2);
+}
+
+#[test]
+fn weighted_regression_with_two_points_has_no_chi_squared() {
+    let a = weighted_reg(&[2.0, 40.0], true, None, "py").unwrap();
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted && reg.chi_squared.is_none() && reg.chi_squared_dof.is_none());
+    assert!(
+        a.warnings.iter().all(|w| !w.contains("χ²")),
+        "{:?}",
+        a.warnings
+    );
+}
+
+#[test]
+fn weighted_regression_warns_when_points_scatter_beyond_their_u() {
+    let a = weighted_reg(&[10.0, 90.0, 20.0, 80.0, 5.0], true, None, "py").unwrap();
+    assert!(
+        a.warnings.iter().any(|w| w.starts_with(
+            "Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = "
+        ) && w.ends_with(", ν = 3).")),
+        "{:?}",
+        a.warnings
+    );
+}
+
+#[test]
+fn weighted_regression_needs_u_of_y_in_every_point() {
+    let e = weighted_reg(&[2.0, 40.0, 61.0], false, None, "py").unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "El ajuste ponderado necesita la incertidumbre de y en todos los puntos (el punto 1 no la tiene)."
+    );
+}
+
+#[test]
+fn weighted_regression_shared_quantity_moves_the_line_with_the_weighted_sensitivity() {
+    let mut c = quantity("c");
+    c.per_point = false;
+    let c_values = [2.0, 2.1, 1.9];
+    let ys = [2.0, 40.0, 61.0, 79.0];
+    let a = weighted_reg(
+        &ys,
+        true,
+        Some((c, measurement("c", &c_values))),
+        "py + c*px*px",
+    )
+    .unwrap();
+    let reg = a.regression.as_ref().unwrap();
+    assert_eq!(reg.shared, vec!["c".to_string()]);
+    let points: Vec<(f64, f64)> = reg.points.clone();
+    let d_points: Vec<(f64, f64)> = points.iter().map(|&(x, _)| (0.0, x * x)).collect();
+    let w: Vec<f64> = weighted_u_y(&ys).iter().map(|u| 1.0 / (u * u)).collect();
+    let (db, _) = crate::analysis::weighted_line_sensitivity(&points, &d_points, &w);
+    let (plain_db, _) = crate::analysis::line_sensitivity(&points, &d_points);
+    assert!((db - plain_db).abs() > 1e-6);
+    let u_c = crate::uncertainty::type_a(&c_values).2;
+    let expected = reg.u_slope.hypot(db * u_c);
+    assert!(close(reg.u_slope_total.unwrap(), expected, 1e-12));
+}

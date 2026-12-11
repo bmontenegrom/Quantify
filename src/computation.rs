@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 pub use engines::analyze;
 pub use engines::{
-    analyze_definition, compute, compute_curva, compute_regresion, live_values, rename_symbols,
-    scale_spec, PointContext,
+    analyze_definition, compute, compute_curva, compute_regresion, compute_regresion_weighted,
+    live_values, rename_symbols, scale_spec, PointContext,
 };
 pub(crate) use engines::{per_determination_symbols, ENDPOINT_SUFFIXES};
 pub(crate) use formula::{chain_order, formula_symbols, parse, CONSTANTS};
@@ -178,6 +178,12 @@ pub struct RegressionResult {
     pub u_points: Vec<(f64, f64)>,
     pub x_label: String,
     pub y_label: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub weighted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chi_squared: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chi_squared_dof: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]

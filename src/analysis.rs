@@ -277,6 +277,105 @@ pub fn line_sensitivity(points: &[(f64, f64)], d_points: &[(f64, f64)]) -> (f64,
     (db, mdy - db * mx - slope * mdx)
 }
 
+/// Ajuste ponderado con pesos 1/u(y)² (ISO/TS 28037 §6). Devuelve el ajuste y χ² (si hay más de 2 puntos).
+///
+/// ```
+/// let puntos = [(0.0, 1.0), (1.0, 3.0), (2.0, 5.0)];
+/// let (ajuste, chi2) = quantify::analysis::weighted_linear_regression("x", "y", &puntos, &[0.5, 1.0, 2.0]).unwrap();
+/// assert!((ajuste.slope - 2.0).abs() < 1e-12);
+/// assert!((ajuste.intercept - 1.0).abs() < 1e-12);
+/// assert!(chi2.unwrap() < 1e-20);
+/// ```
+pub fn weighted_linear_regression(
+    x_name: &str,
+    y_name: &str,
+    points: &[(f64, f64)],
+    u_y: &[f64],
+) -> Option<(LinearRegression, Option<f64>)> {
+    if points.len() < 2
+        || u_y.len() != points.len()
+        || u_y.iter().any(|u| !(u.is_finite() && *u > 0.0))
+    {
+        return None;
+    }
+    let w: Vec<f64> = u_y.iter().map(|u| 1.0 / (u * u)).collect();
+    let sum_w = w.iter().sum::<f64>();
+    let weighted_mean = |f: fn(&(f64, f64)) -> f64| {
+        points.iter().zip(&w).map(|(p, w)| w * f(p)).sum::<f64>() / sum_w
+    };
+    let mean_x = weighted_mean(|p| p.0);
+    let mean_y = weighted_mean(|p| p.1);
+    let weighted_sum = |f: &dyn Fn(f64, f64) -> f64| {
+        points
+            .iter()
+            .zip(&w)
+            .map(|(&(x, y), w)| w * f(x, y))
+            .sum::<f64>()
+    };
+    let ss_xx = weighted_sum(&|x, _| (x - mean_x).powi(2));
+    if ss_xx == 0.0 {
+        return None;
+    }
+    let slope = weighted_sum(&|x, y| (x - mean_x) * (y - mean_y)) / ss_xx;
+    let intercept = mean_y - slope * mean_x;
+    let chi_squared = weighted_sum(&|x, y| (y - mean_y - slope * (x - mean_x)).powi(2));
+    let ss_tot = weighted_sum(&|_, y| (y - mean_y).powi(2));
+    let r_squared = if ss_tot == 0.0 {
+        1.0
+    } else {
+        1.0 - chi_squared / ss_tot
+    };
+    let u_slope = 1.0 / ss_xx.sqrt();
+    let u_mean_y = 1.0 / sum_w.sqrt();
+    let fit = LinearRegression {
+        x_column: x_name.to_string(),
+        y_column: y_name.to_string(),
+        slope,
+        intercept,
+        r_squared,
+        u_slope,
+        u_intercept: u_mean_y.hypot(mean_x * u_slope),
+        mean_x,
+        u_mean_y,
+    };
+    Some((fit, (points.len() > 2).then_some(chi_squared)))
+}
+
+/// Como `line_sensitivity`, pero para el ajuste ponderado con pesos fijos `w`.
+///
+/// ```
+/// let (db, da) = quantify::analysis::weighted_line_sensitivity(&[(1.0, 2.0), (2.0, 4.0), (3.0, 6.0)], &[(0.0, 1.0), (0.0, 2.0), (0.0, 3.0)], &[1.0, 4.0, 1.0]);
+/// assert!((db - 1.0).abs() < 1e-12 && da.abs() < 1e-12);
+/// ```
+pub fn weighted_line_sensitivity(
+    points: &[(f64, f64)],
+    d_points: &[(f64, f64)],
+    w: &[f64],
+) -> (f64, f64) {
+    let sum_w = w.iter().sum::<f64>();
+    let mean = |pairs: &[(f64, f64)]| {
+        let (sx, sy) = pairs
+            .iter()
+            .zip(w)
+            .fold((0.0, 0.0), |(sx, sy), (&(x, y), w)| {
+                (sx + w * x, sy + w * y)
+            });
+        (sx / sum_w, sy / sum_w)
+    };
+    let ((mx, my), (mdx, mdy)) = (mean(points), mean(d_points));
+    let (mut sxx, mut sxy, mut dsxx, mut dsxy) = (0.0, 0.0, 0.0, 0.0);
+    for ((&(x, y), &(dx, dy)), w) in points.iter().zip(d_points).zip(w) {
+        let (cx, cy, cdx, cdy) = (x - mx, y - my, dx - mdx, dy - mdy);
+        sxx += w * cx * cx;
+        sxy += w * cx * cy;
+        dsxx += w * 2.0 * cx * cdx;
+        dsxy += w * (cdx * cy + cx * cdy);
+    }
+    let slope = sxy / sxx;
+    let db = (dsxy - slope * dsxx) / sxx;
+    (db, mdy - db * mx - slope * mdx)
+}
+
 /// Ajuste de relajacion exponencial V(t) = V0 * exp(-t / tau).
 ///
 /// ```
@@ -305,7 +404,10 @@ pub fn relaxation_tau(points: &[(f64, f64)]) -> Option<(f64, f64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{analyze_csv, linear_regression, relaxation_tau};
+    use super::{
+        analyze_csv, line_sensitivity, linear_regression, relaxation_tau,
+        weighted_line_sensitivity, weighted_linear_regression,
+    };
 
     #[test]
     fn intercept_splits_into_mean_height_and_slope() {
@@ -367,5 +469,49 @@ mod tests {
         let (tau, u_tau) = relaxation_tau(&points).unwrap();
         assert!((tau - tau_real).abs() < 1e-9);
         assert!(u_tau < 1e-6);
+    }
+
+    #[test]
+    fn weighted_fit_matches_iso_ts_28037_example_2() {
+        let ys = [3.2, 4.3, 7.6, 8.6, 11.7, 12.8];
+        let points: Vec<(f64, f64)> = ys
+            .iter()
+            .enumerate()
+            .map(|(i, &y)| (i as f64 + 1.0, y))
+            .collect();
+        let (fit, chi2) =
+            weighted_linear_regression("x", "y", &points, &[0.5, 0.5, 0.5, 1.0, 1.0, 1.0]).unwrap();
+        assert!((fit.intercept - 0.885232067510549).abs() < 1e-9);
+        assert!((fit.u_intercept - 0.529708143508836).abs() < 1e-9);
+        assert!((fit.slope - 2.05696202531646).abs() < 1e-9);
+        assert!((fit.u_slope - 0.177892016741205).abs() < 1e-9);
+        assert!((chi2.unwrap() - 4.1308).abs() < 1e-3);
+    }
+
+    #[test]
+    fn equal_weights_reproduce_the_plain_fit() {
+        let points = [(1.0, 1.1), (2.0, 1.9), (3.0, 3.2), (4.0, 3.9)];
+        let plain = linear_regression("x", "y", &points).unwrap();
+        let (weighted, _) = weighted_linear_regression("x", "y", &points, &[0.3; 4]).unwrap();
+        assert!((plain.slope - weighted.slope).abs() < 1e-12);
+        assert!((plain.intercept - weighted.intercept).abs() < 1e-12);
+    }
+
+    #[test]
+    fn weighted_fit_rejects_zero_u_and_two_points_have_no_chi2() {
+        let points = [(0.0, 1.0), (1.0, 3.0)];
+        assert!(weighted_linear_regression("x", "y", &points, &[0.0, 1.0]).is_none());
+        assert!(weighted_linear_regression("x", "y", &points, &[f64::NAN, 1.0]).is_none());
+        let (_, chi2) = weighted_linear_regression("x", "y", &points, &[1.0, 1.0]).unwrap();
+        assert!(chi2.is_none());
+    }
+
+    #[test]
+    fn weighted_sensitivity_with_equal_weights_is_the_plain_one() {
+        let points = [(1.0, 2.1), (2.0, 3.9), (3.0, 6.2), (4.0, 7.8)];
+        let d_points = [(0.1, 1.0), (0.2, 2.5), (0.0, 3.0), (0.3, 4.2)];
+        let (db, da) = line_sensitivity(&points, &d_points);
+        let (wdb, wda) = weighted_line_sensitivity(&points, &d_points, &[2.0; 4]);
+        assert!((db - wdb).abs() < 1e-12 && (da - wda).abs() < 1e-12);
     }
 }
