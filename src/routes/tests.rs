@@ -6173,7 +6173,8 @@ async fn reference_values_follow_their_result_and_need_an_enabled_practice() {
     assert_eq!(listed.len(), 4, "{body}");
     let orphan = |id: &str| listed.iter().find(|r| r["id"] == id).unwrap();
     assert_eq!(orphan("huerfana")["orphan"], true);
-    assert_eq!(orphan("huerfana")["result_symbol"], "fantasma");
+    assert_eq!(orphan("huerfana")["result_symbol"], "");
+    assert_eq!(orphan("huerfana")["result_name"], "Resultado borrado");
     assert_eq!(orphan("huerfana")["result_unit"], "");
     let old = orphan("de-version-vieja");
     assert_eq!(

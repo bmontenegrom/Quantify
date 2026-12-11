@@ -842,6 +842,7 @@ const rowKey = (row) => {
 };
 
 const busyRows = new Set();
+const busyShow = new Set();
 
 function syncPlaceholders(row) {
   const locked = busyRows.has(rowKey(row)) || Boolean(row.closest("[data-archived]"));
@@ -882,10 +883,13 @@ async function loadReferences(course, details, skip = null) {
       .filter((row) => row !== skip && [...row.querySelectorAll("input")].some((input) => input.value !== input.defaultValue))
       .map((row) => [rowKey(row), [...row.querySelectorAll("input")].map((input) => [input.name, input.value])]),
   );
-  const shown = body.querySelector("[data-show-reference]")?.checked;
+  const showKey = `${course.id}|${practiceId}`;
+  const shown = busyShow.has(showKey) ? body.querySelector("[data-show-reference]")?.checked : null;
   body.innerHTML = referencesMarkup(course, data, definition);
   details.dataset.loaded = "true";
-  if (shown != null) body.querySelector("[data-show-reference]").checked = shown;
+  const toggle = body.querySelector("[data-show-reference]");
+  if (shown != null) toggle.checked = shown;
+  if (busyShow.has(showKey)) toggle.disabled = true;
   body.querySelectorAll("[data-ref-row]").forEach((row) => {
     for (const [name, value] of typed.get(rowKey(row)) ?? []) {
       const input = row.querySelector(`[name="${name}"]`);
@@ -995,12 +999,18 @@ async function referenceAction(event, course, details) {
 }
 
 async function setShowReference(course, details, show) {
+  const key = `${course.id}|${details.dataset.practiceId}`;
+  const toggle = () => details.querySelector("[data-show-reference]");
+  busyShow.add(key);
+  toggle().disabled = true;
   try {
     await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(details.dataset.practiceId)}/show-reference`, { show });
     showToast(show ? "El alumno verá la referencia cuando se habiliten sus resultados" : "El alumno ya no ve la referencia", "success");
   } catch (error) {
     showError(error);
-    const toggle = details.querySelector("[data-show-reference]");
-    if (toggle) toggle.checked = !show;
+    toggle().checked = !show;
+  } finally {
+    busyShow.delete(key);
+    toggle().disabled = course.active === false;
   }
 }

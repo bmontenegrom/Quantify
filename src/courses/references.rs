@@ -79,8 +79,8 @@ pub async fn list_references(
     };
     let references = sqlx::query_as::<_, ListedReference>(sqlx::AssertSqlSafe(format!(
         "SELECT rv.id, rv.result_id, rv.group_id, rv.subgroup_number, rv.value, rv.u_expanded, \
-         rv.k, COALESCE(pr.symbol, json_extract(old.value, '$.symbol'), rv.result_id) \
-         AS result_symbol, COALESCE(pr.name, json_extract(old.value, '$.name'), rv.result_id) \
+         rv.k, COALESCE(pr.symbol, json_extract(old.value, '$.symbol'), '') \
+         AS result_symbol, COALESCE(pr.name, json_extract(old.value, '$.name'), 'Resultado borrado') \
          AS result_name, COALESCE(pr.unit, json_extract(old.value, '$.unit'), '') AS result_unit, \
          pr.id IS NULL AS orphan \
          FROM reference_values rv LEFT JOIN ({}) pr ON pr.id = rv.result_id \
