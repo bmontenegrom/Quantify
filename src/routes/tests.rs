@@ -6451,6 +6451,41 @@ async fn a_manager_turns_the_weighted_regression_on_and_off() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    let (_, partes) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    let part_uri = format!(
+        "/practices/p1-partes/parts/{}/regression",
+        partes["parts"][0]["id"].as_str().unwrap()
+    );
+    for not_regression in ["/practices/p1-partes/regression", part_uri.as_str()] {
+        let (status, body) = app.post(not_regression, &teacher, on.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{not_regression}");
+        assert_eq!(
+            body["error"],
+            json!("El ajuste ponderado solo se puede elegir en una regresión lineal.")
+        );
+        let (status, body) = app
+            .post(not_regression, &teacher, json!({ "regression": null }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{not_regression}: {body}");
+    }
+    let request = axum::http::Request::post(uri)
+        .header(header::COOKIE, &teacher.cookie)
+        .header("x-csrf-token", &teacher.csrf)
+        .body(Body::from(on.to_string()))
+        .unwrap();
+    let response = app.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        body["error"],
+        json!("Cuerpo inválido: falta el encabezado Content-Type: application/json.")
+    );
+
     let (status, body) = app.post(uri, &teacher, on).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, draft) = app

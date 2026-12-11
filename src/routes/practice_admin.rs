@@ -1300,16 +1300,25 @@ async fn save_regression(
     let body: RegressionBody = parse_body(body)?;
     let def = load_definition(state, id).await?;
     let mut after = def.clone();
-    match part_id {
-        None => after.regression = body.regression.clone(),
+    let kind = match part_id {
+        None => {
+            after.regression = body.regression.clone();
+            def.analysis_kind.as_deref().unwrap_or_default()
+        }
         Some(pid) => {
-            after
+            let part = after
                 .parts
                 .iter_mut()
                 .find(|p| p.id == pid)
-                .ok_or_else(|| AppError::not_found("parte no encontrada"))?
-                .regression = body.regression.clone();
+                .ok_or_else(|| AppError::not_found("parte no encontrada"))?;
+            part.regression = body.regression.clone();
+            def.part_kind(part)
         }
+    };
+    if body.regression.is_some() && kind != practices::REGRESSION_KIND {
+        return Err(AppError::bad_request(
+            "El ajuste ponderado solo se puede elegir en una regresión lineal.",
+        ));
     }
     guard_change(&def, &after, "cambiar la regresión")?;
     if !practices::set_regression(&state.pool, id, part_id, body.regression.as_ref()).await? {
@@ -1321,8 +1330,15 @@ async fn save_regression(
 type JsonBody = Result<Json<serde_json::Value>, axum::extract::rejection::JsonRejection>;
 
 fn json_body(body: JsonBody) -> Result<serde_json::Value, AppError> {
-    body.map(|Json(v)| v)
-        .map_err(|_| AppError::bad_request("Cuerpo inválido: no es un JSON bien formado."))
+    use axum::extract::rejection::JsonRejection;
+    body.map(|Json(v)| v).map_err(|e| {
+        AppError::bad_request(match e {
+            JsonRejection::MissingJsonContentType(_) => {
+                "Cuerpo inválido: falta el encabezado Content-Type: application/json."
+            }
+            _ => "Cuerpo inválido: no es un JSON bien formado.",
+        })
+    })
 }
 
 pub(super) async fn set_practice_regression(

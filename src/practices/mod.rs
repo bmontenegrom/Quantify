@@ -264,6 +264,7 @@ pub struct RegressionConfig {
 }
 
 pub const DEFAULT_ALPHA: f64 = 5.0;
+pub const REGRESSION_KIND: &str = "regresion_lineal";
 pub const ALPHAS: [f64; 3] = [1.0, 5.0, 10.0];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

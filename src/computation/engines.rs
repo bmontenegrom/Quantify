@@ -1881,6 +1881,7 @@ fn axis_point_us(
     u_points
 }
 
+#[allow(clippy::too_many_arguments)]
 fn y_point_us(
     quantities: &[PracticeQuantity],
     measurements: &[MeasurementInput],
@@ -1888,8 +1889,9 @@ fn y_point_us(
     scales: &HashMap<String, InstrumentScale>,
     means: &HashMap<String, f64>,
     axes: &AxisFit,
+    given_us: &Us,
     coverage: Coverage,
-) -> anyhow::Result<Vec<(f64, f64)>> {
+) -> Result<Vec<(f64, f64)>, String> {
     let mut ignored = Vec::new();
     let per_point: Vec<&PracticeQuantity> = quantities
         .iter()
@@ -1909,7 +1911,6 @@ fn y_point_us(
         scales,
         &mut causes,
     );
-    let no_shared = Us::new();
     let run = RunCtx {
         means: Some(means),
         ..RunCtx::new(
@@ -1918,7 +1919,7 @@ fn y_point_us(
             axes.compiled,
             &formulas,
             &point_us,
-            &no_shared,
+            given_us,
             coverage,
         )
     };
@@ -1935,19 +1936,22 @@ fn y_point_us(
             if u.is_finite() && u > 0.0 {
                 Ok((u, r.nu))
             } else if not_derivable {
-                Err(anyhow::anyhow!(
-                    "El ajuste ponderado no puede calcular la incertidumbre de y en el punto {}: la fórmula del eje y no es derivable ahí.",
+                Err(weighted_fallback(&format!(
+                    "en el punto {} la fórmula del eje y no es derivable",
                     i + 1
-                ))
+                )))
             } else if u == 0.0 {
-                Err(anyhow::anyhow!(
-                    "El ajuste ponderado necesita incertidumbre de y distinta de cero: en el punto {} vale 0 (sin instrumento, réplicas iguales o la fórmula del eje y no cambia ahí).",
+                Err(weighted_fallback(&format!(
+                    "en el punto {} la incertidumbre de y vale 0 (sin instrumento, réplicas iguales o la fórmula del eje y no cambia ahí)",
                     i + 1
-                ))
+                )))
             } else {
-                Err(anyhow::anyhow!(
-                    "El ajuste ponderado necesita la incertidumbre de y en todos los puntos (el punto {} no la tiene).{}",
-                    i + 1,
+                Err(format!(
+                    "{}{}",
+                    weighted_fallback(&format!(
+                        "el punto {} no tiene incertidumbre de y",
+                        i + 1
+                    )),
                     causes.iter().map(|c| format!(" {c}")).collect::<String>()
                 ))
             }
@@ -1955,9 +1959,15 @@ fn y_point_us(
         .collect()
 }
 
-fn chi_squared_warning(chi_squared: f64, dof: u32) -> Option<String> {
+fn weighted_fallback(reason: &str) -> String {
+    format!("No se pudo hacer el ajuste ponderado: {reason}. Se muestra el ajuste común.")
+}
+
+fn chi_squared_warning(chi_squared: f64, dof: u32, alpha: f64) -> Option<String> {
     use statrs::distribution::{ChiSquared, ContinuousCDF};
-    let limit = ChiSquared::new(f64::from(dof)).ok()?.inverse_cdf(0.95);
+    let limit = ChiSquared::new(f64::from(dof))
+        .ok()?
+        .inverse_cdf(1.0 - alpha / 100.0);
     (chi_squared > limit).then(|| {
         format!(
             "Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = {}, ν = {dof}).",
@@ -2446,6 +2456,7 @@ pub fn compute_regresion(
         measurements,
         coverage,
         false,
+        crate::practices::DEFAULT_ALPHA,
     )
 }
 
@@ -2466,12 +2477,13 @@ pub fn compute_regresion(
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
 /// # };
-/// let error = compute_regresion_weighted(
+/// let analysis = compute_regresion_weighted(
 ///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
-///     &[m("x", vec![1.0, 2.0, 3.0]), m("y", vec![2.0, 4.0, 6.0])], 2.0, true,
+///     &[m("x", vec![1.0, 2.0, 3.0]), m("y", vec![2.0, 4.0, 6.0])], 2.0, true, 5.0,
 /// )
-/// .unwrap_err();
-/// assert!(error.to_string().contains("incertidumbre de y"));
+/// .unwrap();
+/// assert!(!analysis.regression.unwrap().weighted);
+/// assert!(analysis.warnings[0].contains("incertidumbre de y vale 0"));
 /// ```
 #[allow(clippy::too_many_arguments)]
 pub fn compute_regresion_weighted(
@@ -2486,6 +2498,7 @@ pub fn compute_regresion_weighted(
     measurements: &[MeasurementInput],
     coverage: impl Into<Coverage>,
     weighted: bool,
+    alpha: f64,
 ) -> anyhow::Result<FormAnalysis> {
     let coverage = coverage.into();
     let (points, mut warnings, contexts, axis_trees) = build_points(
@@ -2499,7 +2512,6 @@ pub fn compute_regresion_weighted(
 
     let no_fit = || anyhow::anyhow!("no se pudo ajustar la recta (¿todos los x iguales?)");
     let plain_fit = analysis::linear_regression("x", "y", &points).ok_or_else(no_fit)?;
-    let plain_fit = (!weighted).then_some(plain_fit);
 
     let by_quantity: HashMap<&str, &MeasurementInput> = measurements
         .iter()
@@ -2529,42 +2541,57 @@ pub fn compute_regresion_weighted(
         axis_trees: &axis_trees,
         compiled: &compiled_intermediates,
     };
-    let (fit, weights, chi_squared) = match plain_fit {
-        Some(fit) => (fit, None, None),
-        None => {
-            let u_y = y_point_us(
-                quantities,
-                measurements,
-                &by_quantity,
-                scales,
-                &means,
-                &axes,
-                coverage,
-            )?;
-            let (u_y, nu_y): (Vec<f64>, Vec<f64>) = u_y.into_iter().unzip();
-            let (fit, chi_squared) = analysis::weighted_linear_regression("x", "y", &points, &u_y)
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "Las incertidumbres de y son demasiado dispares para el ajuste ponderado."
-                    )
-                })?;
-            let weights = analysis::relative_weights(&u_y);
-            let nus = analysis::weighted_fit_nus(&points, &u_y, &nu_y);
-            (fit, Some((weights, nus)), chi_squared)
+    let given_us: Us = us
+        .iter()
+        .filter(|(s, _)| shared.iter().any(|q| q.per_point && &q.symbol == *s))
+        .map(|(s, u)| (s.clone(), *u))
+        .collect();
+    let weighted_fit = weighted.then(|| {
+        let u_y = y_point_us(
+            quantities,
+            measurements,
+            &by_quantity,
+            scales,
+            &means,
+            &axes,
+            &given_us,
+            coverage,
+        )?;
+        let (u_y, nu_y): (Vec<f64>, Vec<f64>) = u_y.into_iter().unzip();
+        let (fit, chi_squared) = analysis::weighted_linear_regression("x", "y", &points, &u_y)
+            .ok_or_else(|| weighted_fallback("las incertidumbres de y son demasiado dispares"))?;
+        let weights = analysis::relative_weights(&u_y);
+        let nus = analysis::weighted_fit_nus(&points, &u_y, &nu_y);
+        Ok::<_, String>((fit, (weights, nus), chi_squared))
+    });
+    let (fit, weights, chi_squared) = match weighted_fit {
+        Some(Ok((fit, weights, chi_squared))) => (fit, Some(weights), chi_squared),
+        Some(Err(warning)) => {
+            warnings.push(warning);
+            (plain_fit, None, None)
         }
+        None => (plain_fit, None, None),
     };
+    let weighted = weights.is_some();
     let chi_squared_dof = chi_squared.map(|_| (points.len() - 2) as u32);
     if let (Some(chi2), Some(dof)) = (chi_squared, chi_squared_dof) {
-        warnings.extend(chi_squared_warning(chi2, dof));
+        warnings.extend(chi_squared_warning(chi2, dof, alpha));
     }
+    let chi_squared = chi_squared.filter(|c| c.is_finite());
+    let chi_squared_dof = chi_squared.and(chi_squared_dof);
     means.insert("slope".into(), fit.slope);
     means.insert("intercept".into(), fit.intercept);
     let mut allowed: Vec<String> = shared.iter().map(|q| q.symbol.clone()).collect();
     allowed.push("slope".into());
     allowed.push("intercept".into());
     let point_inputs = PointInputs::new(quantities, measurements);
+    let line_shared: Vec<&PracticeQuantity> = shared
+        .iter()
+        .copied()
+        .filter(|q| !(weighted && q.per_point))
+        .collect();
     let loads = shared_loads(
-        &shared,
+        &line_shared,
         &us,
         &axes,
         weights.as_ref().map(|(w, _)| w.as_slice()),
@@ -2747,7 +2774,7 @@ pub fn compute_regresion_weighted(
             x_label: x_formula.to_string(),
             y_label: y_formula.to_string(),
             weighted,
-            chi_squared: chi_squared.filter(|c| c.is_finite()),
+            chi_squared,
             chi_squared_dof,
         }),
         scatters: Vec::new(),
@@ -3582,6 +3609,7 @@ fn run_regresion(
         measurements,
         definition.coverage(),
         definition.regression.as_ref().is_some_and(|r| r.weighted),
+        definition.alpha(),
     )
 }
 
@@ -3767,7 +3795,7 @@ mod tests {
     #[test]
     fn an_overflowing_chi_squared_still_warns() {
         assert_eq!(
-            chi_squared_warning(f64::INFINITY, 2).as_deref(),
+            chi_squared_warning(f64::INFINITY, 2, 5.0).as_deref(),
             Some("Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = ∞, ν = 2).")
         );
     }

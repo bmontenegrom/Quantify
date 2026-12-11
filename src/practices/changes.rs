@@ -142,12 +142,16 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
             .is_some_and(|r| r.weighted)
             .then_some(super::RegressionConfig { weighted: true })
     };
-    normal.regression = weighted(&definition.regression).filter(|_| definition.parts.is_empty());
+    let regression = super::REGRESSION_KIND;
+    normal.regression = weighted(&definition.regression).filter(|_| {
+        definition.parts.is_empty() && definition.analysis_kind.as_deref() == Some(regression)
+    });
     for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
         part.expansion = definition
             .part_has_content(original)
             .then(|| definition.part_view(original).coverage().into());
-        part.regression = weighted(&definition.part_view(original).regression);
+        part.regression = weighted(&definition.part_view(original).regression)
+            .filter(|_| definition.part_kind(original) == regression);
     }
     normal
 }
