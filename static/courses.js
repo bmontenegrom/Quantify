@@ -306,6 +306,7 @@ export function renderCoursesPage() {
   courseWorkspace.querySelectorAll("[data-references]").forEach((details) => {
     details.addEventListener("toggle", () => details.open && loadReferences(course, details), { once: true });
     details.addEventListener("click", (event) => referenceAction(event, course, details));
+    details.addEventListener("input", (event) => event.target.closest("[data-ref-row]") && syncPlaceholders(event.target.closest("[data-ref-row]")));
     details.addEventListener("change", (event) => event.target.matches("[data-show-reference]") && setShowReference(course, details, event.target.checked));
   });
   courseWorkspace.querySelectorAll("[data-group-open]").forEach((button) => {
@@ -835,8 +836,23 @@ async function disableCoursePractice(course, practiceId) {
   }
 }
 
-async function loadReferences(course, details) {
+const rowKey = (row) => `${row.closest("[data-result-id]").dataset.resultId}|${row.dataset.groupId}|${row.dataset.subgroup}`;
+
+function syncPlaceholders(row) {
+  const inputs = [...row.querySelectorAll("input")];
+  const inherit = row.dataset.inheritValue && row.dataset.own !== "true" && inputs.every((input) => input.value.trim() === "");
+  row.querySelector('[name="value"]').placeholder = inherit ? row.dataset.inheritValue : "";
+  row.querySelector('[name="u_expanded"]').placeholder = inherit ? row.dataset.inheritU : "exacta";
+  row.querySelector('[name="k"]').placeholder = inherit ? row.dataset.inheritK : "2";
+}
+
+async function loadReferences(course, details, skip = null) {
   const body = details.querySelector("[data-references-body]");
+  const typed = new Map(
+    [...body.querySelectorAll("[data-ref-row]")]
+      .filter((row) => row !== skip && [...row.querySelectorAll("input")].some((input) => input.value !== input.defaultValue))
+      .map((row) => [rowKey(row), [...row.querySelectorAll("input")].map((input) => [input.name, input.value])]),
+  );
   const practiceId = details.dataset.practiceId;
   try {
     const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
@@ -845,6 +861,10 @@ async function loadReferences(course, details) {
       fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/definition?published=true`),
     ]);
     body.innerHTML = referencesMarkup(course, data, definition);
+    body.querySelectorAll("[data-ref-row]").forEach((row) => {
+      for (const [name, value] of typed.get(rowKey(row)) ?? []) row.querySelector(`[name="${name}"]`).value = value;
+      syncPlaceholders(row);
+    });
   } catch (error) {
     body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
   }
@@ -882,11 +902,12 @@ function referencesMarkup(course, data, definition) {
               const ref = own(result.id, level);
               const up = inheritedReference(data.references, result.id, level.group, level.number);
               return `
-            <tr data-ref-row data-group-id="${attr(level.group)}" data-subgroup="${attr(level.number)}">
+            <tr data-ref-row data-group-id="${attr(level.group)}" data-subgroup="${attr(level.number)}" data-own="${Boolean(ref)}"
+              data-inherit-value="${attr(up?.value)}" data-inherit-u="${attr(up?.u_expanded ?? "exacta")}" data-inherit-k="${attr(up?.k ?? 2)}">
               <td class="directory-primary">${level.label}</td>
-              <td><input name="value" type="number" step="any" value="${attr(ref?.value)}" placeholder="${attr(up?.value)}" /></td>
-              <td><input name="u_expanded" type="number" min="0" step="any" value="${attr(ref?.u_expanded)}" placeholder="${attr(up ? up.u_expanded : "")}" /></td>
-              <td><input name="k" type="number" min="1" max="4" step="any" value="${attr(ref?.k)}" placeholder="${attr(up?.k ?? 2)}" /></td>
+              <td><input name="value" type="number" step="any" value="${attr(ref?.value)}" /></td>
+              <td><input name="u_expanded" type="number" min="0" step="any" value="${attr(ref?.u_expanded)}" /></td>
+              <td><input name="k" type="number" min="1" max="4" step="any" value="${attr(ref?.k)}" /></td>
               <td class="directory-actions">
                 <button type="button" class="open-only" data-ref-save>Guardar</button>
                 ${ref ? `<button type="button" class="btn-danger open-only" data-ref-delete data-ref-id="${attr(ref.id)}">Borrar</button>` : ""}
@@ -925,7 +946,7 @@ async function referenceAction(event, course, details) {
       });
       showToast("Valor de referencia guardado", "success");
     }
-    await loadReferences(course, details);
+    await loadReferences(course, details, button.closest("[data-ref-row]"));
   } catch (error) {
     showError(error);
   }

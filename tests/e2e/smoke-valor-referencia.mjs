@@ -49,10 +49,18 @@ await withE2E({ port: process.env.E2E_PORT ?? "8214", dbName: "quantify-valor-re
   const subRow = panel.locator(`tr[data-ref-row][data-group-id="${group.id}"][data-subgroup="1"]`);
   const placeholder = await subRow.locator('input[name="value"]').getAttribute("placeholder");
   assert(placeholder === "2.1", `el subgrupo debía heredar 2.1 como placeholder: ${placeholder}`);
+  const groupRow = panel.locator(`tr[data-ref-row][data-group-id="${group.id}"][data-subgroup=""]`);
+  await groupRow.locator('input[name="value"]').fill("9");
   await subRow.locator('input[name="value"]').fill("2.02");
+  const typedU = await subRow.locator('input[name="u_expanded"]').getAttribute("placeholder");
+  assert(typedU === "exacta", `con valor propio, U vacía debía decir «exacta»: ${typedU}`);
   await subRow.locator('input[name="u_expanded"]').fill("0.02");
   await subRow.locator("[data-ref-save]").click();
   await panel.locator("[data-ref-delete]").nth(1).waitFor();
+  const kept = await groupRow.locator('input[name="value"]').inputValue();
+  assert(kept === "9", `lo tipeado sin guardar en otra fila debía conservarse: ${kept}`);
+  const savedK = await subRow.locator('input[name="k"]').inputValue();
+  assert(savedK === "2", `la fila guardada debía mostrar k = 2: ${savedK}`);
   const saved = await getJson(page, `/api/academic/courses/${COURSE}/practices/${ID}/references`);
   assert(saved.references.length === 2 && saved.references.some((r) => r.subgroup_number === 1 && r.value === 2.02), `referencias inesperadas: ${JSON.stringify(saved)}`);
   await context.close();
