@@ -1318,22 +1318,29 @@ async fn save_regression(
     Ok(Json(Health { status: "ok" }))
 }
 
+type JsonBody = Result<Json<serde_json::Value>, axum::extract::rejection::JsonRejection>;
+
+fn json_body(body: JsonBody) -> Result<serde_json::Value, AppError> {
+    body.map(|Json(v)| v)
+        .map_err(|_| AppError::bad_request("Cuerpo inválido: no es un JSON bien formado."))
+}
+
 pub(super) async fn set_practice_regression(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(body): Json<serde_json::Value>,
+    body: JsonBody,
 ) -> Result<Json<Health>, AppError> {
-    save_regression(&state, &headers, &id, None, body).await
+    save_regression(&state, &headers, &id, None, json_body(body)?).await
 }
 
 pub(super) async fn set_part_regression(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path((id, pid)): Path<(String, String)>,
-    Json(body): Json<serde_json::Value>,
+    body: JsonBody,
 ) -> Result<Json<Health>, AppError> {
-    save_regression(&state, &headers, &id, Some(&pid), body).await
+    save_regression(&state, &headers, &id, Some(&pid), json_body(body)?).await
 }
 
 #[derive(Debug, Deserialize)]

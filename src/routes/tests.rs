@@ -6466,36 +6466,7 @@ async fn a_manager_turns_the_weighted_regression_on_and_off() {
         .get("/practices/fluidos-1/definition", Some(&teacher))
         .await;
     assert_eq!(definition["regression"], json!({ "weighted": true }));
-    let id = |s: &str| {
-        definition["quantities"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|q| q["symbol"] == s)
-            .unwrap()["id"]
-            .clone()
-    };
-    let m = |s: &str, values: Value, given_u: Value, point_replicas: Value| json!({ "quantity_id": id(s), "values": values, "given_u": given_u, "point_replicas": point_replicas });
-    let measurements = json!([
-        m("h", json!([0.30, 0.20, 0.10]), json!(1e-3), Value::Null),
-        m(
-            "V",
-            json!([]),
-            Value::Null,
-            json!([[1e-4, 1.1e-4], [1e-4, 1.1e-4], [1e-4, 1.1e-4]])
-        ),
-        m(
-            "t",
-            json!([]),
-            Value::Null,
-            json!([[10.0, 10.4], [15.0, 15.6], [30.0, 31.0]])
-        ),
-        m("R", json!([5e-4]), json!(1e-6), Value::Null),
-        m("L", json!([0.10]), json!(1e-4), Value::Null),
-        m("g", json!([9.8]), json!(0.01), Value::Null),
-        m("rho", json!([1000.0]), Value::Null, Value::Null),
-        m("Temp", json!([20.0]), Value::Null, Value::Null),
-    ]);
+    let measurements = fluidos_1_measurements(&definition);
     let (app, teacher) = (&app, &teacher);
     let weighted = move |measurements: Value| async move {
         let (status, analysis) = app
@@ -6517,4 +6488,140 @@ async fn a_manager_turns_the_weighted_regression_on_and_off() {
         .get("/practices/fluidos-1/draft-changes", Some(teacher))
         .await;
     assert_eq!(draft["kind"], json!("none"), "{draft}");
+}
+
+async fn submission_weighted(app: &TestApp, (session, created): &(Session, Value)) -> Value {
+    let (status, analysis) = app
+        .post(
+            "/practices/fluidos-1/analyze-preview",
+            session,
+            json!({
+                "measurements": created["measurements"],
+                "submission_id": created["id"],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{analysis}");
+    assert!(analysis["regression"].is_object(), "{analysis}");
+    analysis["regression"]["weighted"].clone()
+}
+
+fn fluidos_1_measurements(definition: &Value) -> Value {
+    let id = |s: &str| {
+        definition["quantities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["symbol"] == s)
+            .unwrap()["id"]
+            .clone()
+    };
+    let m = |s: &str, values: Value, given_u: Value, point_replicas: Value| json!({ "quantity_id": id(s), "values": values, "given_u": given_u, "point_replicas": point_replicas });
+    json!([
+        m("h", json!([0.30, 0.20, 0.10]), json!(1e-3), Value::Null),
+        m(
+            "V",
+            json!([]),
+            Value::Null,
+            json!([[1e-4, 1.1e-4], [1e-4, 1.1e-4], [1e-4, 1.1e-4]])
+        ),
+        m(
+            "t",
+            json!([]),
+            Value::Null,
+            json!([[10.0, 10.4], [15.0, 15.6], [30.0, 31.0]])
+        ),
+        m("R", json!([5e-4]), json!(1e-6), Value::Null),
+        m("L", json!([0.10]), json!(1e-4), Value::Null),
+        m("g", json!([9.8]), json!(0.01), Value::Null),
+        m("rho", json!([1000.0]), Value::Null, Value::Null),
+        m("Temp", json!([20.0]), Value::Null, Value::Null),
+    ])
+}
+
+#[tokio::test]
+async fn a_published_weighted_regression_stays_with_the_submissions_made_under_it() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let (status, body) = app
+        .post(
+            &format!("/academic/courses/{course_id}/practices"),
+            &teacher,
+            json!({ "practice_id": "fluidos-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let publish = |regression: Value| {
+        let (app, teacher) = (&app, &teacher);
+        async move {
+            let (status, body) = app
+                .post(
+                    "/practices/fluidos-1/regression",
+                    teacher,
+                    json!({ "regression": regression }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let (_, draft) = app
+                .get("/practices/fluidos-1/draft-changes", Some(teacher))
+                .await;
+            let (status, body) = app
+                .post(
+                    "/practices/fluidos-1/versions",
+                    teacher,
+                    json!({ "expected_fingerprint": draft["fingerprint"] }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["new_version"], json!(true), "{body}");
+        }
+    };
+    let submit = |session: Session, subgroup: i64| {
+        let (app, course_id, group_id) = (&app, &course_id, &group_id);
+        async move {
+            let (status, body) = app
+                .post(
+                    &format!("/academic/groups/{group_id}/practice-subgroup"),
+                    &session,
+                    json!({ "practice_id": "fluidos-1", "subgroup_number": subgroup }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let (_, definition) = app
+                .get("/practices/fluidos-1/definition", Some(&session))
+                .await;
+            let measurements = fluidos_1_measurements(&definition);
+            let (status, created) = app
+                .post(
+                    "/submissions/form",
+                    &session,
+                    json!({
+                        "course_id": course_id,
+                        "group_id": group_id,
+                        "practice_id": "fluidos-1",
+                        "measurements": measurements,
+                        "subgroup_number": subgroup,
+                        "student_results": [],
+                    }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{created}");
+            (
+                session,
+                json!({ "id": created["id"], "measurements": measurements }),
+            )
+        }
+    };
+    publish(json!({ "weighted": true })).await;
+    let first = submit(app.login(STUDENT).await, 1).await;
+    assert_eq!(submission_weighted(&app, &first).await, json!(true));
+
+    publish(Value::Null).await;
+    let other_id = app.new_student(&teacher, "otro@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &other_id).await;
+    let other = app.login(("otro@quantify.local", "clave-segura")).await;
+    let second = submit(other, 2).await;
+    assert!(submission_weighted(&app, &second).await.is_null());
+    assert_eq!(submission_weighted(&app, &first).await, json!(true));
 }
