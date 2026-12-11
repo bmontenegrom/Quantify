@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { escapeHtml, inheritedReference, subgroupLabel, formatSymbolHtml, unitHtml } from "./lib.js";
+import { escapeHtml, inheritedReference, mergeDefinitions, subgroupLabel, formatSymbolHtml, unitHtml } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -862,12 +862,16 @@ async function loadReferences(course, details, skip = null) {
   const body = details.querySelector("[data-references-body]");
   const practiceId = details.dataset.practiceId;
   const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
+  const definitionUrl = `/api/practices/${encodeURIComponent(practiceId)}/definition`;
   let data, definition;
   try {
-    [data, definition] = await Promise.all([
+    let draft, published;
+    [data, draft, published] = await Promise.all([
       fetchJson(`${base}/references`),
-      fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/definition?published=true`),
+      fetchJson(definitionUrl),
+      fetchJson(`${definitionUrl}?published=true`),
     ]);
+    definition = mergeDefinitions(draft, published);
   } catch (error) {
     if (body.querySelector("[data-ref-row]")) showError(error);
     else body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;

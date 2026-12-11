@@ -18,6 +18,12 @@ export function inheritedReference(references, resultId, groupId = null, subgrou
   return (subgroupNumber != null ? at(groupId, null) : null) ?? at(null, null) ?? null;
 }
 
+export function mergeDefinitions(draft, published) {
+  const results = [...(draft.results ?? [])];
+  for (const r of published.results ?? []) if (!results.some((d) => d.id === r.id)) results.push(r);
+  return { results, display_symbols: { ...published.display_symbols, ...draft.display_symbols } };
+}
+
 export function distribute(members, subgroupCount, current) {
   const counts = new Map(Array.from({ length: subgroupCount }, (_, i) => [i + 1, 0]));
   for (const member of members) {

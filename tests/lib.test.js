@@ -16,6 +16,7 @@ import {
   escapeHtml,
   subgroupLabel,
   inheritedReference,
+  mergeDefinitions,
   distribute,
   symbolHtml,
   setDisplaySymbols,
@@ -1312,4 +1313,12 @@ test("la referencia heredada sale del grupo y si no del curso", () => {
   assert.equal(inheritedReference(refs, "r1", "g1", 2).value, 2);
   assert.equal(inheritedReference(refs, "r1", "g2", 1).value, 1);
   assert.equal(inheritedReference(refs, "r3", "g1", 1), null);
+});
+
+test("las referencias listan los resultados del borrador y de la versión publicada", () => {
+  const draft = { results: [{ id: "r1", symbol: "g2" }, { id: "r3", symbol: "n" }], display_symbols: { g2: "g_2" } };
+  const published = { results: [{ id: "r1", symbol: "g" }, { id: "r2", symbol: "h" }], display_symbols: { g: "g_0" } };
+  const merged = mergeDefinitions(draft, published);
+  assert.deepEqual(merged.results.map((r) => r.symbol), ["g2", "n", "h"]);
+  assert.deepEqual(merged.display_symbols, { g: "g_0", g2: "g_2" });
 });

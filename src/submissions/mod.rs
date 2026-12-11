@@ -1323,7 +1323,7 @@ fn references_for(
             } else {
                 0.0
             };
-            let u_expanded = d["u_expanded"].as_f64();
+            let u_expanded = d["u_expanded"].as_f64().filter(|_| has_u);
             if let Some(f) = u_expanded
                 .map(|e| e / u)
                 .filter(|f| f.is_finite() && *f > 0.0)
@@ -2094,7 +2094,7 @@ mod tests {
                 { "symbol": "g", "value": 1.0, "u": 1.0, "u_expanded": 2.0, "has_uncertainty": true, "nu": null },
                 { "symbol": "h", "value": 4.3, "u": 0.1, "u_expanded": 0.3, "has_uncertainty": true, "nu": null },
                 { "symbol": "g_medio", "value": 10.3, "u": 0.1, "u_expanded": 0.25, "has_uncertainty": true, "nu": null },
-                { "symbol": "z", "value": 0.5, "u": 0.0, "u_expanded": 0.0, "has_uncertainty": false }
+                { "symbol": "z", "value": 0.5, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": false }
             ]
         });
         let student = |symbol: &str, value, u| StudentResult {
@@ -2132,6 +2132,7 @@ mod tests {
         assert_eq!(z.level, "grupo");
         let app = z.app.as_ref().unwrap();
         assert!(app.deviation_pct.is_none() && app.compatibility.is_none());
+        assert_eq!(app.u_expanded, None);
         assert!(z.student.as_ref().unwrap().compatibility.is_none());
 
         definition.determinations.as_mut().unwrap().average = false;
