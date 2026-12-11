@@ -71,6 +71,7 @@ pub async fn definition_in(
             determinations: config.determinations,
             expansion: config.expansion,
             compatibility: config.compatibility,
+            regression: config.regression,
         }
         .with_effective_kinds(),
     ))
@@ -918,6 +919,15 @@ pub async fn set_expansion(
         expansion.validate().map_err(anyhow::Error::msg)?;
     }
     set_config(pool, practice_id, part_id, "expansion", expansion).await
+}
+
+pub async fn set_regression(
+    pool: &SqlitePool,
+    practice_id: &str,
+    part_id: Option<&str>,
+    regression: Option<&super::RegressionConfig>,
+) -> anyhow::Result<bool> {
+    set_config(pool, practice_id, part_id, "regression", regression).await
 }
 
 pub async fn set_compatibility(

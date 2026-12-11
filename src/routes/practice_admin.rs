@@ -1284,6 +1284,60 @@ pub(super) async fn set_part_expansion(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct RegressionBody {
+    #[serde(deserialize_with = "nullable")]
+    regression: Option<practices::RegressionConfig>,
+}
+
+async fn save_regression(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+    part_id: Option<&str>,
+    body: serde_json::Value,
+) -> Result<Json<Health>, AppError> {
+    require_manager(state, headers).await?;
+    let body: RegressionBody = parse_body(body)?;
+    let def = load_definition(state, id).await?;
+    let mut after = def.clone();
+    match part_id {
+        None => after.regression = body.regression.clone(),
+        Some(pid) => {
+            after
+                .parts
+                .iter_mut()
+                .find(|p| p.id == pid)
+                .ok_or_else(|| AppError::not_found("parte no encontrada"))?
+                .regression = body.regression.clone();
+        }
+    }
+    guard_change(&def, &after, "cambiar la regresión")?;
+    if !practices::set_regression(&state.pool, id, part_id, body.regression.as_ref()).await? {
+        return Err(AppError::not_found("practica no encontrada"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+pub(super) async fn set_practice_regression(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    save_regression(&state, &headers, &id, None, body).await
+}
+
+pub(super) async fn set_part_regression(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((id, pid)): Path<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    save_regression(&state, &headers, &id, Some(&pid), body).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct CompatibilityBody {
     #[serde(deserialize_with = "nullable")]
     compatibility: Option<practices::Compatibility>,
@@ -3437,6 +3491,7 @@ mod tests {
             determinations: None,
             expansion: None,
             compatibility: None,
+            regression: None,
         };
         let input = |symbol: &str, formula: &str| IntermediateInput {
             display_symbol: None,
@@ -3531,6 +3586,7 @@ mod tests {
             determinations: None,
             expansion: None,
             compatibility: None,
+            regression: None,
         };
         let input = |symbol: &str, formula: &str| AggregateInput {
             display_symbol: None,
@@ -4026,6 +4082,7 @@ mod tests {
             determinations: None,
             expansion: None,
             compatibility: None,
+            regression: None,
         };
         let r = |unit: &str| ResultInput {
             display_symbol: None,

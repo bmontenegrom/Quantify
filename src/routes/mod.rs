@@ -299,6 +299,11 @@ fn practice_edit_routes(state: SharedState) -> Router<SharedState> {
             "/practices/{id}/parts/{pid}/expansion",
             post(set_part_expansion),
         )
+        .route("/practices/{id}/regression", post(set_practice_regression))
+        .route(
+            "/practices/{id}/parts/{pid}/regression",
+            post(set_part_regression),
+        )
         .route("/practices/{id}/quantities", post(create_quantity))
         .route(
             "/practices/{id}/quantities/{qid}",

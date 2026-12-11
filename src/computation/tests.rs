@@ -236,6 +236,7 @@ fn check_student_result_symbols_accepts_finals_and_per_run() {
         determinations: None,
         expansion: None,
         compatibility: None,
+        regression: None,
     };
     let sr = |symbol: &str| db::StudentResultInput {
         symbol: symbol.into(),
@@ -8504,4 +8505,163 @@ fn weighted_regression_takes_nu_from_type_a_points() {
     let expected = 0.2f64.powi(2) / (c4 / 2.0);
     assert!(close(reg.nu_slope, expected, 1e-9), "{}", reg.nu_slope);
     assert!(close(reg.u_slope_expanded, 2.7764451 * reg.u_slope, 1e-6));
+}
+
+async fn fluidos_1_measurements(pool: &SqlitePool) -> Vec<MeasurementInput> {
+    let def = crate::practices::definition(pool, "fluidos-1")
+        .await
+        .unwrap()
+        .unwrap();
+    let id = |s: &str| {
+        def.quantities
+            .iter()
+            .find(|q| q.symbol == s)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let m = |s: &str, values: Vec<f64>, given_u, point_replicas| MeasurementInput {
+        quantity_id: id(s),
+        values,
+        given_u,
+        point_replicas,
+        ..Default::default()
+    };
+    vec![
+        m("h", vec![0.30, 0.20, 0.10], Some(1e-3), None),
+        m("V", vec![], None, Some(vec![vec![1e-4, 1.1e-4]; 3])),
+        m(
+            "t",
+            vec![],
+            None,
+            Some(vec![vec![10.0, 10.4], vec![15.0, 15.6], vec![30.0, 31.0]]),
+        ),
+        m("R", vec![5e-4], Some(1e-6), None),
+        m("L", vec![0.10], Some(1e-4), None),
+        m("g", vec![9.8], Some(0.01), None),
+        m("rho", vec![1000.0], None, None),
+        m("Temp", vec![20.0], None, None),
+    ]
+}
+
+fn weighted(on: bool) -> crate::practices::RegressionConfig {
+    crate::practices::RegressionConfig { weighted: on }
+}
+
+#[tokio::test]
+async fn the_weighted_regression_is_saved_per_practice_and_used_by_the_analysis() {
+    let (pool, _dir) = setup().await;
+    let measurements = fluidos_1_measurements(&pool).await;
+    let fit = |a: FormAnalysis| a.regression.expect("hay ajuste");
+    let plain = fit(analyze(&pool, "fluidos-1", &measurements).await.unwrap());
+    assert!(!plain.weighted);
+    crate::practices::set_regression(&pool, "fluidos-1", None, Some(&weighted(true)))
+        .await
+        .unwrap();
+    let w = fit(analyze(&pool, "fluidos-1", &measurements).await.unwrap());
+    assert!(w.weighted && w.chi_squared.is_some());
+    crate::practices::set_regression(&pool, "fluidos-1", None, None)
+        .await
+        .unwrap();
+    let back = fit(analyze(&pool, "fluidos-1", &measurements).await.unwrap());
+    assert!(!back.weighted);
+    assert_eq!((back.slope, back.u_slope), (plain.slope, plain.u_slope));
+}
+
+#[test]
+fn a_part_inherits_the_regression_of_the_practice_unless_it_has_its_own() {
+    let parsed = crate::practices::PracticeConfig::parse(r#"{"regression":{"weighted":true}}"#);
+    assert_eq!(parsed.regression, Some(weighted(true)));
+    assert!(
+        crate::practices::PracticeConfig::parse(r#"{"regression":{"weighted":1}}"#)
+            .regression
+            .is_none()
+    );
+    let part = |regression| crate::practices::PracticePart {
+        id: "a".into(),
+        regression,
+        ..Default::default()
+    };
+    let def = crate::practices::PracticeDefinition {
+        regression: Some(weighted(true)),
+        parts: vec![part(None)],
+        ..Default::default()
+    };
+    let view = |p: &crate::practices::PracticePart| def.part_view(p).regression;
+    assert_eq!(view(&part(None)), Some(weighted(true)));
+    assert_eq!(view(&part(Some(weighted(false)))), Some(weighted(false)));
+}
+
+#[test]
+fn changing_the_regression_is_a_structural_change() {
+    use crate::practices::{compare_definitions, DraftChangeKind};
+    let part = |regression| crate::practices::PracticePart {
+        id: "a".into(),
+        title: "A".into(),
+        regression,
+        ..Default::default()
+    };
+    let def = |regression, part_regression| crate::practices::PracticeDefinition {
+        regression,
+        parts: vec![part(part_regression)],
+        ..Default::default()
+    };
+    let compare = |a, b| compare_definitions(&a, &b).unwrap();
+    let same = compare(def(None, None), def(None, Some(weighted(false))));
+    assert_eq!(same.kind, DraftChangeKind::None);
+    let inherited = compare(def(None, None), def(Some(weighted(true)), None));
+    assert_eq!(inherited.kind, DraftChangeKind::Structural);
+    assert_eq!(
+        inherited.changes,
+        ["Cambia la regresión de la parte A (común → ponderada)"]
+    );
+    let own = compare(
+        def(Some(weighted(true)), None),
+        def(Some(weighted(true)), Some(weighted(false))),
+    );
+    assert_eq!(own.kind, DraftChangeKind::Structural);
+    let flat = |regression| crate::practices::PracticeDefinition {
+        regression,
+        ..Default::default()
+    };
+    assert_eq!(
+        compare(flat(None), flat(Some(weighted(true)))).changes,
+        ["Cambia la regresión (común → ponderada)"]
+    );
+}
+
+#[tokio::test]
+async fn export_and_import_keep_the_regression() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    crate::practices::set_regression(&pool, "p1-partes", None, Some(&weighted(true)))
+        .await
+        .unwrap();
+    crate::practices::set_regression(
+        &pool,
+        "p1-partes",
+        Some("p1-partes-op1"),
+        Some(&weighted(false)),
+    )
+    .await
+    .unwrap();
+    let mut template = crate::practices::export_template(
+        &pool,
+        "p1-partes",
+        crate::practices::ExportSource::Borrador,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    template.name = "Copia".into();
+    let copy = crate::practices::import_template(&pool, &template, "u1")
+        .await
+        .unwrap();
+    let def = crate::practices::definition(&pool, &copy.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(def.regression, Some(weighted(true)));
+    let own: Vec<_> = def.parts.iter().map(|p| p.regression.clone()).collect();
+    assert_eq!(own, [Some(weighted(false)), None, None]);
 }

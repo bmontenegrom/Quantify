@@ -3570,7 +3570,7 @@ fn run_regresion(
             "la practica es de regresion pero no tiene definidas las formulas de los ejes"
         );
     };
-    compute_regresion(
+    compute_regresion_weighted(
         &definition.quantities,
         &definition.intermediates,
         &definition.results,
@@ -3581,6 +3581,7 @@ fn run_regresion(
         y_formula,
         measurements,
         definition.coverage(),
+        definition.regression.as_ref().is_some_and(|r| r.weighted),
     )
 }
 

@@ -4,7 +4,7 @@ use super::crud::{
 };
 use super::{
     AggregateInput, Compatibility, CurveInput, Determinations, Expansion, IntermediateInput,
-    PointResultInput, PracticeDefinition, QuantityInput, ResultInput,
+    PointResultInput, PracticeDefinition, QuantityInput, RegressionConfig, ResultInput,
 };
 use crate::db::Practice;
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,8 @@ pub struct PracticeTemplate {
     pub expansion: Option<Expansion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compatibility: Option<Compatibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
     #[serde(default)]
     pub parts: Vec<TemplatePart>,
     #[serde(default)]
@@ -61,6 +63,8 @@ pub struct TemplatePart {
     pub determinations: Option<Determinations>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expansion: Option<Expansion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     pub title: String,
@@ -180,6 +184,7 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
         determinations: def.determinations.clone(),
         expansion: def.expansion.clone(),
         compatibility: def.compatibility.clone(),
+        regression: def.regression.clone(),
         parts: def
             .parts
             .iter()
@@ -194,6 +199,7 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
                 help_text: p.help_text.clone(),
                 determinations: p.determinations.clone(),
                 expansion: p.expansion.clone(),
+                regression: p.regression.clone(),
             })
             .collect(),
         sections: def
@@ -649,6 +655,7 @@ async fn write_template(
             determinations: t.determinations.clone(),
             expansion: t.expansion.clone(),
             compatibility: t.compatibility.clone(),
+            regression: t.regression.clone(),
         }
         .to_json(),
     )
@@ -677,6 +684,7 @@ async fn write_template(
                 determinations: part.determinations.clone(),
                 expansion: part.expansion.clone(),
                 compatibility: None,
+                regression: part.regression.clone(),
             }
             .to_json(),
         )

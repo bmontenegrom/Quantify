@@ -6419,3 +6419,102 @@ async fn the_submission_compares_with_its_most_specific_reference() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn a_manager_turns_the_weighted_regression_on_and_off() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let uri = "/practices/fluidos-1/regression";
+    let on = json!({ "regression": { "weighted": true } });
+    let (status, _) = app.post(uri, &helper, on.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for invalid in [
+        json!({ "regression": { "weighted": "si" } }),
+        json!({ "regression": { "weighted": true, "otro": 1 } }),
+        json!({}),
+    ] {
+        let (status, body) = app.post(uri, &teacher, invalid).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body["error"].as_str().unwrap().contains("Cuerpo inválido"));
+    }
+    let (status, _) = app
+        .post(
+            "/practices/fluidos-1/parts/nada/regression",
+            &teacher,
+            on.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = app.post(uri, &teacher, on).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, draft) = app
+        .get("/practices/fluidos-1/draft-changes", Some(&teacher))
+        .await;
+    assert_eq!(draft["kind"], json!("structural"), "{draft}");
+    assert_eq!(
+        draft["changes"],
+        json!(["Cambia la regresión (común → ponderada)"])
+    );
+
+    let (_, definition) = app
+        .get("/practices/fluidos-1/definition", Some(&teacher))
+        .await;
+    assert_eq!(definition["regression"], json!({ "weighted": true }));
+    let id = |s: &str| {
+        definition["quantities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["symbol"] == s)
+            .unwrap()["id"]
+            .clone()
+    };
+    let m = |s: &str, values: Value, given_u: Value, point_replicas: Value| json!({ "quantity_id": id(s), "values": values, "given_u": given_u, "point_replicas": point_replicas });
+    let measurements = json!([
+        m("h", json!([0.30, 0.20, 0.10]), json!(1e-3), Value::Null),
+        m(
+            "V",
+            json!([]),
+            Value::Null,
+            json!([[1e-4, 1.1e-4], [1e-4, 1.1e-4], [1e-4, 1.1e-4]])
+        ),
+        m(
+            "t",
+            json!([]),
+            Value::Null,
+            json!([[10.0, 10.4], [15.0, 15.6], [30.0, 31.0]])
+        ),
+        m("R", json!([5e-4]), json!(1e-6), Value::Null),
+        m("L", json!([0.10]), json!(1e-4), Value::Null),
+        m("g", json!([9.8]), json!(0.01), Value::Null),
+        m("rho", json!([1000.0]), Value::Null, Value::Null),
+        m("Temp", json!([20.0]), Value::Null, Value::Null),
+    ]);
+    let (app, teacher) = (&app, &teacher);
+    let weighted = move |measurements: Value| async move {
+        let (status, analysis) = app
+            .post(
+                "/practices/fluidos-1/analyze-preview",
+                teacher,
+                json!({ "draft": true, "measurements": measurements }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{analysis}");
+        analysis["regression"]["weighted"].clone()
+    };
+    assert_eq!(weighted(measurements.clone()).await, json!(true));
+
+    let (status, body) = app.post(uri, teacher, json!({ "regression": null })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(weighted(measurements).await.is_null());
+    let (_, draft) = app
+        .get("/practices/fluidos-1/draft-changes", Some(teacher))
+        .await;
+    assert_eq!(draft["kind"], json!("none"), "{draft}");
+}

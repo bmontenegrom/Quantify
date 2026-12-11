@@ -253,6 +253,14 @@ pub struct PracticeDefinition {
     pub expansion: Option<Expansion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compatibility: Option<Compatibility>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegressionConfig {
+    pub weighted: bool,
 }
 
 pub const DEFAULT_ALPHA: f64 = 5.0;
@@ -455,6 +463,8 @@ pub struct PracticeConfig {
     pub expansion: Option<Expansion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compatibility: Option<Compatibility>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
 }
 
 impl PracticeConfig {
@@ -476,6 +486,7 @@ impl PracticeConfig {
             determinations: field(&value, "determinations"),
             expansion: field(&value, "expansion").filter(Expansion::is_valid),
             compatibility: field(&value, "compatibility").filter(Compatibility::is_valid),
+            regression: field(&value, "regression"),
         }
     }
 
@@ -506,6 +517,9 @@ pub struct PracticePart {
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expansion: Option<Expansion>,
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, sqlx::FromRow)]

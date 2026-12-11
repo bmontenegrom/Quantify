@@ -137,12 +137,45 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
         (definition.alpha() != super::DEFAULT_ALPHA).then(|| super::Compatibility {
             alpha: definition.alpha(),
         });
+    let weighted = |r: &Option<super::RegressionConfig>| {
+        r.as_ref()
+            .is_some_and(|r| r.weighted)
+            .then_some(super::RegressionConfig { weighted: true })
+    };
+    normal.regression = weighted(&definition.regression).filter(|_| definition.parts.is_empty());
     for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
         part.expansion = definition
             .part_has_content(original)
             .then(|| definition.part_view(original).coverage().into());
+        part.regression = weighted(&definition.part_view(original).regression);
     }
     normal
+}
+
+fn regression_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
+    let label = |r: &Option<super::RegressionConfig>| match r {
+        Some(_) => "ponderada",
+        None => "común",
+    };
+    let practice = (published.regression != draft.regression).then(|| {
+        format!(
+            "Cambia la regresión ({} → {})",
+            label(&published.regression),
+            label(&draft.regression)
+        )
+    });
+    let parts = draft.parts.iter().filter_map(|new| {
+        let old = published.parts.iter().find(|p| p.id == new.id)?;
+        (old.regression != new.regression).then(|| {
+            format!(
+                "Cambia la regresión de la parte {} ({} → {})",
+                new.title,
+                label(&old.regression),
+                label(&new.regression)
+            )
+        })
+    });
+    practice.into_iter().chain(parts).collect()
 }
 
 fn has_content(view: &PracticeDefinition) -> bool {
@@ -310,11 +343,13 @@ fn list_changes(
         changes.push("Cambian las determinaciones".to_string());
     }
     changes.extend(k_changes(original, [published, draft]));
+    changes.extend(regression_changes(published, draft));
     let without_k = |parts: &[super::PracticePart]| -> Vec<super::PracticePart> {
         parts
             .iter()
             .map(|p| super::PracticePart {
                 expansion: None,
+                regression: None,
                 ..p.clone()
             })
             .collect()

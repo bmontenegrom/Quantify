@@ -27,6 +27,7 @@ pub async fn parts_for(
             PracticePart {
                 determinations: config.determinations,
                 expansion: config.expansion,
+                regression: config.regression,
                 ..row.part
             }
         })
@@ -106,6 +107,7 @@ pub async fn create_part(
         effective_kind: "estadistico".into(),
         determinations: None,
         expansion: None,
+        regression: None,
     })
 }
 
