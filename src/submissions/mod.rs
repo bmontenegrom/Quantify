@@ -1123,7 +1123,7 @@ pub async fn submission_detail(
             s.subgroup_number,
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             s.student_comment,
-            COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = s.course_id AND cp.practice_id = s.practice_id), 0) AS show_reference
+            COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = s.course_id AND cp.practice_id = s.practice_id AND cp.enabled = TRUE), 0) AS show_reference
         FROM submissions s
         JOIN practices p ON p.id = s.practice_id
         LEFT JOIN courses c ON c.id = s.course_id
@@ -1263,14 +1263,26 @@ fn references_for(
         } else {
             Some(result.symbol.clone())
         };
-        let found = target.as_deref().and_then(|target| {
-            sections.iter().find_map(|section| {
-                section["derived"]
+        let part_section = definition
+            .result_part(&result.symbol)
+            .and_then(|part| {
+                analysis["parts"]
                     .as_array()?
                     .iter()
-                    .find(|d| d["symbol"] == target)
-                    .map(|d| (d, section["k"].as_f64()))
+                    .find(|p| p["part_id"] == part)
             })
+            .map(|p| &p["analysis"]);
+        let found = target.as_deref().and_then(|target| {
+            part_section
+                .into_iter()
+                .chain(sections.iter().copied())
+                .find_map(|section| {
+                    section["derived"]
+                        .as_array()?
+                        .iter()
+                        .find(|d| d["symbol"] == target)
+                        .map(|d| (d, section["k"].as_f64()))
+                })
         });
         let row_for = |value: f64, u: f64, nu: f64, u_expanded: Option<f64>| {
             let (deviation_pct, compatibility) = crate::uncertainty::reference_row(
@@ -1290,45 +1302,35 @@ fn references_for(
             }
         };
         let section_k = found
-            .map(|(_, k)| k)
-            .unwrap_or_else(|| {
-                definition
-                    .result_part(&result.symbol)
-                    .and_then(|part| {
-                        analysis["parts"]
-                            .as_array()?
-                            .iter()
-                            .find(|p| p["part_id"] == part)
-                    })
-                    .map_or(analysis["k"].as_f64(), |p| p["analysis"]["k"].as_f64())
-            })
+            .map_or_else(
+                || part_section.unwrap_or(analysis)["k"].as_f64(),
+                |(_, k)| k,
+            )
             .filter(|k| k.is_finite() && *k > 0.0);
         let mut factor = section_k.unwrap_or(2.0);
+        let mut app_nu = f64::INFINITY;
         let app = found.and_then(|(d, _)| {
-            let value = d["value"].as_f64()?;
             let has_u = d["has_uncertainty"].as_bool().unwrap_or(true);
+            if has_u {
+                app_nu = match d.get("nu") {
+                    None => f64::NAN,
+                    Some(nu) => nu.as_f64().unwrap_or(f64::INFINITY),
+                };
+            }
+            let value = d["value"].as_f64()?;
             let u = if has_u {
                 d["u"].as_f64().unwrap_or(f64::NAN)
             } else {
                 0.0
             };
             let u_expanded = d["u_expanded"].as_f64();
-            let nu = match d.get("nu") {
-                None => f64::NAN,
-                Some(nu) => nu.as_f64().unwrap_or(f64::INFINITY),
-            };
             if let Some(f) = u_expanded
                 .map(|e| e / u)
                 .filter(|f| f.is_finite() && *f > 0.0)
             {
                 factor = f;
             }
-            Some(row_for(
-                value,
-                u,
-                if has_u { nu } else { f64::INFINITY },
-                u_expanded,
-            ))
+            Some(row_for(value, u, app_nu, u_expanded))
         });
         let student = target.as_deref().and_then(|target| {
             let s = student_results.iter().find(|s| s.symbol == target)?;
@@ -1337,7 +1339,7 @@ fn references_for(
                 None if result.has_uncertainty => f64::NAN,
                 None => 0.0,
             };
-            Some(row_for(s.value, u, f64::INFINITY, s.u_expanded))
+            Some(row_for(s.value, u, app_nu, s.u_expanded))
         });
         let level = match (&reference.group_id, reference.subgroup_number) {
             (None, _) => "curso",
@@ -2211,5 +2213,70 @@ mod tests {
         assert!(out["m"].app.is_none());
         let m = out["m"].student.as_ref().unwrap().compatibility.as_ref();
         assert!((m.unwrap().statistic - 0.3 / 0.2_f64.hypot(0.1)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn references_use_the_part_of_the_result_and_its_nu() {
+        use crate::practices::{PracticeDefinition, PracticePart, PracticeSection};
+        let refs: HashMap<String, crate::db::Reference> = ["rr"]
+            .into_iter()
+            .map(|id| {
+                let r = crate::db::Reference {
+                    id: id.into(),
+                    result_id: id.into(),
+                    group_id: None,
+                    subgroup_number: None,
+                    value: 4.0,
+                    u_expanded: None,
+                    k: 2.0,
+                };
+                (id.to_string(), r)
+            })
+            .collect();
+        let part = |id: &str| PracticePart {
+            id: id.into(),
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![crate::db::PracticeResult {
+                id: "rr".into(),
+                symbol: "r".into(),
+                formula: "1".into(),
+                has_uncertainty: true,
+                ..Default::default()
+            }],
+            parts: vec![part("p1"), part("p2")],
+            sections: vec![PracticeSection {
+                part_id: Some("p2".into()),
+                results: vec!["r".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let analysis = serde_json::json!({
+            "k": 2.0,
+            "derived": [],
+            "parts": [
+                { "part_id": "p1", "analysis": { "k": 2.0, "derived": [
+                    { "symbol": "r", "value": 9.0, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null }
+                ] } },
+                { "part_id": "p2", "analysis": { "k": 2.776, "derived": [
+                    { "symbol": "r", "value": 4.25, "u": 0.1, "u_expanded": 0.2776, "has_uncertainty": true, "nu": 4.0 }
+                ] } }
+            ]
+        });
+        let students = [StudentResult {
+            symbol: "r".into(),
+            value: 4.25,
+            u_expanded: Some(0.2776),
+        }];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let app = out["r"].app.as_ref().unwrap();
+        assert_eq!((app.value, app.u_expanded), (4.25, Some(0.2776)));
+        let app = app.compatibility.as_ref().unwrap();
+        let student = out["r"].student.as_ref().unwrap();
+        let student = student.compatibility.as_ref().unwrap();
+        assert!((app.statistic - 2.5).abs() < 1e-9 && app.compatible && app.nu == 4.0);
+        assert_eq!(student, app);
     }
 }

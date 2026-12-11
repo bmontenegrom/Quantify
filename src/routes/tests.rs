@@ -6344,4 +6344,12 @@ async fn the_submission_compares_with_its_most_specific_reference() {
         let (_, detail) = app.get(&detail_url, Some(&teacher)).await;
         assert!(has_references(&detail));
     }
+    sqlx::query("UPDATE course_practices SET enabled = FALSE WHERE course_id = ?1")
+        .bind(&course)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, detail) = app.get(&detail_url, Some(&student)).await;
+    assert!(!has_references(&detail), "{detail}");
+    assert_eq!(detail["show_reference"], false);
 }

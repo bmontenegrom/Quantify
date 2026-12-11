@@ -63,23 +63,25 @@ pub async fn duplicate_course(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO reference_values (id, course_id, practice_id, result_id, group_id, \
-         subgroup_number, value, u_expanded, k) \
-         SELECT lower(hex(randomblob(16))), ?2, rv.practice_id, rv.result_id, ng.id, \
-         rv.subgroup_number, rv.value, rv.u_expanded, rv.k \
-         FROM reference_values rv \
-         JOIN course_practices cp ON cp.course_id = ?2 AND cp.practice_id = rv.practice_id \
-         LEFT JOIN lab_groups og ON og.id = rv.group_id \
-         LEFT JOIN lab_groups ng ON ng.course_id = ?2 AND ng.name = og.name \
-         WHERE rv.course_id = ?1 AND (rv.group_id IS NULL OR ng.id IS NOT NULL) \
-         AND rv.result_id IN (SELECT id FROM ({}))",
+    let references: Vec<(String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT rv.id, ng.id FROM reference_values rv          JOIN course_practices cp ON cp.course_id = ?2 AND cp.practice_id = rv.practice_id          LEFT JOIN lab_groups og ON og.id = rv.group_id          LEFT JOIN lab_groups ng ON ng.course_id = ?2 AND ng.name = og.name          WHERE rv.course_id = ?1 AND (rv.group_id IS NULL OR ng.id IS NOT NULL)          AND rv.result_id IN (SELECT id FROM ({}))",
         super::practice_results_sql("rv.practice_id")
     )))
     .bind(source_id)
     .bind(&id)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    for (reference, group) in references {
+        sqlx::query(
+            "INSERT INTO reference_values (id, course_id, practice_id, result_id, group_id,              subgroup_number, value, u_expanded, k)              SELECT ?2, ?3, practice_id, result_id, ?4, subgroup_number, value, u_expanded, k              FROM reference_values WHERE id = ?1",
+        )
+        .bind(reference)
+        .bind(Uuid::new_v4().to_string())
+        .bind(&id)
+        .bind(group)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     sqlx::query(
         "INSERT INTO course_staff (course_id, user_id, manager, created_at) \
