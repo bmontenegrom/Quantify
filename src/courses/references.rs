@@ -15,10 +15,20 @@ pub struct Reference {
     pub k: f64,
 }
 
+#[derive(Debug, Serialize, FromRow)]
+pub struct ListedReference {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub reference: Reference,
+    pub result_symbol: String,
+    pub result_name: String,
+    pub result_unit: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct PracticeReferences {
     pub show_reference: bool,
-    pub references: Vec<Reference>,
+    pub references: Vec<ListedReference>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +47,19 @@ pub struct UpsertReference {
 
 const COLUMNS: &str = "id, result_id, group_id, subgroup_number, value, u_expanded, k";
 
+pub(crate) fn practice_results_sql(practice: &str) -> String {
+    format!(
+        "SELECT id, symbol, name, unit FROM practice_results WHERE practice_id = {practice} \
+         UNION ALL \
+         SELECT json_extract(jr.value, '$.id'), json_extract(jr.value, '$.symbol'), \
+         json_extract(jr.value, '$.name'), json_extract(jr.value, '$.unit') \
+         FROM practices jp JOIN practice_versions jv ON jv.id = jp.current_version_id, \
+         json_each(jv.definition_json, '$.results') jr \
+         WHERE jp.id = {practice} AND json_extract(jr.value, '$.id') NOT IN \
+         (SELECT id FROM practice_results WHERE practice_id = {practice})"
+    )
+}
+
 pub async fn list_references(
     pool: &SqlitePool,
     course_id: &str,
@@ -53,10 +76,13 @@ pub async fn list_references(
     let Some(show_reference) = show else {
         return Ok(None);
     };
-    let references = sqlx::query_as::<_, Reference>(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM reference_values WHERE course_id = ?1 AND practice_id = ?2 \
-         AND result_id IN (SELECT id FROM practice_results WHERE practice_id = ?2) \
-         ORDER BY result_id, group_id IS NOT NULL, group_id, subgroup_number"
+    let references = sqlx::query_as::<_, ListedReference>(sqlx::AssertSqlSafe(format!(
+        "SELECT rv.id, rv.result_id, rv.group_id, rv.subgroup_number, rv.value, rv.u_expanded, \
+         rv.k, pr.symbol AS result_symbol, pr.name AS result_name, pr.unit AS result_unit \
+         FROM reference_values rv JOIN ({}) pr ON pr.id = rv.result_id \
+         WHERE rv.course_id = ?1 AND rv.practice_id = ?2 \
+         ORDER BY pr.symbol, rv.group_id IS NOT NULL, rv.group_id, rv.subgroup_number",
+        practice_results_sql("?2")
     )))
     .bind(course_id)
     .bind(practice_id)
@@ -100,12 +126,14 @@ pub async fn upsert_reference(
     if !(1.0..=4.0).contains(&k) {
         anyhow::bail!("El factor de cobertura k tiene que estar entre 1 y 4.");
     }
-    let result: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM practice_results WHERE practice_id = ?1 AND id = ?2")
-            .bind(practice_id)
-            .bind(&input.result_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let result: Option<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT 1 FROM ({}) WHERE id = ?2",
+        practice_results_sql("?1")
+    )))
+    .bind(practice_id)
+    .bind(&input.result_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     if result.is_none() {
         anyhow::bail!("El resultado no es de esta práctica.");
     }

@@ -63,17 +63,19 @@ pub async fn duplicate_course(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO reference_values (id, course_id, practice_id, result_id, group_id, \
          subgroup_number, value, u_expanded, k) \
-         SELECT lower(hex(randomblob(16))), ?2, r.practice_id, r.result_id, ng.id, \
-         r.subgroup_number, r.value, r.u_expanded, r.k \
-         FROM reference_values r \
-         JOIN course_practices cp ON cp.course_id = ?2 AND cp.practice_id = r.practice_id \
-         LEFT JOIN lab_groups og ON og.id = r.group_id \
+         SELECT lower(hex(randomblob(16))), ?2, rv.practice_id, rv.result_id, ng.id, \
+         rv.subgroup_number, rv.value, rv.u_expanded, rv.k \
+         FROM reference_values rv \
+         JOIN course_practices cp ON cp.course_id = ?2 AND cp.practice_id = rv.practice_id \
+         LEFT JOIN lab_groups og ON og.id = rv.group_id \
          LEFT JOIN lab_groups ng ON ng.course_id = ?2 AND ng.name = og.name \
-         WHERE r.course_id = ?1 AND (r.group_id IS NULL OR ng.id IS NOT NULL)",
-    )
+         WHERE rv.course_id = ?1 AND (rv.group_id IS NULL OR ng.id IS NOT NULL) \
+         AND rv.result_id IN (SELECT id FROM ({}))",
+        super::practice_results_sql("rv.practice_id")
+    )))
     .bind(source_id)
     .bind(&id)
     .execute(&mut *tx)

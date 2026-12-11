@@ -6096,19 +6096,92 @@ async fn reference_values_follow_their_result_and_need_an_enabled_practice() {
         .await
         .unwrap();
     assert_eq!(resolved[&published_q.id].value, 3.0);
+    let listed_q = |body: &Value| {
+        body["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["result_id"] == json!(q_id))
+            .cloned()
+    };
     let (_, body) = app.get(&url, Some(&teacher)).await;
     assert_eq!(body["references"].as_array().unwrap().len(), 2);
+    assert_eq!(listed_q(&body).unwrap()["result_symbol"], "Qf");
 
     let (status, body) = app.delete(&result_uri, &teacher).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, body) = app.get(&url, Some(&teacher)).await;
-    let listed = body["references"].as_array().unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_ne!(listed[0]["result_id"], json!(q_id));
+    assert_eq!(body["references"].as_array().unwrap().len(), 2);
+    let q_reference = listed_q(&body).unwrap();
+    assert_eq!(q_reference["result_symbol"], "Q");
+    assert_eq!(q_reference["result_name"], q["name"]);
+    assert_eq!(q_reference["result_unit"], q["unit"]);
+    let (status, body) = app
+        .post(&url, &teacher, json!({ "result_id": q_id, "value": 4 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], q_reference["id"]);
     let resolved = db::resolve_references(&app.pool, &course, "p1-partes", None, None)
         .await
         .unwrap();
-    assert_eq!(resolved[&q_id].value, 3.0);
+    assert_eq!(resolved[&q_id].value, 4.0);
+
+    sqlx::query(
+        "INSERT INTO reference_values (id, course_id, practice_id, result_id, value) \
+         VALUES ('huerfana', ?1, 'p1-partes', 'fantasma', 1)",
+    )
+    .bind(&course)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (_, body) = app.get(&url, Some(&teacher)).await;
+    assert_eq!(body["references"].as_array().unwrap().len(), 2);
+
+    let admin = app.login(ADMIN).await;
+    let helper = app
+        .new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let (status, body) = app
+        .post(
+            &format!("/academic/courses/{course}/staff"),
+            &teacher,
+            json!({ "user_id": helper, "manager": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let (status, body) = app.get(&url, Some(&helper)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["references"].as_array().unwrap().len(), 2);
+    let (status, _) = app
+        .post(&url, &helper, json!({ "result_id": q_id, "value": 5 }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, copy) = app
+        .post(
+            &format!("/academic/courses/{course}/duplicate"),
+            &admin,
+            json!({ "name": "Copia", "term": "2027" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let copied: Vec<String> = sqlx::query_scalar(
+        "SELECT result_id FROM reference_values WHERE course_id = ?1 ORDER BY result_id",
+    )
+    .bind(copy["id"].as_str().unwrap())
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(copied.len(), 2);
+    assert!(copied.contains(&q_id));
+    assert!(!copied.contains(&"fantasma".to_string()));
+
+    let q_url = format!("{url}/{}", q_reference["id"].as_str().unwrap());
+    assert_eq!(app.delete(&q_url, &teacher).await.0, StatusCode::OK);
+    let (_, body) = app.get(&url, Some(&teacher)).await;
+    let listed = body["references"].as_array().unwrap();
+    assert_eq!(listed.len(), 1);
     let g1_reference = format!("{url}/{}", listed[0]["id"].as_str().unwrap());
 
     let (status, _) = app

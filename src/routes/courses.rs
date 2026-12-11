@@ -713,7 +713,7 @@ pub(super) async fn practice_references(
     headers: HeaderMap,
     Path((course_id, practice_id)): Path<(String, String)>,
 ) -> Result<Json<db::PracticeReferences>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
+    require_course_staff(&state, &headers, &course_id).await?;
     db::list_references(&state.pool, &course_id, &practice_id)
         .await?
         .map(Json)
