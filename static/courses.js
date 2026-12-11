@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { escapeHtml, inheritedReference, subgroupLabel, symbolHtml, unitHtml } from "./lib.js";
+import { escapeHtml, inheritedReference, subgroupLabel, formatSymbolHtml, unitHtml } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -304,7 +304,7 @@ export function renderCoursesPage() {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
   });
   courseWorkspace.querySelectorAll("[data-references]").forEach((details) => {
-    details.addEventListener("toggle", () => details.open && !details.querySelector("[data-ref-row]") && loadReferences(course, details));
+    details.addEventListener("toggle", () => details.open && !details.dataset.loaded && loadReferences(course, details));
     details.addEventListener("click", (event) => referenceAction(event, course, details));
     details.addEventListener("input", (event) => event.target.closest("[data-ref-row]") && syncPlaceholders(event.target.closest("[data-ref-row]")));
     details.addEventListener("change", (event) => event.target.matches("[data-show-reference]") && setShowReference(course, details, event.target.checked));
@@ -878,9 +878,15 @@ async function loadReferences(course, details, skip = null) {
       .filter((row) => row !== skip && [...row.querySelectorAll("input")].some((input) => input.value !== input.defaultValue))
       .map((row) => [rowKey(row), [...row.querySelectorAll("input")].map((input) => [input.name, input.value])]),
   );
+  const shown = body.querySelector("[data-show-reference]")?.checked;
   body.innerHTML = referencesMarkup(course, data, definition);
+  details.dataset.loaded = "true";
+  if (shown != null) body.querySelector("[data-show-reference]").checked = shown;
   body.querySelectorAll("[data-ref-row]").forEach((row) => {
-    for (const [name, value] of typed.get(rowKey(row)) ?? []) row.querySelector(`[name="${name}"]`).value = value;
+    for (const [name, value] of typed.get(rowKey(row)) ?? []) {
+      const input = row.querySelector(`[name="${name}"]`);
+      if (input) input.value = value;
+    }
     syncPlaceholders(row);
   });
 }
@@ -907,7 +913,7 @@ function referencesMarkup(course, data, definition) {
     data.references.find((r) => r.result_id === id && (r.group_id ?? null) === level.group && (r.subgroup_number ?? null) === level.number);
   const attr = (v) => (v == null ? "" : escapeHtml(String(v)));
   const table = (result) => `
-    <h4>${symbolHtml(result.symbol)} <span class="submission-meta">${escapeHtml(result.name)}${result.unit ? ` · ${unitHtml(result.unit)}` : ""}${result.orphan ? " · el resultado ya no existe" : ""}</span></h4>
+    <h4>${formatSymbolHtml(definition.display_symbols?.[result.symbol] ?? result.symbol)} <span class="submission-meta">${escapeHtml(result.name)}${result.unit ? ` · ${unitHtml(result.unit)}` : ""}${result.orphan ? " · el resultado ya no existe" : ""}</span></h4>
     <div class="data-table-wrap">
       <table class="data-table reference-table" data-result-id="${attr(result.id)}">
         <thead><tr><th>Nivel</th><th>Valor</th><th>U</th><th>k</th><th></th></tr></thead>
@@ -928,7 +934,7 @@ function referencesMarkup(course, data, definition) {
               const up = inheritedReference(data.references, result.id, level.group, level.number);
               return `
             <tr data-ref-row data-group-id="${attr(level.group)}" data-subgroup="${attr(level.number)}" data-own="${Boolean(ref)}"
-              data-inherit-value="${attr(up?.value)}" data-inherit-u="${attr(up?.u_expanded ?? "exacta")}" data-inherit-k="${attr(up?.k ?? 2)}">
+              data-inherit-value="${attr(up?.value)}" data-inherit-u="${attr(up?.u_expanded ?? "exacta")}" data-inherit-k="${attr(up?.u_expanded == null ? null : up.k)}">
               <td class="directory-primary">${level.label}</td>
               <td><input name="value" type="number" step="any" value="${attr(ref?.value)}" /></td>
               <td><input name="u_expanded" type="number" min="0" step="any" value="${attr(ref?.u_expanded)}" /></td>
@@ -990,6 +996,7 @@ async function setShowReference(course, details, show) {
     showToast(show ? "El alumno verá la referencia cuando se habiliten sus resultados" : "El alumno ya no ve la referencia", "success");
   } catch (error) {
     showError(error);
-    await loadReferences(course, details);
+    const toggle = details.querySelector("[data-show-reference]");
+    if (toggle) toggle.checked = !show;
   }
 }
