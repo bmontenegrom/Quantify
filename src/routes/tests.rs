@@ -5977,10 +5977,35 @@ async fn course_managers_load_reference_values_by_level() {
         .await;
     assert_eq!(copied["show_reference"], true);
     let copied = copied["references"].as_array().unwrap();
-    assert_eq!(copied.len(), 1);
-    assert_eq!(copied[0]["value"], 9.7);
+    let new_group: String =
+        sqlx::query_scalar("SELECT id FROM lab_groups WHERE course_id = ?1 AND name = 'Grupo 1'")
+            .bind(copy_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let levels: Vec<_> = copied
+        .iter()
+        .map(|r| {
+            (
+                r["group_id"].clone(),
+                r["subgroup_number"].clone(),
+                r["value"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        levels,
+        vec![
+            (Value::Null, Value::Null, json!(9.7)),
+            (json!(new_group), Value::Null, json!(9.6)),
+            (json!(new_group), json!(2), json!(9.5)),
+        ]
+    );
     assert_eq!(copied[0]["k"], 1.0);
-    assert_ne!(copied[0]["id"], first["id"]);
+    assert_eq!(copied[2]["k"], 4.0);
+    assert!(copied
+        .iter()
+        .all(|c| c["id"] != first["id"] && c["id"] != sub["id"]));
 
     let (status, _) = app.delete(&delete_url, &teacher).await;
     assert_eq!(status, StatusCode::OK);
@@ -6017,4 +6042,70 @@ async fn course_managers_load_reference_values_by_level() {
     let left = body["references"].as_array().unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0]["group_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn reference_values_follow_their_result_and_need_an_enabled_practice() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course, _) = app.course_with_student(&teacher).await;
+    let url = format!("/academic/courses/{course}/practices/p1-partes/references");
+    let (status, body) = app
+        .post(&url, &teacher, json!({ "result_symbol": "Q", "value": 3 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    let q = definition["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["symbol"] == "Q")
+        .unwrap()
+        .clone();
+    let result_uri = format!("/practices/p1-partes/results/{}", q["id"].as_str().unwrap());
+    let (status, body) = app
+        .post(
+            &result_uri,
+            &teacher,
+            json!({
+                "symbol": "Qf", "name": q["name"], "unit": q["unit"], "formula": q["formula"],
+                "is_final": q["is_final"], "has_uncertainty": q["has_uncertainty"],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = app.get(&url, Some(&teacher)).await;
+    assert_eq!(body["references"][0]["result_symbol"], "Qf");
+    let (status, body) = app.delete(&result_uri, &teacher).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = app.get(&url, Some(&teacher)).await;
+    assert_eq!(body["references"], json!([]));
+
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course}/practices/remove"),
+            &teacher,
+            json!({ "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            &url,
+            &teacher,
+            json!({ "result_symbol": "g1", "value": 9.8 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get(&url, Some(&teacher)).await.0, StatusCode::NOT_FOUND);
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course}/practices/p1-partes/show-reference"),
+            &teacher,
+            json!({ "show": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -43,7 +43,7 @@ pub async fn list_references(
     practice_id: &str,
 ) -> anyhow::Result<Option<PracticeReferences>> {
     let show: Option<bool> = sqlx::query_scalar(
-        "SELECT show_reference FROM course_practices WHERE course_id = ?1 AND practice_id = ?2",
+        "SELECT show_reference FROM course_practices WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE",
     )
     .bind(course_id)
     .bind(practice_id)
@@ -74,7 +74,7 @@ pub async fn upsert_reference(
 ) -> anyhow::Result<Option<Reference>> {
     let mut tx = crate::db::begin_write(pool).await?;
     let in_course: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM course_practices WHERE course_id = ?1 AND practice_id = ?2")
+        sqlx::query_as("SELECT 1 FROM course_practices WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE")
             .bind(course_id)
             .bind(practice_id)
             .fetch_optional(&mut *tx)
@@ -176,7 +176,8 @@ pub async fn set_show_reference(
     let mut tx = crate::db::begin_write(pool).await?;
     super::ensure_course_open(&mut tx, course_id).await?;
     let updated = sqlx::query(
-        "UPDATE course_practices SET show_reference = ?3 WHERE course_id = ?1 AND practice_id = ?2",
+        "UPDATE course_practices SET show_reference = ?3 \
+         WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE",
     )
     .bind(course_id)
     .bind(practice_id)

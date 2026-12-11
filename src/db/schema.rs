@@ -818,7 +818,8 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     .execute(pool)
     .await?;
     sqlx::query(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_reference_values_level ON reference_values          (course_id, practice_id, result_symbol, COALESCE(group_id, ''), COALESCE(subgroup_number, 0))",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_reference_values_level ON reference_values \
+         (course_id, practice_id, result_symbol, COALESCE(group_id, ''), COALESCE(subgroup_number, 0))",
     )
     .execute(pool)
     .await?;

@@ -64,11 +64,15 @@ pub async fn duplicate_course(
     .await?;
 
     sqlx::query(
-        "INSERT INTO reference_values (id, course_id, practice_id, result_symbol, value, u_expanded, k) \
-         SELECT lower(hex(randomblob(16))), ?2, r.practice_id, r.result_symbol, r.value, r.u_expanded, r.k \
+        "INSERT INTO reference_values (id, course_id, practice_id, result_symbol, group_id, \
+         subgroup_number, value, u_expanded, k) \
+         SELECT lower(hex(randomblob(16))), ?2, r.practice_id, r.result_symbol, ng.id, \
+         r.subgroup_number, r.value, r.u_expanded, r.k \
          FROM reference_values r \
          JOIN course_practices cp ON cp.course_id = ?2 AND cp.practice_id = r.practice_id \
-         WHERE r.course_id = ?1 AND r.group_id IS NULL",
+         LEFT JOIN lab_groups og ON og.id = r.group_id \
+         LEFT JOIN lab_groups ng ON ng.course_id = ?2 AND ng.name = og.name \
+         WHERE r.course_id = ?1 AND (r.group_id IS NULL OR ng.id IS NOT NULL)",
     )
     .bind(source_id)
     .bind(&id)
