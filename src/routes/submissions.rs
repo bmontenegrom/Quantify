@@ -66,6 +66,9 @@ fn gate_analysis(
         submission.result_tolerances_u.clear();
     }
     if !user.role.is_staff() {
+        if !(submission.show_reference && submission.results_visible_to_student) {
+            submission.references.clear();
+        }
         if let Some(analysis) = submission.analysis.as_object_mut() {
             analysis.remove("compatibility");
             for part in analysis

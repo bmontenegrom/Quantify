@@ -6210,3 +6210,138 @@ async fn reference_values_follow_their_result_and_need_an_enabled_practice() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn the_submission_compares_with_its_most_specific_reference() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course, group) = app.course_with_student(&teacher).await;
+    let g1: String = sqlx::query_scalar(
+        "SELECT id FROM practice_results WHERE practice_id = 'p1-partes' AND symbol = 'g1'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let url = format!("/academic/courses/{course}/practices/p1-partes/references");
+    for body in [
+        json!({ "result_id": g1, "value": 1.0 }),
+        json!({ "result_id": g1, "group_id": group, "subgroup_number": 2, "value": 2.0 }),
+        json!({ "result_id": g1, "group_id": group, "subgroup_number": 1, "value": 9.8, "u_expanded": 0.2 }),
+    ] {
+        let (status, body) = app.post(&url, &teacher, body).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let student = app.login(STUDENT).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{group}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    let quantity = |symbol: &str| {
+        definition["quantities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["symbol"] == symbol)
+            .unwrap()["id"]
+            .clone()
+    };
+    let (status, created) = app
+        .post(
+            "/submissions/form",
+            &student,
+            json!({
+                "course_id": course,
+                "group_id": group,
+                "practice_id": "p1-partes",
+                "measurements": [
+                    { "quantity_id": quantity("T1"), "values": [2.0, 2.01, 1.99] },
+                    { "quantity_id": quantity("L"), "values": [1.0] }
+                ],
+                "subgroup_number": 1,
+                "student_results": [],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    db::save_student_results(
+        &app.pool,
+        &id,
+        &[db::StudentResultInput {
+            symbol: "g1".into(),
+            value: 9.9,
+            u_expanded: Some(0.3),
+        }],
+        false,
+    )
+    .await
+    .unwrap();
+
+    let detail_url = format!("/submissions/{id}");
+    let (status, detail) = app.get(&detail_url, Some(&teacher)).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let reference = &detail["references"]["g1"];
+    assert_eq!(reference["level"], "subgrupo", "{reference}");
+    assert_eq!(
+        (&reference["value"], &reference["k"]),
+        (&json!(9.8), &json!(2.0))
+    );
+    let derived = detail["analysis"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["analysis"]["derived"].as_array().unwrap())
+        .find(|d| d["symbol"] == "g1")
+        .unwrap()
+        .clone();
+    let app_row = &reference["app"];
+    assert_eq!(app_row["value"], derived["value"]);
+    let value = derived["value"].as_f64().unwrap();
+    let deviation = app_row["deviation_pct"].as_f64().unwrap();
+    assert!((deviation - (value - 9.8) / 9.8 * 100.0).abs() < 1e-9);
+    assert_eq!(app_row["compatibility"]["tails"], "dos");
+    assert!(app_row["compatibility"].get("with").is_none());
+    let student_row = &reference["student"];
+    assert_eq!(
+        (&student_row["value"], &student_row["u_expanded"]),
+        (&json!(9.9), &json!(0.3))
+    );
+    assert!(student_row["compatibility"]["compatible"].is_boolean());
+
+    let has_references = |detail: &Value| {
+        detail["references"]
+            .as_object()
+            .is_some_and(|r| r.contains_key("g1"))
+    };
+    let show_url = format!("/academic/courses/{course}/practices/p1-partes/show-reference");
+    let review = |visible: bool| json!({ "status": "aprobada", "score": 9.0, "teacher_comment": "", "results_visible": visible });
+    for (show, visible, seen) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        let (status, body) = app.post(&show_url, &teacher, json!({ "show": show })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, _) = app
+            .post(
+                &format!("/submissions/{id}/review"),
+                &teacher,
+                review(visible),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, detail) = app.get(&detail_url, Some(&student)).await;
+        assert_eq!(has_references(&detail), seen, "{show} {visible} {detail}");
+        assert_eq!(detail["show_reference"], show);
+        let (_, detail) = app.get(&detail_url, Some(&teacher)).await;
+        assert!(has_references(&detail));
+    }
+}

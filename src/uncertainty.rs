@@ -401,6 +401,26 @@ pub fn compatibility(
     })
 }
 
+/// Apartamiento % de `value` respecto de `ref_value` (`None` si la referencia es 0) y prueba de compatibilidad con la referencia, de ν infinito.
+///
+/// ```
+/// let (dev, c) = quantify::uncertainty::reference_row(9.9, 0.03, f64::INFINITY, 9.8, 0.04, "dos", 5.0);
+/// assert!((dev.unwrap() - 100.0 / 98.0).abs() < 1e-9 && (c.unwrap().statistic - 2.0).abs() < 1e-9);
+/// ```
+pub fn reference_row(
+    value: f64,
+    u: f64,
+    nu: f64,
+    ref_value: f64,
+    ref_u: f64,
+    tails: &str,
+    alpha: f64,
+) -> (Option<f64>, Option<Compatibility>) {
+    let deviation = Some((value - ref_value) / ref_value.abs() * 100.0).filter(|d| d.is_finite());
+    let compatibility = compatibility(value - ref_value, u, nu, ref_u, f64::INFINITY, tails, alpha);
+    (deviation, compatibility)
+}
+
 /// El ν que acompaña a `u`: indefinido (NaN) si `u` no es finita; en JSON ∞ sale `null` y NaN se omite (en series, `"NaN"`).
 ///
 /// ```
@@ -691,6 +711,28 @@ mod tests {
         assert_eq!(c(0.3, 0.0, 4.0, "dos", 5.0), None);
         assert_eq!(c(f64::NAN, 0.1, 4.0, "dos", 5.0), None);
         assert_eq!(compatibility(0.3, 0.1, 4.0, inf, 4.0, "dos", 5.0), None);
+    }
+
+    #[test]
+    fn reference_row_by_hand() {
+        let inf = f64::INFINITY;
+        let (dev, ok) = reference_row(10.2, 0.1, inf, 10.0, 0.0, "dos", 5.0);
+        assert!(close(dev.unwrap(), 2.0, 1e-9));
+        let ok = ok.unwrap();
+        assert!(close(ok.statistic, 2.0, 1e-9) && close(ok.critical, 1.959964, 1e-6));
+        assert!(!ok.compatible && ok.nu == inf && ok.with.is_empty());
+        let (dev, yes) = reference_row(-10.1, 0.06, inf, -10.0, 0.08, "dos", 5.0);
+        assert!(close(dev.unwrap(), -1.0, 1e-9));
+        let yes = yes.unwrap();
+        assert!(close(yes.statistic, -1.0, 1e-9) && yes.compatible);
+        let (dev, none) = reference_row(3.0, 0.0, inf, 3.0, 0.0, "dos", 5.0);
+        assert!(close(dev.unwrap(), 0.0, 1e-12) && none.is_none());
+        let (dev, zero_ref) = reference_row(0.5, 0.1, inf, 0.0, 0.0, "mayor", 5.0);
+        assert!(dev.is_none() && zero_ref.unwrap().tails == "mayor");
+        assert_eq!(
+            reference_row(f64::NAN, 0.1, inf, 1.0, 0.1, "dos", 5.0),
+            (None, None)
+        );
     }
 
     #[test]
