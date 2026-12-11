@@ -150,6 +150,7 @@ pub struct SubmissionReference {
 pub struct ReferenceRow {
     pub value: f64,
     pub u_expanded: Option<f64>,
+    pub has_uncertainty: bool,
     pub deviation_pct: Option<f64>,
     pub compatibility: Option<crate::uncertainty::Compatibility>,
 }
@@ -1276,7 +1277,7 @@ fn references_for(
                 .iter()
                 .find(|d| d["symbol"] == target)
         });
-        let row_for = |value: f64, u: f64, nu: f64, u_expanded: Option<f64>| {
+        let row_for = |value: f64, u: f64, nu: f64, u_expanded: Option<f64>, has_uncertainty| {
             let (deviation_pct, compatibility) = crate::uncertainty::reference_row(
                 value,
                 u,
@@ -1289,6 +1290,7 @@ fn references_for(
             ReferenceRow {
                 value,
                 u_expanded,
+                has_uncertainty,
                 deviation_pct,
                 compatibility,
             }
@@ -1310,6 +1312,7 @@ fn references_for(
             });
         let mut app_nu = f64::INFINITY;
         let app = found.and_then(|d| {
+            let value = d["value"].as_f64()?;
             let has_u = d["has_uncertainty"].as_bool().unwrap_or(true);
             if has_u {
                 app_nu = match d.get("nu") {
@@ -1317,7 +1320,6 @@ fn references_for(
                     Some(nu) => nu.as_f64().unwrap_or(f64::INFINITY),
                 };
             }
-            let value = d["value"].as_f64()?;
             let u = if has_u {
                 d["u"].as_f64().unwrap_or(f64::NAN)
             } else {
@@ -1330,7 +1332,7 @@ fn references_for(
             {
                 factor = f;
             }
-            Some(row_for(value, u, app_nu, u_expanded))
+            Some(row_for(value, u, app_nu, u_expanded, has_u))
         });
         let student = target.as_deref().and_then(|target| {
             let s = student_results.iter().find(|s| s.symbol == target)?;
@@ -1339,7 +1341,13 @@ fn references_for(
                 None if result.has_uncertainty => f64::NAN,
                 None => 0.0,
             };
-            Some(row_for(s.value, u, app_nu, s.u_expanded))
+            Some(row_for(
+                s.value,
+                u,
+                app_nu,
+                s.u_expanded,
+                result.has_uncertainty,
+            ))
         });
         let level = match (&reference.group_id, reference.subgroup_number) {
             (None, _) => "curso",
@@ -2132,7 +2140,7 @@ mod tests {
         assert_eq!(z.level, "grupo");
         let app = z.app.as_ref().unwrap();
         assert!(app.deviation_pct.is_none() && app.compatibility.is_none());
-        assert_eq!(app.u_expanded, None);
+        assert_eq!((app.u_expanded, app.has_uncertainty), (None, false));
         assert!(z.student.as_ref().unwrap().compatibility.is_none());
 
         definition.determinations.as_mut().unwrap().average = false;
@@ -2192,7 +2200,9 @@ mod tests {
                 { "symbol": "h", "value": 4.3, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null },
                 { "symbol": "e", "value": 4.0, "u": 0.0, "u_expanded": 0.0, "has_uncertainty": false }
             ],
-            "parts": [{ "part_id": "p1", "analysis": { "k": 3.0, "derived": [] } }]
+            "parts": [{ "part_id": "p1", "analysis": { "k": 3.0, "derived": [
+                { "symbol": "m", "value": null, "u": 0.1, "u_expanded": 0.5, "has_uncertainty": true, "nu": 3.0 }
+            ] } }]
         });
         let student = |symbol: &str, value, u| StudentResult {
             symbol: symbol.into(),
@@ -2210,11 +2220,13 @@ mod tests {
         let h = out["h"].student.as_ref().unwrap();
         assert!((h.deviation_pct.unwrap() - 7.5).abs() < 1e-9 && h.compatibility.is_none());
         assert!(out["h"].app.as_ref().unwrap().compatibility.is_some());
+        assert!(out["h"].app.as_ref().unwrap().has_uncertainty);
         let e = out["e"].student.as_ref().unwrap().compatibility.as_ref();
         assert!((e.unwrap().statistic - 3.0).abs() < 1e-9);
         assert!(out["m"].app.is_none());
         let m = out["m"].student.as_ref().unwrap().compatibility.as_ref();
         assert!((m.unwrap().statistic - 0.3 / 0.2_f64.hypot(0.1)).abs() < 1e-9);
+        assert!(m.unwrap().nu.is_infinite());
     }
 
     #[test]

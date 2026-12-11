@@ -70,7 +70,7 @@ export function referenceMarkup(references = {}) {
   const cells = (r, row, text) => {
     if (!row) return "<td>—</td><td>—</td><td>—</td><td class=\"verdict-none\">—</td>";
     const c = row.compatibility;
-    const shown = r.has_uncertainty && row.u_expanded == null ? `${text(row.value, null)} ± ?` : text(row.value, row.u_expanded);
+    const shown = row.has_uncertainty && row.u_expanded == null ? `${text(row.value, null)} ± ?` : text(row.value, row.u_expanded);
     return `<td>${escapeHtml(shown)}</td><td>${pct(row.deviation_pct)}</td>${
       c ? `<td>${num(c.statistic)} / ${num(critical(c))}</td>${verdictCellFor(c.compatible ? "pass" : "fail", "✓ compatibles", "✗ no compatibles")}` : "<td>—</td><td class=\"verdict-none\">—</td>"
     }`;
