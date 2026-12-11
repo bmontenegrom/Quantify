@@ -1289,21 +1289,40 @@ fn references_for(
                 compatibility,
             }
         };
-        let mut factor = 2.0;
-        let app = found.and_then(|(d, section_k)| {
+        let section_k = found
+            .map(|(_, k)| k)
+            .unwrap_or_else(|| {
+                definition
+                    .result_part(&result.symbol)
+                    .and_then(|part| {
+                        analysis["parts"]
+                            .as_array()?
+                            .iter()
+                            .find(|p| p["part_id"] == part)
+                    })
+                    .map_or(analysis["k"].as_f64(), |p| p["analysis"]["k"].as_f64())
+            })
+            .filter(|k| k.is_finite() && *k > 0.0);
+        let mut factor = section_k.unwrap_or(2.0);
+        let app = found.and_then(|(d, _)| {
             let value = d["value"].as_f64()?;
             let has_u = d["has_uncertainty"].as_bool().unwrap_or(true);
-            let u = d["u"].as_f64().filter(|_| has_u).unwrap_or(0.0);
+            let u = if has_u {
+                d["u"].as_f64().unwrap_or(f64::NAN)
+            } else {
+                0.0
+            };
             let u_expanded = d["u_expanded"].as_f64();
             let nu = match d.get("nu") {
                 None => f64::NAN,
                 Some(nu) => nu.as_f64().unwrap_or(f64::INFINITY),
             };
-            factor = u_expanded
+            if let Some(f) = u_expanded
                 .map(|e| e / u)
                 .filter(|f| f.is_finite() && *f > 0.0)
-                .or(section_k.filter(|k| k.is_finite() && *k > 0.0))
-                .unwrap_or(2.0);
+            {
+                factor = f;
+            }
             Some(row_for(
                 value,
                 u,
@@ -1313,7 +1332,11 @@ fn references_for(
         });
         let student = target.as_deref().and_then(|target| {
             let s = student_results.iter().find(|s| s.symbol == target)?;
-            let u = s.u_expanded.map_or(0.0, |e| e / factor);
+            let u = match s.u_expanded {
+                Some(e) => e / factor,
+                None if result.has_uncertainty => f64::NAN,
+                None => 0.0,
+            };
             Some(row_for(s.value, u, f64::INFINITY, s.u_expanded))
         });
         let level = match (&reference.group_id, reference.subgroup_number) {
@@ -2113,5 +2136,80 @@ mod tests {
         assert!(out["g"].app.is_none() && out["g"].student.is_none());
         assert_eq!(out["g"].value, 10.0);
         assert!(out["h"].app.is_some());
+    }
+
+    #[test]
+    fn references_without_a_known_uncertainty_have_no_verdict() {
+        use crate::practices::{PracticeDefinition, PracticePart, PracticeSection};
+        let refs: HashMap<String, crate::db::Reference> = ["rw", "rh", "re", "rm"]
+            .into_iter()
+            .map(|id| {
+                let r = crate::db::Reference {
+                    id: id.into(),
+                    result_id: id.into(),
+                    group_id: None,
+                    subgroup_number: None,
+                    value: 4.0,
+                    u_expanded: Some(0.2),
+                    k: 2.0,
+                };
+                (id.to_string(), r)
+            })
+            .collect();
+        let result = |id: &str, symbol: &str, has_uncertainty| crate::db::PracticeResult {
+            id: id.into(),
+            symbol: symbol.into(),
+            formula: "1".into(),
+            has_uncertainty,
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![
+                result("rw", "w", true),
+                result("rh", "h", true),
+                result("re", "e", false),
+                result("rm", "m", true),
+            ],
+            parts: vec![PracticePart {
+                id: "p1".into(),
+                ..Default::default()
+            }],
+            sections: vec![PracticeSection {
+                part_id: Some("p1".into()),
+                results: vec!["m".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let analysis = serde_json::json!({
+            "k": 2.0,
+            "derived": [
+                { "symbol": "w", "value": 4.4, "u": null, "u_expanded": null, "has_uncertainty": true },
+                { "symbol": "h", "value": 4.3, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null },
+                { "symbol": "e", "value": 4.0, "u": 0.0, "u_expanded": 0.0, "has_uncertainty": false }
+            ],
+            "parts": [{ "part_id": "p1", "analysis": { "k": 3.0, "derived": [] } }]
+        });
+        let student = |symbol: &str, value, u| StudentResult {
+            symbol: symbol.into(),
+            value,
+            u_expanded: u,
+        };
+        let students = [
+            student("h", 4.3, None),
+            student("e", 4.3, None),
+            student("m", 4.3, Some(0.6)),
+        ];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let w = out["w"].app.as_ref().unwrap();
+        assert!((w.deviation_pct.unwrap() - 10.0).abs() < 1e-9 && w.compatibility.is_none());
+        let h = out["h"].student.as_ref().unwrap();
+        assert!((h.deviation_pct.unwrap() - 7.5).abs() < 1e-9 && h.compatibility.is_none());
+        assert!(out["h"].app.as_ref().unwrap().compatibility.is_some());
+        let e = out["e"].student.as_ref().unwrap().compatibility.as_ref();
+        assert!((e.unwrap().statistic - 3.0).abs() < 1e-9);
+        assert!(out["m"].app.is_none());
+        let m = out["m"].student.as_ref().unwrap().compatibility.as_ref();
+        assert!((m.unwrap().statistic - 0.3 / 0.2_f64.hypot(0.1)).abs() < 1e-9);
     }
 }
