@@ -119,6 +119,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     ${renderStats(analysis.numeric_columns)}
     ${regression ? renderRegression(regression) : ""}
     ${renderWarnings(analysis.warnings)}
+    ${referenceMarkup(submission.references)}
     ${includeReview ? renderReviewForm(submission) : ""}
   `;
 

@@ -848,26 +848,29 @@ function syncPlaceholders(row) {
 
 async function loadReferences(course, details, skip = null) {
   const body = details.querySelector("[data-references-body]");
+  const practiceId = details.dataset.practiceId;
+  const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
+  let data, definition;
+  try {
+    [data, definition] = await Promise.all([
+      fetchJson(`${base}/references`),
+      fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/definition?published=true`),
+    ]);
+  } catch (error) {
+    if (body.querySelector("[data-ref-row]")) showError(error);
+    else body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    return;
+  }
   const typed = new Map(
     [...body.querySelectorAll("[data-ref-row]")]
       .filter((row) => row !== skip && [...row.querySelectorAll("input")].some((input) => input.value !== input.defaultValue))
       .map((row) => [rowKey(row), [...row.querySelectorAll("input")].map((input) => [input.name, input.value])]),
   );
-  const practiceId = details.dataset.practiceId;
-  try {
-    const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
-    const [data, definition] = await Promise.all([
-      fetchJson(`${base}/references`),
-      fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/definition?published=true`),
-    ]);
-    body.innerHTML = referencesMarkup(course, data, definition);
-    body.querySelectorAll("[data-ref-row]").forEach((row) => {
-      for (const [name, value] of typed.get(rowKey(row)) ?? []) row.querySelector(`[name="${name}"]`).value = value;
-      syncPlaceholders(row);
-    });
-  } catch (error) {
-    body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
-  }
+  body.innerHTML = referencesMarkup(course, data, definition);
+  body.querySelectorAll("[data-ref-row]").forEach((row) => {
+    for (const [name, value] of typed.get(rowKey(row)) ?? []) row.querySelector(`[name="${name}"]`).value = value;
+    syncPlaceholders(row);
+  });
 }
 
 function referencesMarkup(course, data, definition) {
