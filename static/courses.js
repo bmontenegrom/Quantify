@@ -1,8 +1,9 @@
 import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
-import { postForm, postJson } from "./api.js";
-import { escapeHtml } from "./lib.js";
+import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
+import { escapeHtml, inheritedReference, subgroupLabel, symbolHtml, unitHtml } from "./lib.js";
+import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { openGroupWorkspace, unenrollStudent } from "./groups.js";
@@ -301,6 +302,11 @@ export function renderCoursesPage() {
   });
   courseWorkspace.querySelectorAll("[data-disable-practice]").forEach((button) => {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
+  });
+  courseWorkspace.querySelectorAll("[data-references]").forEach((details) => {
+    details.addEventListener("toggle", () => details.open && loadReferences(course, details), { once: true });
+    details.addEventListener("click", (event) => referenceAction(event, course, details));
+    details.addEventListener("change", (event) => event.target.matches("[data-show-reference]") && setShowReference(course, details, event.target.checked));
   });
   courseWorkspace.querySelectorAll("[data-group-open]").forEach((button) => {
     button.addEventListener("click", () => openGroupWorkspace(button.dataset.groupId));
@@ -614,6 +620,14 @@ function renderCoursePracticesPanel(course) {
           <button type="button" class="btn-danger manager-only open-only" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
         </td>
       </tr>
+      <tr class="manager-only">
+        <td colspan="2">
+          <details data-references data-practice-id="${escapeHtml(practice.id)}">
+            <summary>Valores de referencia</summary>
+            <div data-references-body><p class="submission-meta">Cargando…</p></div>
+          </details>
+        </td>
+      </tr>
     `,
   );
   return `
@@ -818,5 +832,111 @@ async function disableCoursePractice(course, practiceId) {
   } catch (error) {
     state.courseActionStatus = error.message;
     renderCoursesPage();
+  }
+}
+
+async function loadReferences(course, details) {
+  const body = details.querySelector("[data-references-body]");
+  const practiceId = details.dataset.practiceId;
+  try {
+    const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
+    const [data, definition] = await Promise.all([
+      fetchJson(`${base}/references`),
+      fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/definition?published=true`),
+    ]);
+    body.innerHTML = referencesMarkup(course, data, definition);
+  } catch (error) {
+    body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function referencesMarkup(course, data, definition) {
+  const results = (definition.results ?? []).map((r) => ({ id: r.id, symbol: r.symbol, name: r.name, unit: r.unit }));
+  for (const ref of data.references) {
+    if (!results.some((r) => r.id === ref.result_id)) {
+      results.push({ id: ref.result_id, symbol: ref.result_symbol, name: ref.result_name, unit: ref.result_unit, orphan: true });
+    }
+  }
+  const levels = [
+    { label: "Curso", group: null, number: null },
+    ...course.groups.flatMap((g) => [
+      { label: escapeHtml(g.name), group: g.id, number: null },
+      ...Array.from({ length: g.subgroup_count ?? 4 }, (_, i) => ({
+        label: `${escapeHtml(g.name)} · ${subgroupLabel(i + 1, g.subgroup_names?.[i + 1])}`,
+        group: g.id,
+        number: i + 1,
+      })),
+    ]),
+  ];
+  const own = (id, level) =>
+    data.references.find((r) => r.result_id === id && (r.group_id ?? null) === level.group && (r.subgroup_number ?? null) === level.number);
+  const attr = (v) => (v == null ? "" : escapeHtml(String(v)));
+  const table = (result) => `
+    <h4>${symbolHtml(result.symbol)} <span class="submission-meta">${escapeHtml(result.name)}${result.unit ? ` · ${unitHtml(result.unit)}` : ""}${result.orphan ? " · el resultado ya no existe" : ""}</span></h4>
+    <div class="data-table-wrap">
+      <table class="data-table reference-table" data-result-id="${attr(result.id)}">
+        <thead><tr><th>Nivel</th><th>Valor</th><th>U</th><th>k</th><th></th></tr></thead>
+        <tbody>
+          ${levels
+            .map((level) => {
+              const ref = own(result.id, level);
+              const up = inheritedReference(data.references, result.id, level.group, level.number);
+              return `
+            <tr data-ref-row data-group-id="${attr(level.group)}" data-subgroup="${attr(level.number)}">
+              <td class="directory-primary">${level.label}</td>
+              <td><input name="value" type="number" step="any" value="${attr(ref?.value)}" placeholder="${attr(up?.value)}" /></td>
+              <td><input name="u_expanded" type="number" min="0" step="any" value="${attr(ref?.u_expanded)}" placeholder="${attr(up ? up.u_expanded : "")}" /></td>
+              <td><input name="k" type="number" min="1" max="4" step="any" value="${attr(ref?.k)}" placeholder="${attr(up?.k ?? 2)}" /></td>
+              <td class="directory-actions">
+                <button type="button" class="open-only" data-ref-save>Guardar</button>
+                ${ref ? `<button type="button" class="btn-danger open-only" data-ref-delete data-ref-id="${attr(ref.id)}">Borrar</button>` : ""}
+              </td>
+            </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    </div>`;
+  return `
+    <label class="checkbox-field"><input type="checkbox" data-show-reference ${data.show_reference ? "checked" : ""} /> Mostrar al alumno (cuando se habiliten los resultados)</label>
+    <p class="submission-meta">Vacío hereda del nivel de arriba (en gris). U vacía: referencia exacta.</p>
+    ${results.length ? results.map(table).join("") : `<p class="submission-meta">La práctica no tiene resultados.</p>`}`;
+}
+
+async function referenceAction(event, course, details) {
+  const button = event.target.closest("[data-ref-save], [data-ref-delete]");
+  if (!button) return;
+  const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(details.dataset.practiceId)}/references`;
+  try {
+    if (button.matches("[data-ref-delete]")) {
+      await deleteJson(`${base}/${encodeURIComponent(button.dataset.refId)}`);
+      showToast("Valor de referencia borrado", "success");
+    } else {
+      const row = button.closest("[data-ref-row]");
+      const field = (name) => row.querySelector(`[name="${name}"]`).value.trim();
+      if (field("value") === "") throw new Error("Ingresá el valor de referencia");
+      await postJson(base, {
+        result_id: row.closest("[data-result-id]").dataset.resultId,
+        group_id: row.dataset.groupId || null,
+        subgroup_number: row.dataset.subgroup ? Number(row.dataset.subgroup) : null,
+        value: Number(field("value")),
+        u_expanded: field("u_expanded") === "" ? null : Number(field("u_expanded")),
+        k: field("k") === "" ? null : Number(field("k")),
+      });
+      showToast("Valor de referencia guardado", "success");
+    }
+    await loadReferences(course, details);
+  } catch (error) {
+    showError(error);
+  }
+}
+
+async function setShowReference(course, details, show) {
+  try {
+    await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(details.dataset.practiceId)}/show-reference`, { show });
+    showToast(show ? "El alumno verá la referencia cuando se habiliten sus resultados" : "El alumno ya no ve la referencia", "success");
+  } catch (error) {
+    showError(error);
+    await loadReferences(course, details);
   }
 }

@@ -286,6 +286,21 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 14. **`feat(comparacion): valor de referencia por subgrupo`**: `reference_values(course_id,
     practice_id, result_id, group_id?, subgroup_number?, value, u)`; carga en la revisión/curso;
     apartamiento % y prueba; visible al alumno solo si el docente lo habilita.
+    **Hecho:** tabla `reference_values(course_id, practice_id, result_id, group_id?,
+    subgroup_number?, value, u_expanded?, k)` identificada por el `result_id` (sigue al resultado
+    renombrado; la que queda sin resultado se lista como huérfana) y `course_practices.show_reference`
+    (apagado por defecto). Rutas `GET|POST /academic/courses/{id}/practices/{pid}/references`,
+    `DELETE …/references/{rid}` y `POST …/show-reference` (lee el personal del curso, escribe quien
+    lo administra). La entrega trae `references`: por símbolo, la referencia más específica
+    (subgrupo, grupo, curso) con u = U/k y ν = ∞, y las filas `app` y `student` con
+    `deviation_pct` y la `compatibility` de la PR 13 (α de la práctica, colas del resultado; la u del
+    alumno usa el k que la app aplicó a ese resultado); sin veredicto con u total 0 o no finita, sin
+    filas para una determinación sin promedio. El alumno la recibe solo con `show_reference` y
+    resultados habilitados. Duplicar curso copia `show_reference` y las referencias. En el front,
+    la vista del curso tiene «Valores de referencia» por práctica (interruptor «Mostrar al alumno»,
+    una tabla por resultado con curso, grupos y subgrupos, el heredado como placeholder) y la
+    entrega la tabla «Valor de referencia» con App y Alumno y la nota de α y colas. Smoke
+    `tests/e2e/smoke-valor-referencia.mjs`.
 15. **`feat(regresion): regresión ponderada`**: opción por parte; pesos `1/u_y²`; mismas salidas.
 
 ### Fase 6 — Archivos

@@ -15,6 +15,7 @@ import {
   guideStepOrNext,
   escapeHtml,
   subgroupLabel,
+  inheritedReference,
   distribute,
   symbolHtml,
   setDisplaySymbols,
@@ -1298,4 +1299,17 @@ test("hasCompatibilityTest: con partes mira cada parte y la sección compartida"
   assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], inPart)), false);
   assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "a" })), false);
   assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "b" })), true);
+});
+
+test("la referencia heredada sale del grupo y si no del curso", () => {
+  const refs = [
+    { result_id: "r1", group_id: null, subgroup_number: null, value: 1 },
+    { result_id: "r1", group_id: "g1", subgroup_number: null, value: 2 },
+    { result_id: "r2", group_id: null, subgroup_number: null, value: 3 },
+  ];
+  assert.equal(inheritedReference(refs, "r1"), null);
+  assert.equal(inheritedReference(refs, "r1", "g1").value, 1);
+  assert.equal(inheritedReference(refs, "r1", "g1", 2).value, 2);
+  assert.equal(inheritedReference(refs, "r1", "g2", 1).value, 1);
+  assert.equal(inheritedReference(refs, "r3", "g1", 1), null);
 });

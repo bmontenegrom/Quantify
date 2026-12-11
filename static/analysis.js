@@ -3,7 +3,7 @@ import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDis
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
-import { measuredVsTheoreticalMarkup, comparisonMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
+import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
 export { regressionMarkup, scatterMarkup, derivedBlockMarkup };
@@ -59,6 +59,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     } else {
       body += `<p class="submission-meta">El docente todavia no habilito los resultados de esta entrega.</p>`;
     }
+    body += referenceMarkup(submission.references);
     body += measurementMetaMarkup(submission, definition);
     body += studentResultsFormMarkup(submission, definition, isTeacher);
     target.innerHTML = `
