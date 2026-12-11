@@ -931,12 +931,14 @@ async function referenceAction(event, course, details) {
   const button = event.target.closest("[data-ref-save], [data-ref-delete]");
   if (!button) return;
   const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(details.dataset.practiceId)}/references`;
+  const row = button.closest("[data-ref-row]");
+  const controls = [...row.querySelectorAll("input, button")];
+  controls.forEach((control) => (control.disabled = true));
   try {
     if (button.matches("[data-ref-delete]")) {
       await deleteJson(`${base}/${encodeURIComponent(button.dataset.refId)}`);
       showToast("Valor de referencia borrado", "success");
     } else {
-      const row = button.closest("[data-ref-row]");
       const field = (name) => row.querySelector(`[name="${name}"]`).value.trim();
       if (field("value") === "") throw new Error("Ingresá el valor de referencia");
       await postJson(base, {
@@ -949,9 +951,11 @@ async function referenceAction(event, course, details) {
       });
       showToast("Valor de referencia guardado", "success");
     }
-    await loadReferences(course, details, button.closest("[data-ref-row]"));
+    await loadReferences(course, details, row);
   } catch (error) {
     showError(error);
+  } finally {
+    controls.forEach((control) => (control.disabled = false));
   }
 }
 
