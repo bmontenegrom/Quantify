@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { escapeHtml, inheritedReference, mergeDefinitions, subgroupLabel, formatSymbolHtml, unitHtml } from "./lib.js";
+import { escapeHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -976,15 +976,18 @@ async function referenceAction(event, course, details) {
       await deleteJson(`${base}/${encodeURIComponent(button.dataset.refId)}`);
       showToast("Valor de referencia borrado", "success");
     } else {
-      const field = (name) => row.querySelector(`[name="${name}"]`).value.trim();
-      if (field("value") === "") throw new Error("Ingresá el valor de referencia");
+      const field = (name, label) => referenceNumber(row.querySelector(`[name="${name}"]`), label);
+      const value = field("value", "Valor");
+      if (value === null) throw new Error("Ingresá el valor de referencia");
+      const u_expanded = field("u_expanded", "U");
+      const k = field("k", "k");
       await postJson(base, {
         result_id: row.closest("[data-result-id]").dataset.resultId,
         group_id: row.dataset.groupId || null,
         subgroup_number: row.dataset.subgroup ? Number(row.dataset.subgroup) : null,
-        value: Number(field("value")),
-        u_expanded: field("u_expanded") === "" ? null : Number(field("u_expanded")),
-        k: field("k") === "" ? null : Number(field("k")),
+        value,
+        u_expanded,
+        k,
       });
       showToast("Valor de referencia guardado", "success");
     }

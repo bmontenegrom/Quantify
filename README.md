@@ -82,8 +82,8 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   y prácticas) y quién es docente común (revisión, notas y grupos). Un docente solo ve los cursos
   donde está asignado, y puede administrar uno y ser docente común en otro.
 - Duplicar un curso (el admin o quien administra su instituto), incluso archivado, con otro nombre
-  y periodo: copia grupos, prácticas, instrumentos, personal y valores de referencia, sin alumnos,
-  entregas ni notas.
+  y periodo: copia grupos, prácticas, instrumentos, personal y valores de referencia (salvo los de
+  resultados borrados), sin alumnos, entregas ni notas.
 - Revisión docente de cada entrega; el docente puede habilitar que el alumno vea el cálculo
   automático y compare sus propios resultados, con una tolerancia por mensurando para el valor y
   otra para U.

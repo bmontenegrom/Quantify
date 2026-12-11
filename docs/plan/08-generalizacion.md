@@ -296,7 +296,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     `deviation_pct` y la `compatibility` de la PR 13 (α de la práctica, colas del resultado; la u del
     alumno usa el k que la app aplicó a ese resultado); sin veredicto con u total 0 o no finita, sin
     filas para una determinación sin promedio. El alumno la recibe solo con `show_reference` y
-    resultados habilitados. Duplicar curso copia `show_reference` y las referencias.
+    resultados habilitados. Duplicar curso copia `show_reference` y las referencias, salvo las huérfanas.
     Deshabilitar la práctica en el curso conserva sus referencias, que vuelven al rehabilitarla. En el front,
     la vista del curso tiene «Valores de referencia» por práctica (interruptor «Mostrar al alumno»,
     una tabla por resultado con curso, grupos y subgrupos, el heredado como placeholder) y la

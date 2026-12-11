@@ -17,6 +17,7 @@ import {
   subgroupLabel,
   inheritedReference,
   mergeDefinitions,
+  referenceNumber,
   distribute,
   symbolHtml,
   setDisplaySymbols,
@@ -1321,4 +1322,12 @@ test("las referencias listan los resultados del borrador y de la versión public
   const merged = mergeDefinitions(draft, published);
   assert.deepEqual(merged.results.map((r) => r.symbol), ["g2", "n", "h"]);
   assert.deepEqual(merged.display_symbols, { g: "g_0", g2: "g_2" });
+});
+
+test("los números de una referencia rechazan lo inválido y lo no finito", () => {
+  const input = (value, badInput = false) => ({ value, validity: { badInput } });
+  assert.equal(referenceNumber(input(" 0.2 "), "U"), 0.2);
+  assert.equal(referenceNumber(input(""), "U"), null);
+  assert.throws(() => referenceNumber(input("", true), "U"), /U: no es un número válido/);
+  assert.throws(() => referenceNumber(input("1e999"), "Valor"), /Valor: no es un número válido/);
 });

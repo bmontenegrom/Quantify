@@ -18,6 +18,15 @@ export function inheritedReference(references, resultId, groupId = null, subgrou
   return (subgroupNumber != null ? at(groupId, null) : null) ?? at(null, null) ?? null;
 }
 
+export function referenceNumber(input, label) {
+  const text = input.value.trim();
+  if (input.validity?.badInput) throw new Error(`${label}: no es un número válido`);
+  if (text === "") return null;
+  const n = Number(text);
+  if (!Number.isFinite(n)) throw new Error(`${label}: no es un número válido`);
+  return n;
+}
+
 export function mergeDefinitions(draft, published) {
   const results = [...(draft.results ?? [])];
   for (const r of published.results ?? []) if (!results.some((d) => d.id === r.id)) results.push(r);
