@@ -139,6 +139,9 @@ pub struct SubmissionReference {
     pub u_expanded: Option<f64>,
     pub k: f64,
     pub level: &'static str,
+    pub has_uncertainty: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub averaged: bool,
     pub app: Option<ReferenceRow>,
     pub student: Option<ReferenceRow>,
 }
@@ -1291,6 +1294,7 @@ fn references_for(
             }
         };
         let mut factor = section
+            .filter(|section| section["confidence"].is_null())
             .and_then(|section| section["k"].as_f64())
             .filter(|k| k.is_finite() && *k > 0.0)
             .unwrap_or_else(|| {
@@ -1301,7 +1305,7 @@ fn references_for(
                     .unwrap_or_else(|| definition.coverage());
                 match coverage {
                     crate::uncertainty::Coverage::K(k) => k,
-                    crate::uncertainty::Coverage::T(_) => 2.0,
+                    crate::uncertainty::Coverage::T(_) => f64::NAN,
                 }
             });
         let mut app_nu = f64::INFINITY;
@@ -1349,6 +1353,8 @@ fn references_for(
                 u_expanded: reference.u_expanded,
                 k: reference.k,
                 level,
+                has_uncertainty: result.has_uncertainty,
+                averaged: averaged.contains(&result.symbol),
                 app,
                 student,
             },
@@ -2104,6 +2110,7 @@ mod tests {
         let out = references_for(&definition, &analysis, &students, &refs);
         let g = &out["g"];
         assert_eq!((g.level, g.value, g.k), ("subgrupo", 10.0, 2.0));
+        assert!(g.averaged && !out["h"].averaged && g.has_uncertainty);
         let app = g.app.as_ref().unwrap();
         assert_eq!((app.value, app.u_expanded), (10.3, Some(0.25)));
         assert!((app.deviation_pct.unwrap() - 3.0).abs() < 1e-9);
@@ -2129,7 +2136,7 @@ mod tests {
 
         definition.determinations.as_mut().unwrap().average = false;
         let out = references_for(&definition, &analysis, &students, &refs);
-        assert!(out["g"].app.is_none() && out["g"].student.is_none());
+        assert!(out["g"].app.is_none() && out["g"].student.is_none() && !out["g"].averaged);
         assert_eq!(out["g"].value, 10.0);
         assert!(out["h"].app.is_some());
     }
@@ -2272,6 +2279,54 @@ mod tests {
         let student = student.compatibility.as_ref().unwrap();
         assert!((app.statistic - 2.5).abs() < 1e-9 && app.compatible && app.nu == 4.0);
         assert_eq!(student, app);
+    }
+
+    #[test]
+    fn student_references_without_an_app_factor_in_t_mode_have_no_verdict() {
+        use crate::practices::{Expansion, PracticeDefinition};
+        let refs: HashMap<String, crate::db::Reference> = [(
+            "rr".to_string(),
+            crate::db::Reference {
+                id: "rr".into(),
+                result_id: "rr".into(),
+                group_id: None,
+                subgroup_number: None,
+                value: 4.0,
+                u_expanded: Some(0.2),
+                k: 2.0,
+            },
+        )]
+        .into_iter()
+        .collect();
+        let mut definition = PracticeDefinition {
+            results: vec![crate::db::PracticeResult {
+                id: "rr".into(),
+                symbol: "r".into(),
+                formula: "1".into(),
+                has_uncertainty: true,
+                ..Default::default()
+            }],
+            expansion: Some(Expansion {
+                mode: "t".into(),
+                k: None,
+                confidence: Some(95.0),
+            }),
+            ..Default::default()
+        };
+        let students = [StudentResult {
+            symbol: "r".into(),
+            value: 4.4,
+            u_expanded: Some(0.2),
+        }];
+        let analysis = serde_json::json!({ "k": 2.0, "confidence": 95.0, "derived": [] });
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let student = out["r"].student.as_ref().unwrap();
+        assert!((student.deviation_pct.unwrap() - 10.0).abs() < 1e-9);
+        assert!(student.compatibility.is_none());
+        definition.expansion = None;
+        let analysis = serde_json::json!({ "k": 2.0, "derived": [] });
+        let out = references_for(&definition, &analysis, &students, &refs);
+        assert!(out["r"].student.as_ref().unwrap().compatibility.is_some());
     }
 
     #[test]

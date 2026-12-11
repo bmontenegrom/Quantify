@@ -292,3 +292,17 @@ test("valor de referencia: filas de la app y del alumno, sin alumno, sin veredic
   assert.equal(referenceMarkup({}), "");
   assert.equal(referenceMarkup(undefined), "");
 });
+
+test("valor de referencia: promedio y U desconocida", () => {
+  const html = referenceMarkup({
+    g: {
+      value: 9.8, u_expanded: null, k: 2, level: "curso", has_uncertainty: true, averaged: true,
+      app: { value: 9.7, u_expanded: null, deviation_pct: -1.02, compatibility: null },
+      student: { value: 9.75, u_expanded: null, deviation_pct: -0.51, compatibility: null },
+    },
+  });
+  assert.ok(html.includes('<strong>g</strong> <span class="submission-meta">(promedio)</span>'), html);
+  assert.ok(html.includes("<td>9,7 ± ?</td>") && html.includes("<td>9,75 ± ?</td>"), html);
+  const exact = referenceMarkup({ z: { value: 1, u_expanded: null, k: 2, level: "curso", has_uncertainty: false, app: { value: 1.2, u_expanded: null, deviation_pct: 20, compatibility: null }, student: null } });
+  assert.ok(exact.includes("<td>1,2</td>") && !exact.includes("(promedio)"), exact);
+});

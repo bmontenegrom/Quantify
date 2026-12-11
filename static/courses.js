@@ -623,7 +623,7 @@ function renderCoursePracticesPanel(course) {
       </tr>
       <tr class="manager-only">
         <td colspan="2">
-          <details data-references data-practice-id="${escapeHtml(practice.id)}">
+          <details data-references data-course-id="${escapeHtml(course.id)}" data-practice-id="${escapeHtml(practice.id)}">
             <summary>Valores de referencia</summary>
             <div data-references-body><p class="submission-meta">Cargando…</p></div>
           </details>
@@ -836,13 +836,17 @@ async function disableCoursePractice(course, practiceId) {
   }
 }
 
-const rowKey = (row) => `${row.closest("[data-result-id]").dataset.resultId}|${row.dataset.groupId}|${row.dataset.subgroup}`;
+const rowKey = (row) => {
+  const { courseId, practiceId } = row.closest("[data-references]").dataset;
+  return `${courseId}|${practiceId}|${row.closest("[data-result-id]").dataset.resultId}|${row.dataset.groupId}|${row.dataset.subgroup}`;
+};
 
 const busyRows = new Set();
 
 function syncPlaceholders(row) {
   const locked = busyRows.has(rowKey(row)) || Boolean(row.closest("[data-archived]"));
   row.querySelectorAll("input, button").forEach((control) => (control.disabled = locked));
+  if (!row.querySelector("input")) return;
   const u = row.querySelector('[name="u_expanded"]');
   const k = row.querySelector('[name="k"]');
   if (u.value.trim() === "" && k.value !== "") [k.dataset.kept, k.value] = [k.value, ""];
@@ -911,6 +915,16 @@ function referencesMarkup(course, data, definition) {
           ${levels
             .map((level) => {
               const ref = own(result.id, level);
+              if (result.orphan) {
+                return ref
+                  ? `
+            <tr data-ref-row data-group-id="${attr(level.group)}" data-subgroup="${attr(level.number)}">
+              <td class="directory-primary">${level.label}</td>
+              <td>${attr(ref.value)}</td><td>${ref.u_expanded == null ? "exacta" : attr(ref.u_expanded)}</td><td>${ref.u_expanded == null ? "" : attr(ref.k)}</td>
+              <td class="directory-actions"><button type="button" class="btn-danger open-only" data-ref-delete data-ref-id="${attr(ref.id)}">Borrar</button></td>
+            </tr>`
+                  : "";
+              }
               const up = inheritedReference(data.references, result.id, level.group, level.number);
               return `
             <tr data-ref-row data-group-id="${attr(level.group)}" data-subgroup="${attr(level.number)}" data-own="${Boolean(ref)}"
@@ -918,7 +932,7 @@ function referencesMarkup(course, data, definition) {
               <td class="directory-primary">${level.label}</td>
               <td><input name="value" type="number" step="any" value="${attr(ref?.value)}" /></td>
               <td><input name="u_expanded" type="number" min="0" step="any" value="${attr(ref?.u_expanded)}" /></td>
-              <td><input name="k" type="number" min="1" max="4" step="any" value="${attr(ref?.k)}" /></td>
+              <td><input name="k" type="number" min="1" max="4" step="any" value="${attr(ref?.u_expanded == null ? null : ref.k)}" /></td>
               <td class="directory-actions">
                 <button type="button" class="open-only" data-ref-save>Guardar</button>
                 ${ref ? `<button type="button" class="btn-danger open-only" data-ref-delete data-ref-id="${attr(ref.id)}">Borrar</button>` : ""}

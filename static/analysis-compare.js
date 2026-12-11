@@ -67,10 +67,11 @@ export function referenceMarkup(references = {}) {
   const rows = entries.flatMap(([, r]) => [r.app, r.student]).filter(Boolean);
   const tests = rows.map((r) => r.compatibility).filter(Boolean);
   const critical = (c) => (c.tails === "menor" ? -c.critical : c.critical);
-  const cells = (row, text) => {
+  const cells = (r, row, text) => {
     if (!row) return "<td>—</td><td>—</td><td>—</td><td class=\"verdict-none\">—</td>";
     const c = row.compatibility;
-    return `<td>${escapeHtml(text(row.value, row.u_expanded))}</td><td>${pct(row.deviation_pct)}</td>${
+    const shown = r.has_uncertainty && row.u_expanded == null ? `${text(row.value, null)} ± ?` : text(row.value, row.u_expanded);
+    return `<td>${escapeHtml(shown)}</td><td>${pct(row.deviation_pct)}</td>${
       c ? `<td>${num(c.statistic)} / ${num(critical(c))}</td>${verdictCellFor(c.compatible ? "pass" : "fail", "✓ compatibles", "✗ no compatibles")}` : "<td>—</td><td class=\"verdict-none\">—</td>"
     }`;
   };
@@ -87,10 +88,10 @@ export function referenceMarkup(references = {}) {
             .map(
               ([symbol, r]) => `
             <tr>
-              <td class="directory-primary"><strong>${symbolHtml(symbol)}</strong></td>
+              <td class="directory-primary"><strong>${symbolHtml(symbol)}</strong>${r.averaged ? ' <span class="submission-meta">(promedio)</span>' : ""}</td>
               <td>${escapeHtml(plainMeasureText(r.value, r.u_expanded))}${r.u_expanded > 0 ? ` (k = ${escapeHtml(format(r.k))})` : ""} <span class="submission-meta">${LEVEL_TEXT[r.level] ?? escapeHtml(r.level)}</span></td>
-              ${cells(r.app, measureText)}
-              ${cells(r.student, plainMeasureText)}
+              ${cells(r, r.app, measureText)}
+              ${cells(r, r.student, plainMeasureText)}
             </tr>`,
             )
             .join("")}
