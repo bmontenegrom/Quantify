@@ -708,6 +708,68 @@ pub(super) async fn disable_course_practice(
     Ok(Json(Health { status: "ok" }))
 }
 
+pub(super) async fn practice_references(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((course_id, practice_id)): Path<(String, String)>,
+) -> Result<Json<db::PracticeReferences>, AppError> {
+    require_course_staff(&state, &headers, &course_id).await?;
+    db::list_references(&state.pool, &course_id, &practice_id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| AppError::not_found("practica no habilitada en el curso"))
+}
+
+pub(super) async fn upsert_reference(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((course_id, practice_id)): Path<(String, String)>,
+    Json(input): Json<db::UpsertReference>,
+) -> Result<Json<db::Reference>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    db::upsert_reference(&state.pool, &course_id, &practice_id, input)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+        .map(Json)
+        .ok_or_else(|| AppError::not_found("practica no habilitada en el curso"))
+}
+
+pub(super) async fn delete_reference(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((course_id, practice_id, id)): Path<(String, String, String)>,
+) -> Result<Json<Health>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    if !db::delete_reference(&state.pool, &course_id, &practice_id, &id)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
+        return Err(AppError::not_found("valor de referencia no encontrado"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ShowReference {
+    show: bool,
+}
+
+pub(super) async fn set_show_reference(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((course_id, practice_id)): Path<(String, String)>,
+    Json(input): Json<ShowReference>,
+) -> Result<Json<Health>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    if !db::set_show_reference(&state.pool, &course_id, &practice_id, input.show)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
+        return Err(AppError::not_found("practica no habilitada en el curso"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
 #[derive(serde::Deserialize)]
 pub(super) struct StaffInput {
     user_id: String,

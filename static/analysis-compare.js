@@ -59,6 +59,49 @@ export function measuredVsTheoreticalMarkup(quantities, derived, pairs, expansio
   `;
 }
 
+const LEVEL_TEXT = { curso: "curso", grupo: "grupo", subgrupo: "subgrupo" };
+
+export function referenceMarkup(references = {}) {
+  const entries = Object.entries(references ?? {});
+  if (!entries.length) return "";
+  const rows = entries.flatMap(([, r]) => [r.app, r.student]).filter(Boolean);
+  const tests = rows.map((r) => r.compatibility).filter(Boolean);
+  const critical = (c) => (c.tails === "menor" ? -c.critical : c.critical);
+  const cells = (r, row, text) => {
+    if (!row) return "<td>—</td><td>—</td><td>—</td><td class=\"verdict-none\">—</td>";
+    const c = row.compatibility;
+    const shown = row.has_uncertainty && row.u_expanded == null ? `${text(row.value, null)} ± ?` : text(row.value, row.u_expanded);
+    return `<td>${escapeHtml(shown)}</td><td>${pct(row.deviation_pct)}</td>${
+      c ? `<td>${num(c.statistic)} / ${num(critical(c))}</td>${verdictCellFor(c.compatible ? "pass" : "fail", "✓ compatibles", "✗ no compatibles")}` : "<td>—</td><td class=\"verdict-none\">—</td>"
+    }`;
+  };
+  return `
+    <h3>Valor de referencia</h3>
+    <div class="data-table-wrap">
+      <table class="data-table compare-table reference-compare">
+        <thead>
+          <tr><th rowspan="2">Resultado</th><th rowspan="2">Referencia ± U (k)</th><th colspan="4">App</th><th colspan="4">Alumno</th></tr>
+          <tr><th>Valor ± U</th><th>Apartamiento</th><th>t / crítico</th><th>Veredicto</th><th>Valor ± U</th><th>Apartamiento</th><th>t / crítico</th><th>Veredicto</th></tr>
+        </thead>
+        <tbody>
+          ${entries
+            .map(
+              ([symbol, r]) => `
+            <tr>
+              <td class="directory-primary"><strong>${symbolHtml(symbol)}</strong>${r.averaged ? ' <span class="submission-meta">(promedio)</span>' : ""}</td>
+              <td>${escapeHtml(plainMeasureText(r.value, r.u_expanded))}${r.u_expanded > 0 ? ` (k = ${escapeHtml(format(r.k))})` : ""} <span class="submission-meta">${LEVEL_TEXT[r.level] ?? escapeHtml(r.level)}</span></td>
+              ${cells(r, r.app, measureText)}
+              ${cells(r, r.student, plainMeasureText)}
+            </tr>`,
+            )
+            .join("")}
+        </tbody>
+      </table>
+    </div>
+    ${tests.length ? compatibilityNote(tests) : ""}
+  `;
+}
+
 function partSuffix(title) {
   return title ? ` — ${escapeHtml(title)}` : "";
 }

@@ -15,6 +15,9 @@ import {
   guideStepOrNext,
   escapeHtml,
   subgroupLabel,
+  inheritedReference,
+  mergeDefinitions,
+  referenceNumber,
   distribute,
   symbolHtml,
   setDisplaySymbols,
@@ -1298,4 +1301,33 @@ test("hasCompatibilityTest: con partes mira cada parte y la sección compartida"
   assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], inPart)), false);
   assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "a" })), false);
   assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "b" })), true);
+});
+
+test("la referencia heredada sale del grupo y si no del curso", () => {
+  const refs = [
+    { result_id: "r1", group_id: null, subgroup_number: null, value: 1 },
+    { result_id: "r1", group_id: "g1", subgroup_number: null, value: 2 },
+    { result_id: "r2", group_id: null, subgroup_number: null, value: 3 },
+  ];
+  assert.equal(inheritedReference(refs, "r1"), null);
+  assert.equal(inheritedReference(refs, "r1", "g1").value, 1);
+  assert.equal(inheritedReference(refs, "r1", "g1", 2).value, 2);
+  assert.equal(inheritedReference(refs, "r1", "g2", 1).value, 1);
+  assert.equal(inheritedReference(refs, "r3", "g1", 1), null);
+});
+
+test("las referencias listan los resultados del borrador y de la versión publicada", () => {
+  const draft = { results: [{ id: "r1", symbol: "g2" }, { id: "r3", symbol: "n" }], display_symbols: { g2: "g_2" } };
+  const published = { results: [{ id: "r1", symbol: "g" }, { id: "r2", symbol: "h" }], display_symbols: { g: "g_0" } };
+  const merged = mergeDefinitions(draft, published);
+  assert.deepEqual(merged.results.map((r) => r.symbol), ["g2", "n", "h"]);
+  assert.deepEqual(merged.display_symbols, { g: "g_0", g2: "g_2" });
+});
+
+test("los números de una referencia rechazan lo inválido y lo no finito", () => {
+  const input = (value, badInput = false) => ({ value, validity: { badInput } });
+  assert.equal(referenceNumber(input(" 0.2 "), "U"), 0.2);
+  assert.equal(referenceNumber(input(""), "U"), null);
+  assert.throws(() => referenceNumber(input("", true), "U"), /U: no es un número válido/);
+  assert.throws(() => referenceNumber(input("1e999"), "Valor"), /Valor: no es un número válido/);
 });

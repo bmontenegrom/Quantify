@@ -137,6 +137,18 @@ pub fn api_router(state: SharedState) -> Router {
             "/academic/courses/{id}/practices/remove",
             post(disable_course_practice),
         )
+        .route(
+            "/academic/courses/{id}/practices/{pid}/references",
+            get(practice_references).post(upsert_reference),
+        )
+        .route(
+            "/academic/courses/{id}/practices/{pid}/references/{rid}",
+            axum::routing::delete(delete_reference),
+        )
+        .route(
+            "/academic/courses/{id}/practices/{pid}/show-reference",
+            post(set_show_reference),
+        )
         .route("/academic/courses/{id}/members", post(add_course_member))
         .route(
             "/academic/courses/{id}/members/remove",

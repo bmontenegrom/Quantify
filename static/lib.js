@@ -12,6 +12,27 @@ export function subgroupLabel(number, name) {
   return name ? `${escapeHtml(number)} · ${escapeHtml(name)}` : `Subgrupo ${escapeHtml(number)}`;
 }
 
+export function inheritedReference(references, resultId, groupId = null, subgroupNumber = null) {
+  if (groupId == null) return null;
+  const at = (g, n) => references.find((r) => r.result_id === resultId && (r.group_id ?? null) === g && (r.subgroup_number ?? null) === n);
+  return (subgroupNumber != null ? at(groupId, null) : null) ?? at(null, null) ?? null;
+}
+
+export function referenceNumber(input, label) {
+  const text = input.value.trim();
+  if (input.validity?.badInput) throw new Error(`${label}: no es un número válido`);
+  if (text === "") return null;
+  const n = Number(text);
+  if (!Number.isFinite(n)) throw new Error(`${label}: no es un número válido`);
+  return n;
+}
+
+export function mergeDefinitions(draft, published) {
+  const results = [...(draft.results ?? [])];
+  for (const r of published.results ?? []) if (!results.some((d) => d.id === r.id)) results.push(r);
+  return { results, display_symbols: { ...published.display_symbols, ...draft.display_symbols } };
+}
+
 export function distribute(members, subgroupCount, current) {
   const counts = new Map(Array.from({ length: subgroupCount }, (_, i) => [i + 1, 0]));
   for (const member of members) {

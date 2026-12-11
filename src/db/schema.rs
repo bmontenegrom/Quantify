@@ -792,6 +792,37 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         "TEXT REFERENCES submissions(id) ON DELETE CASCADE",
     )
     .await?;
+    add_column_if_missing(
+        pool,
+        "course_practices",
+        "show_reference",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS reference_values (
+            id TEXT PRIMARY KEY,
+            course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+            practice_id TEXT NOT NULL REFERENCES practices(id) ON DELETE CASCADE,
+            result_id TEXT NOT NULL,
+            group_id TEXT REFERENCES lab_groups(id) ON DELETE CASCADE,
+            subgroup_number INTEGER,
+            value REAL NOT NULL,
+            u_expanded REAL,
+            k REAL NOT NULL DEFAULT 2,
+            CHECK (subgroup_number IS NULL OR group_id IS NOT NULL)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_reference_values_level ON reference_values \
+         (course_id, practice_id, result_id, COALESCE(group_id, ''), COALESCE(subgroup_number, 0))",
+    )
+    .execute(pool)
+    .await?;
     create_institutes(pool).await?;
     assign_default_institute(pool).await?;
     leave_general_when_grouped(pool).await

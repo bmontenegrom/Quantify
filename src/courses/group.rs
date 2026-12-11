@@ -170,6 +170,7 @@ pub async fn update_group(
         "UPDATE group_members SET subgroup_number = NULL WHERE group_id = ?1 AND subgroup_number > ?2",
         "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND subgroup_number > ?2",
         "DELETE FROM subgroup_names WHERE group_id = ?1 AND number > ?2",
+        "DELETE FROM reference_values WHERE group_id = ?1 AND subgroup_number > ?2",
     ] {
         sqlx::query(sql)
             .bind(group_id)

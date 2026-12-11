@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { measuredVsTheoreticalMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup } from "../static/analysis-compare.js";
+import { referenceMarkup, measuredVsTheoreticalMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup } from "../static/analysis-compare.js";
 
 test("la comparación por corrida aplica la regla al automático y muestra lo cargado tal cual", () => {
   const analysis = { point_results: [{ symbol: "v", values: [9.81234, 2.5], u_expanded: [0.0345, null] }] };
@@ -267,4 +267,42 @@ test("autocomparación: veredicto de U junto al de valor", async () => {
   assert.ok(html.includes("<th>Veredicto</th>\n            <th>Veredicto U</th>"), html);
   assert.match(html, /<td class="verdict-pass">✓<\/td>\s*<td class="verdict-fail">✗<\/td>/);
   assert.ok(!comparisonMarkup(auto, [{ symbol: "Q", value: 101, u_expanded: 2.5 }], { Q: 5 }).includes("Veredicto U"));
+});
+
+test("valor de referencia: filas de la app y del alumno, sin alumno, sin veredicto y vacío", () => {
+  const compat = { statistic: 1.2, critical: 1.96, tails: "dos", alpha: 5, compatible: true };
+  const html = referenceMarkup({
+    g: {
+      value: 9.8, u_expanded: 0.2, k: 2, level: "subgrupo",
+      app: { value: 9.7, u_expanded: 0.1, deviation_pct: -1.02, compatibility: compat },
+      student: { value: 10.5, u_expanded: 0.1, deviation_pct: 7.14, compatibility: { ...compat, statistic: 3.1, compatible: false } },
+    },
+    v: { value: 3, u_expanded: null, k: 2, level: "curso", app: { value: 3.1, u_expanded: 0, deviation_pct: 3.33, compatibility: null }, student: null },
+  });
+  assert.ok(html.includes("<h3>Valor de referencia</h3>"), html);
+  assert.ok(html.includes("9,8 ± 0,2 (k = 2)"), html);
+  assert.ok(html.includes("subgrupo"), html);
+  assert.ok(html.includes("<td>-1,02 %</td><td>1,2 / 1,96</td><td class=\"verdict-pass\">✓ compatibles</td>"), html);
+  assert.ok(html.includes("<td>10,5 ± 0,1</td><td>7,14 %</td><td>3,1 / 1,96</td><td class=\"verdict-fail\">✗ no compatibles</td>"), html);
+  assert.match(html, /<td>3,33 %<\/td><td>—<\/td><td class="verdict-none">—<\/td>\s*<td>—<\/td><td>—<\/td><td>—<\/td><td class="verdict-none">—<\/td>/);
+  assert.ok(html.includes("α = 5 %, dos colas"), html);
+  const noVerdict = referenceMarkup({ v: { value: 0, u_expanded: null, k: 2, level: "curso", app: { value: 1, u_expanded: 0, deviation_pct: null, compatibility: null }, student: null } });
+  assert.ok(!noVerdict.includes("α ="), noVerdict);
+  assert.ok(!noVerdict.includes("verdict-pass") && !noVerdict.includes("verdict-fail"), noVerdict);
+  assert.equal(referenceMarkup({}), "");
+  assert.equal(referenceMarkup(undefined), "");
+});
+
+test("valor de referencia: promedio y U desconocida", () => {
+  const html = referenceMarkup({
+    g: {
+      value: 9.8, u_expanded: null, k: 2, level: "curso", has_uncertainty: true, averaged: true,
+      app: { value: 9.7, u_expanded: null, has_uncertainty: true, deviation_pct: -1.02, compatibility: null },
+      student: { value: 9.75, u_expanded: null, has_uncertainty: true, deviation_pct: -0.51, compatibility: null },
+    },
+  });
+  assert.ok(html.includes('<strong>g</strong> <span class="submission-meta">(promedio)</span>'), html);
+  assert.ok(html.includes("<td>9,7 ± ?</td>") && html.includes("<td>9,75 ± ?</td>"), html);
+  const exact = referenceMarkup({ z: { value: 1, u_expanded: null, k: 2, level: "curso", has_uncertainty: true, app: { value: 1.2, u_expanded: null, has_uncertainty: false, deviation_pct: 20, compatibility: null }, student: null } });
+  assert.ok(exact.includes("<td>1,2</td>") && !exact.includes("(promedio)"), exact);
 });

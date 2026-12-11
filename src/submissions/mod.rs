@@ -91,6 +91,7 @@ pub struct SubmissionRecord {
     pub subgroup_number: Option<i64>,
     pub subgroup_name: Option<String>,
     pub student_comment: Option<String>,
+    pub show_reference: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -128,6 +129,30 @@ pub struct SubmissionDetail {
     pub display_symbols: std::collections::BTreeMap<String, String>,
     pub comparisons: std::collections::BTreeMap<String, crate::practices::Comparison>,
     pub student_comment: Option<String>,
+    pub show_reference: bool,
+    pub references: std::collections::BTreeMap<String, SubmissionReference>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SubmissionReference {
+    pub value: f64,
+    pub u_expanded: Option<f64>,
+    pub k: f64,
+    pub level: &'static str,
+    pub has_uncertainty: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub averaged: bool,
+    pub app: Option<ReferenceRow>,
+    pub student: Option<ReferenceRow>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReferenceRow {
+    pub value: f64,
+    pub u_expanded: Option<f64>,
+    pub has_uncertainty: bool,
+    pub deviation_pct: Option<f64>,
+    pub compatibility: Option<crate::uncertainty::Compatibility>,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -1101,7 +1126,8 @@ pub async fn submission_detail(
             COALESCE(c.notation, 'auto') AS notation,
             s.subgroup_number,
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
-            s.student_comment
+            s.student_comment,
+            COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = s.course_id AND cp.practice_id = s.practice_id AND cp.enabled = TRUE), 0) AS show_reference
         FROM submissions s
         JOIN practices p ON p.id = s.practice_id
         LEFT JOIN courses c ON c.id = s.course_id
@@ -1134,7 +1160,10 @@ pub async fn submission_detail(
         && Utc::now() < editable_until;
     let display_symbols = crate::practices::submission_display_symbols(pool, &row.id).await?;
     let comparisons = crate::practices::submission_comparisons(pool, &row.id).await?;
+    let references = submission_references(pool, &row, &analysis, &student_results).await?;
     Ok(Some(SubmissionDetail {
+        show_reference: row.show_reference,
+        references,
         display_symbols,
         comparisons,
         id: row.id,
@@ -1169,6 +1198,177 @@ pub async fn submission_detail(
         result_tolerances_u,
         student_comment: row.student_comment,
     }))
+}
+
+async fn submission_references(
+    pool: &SqlitePool,
+    row: &SubmissionRecord,
+    analysis: &serde_json::Value,
+    student_results: &[StudentResult],
+) -> anyhow::Result<std::collections::BTreeMap<String, SubmissionReference>> {
+    let Some(course_id) = row.course_id.as_deref() else {
+        return Ok(Default::default());
+    };
+    let refs = crate::db::resolve_references(
+        pool,
+        course_id,
+        &row.practice_id,
+        row.group_id.as_deref(),
+        row.subgroup_number,
+    )
+    .await?;
+    if refs.is_empty() {
+        return Ok(Default::default());
+    }
+    let definition = match crate::practices::submission_definition(pool, &row.id).await {
+        Ok(Some(definition)) => definition,
+        Ok(None) => return Ok(Default::default()),
+        Err(error) => {
+            tracing::warn!(submission_id = %row.id, %error, "la versión de la entrega es ilegible: sin referencias");
+            return Ok(Default::default());
+        }
+    };
+    Ok(references_for(
+        &definition,
+        analysis,
+        student_results,
+        &refs,
+    ))
+}
+
+fn references_for(
+    definition: &crate::practices::PracticeDefinition,
+    analysis: &serde_json::Value,
+    student_results: &[StudentResult],
+    refs: &HashMap<String, crate::db::Reference>,
+) -> std::collections::BTreeMap<String, SubmissionReference> {
+    let alpha = definition.alpha();
+    let repeated = definition.determination_results();
+    let averaged = definition.averaged_results();
+    let mut out = std::collections::BTreeMap::new();
+    for result in &definition.results {
+        let Some(reference) = refs.get(&result.id) else {
+            continue;
+        };
+        let ref_u = reference.u_expanded.map_or(0.0, |u| u / reference.k);
+        let target = if averaged.contains(&result.symbol) {
+            Some(format!("{}_medio", result.symbol))
+        } else if repeated.iter().any(|(s, _)| s == &result.symbol) {
+            None
+        } else {
+            Some(result.symbol.clone())
+        };
+        let part = definition.result_part(&result.symbol);
+        let part_section = part
+            .and_then(|part| {
+                analysis["parts"]
+                    .as_array()?
+                    .iter()
+                    .find(|p| p["part_id"] == part)
+            })
+            .map(|p| &p["analysis"]);
+        let section = match part {
+            Some(_) => part_section,
+            None => Some(analysis),
+        };
+        let found = target.as_deref().and_then(|target| {
+            section?["derived"]
+                .as_array()?
+                .iter()
+                .find(|d| d["symbol"] == target)
+        });
+        let row_for = |value: f64, u: f64, nu: f64, u_expanded: Option<f64>, has_uncertainty| {
+            let (deviation_pct, compatibility) = crate::uncertainty::reference_row(
+                value,
+                u,
+                nu,
+                reference.value,
+                ref_u,
+                &result.tails,
+                alpha,
+            );
+            ReferenceRow {
+                value,
+                u_expanded,
+                has_uncertainty,
+                deviation_pct,
+                compatibility,
+            }
+        };
+        let mut factor = section
+            .filter(|section| section["confidence"].is_null())
+            .and_then(|section| section["k"].as_f64())
+            .filter(|k| k.is_finite() && *k > 0.0)
+            .unwrap_or_else(|| {
+                let coverage = part
+                    .and_then(|part| definition.parts.iter().find(|p| p.id == part))
+                    .and_then(|p| p.expansion.as_ref())
+                    .and_then(crate::practices::Expansion::coverage)
+                    .unwrap_or_else(|| definition.coverage());
+                match coverage {
+                    crate::uncertainty::Coverage::K(k) => k,
+                    crate::uncertainty::Coverage::T(_) => f64::NAN,
+                }
+            });
+        let mut app_nu = f64::INFINITY;
+        let app = found.and_then(|d| {
+            let value = d["value"].as_f64()?;
+            let has_u = d["has_uncertainty"].as_bool().unwrap_or(true);
+            if has_u {
+                app_nu = match d.get("nu") {
+                    None => f64::NAN,
+                    Some(nu) => nu.as_f64().unwrap_or(f64::INFINITY),
+                };
+            }
+            let u = if has_u {
+                d["u"].as_f64().unwrap_or(f64::NAN)
+            } else {
+                0.0
+            };
+            let u_expanded = d["u_expanded"].as_f64().filter(|_| has_u);
+            if let Some(f) = u_expanded
+                .map(|e| e / u)
+                .filter(|f| f.is_finite() && *f > 0.0)
+            {
+                factor = f;
+            }
+            Some(row_for(value, u, app_nu, u_expanded, has_u))
+        });
+        let student = target.as_deref().and_then(|target| {
+            let s = student_results.iter().find(|s| s.symbol == target)?;
+            let u = match s.u_expanded {
+                Some(e) => e / factor,
+                None if result.has_uncertainty => f64::NAN,
+                None => 0.0,
+            };
+            Some(row_for(
+                s.value,
+                u,
+                app_nu,
+                s.u_expanded,
+                result.has_uncertainty,
+            ))
+        });
+        let level = match (&reference.group_id, reference.subgroup_number) {
+            (None, _) => "curso",
+            (Some(_), None) => "grupo",
+            (Some(_), Some(_)) => "subgrupo",
+        };
+        out.insert(
+            result.symbol.clone(),
+            SubmissionReference {
+                value: reference.value,
+                u_expanded: reference.u_expanded,
+                k: reference.k,
+                level,
+                has_uncertainty: result.has_uncertainty,
+                averaged: averaged.contains(&result.symbol),
+                app,
+                student,
+            },
+        );
+    }
+    out
 }
 
 async fn result_tolerances_for(
@@ -1843,5 +2043,436 @@ mod tests {
             .await
             .unwrap();
         assert!(student_results_for(&pool, &id).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn references_use_the_app_result_or_its_average() {
+        use crate::practices::{Determinations, PracticeDefinition};
+        let reference = |result_id: &str, group: Option<&str>, n: Option<i64>, value, u, k| {
+            crate::db::Reference {
+                id: result_id.into(),
+                result_id: result_id.into(),
+                group_id: group.map(Into::into),
+                subgroup_number: n,
+                value,
+                u_expanded: u,
+                k,
+            }
+        };
+        let refs: HashMap<String, crate::db::Reference> = [
+            reference("rg", Some("g"), Some(1), 10.0, Some(0.2), 2.0),
+            reference("rh", None, None, 4.0, None, 2.0),
+            reference("rz", Some("g"), None, 0.0, None, 2.0),
+        ]
+        .into_iter()
+        .map(|r| (r.result_id.clone(), r))
+        .collect();
+        let result =
+            |id: &str, symbol: &str, formula: &str, tails: &str| crate::db::PracticeResult {
+                id: id.into(),
+                symbol: symbol.into(),
+                formula: formula.into(),
+                has_uncertainty: true,
+                tails: tails.into(),
+                ..Default::default()
+            };
+        let t = crate::db::PracticeQuantity {
+            symbol: "T".into(),
+            per_determination: true,
+            ..Default::default()
+        };
+        let mut definition = PracticeDefinition {
+            quantities: vec![t],
+            results: vec![
+                result("rg", "g", "2*T", "dos"),
+                result("rh", "h", "3", "mayor"),
+                result("rz", "z", "1", "dos"),
+            ],
+            determinations: Some(Determinations {
+                count: 2,
+                label: "Medida".into(),
+                average: true,
+                display: Default::default(),
+            }),
+            ..Default::default()
+        };
+        let analysis = serde_json::json!({
+            "k": 2.0,
+            "derived": [
+                { "symbol": "g", "value": 1.0, "u": 1.0, "u_expanded": 2.0, "has_uncertainty": true, "nu": null },
+                { "symbol": "h", "value": 4.3, "u": 0.1, "u_expanded": 0.3, "has_uncertainty": true, "nu": null },
+                { "symbol": "g_medio", "value": 10.3, "u": 0.1, "u_expanded": 0.25, "has_uncertainty": true, "nu": null },
+                { "symbol": "z", "value": 0.5, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": false }
+            ]
+        });
+        let student = |symbol: &str, value, u| StudentResult {
+            symbol: symbol.into(),
+            value,
+            u_expanded: u,
+        };
+        let students = [
+            student("g", 1.0, None),
+            student("g_medio", 9.5, Some(0.5)),
+            student("z", 1.0, None),
+        ];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let g = &out["g"];
+        assert_eq!((g.level, g.value, g.k), ("subgrupo", 10.0, 2.0));
+        assert!(g.averaged && !out["h"].averaged && g.has_uncertainty);
+        let app = g.app.as_ref().unwrap();
+        assert_eq!((app.value, app.u_expanded), (10.3, Some(0.25)));
+        assert!((app.deviation_pct.unwrap() - 3.0).abs() < 1e-9);
+        let c = app.compatibility.as_ref().unwrap();
+        assert!((c.statistic - 0.3 / 0.02_f64.sqrt()).abs() < 1e-9 && !c.compatible);
+        let s = g.student.as_ref().unwrap();
+        assert!((s.deviation_pct.unwrap() + 5.0).abs() < 1e-9);
+        let u_student: f64 = 0.5 / 2.5;
+        let c = s.compatibility.as_ref().unwrap();
+        assert!((c.statistic + 0.5 / u_student.hypot(0.1)).abs() < 1e-9);
+
+        let h = &out["h"];
+        assert_eq!((h.level, h.u_expanded), ("curso", None));
+        assert!(h.student.is_none());
+        let c = h.app.as_ref().unwrap().compatibility.as_ref().unwrap();
+        assert!((c.statistic - 3.0).abs() < 1e-9 && c.tails == "mayor" && !c.compatible);
+
+        let z = &out["z"];
+        assert_eq!(z.level, "grupo");
+        let app = z.app.as_ref().unwrap();
+        assert!(app.deviation_pct.is_none() && app.compatibility.is_none());
+        assert_eq!((app.u_expanded, app.has_uncertainty), (None, false));
+        assert!(z.student.as_ref().unwrap().compatibility.is_none());
+
+        definition.determinations.as_mut().unwrap().average = false;
+        let out = references_for(&definition, &analysis, &students, &refs);
+        assert!(out["g"].app.is_none() && out["g"].student.is_none() && !out["g"].averaged);
+        assert_eq!(out["g"].value, 10.0);
+        assert!(out["h"].app.is_some());
+    }
+
+    #[test]
+    fn references_without_a_known_uncertainty_have_no_verdict() {
+        use crate::practices::{PracticeDefinition, PracticePart, PracticeSection};
+        let refs: HashMap<String, crate::db::Reference> = ["rw", "rh", "re", "rm"]
+            .into_iter()
+            .map(|id| {
+                let r = crate::db::Reference {
+                    id: id.into(),
+                    result_id: id.into(),
+                    group_id: None,
+                    subgroup_number: None,
+                    value: 4.0,
+                    u_expanded: Some(0.2),
+                    k: 2.0,
+                };
+                (id.to_string(), r)
+            })
+            .collect();
+        let result = |id: &str, symbol: &str, has_uncertainty| crate::db::PracticeResult {
+            id: id.into(),
+            symbol: symbol.into(),
+            formula: "1".into(),
+            has_uncertainty,
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![
+                result("rw", "w", true),
+                result("rh", "h", true),
+                result("re", "e", false),
+                result("rm", "m", true),
+            ],
+            parts: vec![PracticePart {
+                id: "p1".into(),
+                ..Default::default()
+            }],
+            sections: vec![PracticeSection {
+                part_id: Some("p1".into()),
+                results: vec!["m".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let analysis = serde_json::json!({
+            "k": 2.0,
+            "derived": [
+                { "symbol": "w", "value": 4.4, "u": null, "u_expanded": null, "has_uncertainty": true },
+                { "symbol": "h", "value": 4.3, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null },
+                { "symbol": "e", "value": 4.0, "u": 0.0, "u_expanded": 0.0, "has_uncertainty": false }
+            ],
+            "parts": [{ "part_id": "p1", "analysis": { "k": 3.0, "derived": [
+                { "symbol": "m", "value": null, "u": 0.1, "u_expanded": 0.5, "has_uncertainty": true, "nu": 3.0 }
+            ] } }]
+        });
+        let student = |symbol: &str, value, u| StudentResult {
+            symbol: symbol.into(),
+            value,
+            u_expanded: u,
+        };
+        let students = [
+            student("h", 4.3, None),
+            student("e", 4.3, None),
+            student("m", 4.3, Some(0.6)),
+        ];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let w = out["w"].app.as_ref().unwrap();
+        assert!((w.deviation_pct.unwrap() - 10.0).abs() < 1e-9 && w.compatibility.is_none());
+        let h = out["h"].student.as_ref().unwrap();
+        assert!((h.deviation_pct.unwrap() - 7.5).abs() < 1e-9 && h.compatibility.is_none());
+        assert!(out["h"].app.as_ref().unwrap().compatibility.is_some());
+        assert!(out["h"].app.as_ref().unwrap().has_uncertainty);
+        let e = out["e"].student.as_ref().unwrap().compatibility.as_ref();
+        assert!((e.unwrap().statistic - 3.0).abs() < 1e-9);
+        assert!(out["m"].app.is_none());
+        let m = out["m"].student.as_ref().unwrap().compatibility.as_ref();
+        assert!((m.unwrap().statistic - 0.3 / 0.2_f64.hypot(0.1)).abs() < 1e-9);
+        assert!(m.unwrap().nu.is_infinite());
+    }
+
+    #[test]
+    fn references_use_the_part_of_the_result_and_its_nu() {
+        use crate::practices::{PracticeDefinition, PracticePart, PracticeSection};
+        let refs: HashMap<String, crate::db::Reference> = ["rr"]
+            .into_iter()
+            .map(|id| {
+                let r = crate::db::Reference {
+                    id: id.into(),
+                    result_id: id.into(),
+                    group_id: None,
+                    subgroup_number: None,
+                    value: 4.0,
+                    u_expanded: None,
+                    k: 2.0,
+                };
+                (id.to_string(), r)
+            })
+            .collect();
+        let part = |id: &str| PracticePart {
+            id: id.into(),
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![crate::db::PracticeResult {
+                id: "rr".into(),
+                symbol: "r".into(),
+                formula: "1".into(),
+                has_uncertainty: true,
+                ..Default::default()
+            }],
+            parts: vec![part("p1"), part("p2")],
+            sections: vec![PracticeSection {
+                part_id: Some("p2".into()),
+                results: vec!["r".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let analysis = serde_json::json!({
+            "k": 2.0,
+            "derived": [],
+            "parts": [
+                { "part_id": "p1", "analysis": { "k": 2.0, "derived": [
+                    { "symbol": "r", "value": 9.0, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null }
+                ] } },
+                { "part_id": "p2", "analysis": { "k": 2.776, "derived": [
+                    { "symbol": "r", "value": 4.25, "u": 0.1, "u_expanded": 0.2776, "has_uncertainty": true, "nu": 4.0 }
+                ] } }
+            ]
+        });
+        let students = [StudentResult {
+            symbol: "r".into(),
+            value: 4.25,
+            u_expanded: Some(0.2776),
+        }];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let app = out["r"].app.as_ref().unwrap();
+        assert_eq!((app.value, app.u_expanded), (4.25, Some(0.2776)));
+        let app = app.compatibility.as_ref().unwrap();
+        let student = out["r"].student.as_ref().unwrap();
+        let student = student.compatibility.as_ref().unwrap();
+        assert!((app.statistic - 2.5).abs() < 1e-9 && app.compatible && app.nu == 4.0);
+        assert_eq!(student, app);
+    }
+
+    #[test]
+    fn student_references_without_an_app_factor_in_t_mode_have_no_verdict() {
+        use crate::practices::{Expansion, PracticeDefinition};
+        let refs: HashMap<String, crate::db::Reference> = [(
+            "rr".to_string(),
+            crate::db::Reference {
+                id: "rr".into(),
+                result_id: "rr".into(),
+                group_id: None,
+                subgroup_number: None,
+                value: 4.0,
+                u_expanded: Some(0.2),
+                k: 2.0,
+            },
+        )]
+        .into_iter()
+        .collect();
+        let mut definition = PracticeDefinition {
+            results: vec![crate::db::PracticeResult {
+                id: "rr".into(),
+                symbol: "r".into(),
+                formula: "1".into(),
+                has_uncertainty: true,
+                ..Default::default()
+            }],
+            expansion: Some(Expansion {
+                mode: "t".into(),
+                k: None,
+                confidence: Some(95.0),
+            }),
+            ..Default::default()
+        };
+        let students = [StudentResult {
+            symbol: "r".into(),
+            value: 4.4,
+            u_expanded: Some(0.2),
+        }];
+        let analysis = serde_json::json!({ "k": 2.0, "confidence": 95.0, "derived": [] });
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let student = out["r"].student.as_ref().unwrap();
+        assert!((student.deviation_pct.unwrap() - 10.0).abs() < 1e-9);
+        assert!(student.compatibility.is_none());
+        definition.expansion = None;
+        let analysis = serde_json::json!({ "k": 2.0, "derived": [] });
+        let out = references_for(&definition, &analysis, &students, &refs);
+        assert!(out["r"].student.as_ref().unwrap().compatibility.is_some());
+    }
+
+    #[test]
+    fn shared_references_use_only_the_shared_section() {
+        use crate::practices::{PracticeDefinition, PracticePart};
+        let refs: HashMap<String, crate::db::Reference> = ["rs", "rt"]
+            .into_iter()
+            .map(|id| {
+                let r = crate::db::Reference {
+                    id: id.into(),
+                    result_id: id.into(),
+                    group_id: None,
+                    subgroup_number: None,
+                    value: 4.0,
+                    u_expanded: None,
+                    k: 2.0,
+                };
+                (id.to_string(), r)
+            })
+            .collect();
+        let result = |id: &str, symbol: &str| crate::db::PracticeResult {
+            id: id.into(),
+            symbol: symbol.into(),
+            formula: "1".into(),
+            has_uncertainty: true,
+            ..Default::default()
+        };
+        let part = |id: &str| PracticePart {
+            id: id.into(),
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![result("rs", "s"), result("rt", "t")],
+            parts: vec![part("p1"), part("p2")],
+            ..Default::default()
+        };
+        assert_eq!(definition.result_part("s"), None);
+        let derived = |symbol: &str, value: f64, k: f64| serde_json::json!({ "symbol": symbol, "value": value, "u": 0.1, "u_expanded": 0.1 * k, "has_uncertainty": true, "nu": null });
+        let analysis = serde_json::json!({
+            "k": 2.5,
+            "derived": [derived("s", 4.2, 2.5)],
+            "parts": [
+                { "part_id": "p1", "analysis": { "k": 2.0, "derived": [derived("s", 9.0, 2.0), derived("t", 9.0, 2.0)] } },
+                { "part_id": "p2", "analysis": { "k": 3.0, "derived": [derived("s", 8.0, 3.0), derived("t", 8.0, 3.0)] } }
+            ]
+        });
+        let students = [StudentResult {
+            symbol: "t".into(),
+            value: 4.5,
+            u_expanded: Some(0.5),
+        }];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let s = out["s"].app.as_ref().unwrap();
+        assert_eq!((s.value, s.u_expanded), (4.2, Some(0.1 * 2.5)));
+        assert!(out["t"].app.is_none());
+        let t = out["t"].student.as_ref().unwrap().compatibility.as_ref();
+        assert!((t.unwrap().statistic - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_result_of_a_part_uses_only_its_part() {
+        use crate::practices::{Expansion, PracticeDefinition, PracticePart, PracticeSection};
+        let refs: HashMap<String, crate::db::Reference> = [(
+            "rr".to_string(),
+            crate::db::Reference {
+                id: "rr".into(),
+                result_id: "rr".into(),
+                group_id: None,
+                subgroup_number: None,
+                value: 4.0,
+                u_expanded: None,
+                k: 2.0,
+            },
+        )]
+        .into_iter()
+        .collect();
+        let part = |id: &str, k: f64| PracticePart {
+            id: id.into(),
+            expansion: Some(Expansion {
+                mode: "k".into(),
+                k: Some(k),
+                confidence: None,
+            }),
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![crate::db::PracticeResult {
+                id: "rr".into(),
+                symbol: "r".into(),
+                formula: "1".into(),
+                has_uncertainty: true,
+                ..Default::default()
+            }],
+            parts: vec![part("p1", 2.0), part("p2", 4.0)],
+            sections: vec![PracticeSection {
+                part_id: Some("p2".into()),
+                results: vec!["r".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let r = serde_json::json!({ "symbol": "r", "value": 4.0, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null });
+        let students = [StudentResult {
+            symbol: "r".into(),
+            value: 4.5,
+            u_expanded: Some(0.6),
+        }];
+        let statistic = |analysis: serde_json::Value| {
+            let out = references_for(&definition, &analysis, &students, &refs);
+            assert!(out["r"].app.is_none());
+            out["r"]
+                .student
+                .as_ref()
+                .unwrap()
+                .compatibility
+                .as_ref()
+                .unwrap()
+                .statistic
+        };
+        let computed_elsewhere = statistic(serde_json::json!({
+            "k": 2.0,
+            "derived": [r],
+            "parts": [
+                { "part_id": "p1", "analysis": { "k": 2.0, "derived": [r] } },
+                { "part_id": "p2", "analysis": { "k": 3.0, "derived": [] } }
+            ]
+        }));
+        assert!((computed_elsewhere - 2.5).abs() < 1e-9);
+        let part_missing = statistic(serde_json::json!({
+            "k": 2.0,
+            "derived": [r],
+            "parts": [{ "part_id": "p1", "analysis": { "k": 2.0, "derived": [r] } }]
+        }));
+        assert!((part_missing - 0.5 / 0.15).abs() < 1e-9);
     }
 }

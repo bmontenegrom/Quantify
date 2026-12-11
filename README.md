@@ -82,7 +82,8 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   y prácticas) y quién es docente común (revisión, notas y grupos). Un docente solo ve los cursos
   donde está asignado, y puede administrar uno y ser docente común en otro.
 - Duplicar un curso (el admin o quien administra su instituto), incluso archivado, con otro nombre
-  y periodo: copia grupos, prácticas, instrumentos y personal, sin alumnos, entregas ni notas.
+  y periodo: copia grupos, prácticas, instrumentos, personal y valores de referencia (salvo los de
+  resultados borrados), sin alumnos, entregas ni notas.
 - Revisión docente de cada entrega; el docente puede habilitar que el alumno vea el cálculo
   automático y compare sus propios resultados, con una tolerancia por mensurando para el valor y
   otra para U.
@@ -90,6 +91,10 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   y ν de Welch–Satterthwaite, contra la t de Student a la significación de la práctica (1, 5 o 10 %),
   a dos colas o a una (medido mayor o menor que el teórico, por resultado); solo el docente ve el
   veredicto.
+- Valores de referencia por resultado en cada práctica del curso, para el curso, un grupo o un
+  subgrupo (vale el más específico), con U y k: la entrega muestra el apartamiento % y la prueba
+  de compatibilidad del resultado de la app y del cargado por el alumno. El alumno la ve si el
+  docente activa «Mostrar al alumno» y habilita los resultados de su entrega.
 - Notas por curso: preguntas, informes y parciales, con normalización a un total.
 
 ## Stack

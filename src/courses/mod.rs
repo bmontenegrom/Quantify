@@ -10,12 +10,14 @@ mod duplicate;
 mod group;
 mod import;
 mod institute;
+mod references;
 mod subgroup;
 
 pub use duplicate::*;
 pub use group::*;
 pub use import::*;
 pub use institute::*;
+pub use references::*;
 pub use subgroup::*;
 
 #[derive(Debug, Serialize, FromRow)]
