@@ -1716,7 +1716,7 @@ struct LineTotals {
 
 fn line_factors<'q>(
     fit: &analysis::LinearRegression,
-    nu_fit: f64,
+    (nu_slope, nu_mean_y, nu_intercept): (f64, f64, f64),
     loads: &[Load<'q>],
 ) -> (Vec<Factor<'q>>, LineTotals) {
     let mut line = vec![
@@ -1725,17 +1725,17 @@ fn line_factors<'q>(
                 ("slope", fit.u_slope),
                 ("intercept", -fit.mean_x * fit.u_slope),
             ],
-            nu: nu_fit,
+            nu: nu_slope,
             source: "",
         },
         Factor {
             loads: vec![("intercept", fit.u_mean_y)],
-            nu: nu_fit,
+            nu: nu_mean_y,
             source: "",
         },
     ];
-    let mut slope_parts = vec![(fit.u_slope, nu_fit)];
-    let mut intercept_parts = vec![(fit.u_intercept, nu_fit)];
+    let mut slope_parts = vec![(fit.u_slope, nu_slope)];
+    let mut intercept_parts = vec![(fit.u_intercept, nu_intercept)];
     for l in loads {
         line.push(Factor {
             loads: vec![
@@ -1761,7 +1761,10 @@ fn line_factors<'q>(
         (u, nu)
     };
     let undefined = |sensitivity: fn(&Load) -> f64| {
-        nu_fit.is_nan() || loads.iter().any(|l| l.nu.is_nan() && sensitivity(l) != 0.0)
+        [nu_slope, nu_mean_y, nu_intercept]
+            .iter()
+            .any(|nu| nu.is_nan())
+            || loads.iter().any(|l| l.nu.is_nan() && sensitivity(l) != 0.0)
     };
     let totals = if loads.is_empty() {
         LineTotals {
@@ -1884,7 +1887,7 @@ fn y_point_us(
     means: &HashMap<String, f64>,
     axes: &AxisFit,
     coverage: Coverage,
-) -> anyhow::Result<Vec<f64>> {
+) -> anyhow::Result<Vec<(f64, f64)>> {
     let mut ignored = Vec::new();
     let per_point: Vec<&PracticeQuantity> = quantities
         .iter()
@@ -1916,11 +1919,16 @@ fn y_point_us(
         .zip(axes.points)
         .enumerate()
         .map(|(i, ((ctx, state), &(_, y)))| {
-            let u = run
-                .run_u(&axes.axis_trees[1], false, i, ctx, state)
-                .checked(y, &mut false, &mut false);
+            let mut not_derivable = false;
+            let r = run.run_u(&axes.axis_trees[1], false, i, ctx, state);
+            let u = r.checked(y, &mut not_derivable, &mut false);
             if u.is_finite() && u > 0.0 {
-                Ok(u)
+                Ok((u, r.nu))
+            } else if not_derivable {
+                Err(anyhow::anyhow!(
+                    "El ajuste ponderado no puede calcular la incertidumbre de y en el punto {}: la fórmula del eje y no es derivable ahí.",
+                    i + 1
+                ))
             } else {
                 Err(anyhow::anyhow!(
                     "El ajuste ponderado necesita la incertidumbre de y en todos los puntos (el punto {} no la tiene).",
@@ -2470,11 +2478,8 @@ pub fn compute_regresion_weighted(
     )?;
 
     let no_fit = || anyhow::anyhow!("no se pudo ajustar la recta (¿todos los x iguales?)");
-    let plain_fit = if weighted {
-        None
-    } else {
-        Some(analysis::linear_regression("x", "y", &points).ok_or_else(no_fit)?)
-    };
+    let plain_fit = analysis::linear_regression("x", "y", &points).ok_or_else(no_fit)?;
+    let plain_fit = (!weighted).then_some(plain_fit);
 
     let by_quantity: HashMap<&str, &MeasurementInput> = measurements
         .iter()
@@ -2516,10 +2521,16 @@ pub fn compute_regresion_weighted(
                 &axes,
                 coverage,
             )?;
-            let (fit, chi_squared) =
-                analysis::weighted_linear_regression("x", "y", &points, &u_y).ok_or_else(no_fit)?;
+            let (u_y, nu_y): (Vec<f64>, Vec<f64>) = u_y.into_iter().unzip();
+            let (fit, chi_squared) = analysis::weighted_linear_regression("x", "y", &points, &u_y)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Las incertidumbres de y son demasiado dispares para el ajuste ponderado."
+                    )
+                })?;
             let weights = analysis::relative_weights(&u_y);
-            (fit, Some(weights), chi_squared)
+            let nus = analysis::weighted_fit_nus(&points, &u_y, &nu_y);
+            (fit, Some((weights, nus)), chi_squared)
         }
     };
     let chi_squared_dof = chi_squared.map(|_| (points.len() - 2) as u32);
@@ -2536,23 +2547,23 @@ pub fn compute_regresion_weighted(
         &shared,
         &us,
         &axes,
-        weights.as_deref(),
+        weights.as_ref().map(|(w, _)| w.as_slice()),
         &point_inputs,
         &mut warnings,
     );
-    let nu_fit = match points.len() {
-        _ if weights.is_some() => f64::INFINITY,
-        n if n > 2 => (n - 2) as f64,
-        _ => f64::NAN,
+    let nus = match (&weights, points.len()) {
+        (Some((_, nus)), _) => *nus,
+        (None, n) if n > 2 => ((n - 2) as f64, (n - 2) as f64, (n - 2) as f64),
+        _ => (f64::NAN, f64::NAN, f64::NAN),
     };
-    let fit_nu = |u: f64| {
-        if u == 0.0 && !nu_fit.is_nan() {
+    let fit_nu = |u: f64, nu: f64| {
+        if u == 0.0 && !nu.is_nan() {
             f64::INFINITY
         } else {
-            uncertainty::nu_of(u, nu_fit)
+            uncertainty::nu_of(u, nu)
         }
     };
-    let (line, totals) = line_factors(&fit, nu_fit, &loads);
+    let (line, totals) = line_factors(&fit, nus, &loads);
     let (derived, result_trees) = derive_results(
         results,
         &allowed,
@@ -2668,8 +2679,8 @@ pub fn compute_regresion_weighted(
         .filter_map(|agg| env.aggregate(agg, &inputs, &mut warnings))
         .collect();
     env.endpoint_mismatch_warnings(&per_point, &mut warnings);
-    let (nu_slope, nu_intercept) = (fit_nu(fit.u_slope), fit_nu(fit.u_intercept));
-    let fit_undefined = nu_fit.is_nan();
+    let (nu_slope, nu_intercept) = (fit_nu(fit.u_slope, nus.0), fit_nu(fit.u_intercept, nus.2));
+    let fit_undefined = nus.0.is_nan() || nus.2.is_nan();
     let u_slope_total_expanded = totals.u_slope.map(|u| {
         expanded(
             coverage,

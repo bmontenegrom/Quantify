@@ -361,6 +361,42 @@ pub fn weighted_linear_regression(
     finite.then_some((fit, (points.len() > 2).then_some(chi_squared)))
 }
 
+/// Grados de libertad (Welch–Satterthwaite) de la pendiente, de ȳ_w y de la ordenada del ajuste ponderado,
+/// dados u(yᵢ) y su ν por punto.
+///
+/// ```
+/// let puntos = [(0.0, 1.0), (1.0, 3.0), (2.0, 5.0)];
+/// let inf = f64::INFINITY;
+/// assert_eq!(quantify::analysis::weighted_fit_nus(&puntos, &[1.0; 3], &[inf; 3]), (inf, inf, inf));
+/// let (nu_b, nu_y, _) = quantify::analysis::weighted_fit_nus(&puntos, &[1.0; 3], &[2.0; 3]);
+/// assert!((nu_b - 4.0).abs() < 1e-12 && (nu_y - 6.0).abs() < 1e-12);
+/// ```
+pub fn weighted_fit_nus(points: &[(f64, f64)], u_y: &[f64], nu_y: &[f64]) -> (f64, f64, f64) {
+    let w = relative_weights(u_y);
+    let sum_w = w.iter().sum::<f64>();
+    let mean_x = points.iter().zip(&w).map(|(p, w)| w * p.0).sum::<f64>() / sum_w;
+    let ss_xx = points
+        .iter()
+        .zip(&w)
+        .map(|(p, w)| w * (p.0 - mean_x).powi(2))
+        .sum::<f64>();
+    let parts = |coeff: &dyn Fn(f64, f64) -> f64| {
+        let parts: Vec<(f64, f64)> = points
+            .iter()
+            .zip(&w)
+            .zip(u_y.iter().zip(nu_y))
+            .map(|((p, &w), (u, &nu))| (coeff(w, p.0) * u, nu))
+            .collect();
+        crate::uncertainty::welch_satterthwaite(&parts)
+    };
+    let slope = |w: f64, x: f64| w * (x - mean_x) / ss_xx;
+    (
+        parts(&slope),
+        parts(&|w, _| w / sum_w),
+        parts(&|w, x| w / sum_w - mean_x * slope(w, x)),
+    )
+}
+
 /// Pesos 1/u² relativos a la u más chica (w = (u_min/u)²), para no desbordar con u extremas.
 ///
 /// ```

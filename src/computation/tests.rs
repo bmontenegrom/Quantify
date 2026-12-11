@@ -8398,3 +8398,74 @@ fn weighted_regression_shared_quantity_moves_the_line_with_the_weighted_sensitiv
     let expected = reg.u_slope.hypot(db * u_c);
     assert!(close(reg.u_slope_total.unwrap(), expected, 1e-12));
 }
+
+#[test]
+fn weighted_regression_reports_x_all_equal_before_u_of_y() {
+    let e = compute_regresion_weighted(
+        &[quantity("px"), quantity("py")],
+        &[],
+        &[],
+        &[],
+        &[],
+        &HashMap::new(),
+        "0*px",
+        "py",
+        &[
+            measurement("px", &[1.0, 2.0, 3.0]),
+            measurement("py", &[1.0, 2.0, 3.0]),
+        ],
+        crate::uncertainty::DEFAULT_K,
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "no se pudo ajustar la recta (¿todos los x iguales?)"
+    );
+}
+
+#[test]
+fn weighted_regression_rejects_a_non_derivable_y_formula() {
+    let e = weighted_reg(&[2.0, 40.0, 61.0], true, None, "math::sqrt(py - 2)").unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "El ajuste ponderado no puede calcular la incertidumbre de y en el punto 1: la fórmula del eje y no es derivable ahí."
+    );
+}
+
+#[test]
+fn weighted_regression_rejects_wildly_disparate_u_of_y() {
+    let e = weighted_reg(&[1.0, 2.0, 1e3], true, None, "py^60 / 10^100").unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "Las incertidumbres de y son demasiado dispares para el ajuste ponderado."
+    );
+}
+
+#[test]
+fn weighted_regression_takes_nu_from_type_a_points() {
+    let ys = [2.0, 4.1, 5.9, 8.0];
+    let replicas: Vec<Vec<f64>> = ys.iter().map(|&y| vec![y - 0.1, y, y + 0.1]).collect();
+    let a = compute_regresion_weighted(
+        &[quantity("px"), quantity("py")],
+        &[],
+        &[],
+        &[],
+        &[],
+        &HashMap::new(),
+        "px",
+        "py",
+        &[
+            measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+            point_rep("q-py", replicas),
+        ],
+        crate::uncertainty::Coverage::T(95.0),
+        true,
+    )
+    .unwrap();
+    let reg = a.regression.unwrap();
+    let c4 = 2.0 * (0.3f64.powi(4) + 0.1f64.powi(4));
+    let expected = 0.2f64.powi(2) / (c4 / 2.0);
+    assert!(close(reg.nu_slope, expected, 1e-9), "{}", reg.nu_slope);
+    assert!(close(reg.u_slope_expanded, 2.7764451 * reg.u_slope, 1e-6));
+}
