@@ -6486,6 +6486,15 @@ async fn a_manager_turns_the_weighted_regression_on_and_off() {
             assert_eq!(status, expected, "{not_regression}: {body}");
         }
     }
+    let (_, after) = app
+        .get("/practices/p1-partes/definition", Some(&teacher))
+        .await;
+    assert!(after.get("regression").is_none(), "{after}");
+    assert!(after["parts"][0].get("regression").is_none(), "{after}");
+    let (_, draft) = app
+        .get("/practices/p1-partes/draft-changes", Some(&teacher))
+        .await;
+    assert_eq!(draft["kind"], json!("none"), "{draft}");
     let off = json!({ "regression": { "weighted": false } });
     let (status, body) = app.post(uri, &teacher, off).await;
     assert_eq!(status, StatusCode::OK, "{body}");
