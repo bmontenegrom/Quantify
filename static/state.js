@@ -13,8 +13,13 @@ export const state = {
   userActionStatus: "",
   activeGroupId: null,
   groupActionStatus: "",
+  subgroupNameStatus: "",
   activeCourseId: null,
   courseActionStatus: "",
+  courseDuplicate: null,
+  courseDuplicatePending: null,
+  showArchivedCourses: false,
+  courseStaffStatus: "",
   highlightedStudentId: null,
   highlightedCourseId: null,
   instruments: [],
@@ -25,6 +30,10 @@ export const state = {
   activePracticeId: null,
   practiceDefinition: null,
   practiceActionStatus: "",
+  practiceInstituteId: null,
+  instituteStatus: "",
+  openInstituteId: null,
+  importReport: null,
   editing: { kind: null, id: null },
   practiceGuide: null,
   practiceGuideLastStep: null,
@@ -38,5 +47,10 @@ export const state = {
   draftPreviewPracticeId: null,
   editPrefill: null,
   invitations: [],
-  submissionFilters: { groupId: "", tableNumber: "" },
+  submissionFilters: { groupId: "", subgroupNumber: "" },
 };
+
+export function courseResultFormat(courseId) {
+  const course = state.academic?.courses?.find((c) => c.id === courseId);
+  return { u_sig_figs: course?.u_sig_figs ?? "auto", notation: course?.notation ?? "auto" };
+}

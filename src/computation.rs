@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 pub use engines::analyze;
 pub use engines::{
-    analyze_definition, compute, compute_curva, compute_regresion, live_values, rename_symbols,
-    scale_spec, PointContext,
+    analyze_definition, compute, compute_curva, compute_regresion, compute_regresion_weighted,
+    live_values, rename_symbols, scale_spec, PointContext,
 };
 pub(crate) use engines::{per_determination_symbols, ENDPOINT_SUFFIXES};
 pub(crate) use formula::{chain_order, formula_symbols, parse, CONSTANTS};
@@ -121,7 +121,7 @@ impl MeasurementInput {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct QuantityComputation {
     pub quantity_id: String,
     pub symbol: String,
@@ -133,7 +133,7 @@ pub struct QuantityComputation {
     pub result: crate::uncertainty::QuantityResult,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DerivedComputation {
     pub symbol: String,
     pub name: String,
@@ -143,6 +143,8 @@ pub struct DerivedComputation {
     pub u: f64,
     pub u_expanded: f64,
     pub has_uncertainty: bool,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_undefined")]
+    pub nu: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -152,16 +154,36 @@ pub struct RegressionResult {
     pub intercept: f64,
     pub u_slope: f64,
     pub u_intercept: f64,
+    pub u_slope_expanded: f64,
+    pub u_intercept_expanded: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub u_slope_total_expanded: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub u_intercept_total_expanded: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub u_slope_total: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub u_intercept_total: Option<f64>,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_undefined")]
+    pub nu_slope: f64,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_undefined")]
+    pub nu_intercept: f64,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_total_undefined")]
+    pub nu_slope_total: Option<f64>,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_total_undefined")]
+    pub nu_intercept_total: Option<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<String>,
     pub r_squared: f64,
     pub u_points: Vec<(f64, f64)>,
     pub x_label: String,
     pub y_label: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub weighted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chi_squared: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chi_squared_dof: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -187,6 +209,8 @@ pub struct PointResultComputation {
     pub values: Vec<f64>,
     pub u: Vec<f64>,
     pub u_expanded: Vec<f64>,
+    #[serde(serialize_with = "crate::uncertainty::serialize_nus")]
+    pub nu: Vec<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -198,6 +222,8 @@ pub struct AggregateComputation {
     pub u: f64,
     pub u_expanded: f64,
     pub has_uncertainty: bool,
+    #[serde(skip_serializing_if = "crate::uncertainty::nu_undefined")]
+    pub nu: f64,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -209,6 +235,9 @@ pub struct LiveValue {
 
 #[derive(Debug, Serialize)]
 pub struct FormAnalysis {
+    pub k: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
     pub quantities: Vec<QuantityComputation>,
     pub regression: Option<RegressionResult>,
     pub scatters: Vec<ScatterResult>,
@@ -224,6 +253,8 @@ pub struct FormAnalysis {
     pub warnings: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartAnalysis>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub compatibility: std::collections::BTreeMap<String, crate::uncertainty::Compatibility>,
 }
 
 #[derive(Debug, Serialize)]

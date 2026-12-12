@@ -1,12 +1,178 @@
 import { state } from "./state.js";
-import { courseCatalog, courseWorkspace } from "./dom.js";
-import { postJson } from "./api.js";
-import { escapeHtml } from "./lib.js";
+import { canLeaveBoard } from "./group-board.js";
+import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
+import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
+import { escapeHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml } from "./lib.js";
+import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
-import { openGroupWorkspace } from "./groups.js";
+import { openGroupWorkspace, unenrollStudent } from "./groups.js";
+
+document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    const course = await postJson("/api/academic/courses", Object.fromEntries(new FormData(form).entries()));
+    form.reset();
+    form.closest("details")?.removeAttribute("open");
+    state.activeCourseId = course.id;
+    state.courseActionStatus = "Curso creado";
+    await refreshAcademic("Curso creado");
+  } catch (error) {
+    adminStatus.textContent = error.message;
+  }
+});
+
+function institutes() {
+  return state.academic?.institutes ?? [];
+}
+
+function managedInstitutes() {
+  return institutes().filter((institute) => institute.can_manage);
+}
+
+function instituteOptions(list) {
+  return list.map((i) => `<option value="${escapeHtml(i.id)}">${escapeHtml(i.name)}</option>`).join("");
+}
+
+function renderCourseCreate() {
+  const panel = document.querySelector("#course-create-panel");
+  if (!panel) return;
+  const managed = managedInstitutes();
+  panel.classList.toggle("hidden", managed.length === 0);
+  const select = panel.querySelector('select[name="institute_id"]');
+  const current = select.value;
+  select.innerHTML = instituteOptions(managed);
+  if (managed.some((i) => i.id === current)) select.value = current;
+  panel.querySelector("#course-institute-field").classList.toggle("hidden", managed.length < 2);
+}
+
+function renderInstitute(institute, isAdmin) {
+  const inInstitute = new Set(institute.staff.map((member) => member.id));
+  const available = (state.academic?.teachers ?? []).filter((teacher) => !inInstitute.has(teacher.id));
+  const rows = institute.staff.map(
+    (member) => `
+      <tr>
+        <td class="directory-primary"><strong>${escapeHtml(member.display_name)}</strong> <span class="submission-meta">${escapeHtml(member.email)}</span></td>
+        <td><span class="chip">${member.manager ? "Administra el instituto" : "Docente"}</span></td>
+        <td class="directory-actions">
+          ${isAdmin ? `<button type="button" data-institute-manager data-manager="${member.manager}" data-user-id="${escapeHtml(member.id)}">${member.manager ? "Quitar administración" : "Hacer administrador"}</button>` : ""}
+          ${isAdmin || !member.manager ? `<button type="button" class="btn-danger" data-institute-remove data-user-id="${escapeHtml(member.id)}">Quitar</button>` : ""}
+        </td>
+      </tr>
+    `,
+  );
+  return `
+    <details class="add-panel" data-institute-id="${escapeHtml(institute.id)}"${state.openInstituteId === institute.id ? " open" : ""}>
+      <summary>${escapeHtml(institute.name)} <span class="submission-meta">${institute.staff.length} docentes</span></summary>
+      ${
+        isAdmin
+          ? `<form data-institute-rename class="detail-form compact">
+              <label>Nombre <input name="name" value="${escapeHtml(institute.name)}" required /></label>
+              <div class="detail-actions"><button type="submit">Guardar</button></div>
+            </form>`
+          : ""
+      }
+      ${
+        rows.length
+          ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
+          : `<p class="submission-meta">El instituto no tiene docentes.</p>`
+      }
+      <form data-institute-add class="detail-form compact">
+        <label>
+          Agregar docente
+          <select name="user_id" ${available.length ? "" : "disabled"}>
+            ${
+              available.length
+                ? available.map((teacher) => `<option value="${escapeHtml(teacher.id)}">${escapeHtml(teacher.display_name)}</option>`).join("")
+                : `<option value="">Sin docentes disponibles</option>`
+            }
+          </select>
+        </label>
+        ${isAdmin ? `<label class="checkbox-field"><input type="checkbox" name="manager" /> Administra el instituto</label>` : ""}
+        <div class="detail-actions">
+          <button type="submit" ${available.length ? "" : "disabled"}>Agregar</button>
+        </div>
+      </form>
+    </details>
+  `;
+}
+
+function renderInstitutePanel() {
+  const panel = document.querySelector("#institute-panel");
+  if (!panel) return;
+  const isAdmin = state.user?.role === "admin";
+  const managed = managedInstitutes();
+  panel.classList.toggle("hidden", Boolean(state.activeCourseId) || (!isAdmin && managed.length === 0));
+  panel.innerHTML = `
+    <div class="list-head">
+      <h3>Institutos</h3>
+      <span id="institute-status" class="submission-meta">${escapeHtml(state.instituteStatus)}</span>
+    </div>
+    <p class="submission-meta">Quien administra un instituto crea sus cursos, elige a sus docentes y edita sus prácticas.</p>
+    ${managed.map((institute) => renderInstitute(institute, isAdmin)).join("")}
+    ${
+      isAdmin
+        ? `<form id="institute-create-form" class="detail-form compact">
+            <label>Nuevo instituto o cátedra <input name="name" required placeholder="Instituto de Física" /></label>
+            <div class="detail-actions"><button type="submit">Crear</button></div>
+          </form>`
+        : ""
+    }
+  `;
+  panel.querySelector("#institute-create-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = new FormData(event.currentTarget).get("name");
+    changeInstitute("/api/academic/institutes", { name }, "Instituto creado");
+  });
+  panel.querySelectorAll("[data-institute-id]").forEach((box) => {
+    const id = box.dataset.instituteId;
+    const url = `/api/academic/institutes/${encodeURIComponent(id)}`;
+    box.addEventListener("toggle", () => {
+      if (box.open) state.openInstituteId = id;
+      else if (state.openInstituteId === id) state.openInstituteId = null;
+    });
+    box.querySelector("[data-institute-rename]")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      changeInstitute(url, { name: new FormData(event.currentTarget).get("name") }, "Instituto renombrado");
+    });
+    box.querySelector("[data-institute-add]")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      changeInstitute(`${url}/staff`, { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado al instituto");
+    });
+    box.querySelectorAll("[data-institute-remove]").forEach((button) => {
+      button.addEventListener("click", () => changeInstitute(`${url}/staff/remove`, { user_id: button.dataset.userId }, "Docente quitado del instituto"));
+    });
+    box.querySelectorAll("[data-institute-manager]").forEach((button) => {
+      const manager = button.dataset.manager !== "true";
+      button.addEventListener("click", () =>
+        changeInstitute(`${url}/staff`, { user_id: button.dataset.userId, manager }, manager ? "Ahora administra el instituto" : "Ya no administra el instituto"),
+      );
+    });
+  });
+}
+
+async function changeInstitute(url, body, done) {
+  try {
+    state.instituteStatus = "";
+    await postJson(url, body);
+    await refreshAcademic(done);
+  } catch (error) {
+    state.instituteStatus = error.message;
+    renderCoursesPage();
+    window.setTimeout(() => {
+      if (state.instituteStatus !== error.message) return;
+      state.instituteStatus = "";
+      const status = document.querySelector("#institute-status");
+      if (status) status.textContent = "";
+    }, 4000);
+  }
+}
 
 export function renderCoursesPage() {
+  renderCourseCreate();
+  renderInstitutePanel();
   renderCourseDirectory(state.academic?.courses ?? []);
   if (!courseWorkspace) return;
 
@@ -18,12 +184,15 @@ export function renderCoursesPage() {
     return;
   }
 
+  courseWorkspace.toggleAttribute("data-can-manage", Boolean(course.can_manage));
+  courseWorkspace.toggleAttribute("data-archived", course.active === false);
   courseWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>
         <button type="button" class="back-link" id="course-workspace-back">Volver al listado</button>
-        <h3>${escapeHtml(course.name)}</h3>
+        <h3>${escapeHtml(course.name)}${course.active === false ? ` <span class="chip">Archivado</span>` : ""}</h3>
         <p class="submission-meta">${escapeHtml(course.term)}</p>
+        ${course.active === false ? `<p class="submission-meta">Curso archivado: solo se puede corregir. Reactivalo para hacer cambios.</p>` : ""}
       </div>
       <div class="metrics compact-metrics">
         <div class="metric">
@@ -35,26 +204,42 @@ export function renderCoursesPage() {
           <div class="metric-value">${course.groups.length}</div>
         </div>
         <div class="metric">
-          <div class="metric-label">Subgrupos</div>
-          <div class="metric-value">${course.subgroups?.length ?? 0}</div>
-        </div>
-        <div class="metric">
           <div class="metric-label">Practicas</div>
           <div class="metric-value">${course.practices.length}</div>
         </div>
       </div>
     </div>
 
-    <div class="workspace-grid">
+    <div class="workspace-grid manager-only">
       <section class="panel workspace-panel">
         <h3>Datos del curso</h3>
         ${renderCourseProfileForm(course)}
       </section>
-      <section class="panel workspace-panel">
+      <section class="panel workspace-panel open-only">
         <h3>Nuevo grupo</h3>
         ${renderCourseGroupForm(course)}
       </section>
     </div>
+
+    <section class="panel workspace-panel">
+      <h3>Personal docente</h3>
+      ${renderCourseStaffPanel(course)}
+    </section>
+
+    <section class="panel workspace-panel manager-only open-only">
+      <h3>Importar inscriptos</h3>
+      <p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
+      <form id="course-import-form" class="detail-form compact">
+        <label>
+          Archivo
+          <input name="file" type="file" accept=".ods,application/vnd.oasis.opendocument.spreadsheet" required />
+        </label>
+        <div class="detail-actions">
+          <button type="submit">Vista previa</button>
+        </div>
+      </form>
+      <div id="course-import-report">${renderImportReport(state.importReport?.courseId === course.id ? state.importReport.report : null)}</div>
+    </section>
 
     <section class="panel workspace-panel group-profile-panel">
       <h3>Practicas habilitadas</h3>
@@ -65,40 +250,86 @@ export function renderCoursesPage() {
       <h3>Grupos del curso</h3>
       ${renderCourseGroupsTable(course)}
     </section>
-
-    <section class="panel workspace-panel">
-      <h3>Subgrupos por practica</h3>
-      ${renderCourseSubgroupsPanel(course)}
-    </section>
   `;
 
   courseWorkspace.classList.remove("hidden");
   courseCatalog.closest(".panel")?.classList.add("hidden");
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
+  courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));
+  courseWorkspace.querySelector("#course-duplicate")?.addEventListener("click", () => toggleDuplicateForm(course));
+  courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("input", (event) => {
+    if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate[event.target.name] = event.target.value;
+  });
+  courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("submit", (event) => duplicateCourse(event, course));
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
-  courseWorkspace.querySelector("#course-subgroup-form")?.addEventListener("submit", saveCourseSubgroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
+  courseWorkspace.querySelector("#course-import-report")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-unenroll]");
+    if (!button) return;
+    const { studentId, studentName } = button.dataset;
+    try {
+      if (!(await unenrollStudent(course.id, studentId, studentName))) return;
+    } catch (error) {
+      button.replaceWith(Object.assign(document.createElement("span"), { className: "submission-meta", textContent: error.message }));
+      return;
+    }
+    const report = state.importReport?.report;
+    if (report) report.missing = report.missing.filter((m) => m.id !== studentId);
+    await refreshAcademic("Estudiante dado de baja del curso");
+  });
+  courseWorkspace.querySelector('#course-import-form input[name="file"]')?.addEventListener("change", () => {
+    state.importReport = null;
+    courseWorkspace.querySelector("#course-import-report").innerHTML = "";
+  });
+  courseWorkspace.querySelector("#course-import-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    importMembers(course, event.currentTarget, false);
+  });
+  courseWorkspace.querySelector("#course-staff-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    changeCourseStaff(course, "staff", { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado");
+  });
+  courseWorkspace.querySelectorAll("[data-remove-staff]").forEach((button) => {
+    button.addEventListener("click", () => changeCourseStaff(course, "staff/remove", { user_id: button.dataset.userId }, "Docente quitado"));
+  });
+  courseWorkspace.querySelectorAll("[data-toggle-manager]").forEach((button) => {
+    const manager = button.dataset.manager !== "true";
+    button.addEventListener("click", () =>
+      changeCourseStaff(course, "staff", { user_id: button.dataset.userId, manager }, manager ? "Ahora administra el curso" : "Ya no administra el curso"),
+    );
+  });
   courseWorkspace.querySelectorAll("[data-disable-practice]").forEach((button) => {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
+  });
+  courseWorkspace.querySelectorAll("[data-references]").forEach((details) => {
+    details.addEventListener("toggle", () => details.open && !details.dataset.loaded && loadReferences(course, details));
+    details.addEventListener("click", (event) => referenceAction(event, course, details));
+    details.addEventListener("input", (event) => event.target.closest("[data-ref-row]") && syncPlaceholders(event.target.closest("[data-ref-row]")));
+    details.addEventListener("change", (event) => event.target.matches("[data-show-reference]") && setShowReference(course, details, event.target.checked));
   });
   courseWorkspace.querySelectorAll("[data-group-open]").forEach((button) => {
     button.addEventListener("click", () => openGroupWorkspace(button.dataset.groupId));
   });
 }
 
-export function renderCourseDirectory(courses) {
+export function renderCourseDirectory(allCourses) {
   if (!courseCatalog) return;
+  const archivedCount = allCourses.filter((course) => course.active === false).length;
+  const courses = state.showArchivedCourses ? allCourses : allCourses.filter((course) => course.active !== false);
+  const archivedToggle = archivedCount
+    ? `<label class="checkbox-field"><input type="checkbox" id="course-show-archived" ${state.showArchivedCourses ? "checked" : ""} /> Mostrar archivados (${archivedCount})</label>`
+    : "";
   const rows = courses.map(
     (course) => `
       <tr>
         <td class="directory-primary">
-          <strong>${escapeHtml(course.name)}</strong>
+          <strong>${escapeHtml(course.name)}</strong>${course.active === false ? ` <span class="chip">Archivado</span>` : ""}
           <div class="submission-meta">${escapeHtml(course.term)}</div>
         </td>
         <td><strong>${course.members.length}</strong></td>
         <td><strong>${course.groups.length}</strong></td>
-        <td><strong>${course.subgroups?.length ?? 0}</strong></td>
         <td><strong>${course.practices.length}</strong></td>
         <td class="directory-actions">
           <button type="button" data-course-open data-course-id="${escapeHtml(course.id)}">Editar</button>
@@ -107,7 +338,7 @@ export function renderCourseDirectory(courses) {
     `,
   );
 
-  courseCatalog.innerHTML = rows.length
+  courseCatalog.innerHTML = archivedToggle + (rows.length
     ? `
       <div class="data-table-wrap">
         <table class="data-table">
@@ -116,7 +347,6 @@ export function renderCourseDirectory(courses) {
               <th>Curso</th>
               <th>Estudiantes</th>
               <th>Grupos</th>
-              <th>Subgrupos</th>
               <th>Practicas</th>
               <th>Acciones</th>
             </tr>
@@ -125,11 +355,96 @@ export function renderCourseDirectory(courses) {
         </table>
       </div>
     `
-    : `<p class="submission-meta">No hay cursos creados.</p>`;
+    : `<p class="submission-meta">${archivedCount ? "Todos los cursos están archivados." : "No hay cursos creados."}</p>`);
 
+  courseCatalog.querySelector("#course-show-archived")?.addEventListener("change", (event) => {
+    state.showArchivedCourses = event.currentTarget.checked;
+    renderCourseDirectory(allCourses);
+  });
   courseCatalog.querySelectorAll("[data-course-open]").forEach((button) => {
     button.addEventListener("click", () => openCourseWorkspace(button.dataset.courseId));
   });
+}
+
+const IMPORT_STATUS = {
+  nuevo: "Cuenta nueva",
+  inscribir: "Se inscribe",
+  ya_inscripto: "Ya inscripto",
+  aviso: "Aviso",
+  error: "Error",
+};
+
+function renderImportReport(report) {
+  if (!report) return "";
+  const count = (status) => report.rows.filter((row) => row.status === status).length;
+  const summary = Object.entries(IMPORT_STATUS)
+    .map(([status, label]) => `<span class="chip">${label}: ${count(status)}</span>`)
+    .join(" ");
+  const rows = report.rows.map(
+    (row) => `
+      <tr>
+        <td>${row.line}</td>
+        <td class="directory-primary"><strong>${escapeHtml(row.name)}</strong> <span class="submission-meta">${escapeHtml(row.document)}</span></td>
+        <td>${escapeHtml(row.group)}</td>
+        <td><span class="chip">${IMPORT_STATUS[row.status] ?? escapeHtml(row.status)}</span> <span class="submission-meta">${escapeHtml(row.message)}</span></td>
+      </tr>`,
+  );
+  const missing = report.missing.length
+    ? `<p class="submission-meta">Inscriptos que no están en el archivo (la importación no los quita; si se inscribieron por error, dalos de baja):</p>
+       <div class="chips">${report.missing
+         .map((m) => `<span class="chip">${escapeHtml(m.display_name)}</span>${report.applied ? `<button type="button" class="btn-danger" data-unenroll data-student-id="${escapeHtml(m.id)}" data-student-name="${escapeHtml(m.display_name)}">Dar de baja</button>` : ""}`)
+         .join("")}</div>`
+    : "";
+  const groups = report.groups_to_create.length
+    ? `<p class="submission-meta">${report.applied ? "Grupos creados" : "Grupos a crear"}: ${report.groups_to_create.map(escapeHtml).join(", ")}</p>`
+    : "";
+  return `
+    <p>${report.applied ? "Importación hecha." : "Vista previa: todavía no se cambió nada."} ${summary}</p>
+    ${groups}
+    ${missing}
+    <div class="data-table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Fila</th><th>Alumno</th><th>Horario</th><th>Estado</th></tr></thead>
+        <tbody>${rows.join("")}</tbody>
+      </table>
+    </div>
+    ${report.applied ? "" : `<div class="detail-actions"><button type="button" id="course-import-confirm">Confirmar importación</button></div>`}
+  `;
+}
+
+async function importMembers(course, form, confirm) {
+  const box = courseWorkspace.querySelector("#course-import-report");
+  try {
+    box.textContent = confirm ? "Importando..." : "Leyendo el archivo...";
+    const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, new FormData(form));
+    if (confirm) {
+      state.importReport = { courseId: course.id, report };
+      await refreshAcademic("Inscriptos importados");
+    } else {
+      state.importReport = null;
+      box.innerHTML = renderImportReport(report);
+      box.querySelector("#course-import-confirm")?.addEventListener("click", () => importMembers(course, form, true));
+    }
+  } catch (error) {
+    box.textContent = error.message;
+  }
+}
+
+const U_SIG_FIGS_OPTIONS = [
+  ["auto", "Automático: 2 si empieza con 1 o 2"],
+  ["1", "1 cifra"],
+  ["2", "2 cifras"],
+];
+const NOTATION_OPTIONS = [
+  ["auto", "Automática"],
+  ["decimal", "Decimal"],
+  ["cientifica", "Científica"],
+];
+
+function optionsHtml(options, current = "auto") {
+  return options
+    .map(([value, label]) => `<option value="${value}"${value === current ? " selected" : ""}>${escapeHtml(label)}</option>`)
+    .join("");
 }
 
 function renderCourseProfileForm(course) {
@@ -148,12 +463,120 @@ function renderCourseProfileForm(course) {
         Horas de edición de entregas
         <input name="submission_edit_hours" type="number" min="0" max="72" step="0.5" value="${escapeHtml(String(course.submission_edit_hours ?? 4))}" required />
       </label>
+      <label>
+        Cifras de U
+        <select name="u_sig_figs">${optionsHtml(U_SIG_FIGS_OPTIONS, course.u_sig_figs)}</select>
+      </label>
+      <label>
+        Notación
+        <select name="notation">${optionsHtml(NOTATION_OPTIONS, course.notation)}</select>
+      </label>
       <div class="detail-actions">
         <button type="submit">Guardar cambios</button>
+        <button type="button" id="course-archive-toggle" class="${course.active === false ? "" : "btn-danger"}">${course.active === false ? "Reactivar curso" : "Archivar curso"}</button>
+        ${canDuplicate(course) ? `<button type="button" id="course-duplicate">Duplicar curso</button>` : ""}
         <span class="submission-meta">${escapeHtml(state.courseActionStatus)}</span>
       </div>
     </form>
+    ${canDuplicate(course) ? renderCourseDuplicateForm(course) : ""}
   `;
+}
+
+function renderCourseDuplicateForm(course) {
+  const draft = state.courseDuplicate?.courseId === course.id ? state.courseDuplicate : null;
+  return `<form id="course-duplicate-form" class="detail-form detail-form-grid${draft ? "" : " hidden"}">
+      <label>
+        Nombre
+        <input name="name" value="${escapeHtml(draft?.name ?? `${course.name} (copia)`)}" required />
+      </label>
+      <label>
+        Periodo
+        <input name="term" value="${escapeHtml(draft?.term ?? course.term)}" required />
+      </label>
+      <div class="detail-actions">
+        <button type="submit" ${state.courseDuplicatePending === course.id ? "disabled" : ""}>Duplicar</button>
+      </div>
+    </form>`;
+}
+
+function canDuplicate(course) {
+  return state.user?.role === "admin" || managedInstitutes().some((institute) => institute.id === course.institute_id);
+}
+
+function toggleDuplicateForm(course) {
+  const form = courseWorkspace.querySelector("#course-duplicate-form");
+  if (state.courseDuplicate?.courseId === course.id) {
+    if (state.courseDuplicatePending === course.id) return;
+    state.courseDuplicate = null;
+    form.elements.name.value = `${course.name} (copia)`;
+    form.elements.term.value = course.term;
+    form.classList.add("hidden");
+    return;
+  }
+  state.courseDuplicate = { courseId: course.id, ...Object.fromEntries(new FormData(form).entries()) };
+  form.classList.remove("hidden");
+}
+
+async function duplicateCourse(event, course) {
+  event.preventDefault();
+  if (state.courseDuplicatePending) {
+    state.courseActionStatus = "Ya hay una duplicación en curso";
+    renderCoursesPage();
+    return;
+  }
+  const input = Object.fromEntries(new FormData(event.currentTarget).entries());
+  state.courseDuplicate = { courseId: course.id, ...input };
+  state.courseDuplicatePending = course.id;
+  event.currentTarget.querySelector('button[type="submit"]').disabled = true;
+  state.courseActionStatus = "";
+  let copy;
+  try {
+    copy = await postJson(`/api/academic/courses/${course.id}/duplicate`, input);
+  } catch (error) {
+    state.courseDuplicatePending = null;
+    if (state.activeCourseId === course.id) {
+      state.courseActionStatus = error.message;
+      renderCoursesPage();
+    } else {
+      adminStatus.textContent = `No se pudo duplicar "${course.name}": ${error.message}`;
+    }
+    return;
+  }
+  state.courseDuplicatePending = null;
+  if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate = null;
+  const follow = state.activeCourseId === course.id;
+  try {
+    await refreshAcademic("Curso duplicado");
+    if (follow && state.activeCourseId === course.id) {
+      openCourseWorkspace(copy.id);
+      if (state.activeCourseId === copy.id) {
+        state.courseActionStatus = "Curso duplicado";
+        renderCoursesPage();
+      }
+    }
+  } catch (error) {
+    adminStatus.textContent = `Curso duplicado, pero no se pudo actualizar la vista: ${error.message}`;
+    if (follow && state.activeCourseId === course.id) state.courseActionStatus = adminStatus.textContent;
+    renderCoursesPage();
+  }
+}
+
+async function toggleCourseArchived(course) {
+  const archive = course.active !== false;
+  if (archive && !window.confirm(`¿Archivar "${course.name}"? Queda congelado: nadie entrega ni cambia grupos, inscripciones, prácticas ni instrumentos; las entregas se pueden seguir corrigiendo.`)) return;
+  try {
+    state.courseActionStatus = "";
+    const unsaved = [...new FormData(courseWorkspace.querySelector("#course-profile-form")).entries()];
+    await postJson(`/api/academic/courses/${course.id}`, { name: course.name, term: course.term, active: !archive });
+    course.active = !archive;
+    state.courseActionStatus = archive ? "Curso archivado" : "Curso reactivado";
+    await refreshAcademic(state.courseActionStatus);
+    const form = courseWorkspace.querySelector("#course-profile-form");
+    for (const [name, value] of unsaved) if (form?.elements[name]) form.elements[name].value = value;
+  } catch (error) {
+    state.courseActionStatus = error.message;
+    renderCoursesPage();
+  }
 }
 
 function renderCourseGroupForm(course) {
@@ -165,8 +588,8 @@ function renderCourseGroupForm(course) {
         <input name="name" required placeholder="Grupo 2" />
       </label>
       <label>
-        Mesas
-        <input name="table_count" type="number" min="1" max="24" step="1" value="4" required />
+        Subgrupos
+        <input name="subgroup_count" type="number" min="1" max="24" step="1" value="4" required />
       </label>
       <label>
         Tipo
@@ -184,7 +607,9 @@ function renderCourseGroupForm(course) {
 
 function renderCoursePracticesPanel(course) {
   const enabled = new Set(course.practices.map((practice) => practice.id));
-  const available = state.practices.filter((practice) => practice.status === "publicada" && !enabled.has(practice.id));
+  const available = state.practices.filter(
+    (practice) => practice.status === "publicada" && practice.institute_id === course.institute_id && !enabled.has(practice.id),
+  );
   const rows = course.practices.map(
     (practice) => `
       <tr>
@@ -193,7 +618,15 @@ function renderCoursePracticesPanel(course) {
           ${practice.status === "archivada" ? '<span class="practice-state practice-state--archivada" title="No admite entregas ni la ven los estudiantes; se restaura desde Prácticas">Archivada</span>' : ""}
         </td>
         <td class="directory-actions">
-          <button type="button" class="btn-danger" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
+          <button type="button" class="btn-danger manager-only open-only" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
+        </td>
+      </tr>
+      <tr class="manager-only">
+        <td colspan="2">
+          <details data-references data-course-id="${escapeHtml(course.id)}" data-practice-id="${escapeHtml(practice.id)}">
+            <summary>Valores de referencia</summary>
+            <div data-references-body><p class="submission-meta">Cargando…</p></div>
+          </details>
         </td>
       </tr>
     `,
@@ -204,7 +637,7 @@ function renderCoursePracticesPanel(course) {
         ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
         : `<p class="submission-meta">No hay practicas habilitadas.</p>`
     }
-    <form id="course-practice-form" class="detail-form compact">
+    <form id="course-practice-form" class="detail-form compact manager-only open-only">
       <input name="course_id" type="hidden" value="${escapeHtml(course.id)}" />
       <label>
         Habilitar practica
@@ -223,6 +656,62 @@ function renderCoursePracticesPanel(course) {
   `;
 }
 
+function renderCourseStaffPanel(course) {
+  const institute = institutes().find((item) => item.id === course.institute_id);
+  const isAdmin = Boolean(institute?.can_manage);
+  const teachers = institute?.staff ?? [];
+  const inCourse = new Set(course.staff.map((member) => member.id));
+  const available = teachers.filter((teacher) => !inCourse.has(teacher.id));
+  const rows = course.staff.map(
+    (member) => `
+      <tr>
+        <td class="directory-primary"><strong>${escapeHtml(member.display_name)}</strong> <span class="submission-meta">${escapeHtml(member.email)}</span></td>
+        <td><span class="chip">${member.manager ? "Administra el curso" : "Docente"}</span></td>
+        <td class="directory-actions">
+          ${isAdmin ? `<button type="button" data-toggle-manager data-manager="${member.manager}" data-user-id="${escapeHtml(member.id)}">${member.manager ? "Quitar administración" : "Hacer administrador"}</button>` : ""}
+          ${isAdmin || !member.manager ? `<button type="button" class="btn-danger manager-only" data-remove-staff data-user-id="${escapeHtml(member.id)}">Quitar</button>` : ""}
+        </td>
+      </tr>
+    `,
+  );
+  return `
+    ${
+      rows.length
+        ? `<div class="data-table-wrap"><table class="data-table"><tbody>${rows.join("")}</tbody></table></div>`
+        : `<p class="submission-meta">El curso no tiene docentes asignados.</p>`
+    }
+    ${state.courseStaffStatus ? `<p class="submission-meta">${escapeHtml(state.courseStaffStatus)}</p>` : ""}
+    <form id="course-staff-form" class="detail-form compact manager-only">
+      <label>
+        Agregar docente
+        <select name="user_id" ${available.length ? "" : "disabled"}>
+          ${
+            available.length
+              ? available.map((teacher) => `<option value="${escapeHtml(teacher.id)}">${escapeHtml(teacher.display_name)}</option>`).join("")
+              : `<option value="">Sin docentes disponibles</option>`
+          }
+        </select>
+      </label>
+      ${isAdmin ? `<label class="checkbox-field"><input type="checkbox" name="manager" /> Administra el curso</label>` : ""}
+      <div class="detail-actions">
+        <button type="submit" ${available.length ? "" : "disabled"}>Agregar</button>
+      </div>
+    </form>
+  `;
+}
+
+async function changeCourseStaff(course, action, body, done) {
+  try {
+    state.courseStaffStatus = "";
+    await postJson(`/api/academic/courses/${course.id}/${action}`, body);
+    state.courseStaffStatus = done;
+    await refreshAcademic(done);
+  } catch (error) {
+    state.courseStaffStatus = error.message;
+    renderCoursesPage();
+  }
+}
+
 function renderCourseGroupsTable(course) {
   if (course.groups.length === 0) return `<p class="submission-meta">No hay grupos creados.</p>`;
   const rows = course.groups.map(
@@ -231,7 +720,7 @@ function renderCourseGroupsTable(course) {
         <td class="directory-primary"><strong>${escapeHtml(group.name)}</strong></td>
         <td><strong>${group.members.length}</strong></td>
         <td>
-          <strong>${group.table_count ?? 4}</strong>
+          <strong>${group.subgroup_count ?? 4}</strong>
           <div class="submission-meta">${group.group_type === "recuperacion" ? "Recuperación" : "Regular"}</div>
         </td>
         <td>
@@ -252,7 +741,7 @@ function renderCourseGroupsTable(course) {
           <tr>
             <th>Grupo</th>
             <th>Estudiantes</th>
-            <th>Mesas</th>
+            <th>Subgrupos</th>
             <th>Integrantes</th>
             <th>Acciones</th>
           </tr>
@@ -263,77 +752,12 @@ function renderCourseGroupsTable(course) {
   `;
 }
 
-function renderCourseSubgroupsPanel(course) {
-  const subgroups = course.subgroups ?? [];
-  const published = course.practices.filter((practice) => practice.status === "publicada");
-  const canCreate = course.groups.length > 0 && published.length > 0;
-  const rows = subgroups.map(
-    (subgroup) => `
-      <tr>
-        <td class="directory-primary">
-          <strong>${escapeHtml(subgroup.name)}</strong>
-        </td>
-        <td>${escapeHtml(subgroup.practice.name)}</td>
-        <td>${escapeHtml(subgroup.group.name)}</td>
-        <td><strong>${subgroup.members.length}</strong></td>
-        <td>
-          <div class="directory-listing">
-            ${subgroup.members.map((member) => `<span class="inline-pill">${escapeHtml(member.display_name)}</span>`).join("") || `<span class="submission-meta">Sin estudiantes</span>`}
-          </div>
-        </td>
-      </tr>
-    `,
-  );
-
-  return `
-    <form id="course-subgroup-form" class="detail-form detail-form-grid">
-      <input name="course_id" type="hidden" value="${escapeHtml(course.id)}" />
-      <label>
-        Practica
-        <select name="practice_id" ${canCreate ? "" : "disabled"}>
-          ${published.map((practice) => `<option value="${escapeHtml(practice.id)}">${escapeHtml(practice.name)}</option>`).join("") || `<option value="">Sin practicas</option>`}
-        </select>
-      </label>
-      <label>
-        Grupo
-        <select name="group_id" ${canCreate ? "" : "disabled"}>
-          ${course.groups.map((group) => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join("") || `<option value="">Sin grupos</option>`}
-        </select>
-      </label>
-      <label>
-        Nombre del subgrupo
-        <input name="name" required ${canCreate ? "" : "disabled"} placeholder="Subgrupo A" />
-      </label>
-      <div class="detail-actions">
-        <button type="submit" ${canCreate ? "" : "disabled"}>Crear subgrupo</button>
-      </div>
-    </form>
-    ${
-      rows.length
-        ? `
-          <div class="data-table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Subgrupo</th>
-                  <th>Practica</th>
-                  <th>Grupo</th>
-                  <th>Estudiantes</th>
-                  <th>Integrantes</th>
-                </tr>
-              </thead>
-              <tbody>${rows.join("")}</tbody>
-            </table>
-          </div>
-        `
-        : `<p class="submission-meta">No hay subgrupos creados.</p>`
-    }
-  `;
-}
-
 export function openCourseWorkspace(courseId) {
+  if (!canLeaveBoard(null)) return;
   state.activeCourseId = courseId;
   state.courseActionStatus = "";
+  if (state.courseDuplicate?.courseId !== courseId) state.courseDuplicate = null;
+  state.courseStaffStatus = "";
   renderCoursesPage();
   selectView("courses");
 }
@@ -341,6 +765,7 @@ export function openCourseWorkspace(courseId) {
 export function closeCourseWorkspace() {
   state.activeCourseId = null;
   state.courseActionStatus = "";
+  state.courseStaffStatus = "";
   renderCoursesPage();
 }
 
@@ -354,6 +779,8 @@ async function saveCourseEdit(event) {
       term: payload.term,
       submission_edit_hours:
         payload.submission_edit_hours === "" ? null : Number(payload.submission_edit_hours),
+      u_sig_figs: payload.u_sig_figs,
+      notation: payload.notation,
     });
     state.courseActionStatus = "Cambios guardados";
     await refreshAcademic("Curso actualizado");
@@ -370,29 +797,11 @@ async function saveCourseGroup(event) {
     state.courseActionStatus = "";
     await postJson(`/api/academic/courses/${payload.course_id}/groups`, {
       name: payload.name,
-      table_count: Number(payload.table_count),
+      subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
     });
     state.courseActionStatus = "Grupo creado";
     await refreshAcademic("Grupo creado");
-  } catch (error) {
-    state.courseActionStatus = error.message;
-    renderCoursesPage();
-  }
-}
-
-async function saveCourseSubgroup(event) {
-  event.preventDefault();
-  const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
-  try {
-    state.courseActionStatus = "";
-    await postJson(`/api/academic/courses/${payload.course_id}/subgroups`, {
-      practice_id: payload.practice_id,
-      group_id: payload.group_id,
-      name: payload.name,
-    });
-    state.courseActionStatus = "Subgrupo creado";
-    await refreshAcademic("Subgrupo creado");
   } catch (error) {
     state.courseActionStatus = error.message;
     renderCoursesPage();
@@ -424,5 +833,187 @@ async function disableCoursePractice(course, practiceId) {
   } catch (error) {
     state.courseActionStatus = error.message;
     renderCoursesPage();
+  }
+}
+
+const rowKey = (row) => {
+  const { courseId, practiceId } = row.closest("[data-references]").dataset;
+  return `${courseId}|${practiceId}|${row.closest("[data-result-id]").dataset.resultId}|${row.dataset.groupId}|${row.dataset.subgroup}`;
+};
+
+const busyRows = new Set();
+const busyShow = new Set();
+
+function syncPlaceholders(row) {
+  const locked = busyRows.has(rowKey(row)) || Boolean(row.closest("[data-archived]"));
+  row.querySelectorAll("input, button").forEach((control) => (control.disabled = locked));
+  if (!row.querySelector("input")) return;
+  const u = row.querySelector('[name="u_expanded"]');
+  const k = row.querySelector('[name="k"]');
+  if (u.value.trim() === "" && k.value !== "") [k.dataset.kept, k.value] = [k.value, ""];
+  else if (u.value.trim() !== "" && k.value === "" && k.dataset.kept) [k.value, k.dataset.kept] = [k.dataset.kept, ""];
+  k.disabled ||= u.value.trim() === "";
+  const inherit = row.dataset.inheritValue && row.dataset.own !== "true" && [...row.querySelectorAll("input")].every((input) => input.value.trim() === "");
+  row.querySelector('[name="value"]').placeholder = inherit ? row.dataset.inheritValue : "";
+  u.placeholder = inherit ? row.dataset.inheritU : "exacta";
+  k.placeholder = inherit ? row.dataset.inheritK : "2";
+}
+
+async function loadReferences(course, details, skip = null) {
+  const body = details.querySelector("[data-references-body]");
+  const practiceId = details.dataset.practiceId;
+  const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
+  const definitionUrl = `/api/practices/${encodeURIComponent(practiceId)}/definition`;
+  let data, definition;
+  try {
+    let draft, published;
+    [data, draft, published] = await Promise.all([
+      fetchJson(`${base}/references`),
+      fetchJson(definitionUrl),
+      fetchJson(`${definitionUrl}?published=true`),
+    ]);
+    definition = mergeDefinitions(draft, published);
+  } catch (error) {
+    if (body.querySelector("[data-ref-row]")) showError(error);
+    else body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    return;
+  }
+  const typed = new Map(
+    [...body.querySelectorAll("[data-ref-row]")]
+      .filter((row) => row !== skip && [...row.querySelectorAll("input")].some((input) => input.value !== input.defaultValue))
+      .map((row) => [rowKey(row), [...row.querySelectorAll("input")].map((input) => [input.name, input.value])]),
+  );
+  const showKey = `${course.id}|${practiceId}`;
+  const shown = busyShow.has(showKey) ? body.querySelector("[data-show-reference]")?.checked : null;
+  body.innerHTML = referencesMarkup(course, data, definition);
+  details.dataset.loaded = "true";
+  const toggle = body.querySelector("[data-show-reference]");
+  if (shown != null) toggle.checked = shown;
+  if (busyShow.has(showKey)) toggle.disabled = true;
+  body.querySelectorAll("[data-ref-row]").forEach((row) => {
+    for (const [name, value] of typed.get(rowKey(row)) ?? []) {
+      const input = row.querySelector(`[name="${name}"]`);
+      if (input) input.value = value;
+    }
+    syncPlaceholders(row);
+  });
+}
+
+function referencesMarkup(course, data, definition) {
+  const results = (definition.results ?? []).map((r) => ({ id: r.id, symbol: r.symbol, name: r.name, unit: r.unit }));
+  for (const ref of data.references) {
+    if (!results.some((r) => r.id === ref.result_id)) {
+      results.push({ id: ref.result_id, symbol: ref.result_symbol, name: ref.result_name, unit: ref.result_unit, orphan: ref.orphan });
+    }
+  }
+  const levels = [
+    { label: "Curso", group: null, number: null },
+    ...course.groups.flatMap((g) => [
+      { label: escapeHtml(g.name), group: g.id, number: null },
+      ...Array.from({ length: g.subgroup_count ?? 4 }, (_, i) => ({
+        label: `${escapeHtml(g.name)} · ${subgroupLabel(i + 1, g.subgroup_names?.[i + 1])}`,
+        group: g.id,
+        number: i + 1,
+      })),
+    ]),
+  ];
+  const own = (id, level) =>
+    data.references.find((r) => r.result_id === id && (r.group_id ?? null) === level.group && (r.subgroup_number ?? null) === level.number);
+  const attr = (v) => (v == null ? "" : escapeHtml(String(v)));
+  const table = (result) => `
+    <h4>${formatSymbolHtml(definition.display_symbols?.[result.symbol] ?? result.symbol)} <span class="submission-meta">${escapeHtml(result.name)}${result.unit ? ` · ${unitHtml(result.unit)}` : ""}${result.orphan ? " · el resultado ya no existe" : ""}</span></h4>
+    <div class="data-table-wrap">
+      <table class="data-table reference-table" data-result-id="${attr(result.id)}">
+        <thead><tr><th>Nivel</th><th>Valor</th><th>U</th><th>k</th><th></th></tr></thead>
+        <tbody>
+          ${levels
+            .map((level) => {
+              const ref = own(result.id, level);
+              if (result.orphan) {
+                return ref
+                  ? `
+            <tr data-ref-row data-group-id="${attr(level.group)}" data-subgroup="${attr(level.number)}">
+              <td class="directory-primary">${level.label}</td>
+              <td>${attr(ref.value)}</td><td>${ref.u_expanded == null ? "exacta" : attr(ref.u_expanded)}</td><td>${ref.u_expanded == null ? "" : attr(ref.k)}</td>
+              <td class="directory-actions"><button type="button" class="btn-danger open-only" data-ref-delete data-ref-id="${attr(ref.id)}">Borrar</button></td>
+            </tr>`
+                  : "";
+              }
+              const up = inheritedReference(data.references, result.id, level.group, level.number);
+              return `
+            <tr data-ref-row data-group-id="${attr(level.group)}" data-subgroup="${attr(level.number)}" data-own="${Boolean(ref)}"
+              data-inherit-value="${attr(up?.value)}" data-inherit-u="${attr(up?.u_expanded ?? "exacta")}" data-inherit-k="${attr(up?.u_expanded == null ? null : up.k)}">
+              <td class="directory-primary">${level.label}</td>
+              <td><input name="value" type="number" step="any" value="${attr(ref?.value)}" /></td>
+              <td><input name="u_expanded" type="number" min="0" step="any" value="${attr(ref?.u_expanded)}" /></td>
+              <td><input name="k" type="number" min="1" max="4" step="any" value="${attr(ref?.u_expanded == null ? null : ref.k)}" /></td>
+              <td class="directory-actions">
+                <button type="button" class="open-only" data-ref-save>Guardar</button>
+                ${ref ? `<button type="button" class="btn-danger open-only" data-ref-delete data-ref-id="${attr(ref.id)}">Borrar</button>` : ""}
+              </td>
+            </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    </div>`;
+  return `
+    <label class="checkbox-field"><input type="checkbox" data-show-reference ${data.show_reference ? "checked" : ""} ${course.active === false ? "disabled" : ""} /> Mostrar al alumno (cuando se habiliten los resultados)</label>
+    <p class="submission-meta">Vacío hereda del nivel de arriba (en gris). U vacía: referencia exacta.</p>
+    ${results.length ? results.map(table).join("") : `<p class="submission-meta">La práctica no tiene resultados.</p>`}`;
+}
+
+async function referenceAction(event, course, details) {
+  const button = event.target.closest("[data-ref-save], [data-ref-delete]");
+  if (!button) return;
+  const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(details.dataset.practiceId)}/references`;
+  const row = button.closest("[data-ref-row]");
+  const key = rowKey(row);
+  busyRows.add(key);
+  syncPlaceholders(row);
+  try {
+    if (button.matches("[data-ref-delete]")) {
+      await deleteJson(`${base}/${encodeURIComponent(button.dataset.refId)}`);
+      showToast("Valor de referencia borrado", "success");
+    } else {
+      const field = (name, label) => referenceNumber(row.querySelector(`[name="${name}"]`), label);
+      const value = field("value", "Valor");
+      if (value === null) throw new Error("Ingresá el valor de referencia");
+      const u_expanded = field("u_expanded", "U");
+      const k = field("k", "k");
+      await postJson(base, {
+        result_id: row.closest("[data-result-id]").dataset.resultId,
+        group_id: row.dataset.groupId || null,
+        subgroup_number: row.dataset.subgroup ? Number(row.dataset.subgroup) : null,
+        value,
+        u_expanded,
+        k,
+      });
+      showToast("Valor de referencia guardado", "success");
+    }
+    await loadReferences(course, details, row);
+  } catch (error) {
+    showError(error);
+  } finally {
+    busyRows.delete(key);
+    const current = [...details.querySelectorAll("[data-ref-row]")].find((r) => rowKey(r) === key);
+    if (current) syncPlaceholders(current);
+  }
+}
+
+async function setShowReference(course, details, show) {
+  const key = `${course.id}|${details.dataset.practiceId}`;
+  const toggle = () => details.querySelector("[data-show-reference]");
+  busyShow.add(key);
+  toggle().disabled = true;
+  try {
+    await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(details.dataset.practiceId)}/show-reference`, { show });
+    showToast(show ? "El alumno verá la referencia cuando se habiliten sus resultados" : "El alumno ya no ve la referencia", "success");
+  } catch (error) {
+    showError(error);
+    toggle().checked = !show;
+  } finally {
+    busyShow.delete(key);
+    toggle().disabled = course.active === false;
   }
 }

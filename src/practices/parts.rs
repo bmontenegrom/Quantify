@@ -37,6 +37,8 @@ pub struct Resolved {
 pub struct Comparison {
     pub with: String,
     pub factor: f64,
+    #[serde(skip)]
+    pub convertible: bool,
 }
 
 /// Cuánto multiplica lo medido (en `quantity_unit`) para pasarlo a la unidad del mensurando.
@@ -405,11 +407,13 @@ impl PracticeDefinition {
                     .quantities
                     .iter()
                     .find(|q| q.symbol == r.compare_with)?;
+                let factor = comparison_conversion(&q.unit, &r.unit);
                 Some((
                     r.symbol.clone(),
                     Comparison {
                         with: r.compare_with.clone(),
-                        factor: comparison_conversion(&q.unit, &r.unit).unwrap_or(1.0),
+                        factor: factor.unwrap_or(1.0),
+                        convertible: factor.is_some(),
                     },
                 ))
             })
@@ -511,6 +515,12 @@ impl PracticeDefinition {
                 .determinations
                 .clone()
                 .filter(|_| self.part_kind(part) == "estadistico"),
+            expansion: part
+                .expansion
+                .clone()
+                .filter(super::Expansion::is_valid)
+                .or_else(|| self.expansion.clone()),
+            regression: part.regression.clone().or_else(|| self.regression.clone()),
             quantities: self
                 .quantities
                 .iter()
@@ -624,6 +634,7 @@ impl PracticeDefinition {
             .collect();
         let from_series = ["slope", "intercept"].contains(&symbol)
             || series.contains(&symbol)
+            || self.aggregates.iter().any(|a| a.symbol == symbol)
             || series.iter().any(|s| {
                 symbol == format!("{s}_max")
                     || series.iter().any(|t| symbol == format!("{t}_at_{s}_max"))

@@ -1973,7 +1973,7 @@ button.back-link {
   color: var(--muted);
 }
 
-.submission-table-group {
+.submission-subgroup-group {
   padding: 6px 0 6px 12px;
   border-left: 2px solid var(--line);
   margin: 4px 0;
@@ -2140,4 +2140,85 @@ button.back-link {
 .fixed-given {
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+
+:root:not([data-can-manage]) .manager-only,
+[data-course-scope]:not([data-can-manage]) .manager-only,
+:root:not([data-is-admin]) .admin-only,
+[data-archived] .open-only {
+  display: none !important;
+}
+
+.board-toolbar {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.board-columns {
+  display: grid;
+  gap: 10px;
+  grid-auto-columns: minmax(180px, 1fr);
+  grid-auto-flow: column;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.board-column {
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 120px;
+  padding: 8px;
+}
+
+.board-column.drop-target {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.board-column header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.board-column header button {
+  margin-left: auto;
+}
+
+.board-card {
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: grab;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.board-card.pending {
+  border-color: var(--warn);
+}
+
+.board-card label {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+}
+
+.board-add {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
 }

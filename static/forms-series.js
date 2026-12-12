@@ -2,10 +2,10 @@ import { showError } from "./toast.js";
 import { state } from "./state.js";
 import { measurementFields, practiceSelect } from "./dom.js";
 import { postJson } from "./api.js";
-import { escapeHtml, symbolHtml, setDisplaySymbols, unitHtml, unitText, format, num, canReview, hasUncertainty, analysisSections, determinationsFor, expandDeterminationResults } from "./lib.js";
+import { uLabel, escapeHtml, symbolHtml, setDisplaySymbols, unitHtml, unitText, format, num, canReview, hasUncertainty, analysisSections, determinationsFor, expandDeterminationResults } from "./lib.js";
 import { columnSections, definitionParts, definitionSections, formHelpHtml, partHelpHtml, formPracticeVersion, givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, unitSelectHtml, instrumentSelectorsHtml, wireInstrumentSelectors, replicaInputHtml, cellReplicaValues, fromDeclaredUnit, unitConversion } from "./forms-shared.js";
 import { chronoHelperSectionHtml, wireChronoHelpers } from "./forms-chrono.js";
-import { quantityNameHtml, wireMeasurementRow, collectMeasurements, finalResultRowHtml } from "./forms.js";
+import { quantityNameHtml, wireMeasurementRow, collectMeasurements, finalResultRowHtml, applyFormResultFormat } from "./forms.js";
 
 export const SERIES_INITIAL_ROWS = 3;
 
@@ -160,7 +160,10 @@ function previewBody(measurements) {
   };
 }
 
+let regressionPreviewRequest = 0;
+
 async function updateRegressionPreview() {
+  const request = ++regressionPreviewRequest;
   const container = measurementFields.querySelector(".series-preview");
   if (!container) return;
   const measurements = collectMeasurements();
@@ -170,18 +173,20 @@ async function updateRegressionPreview() {
   }
   try {
     const full = await postJson(previewUrl("analyze-preview"), previewBody(measurements));
+    if (request !== regressionPreviewRequest) return;
+    const { regressionMarkup, scatterMarkup, derivedBlockMarkup } = await import("./analysis.js");
+    if (request !== regressionPreviewRequest) return;
     setDisplaySymbols(state.practiceForm?.definition?.display_symbols);
+    applyFormResultFormat();
     const analysis = analysisSections(full)
       .map((s) => s.analysis)
       .find((a) => a.regression || a.scatters?.length) ?? full;
     if (analysis.regression) {
-      const { regressionMarkup } = await import("./analysis.js");
-      container.innerHTML = `<h4>Vista previa del ajuste</h4>${regressionMarkup(analysis.regression)}`;
+      container.innerHTML = `<h4>Vista previa del ajuste</h4>${regressionMarkup(analysis.regression, analysis)}`;
       return;
     }
     const scatters = analysis.scatters ?? [];
     if (scatters.length) {
-      const { scatterMarkup, derivedBlockMarkup } = await import("./analysis.js");
       const blocks = scatters
         .map((s) => {
           const heading = scatters.length > 1
@@ -191,12 +196,13 @@ async function updateRegressionPreview() {
         })
         .join("");
       const title = scatters.length > 1 ? "Vista previa de las curvas" : "Vista previa de la curva";
-      const derivedHtml = canReview(state.user) ? derivedBlockMarkup(analysis.derived ?? []) : "";
+      const derivedHtml = canReview(state.user) ? derivedBlockMarkup(analysis.derived ?? [], undefined, analysis) : "";
       container.innerHTML = `<h4>${title}</h4>${blocks}${derivedHtml}`;
     } else {
       container.innerHTML = "";
     }
   } catch (error) {
+    if (request !== regressionPreviewRequest) return;
     const stale = error.message?.includes("recargá");
     container.innerHTML = `<p class="submission-meta">${stale ? escapeHtml(error.message) : "No se pudo calcular la vista previa con los datos actuales."}</p>`;
   }
@@ -262,7 +268,7 @@ function sharedRowHtml(q) {
   if (q.is_given) {
     const uField = !hasUncertainty(q)
       ? ""
-      : `<label>Incertidumbre U (expandida)
+      : `<label>Incertidumbre ${uLabel({ k: q.given_k })}
             <div class="replica-input-wrap"><input class="measure-given-u" type="number" step="any" min="0" placeholder="U" />${unitSelectHtml(quantityUnits(q))}</div>
           </label>`;
     return `

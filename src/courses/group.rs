@@ -10,7 +10,7 @@ pub struct LabGroup {
     pub id: String,
     pub course_id: String,
     pub name: String,
-    pub table_count: i64,
+    pub subgroup_count: i64,
     pub group_type: String,
 }
 
@@ -18,22 +18,24 @@ pub struct LabGroup {
 pub struct GroupSummary {
     pub id: String,
     pub name: String,
-    pub table_count: i64,
+    pub subgroup_count: i64,
     pub group_type: String,
     pub members: Vec<AuthUser>,
+    pub subgroup_names: std::collections::HashMap<i64, String>,
+    pub member_subgroups: std::collections::HashMap<String, i64>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct CreateGroup {
     pub name: String,
-    pub table_count: Option<i64>,
+    pub subgroup_count: Option<i64>,
     pub group_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateGroup {
     pub name: String,
-    pub table_count: i64,
+    pub subgroup_count: i64,
     pub group_type: String,
 }
 
@@ -52,35 +54,38 @@ pub async fn create_group(
     course_id: &str,
     input: CreateGroup,
 ) -> anyhow::Result<LabGroup> {
-    let mut conn = pool.acquire().await?;
-    insert_group(&mut conn, course_id, input).await
+    let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_course_open(&mut tx, course_id).await?;
+    let group = insert_group(&mut tx, course_id, input).await?;
+    tx.commit().await?;
+    Ok(group)
 }
 
-async fn insert_group(
+pub(crate) async fn insert_group(
     conn: &mut sqlx::SqliteConnection,
     course_id: &str,
     input: CreateGroup,
 ) -> anyhow::Result<LabGroup> {
     let id = Uuid::new_v4().to_string();
-    let table_count = input.table_count.unwrap_or(4).clamp(1, 24);
+    let subgroup_count = input.subgroup_count.unwrap_or(4).clamp(1, 24);
     let group_type = normalize_group_type(input.group_type.as_deref());
     sqlx::query(
         r#"
-        INSERT INTO lab_groups (id, course_id, name, table_count, group_type, created_at)
+        INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at)
         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
         "#,
     )
     .bind(&id)
     .bind(course_id)
     .bind(input.name.trim())
-    .bind(table_count)
+    .bind(subgroup_count)
     .bind(group_type)
     .bind(Utc::now())
     .execute(&mut *conn)
     .await?;
 
     Ok(sqlx::query_as::<_, LabGroup>(
-        "SELECT id, course_id, name, table_count, group_type FROM lab_groups WHERE id = ?1",
+        "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE id = ?1",
     )
     .bind(id)
     .fetch_one(&mut *conn)
@@ -99,39 +104,85 @@ pub async fn update_group(
     group_id: &str,
     input: UpdateGroup,
 ) -> anyhow::Result<Option<LabGroup>> {
-    let course: Option<(String,)> =
-        sqlx::query_as("SELECT course_id FROM lab_groups WHERE id = ?1")
+    let subgroup_count = input.subgroup_count.clamp(1, 24);
+    let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_group_course_open(&mut tx, group_id).await?;
+    let course: Option<(String, i64)> =
+        sqlx::query_as("SELECT course_id, subgroup_count FROM lab_groups WHERE id = ?1")
             .bind(group_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
 
-    let Some((course_id,)) = course else {
+    let Some((course_id, previous_count)) = course else {
         return Ok(None);
     };
+    let renaming_general: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lab_groups WHERE id = ?1 AND name = 'General' AND name <> ?2)",
+    )
+    .bind(group_id)
+    .bind(input.name.trim())
+    .fetch_one(&mut *tx)
+    .await?;
+    if renaming_general {
+        anyhow::bail!("el grupo General no se puede renombrar");
+    }
 
     let result = sqlx::query(
         r#"
         UPDATE lab_groups
         SET name = ?2,
-            table_count = ?3,
+            subgroup_count = ?3,
             group_type = ?4
         WHERE id = ?1
         "#,
     )
     .bind(group_id)
     .bind(input.name.trim())
-    .bind(input.table_count.clamp(1, 24))
+    .bind(subgroup_count)
     .bind(normalize_group_type(Some(&input.group_type)))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
     if result.rows_affected() == 0 {
         return Ok(None);
     }
+    let blocking: Vec<(i64,)> = sqlx::query_as(
+        "SELECT DISTINCT subgroup_number FROM submissions \
+         WHERE group_id = ?1 AND subgroup_number > ?2 AND subgroup_number <= ?3 \
+         ORDER BY subgroup_number",
+    )
+    .bind(group_id)
+    .bind(subgroup_count)
+    .bind(previous_count)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !blocking.is_empty() {
+        let list = blocking
+            .iter()
+            .map(|(n,)| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        anyhow::bail!(
+            "No se puede bajar a {subgroup_count} subgrupos: hay informes en los subgrupos {list}. Movelos primero desde cada entrega."
+        );
+    }
+    for sql in [
+        "UPDATE group_members SET subgroup_number = NULL WHERE group_id = ?1 AND subgroup_number > ?2",
+        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND subgroup_number > ?2",
+        "DELETE FROM subgroup_names WHERE group_id = ?1 AND number > ?2",
+        "DELETE FROM reference_values WHERE group_id = ?1 AND subgroup_number > ?2",
+    ] {
+        sqlx::query(sql)
+            .bind(group_id)
+            .bind(subgroup_count)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
 
     Ok(Some(
         sqlx::query_as::<_, LabGroup>(
-            "SELECT id, course_id, name, table_count, group_type FROM lab_groups WHERE id = ?1 AND course_id = ?2",
+            "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE id = ?1 AND course_id = ?2",
         )
         .bind(group_id)
         .bind(course_id)
@@ -145,8 +196,95 @@ pub async fn enroll_course_member(
     course_id: &str,
     user_id: &str,
 ) -> anyhow::Result<()> {
-    let mut conn = pool.acquire().await?;
-    enroll_in_course(&mut conn, course_id, user_id).await
+    let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_course_open(&mut tx, course_id).await?;
+    enroll_in_course(&mut tx, course_id, user_id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn unenroll_course_member(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_course_open(&mut tx, course_id).await?;
+    let enrolled: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM course_members cm JOIN users u ON u.id = cm.user_id \
+         WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role = 'estudiante')",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !enrolled {
+        return Ok(false);
+    }
+    let (has_work,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM submissions s \
+                        LEFT JOIN lab_groups g ON g.id = s.group_id \
+                        LEFT JOIN report_members rm ON rm.submission_id = s.id AND rm.user_id = ?2 \
+                        WHERE COALESCE(s.course_id, g.course_id) = ?1 \
+                        AND (s.submitted_by_user_id = ?2 OR rm.status <> 'pending')) \
+             OR EXISTS (SELECT 1 FROM grade_scores gs JOIN grade_components gc ON gc.id = gs.component_id \
+                        WHERE gc.course_id = ?1 AND gs.student_id = ?2)",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_work {
+        anyhow::bail!("Tiene entregas o notas en el curso: no se puede dar de baja.");
+    }
+    sqlx::query("DELETE FROM course_members WHERE course_id = ?1 AND user_id = ?2")
+        .bind(course_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    let groups: Vec<String> = sqlx::query_scalar(
+        "SELECT g.id FROM lab_groups g JOIN group_members gm ON gm.group_id = g.id \
+         WHERE g.course_id = ?1 AND gm.user_id = ?2",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for group in groups {
+        leave_group(&mut tx, &group, user_id, false).await?;
+    }
+    for sql in [
+        "DELETE FROM report_members WHERE user_id = ?2 AND status = 'pending' \
+         AND submission_id IN (SELECT s.id FROM submissions s \
+                               LEFT JOIN lab_groups g ON g.id = s.group_id \
+                               WHERE COALESCE(s.course_id, g.course_id) = ?1)",
+        "DELETE FROM practice_subgroup_assignments WHERE course_id = ?1 AND user_id = ?2",
+        "UPDATE users SET default_group_id = NULL WHERE id = ?2 \
+         AND default_group_id IN (SELECT id FROM lab_groups WHERE course_id = ?1)",
+    ] {
+        sqlx::query(sql)
+            .bind(course_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+pub(crate) async fn is_unenrolled_student(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role = 'estudiante' \
+         AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2))",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 pub(crate) async fn enroll_in_course(
@@ -175,30 +313,117 @@ pub(crate) async fn enroll_in_course(
         .await?;
     }
 
-    let default_group_id = ensure_default_group(&mut *conn, course_id).await?;
-    sqlx::query(
-        r#"
-        INSERT INTO group_members (group_id, user_id, created_at)
-        VALUES (?1, ?2, ?3)
-        ON CONFLICT(group_id, user_id) DO NOTHING
-        "#,
+    settle_general(conn, course_id, user_id).await
+}
+
+async fn settle_general(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let (enrolled, in_other): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2), \
+         EXISTS (SELECT 1 FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
+                 WHERE g.course_id = ?1 AND gm.user_id = ?2 AND g.name <> 'General')",
     )
-    .bind(default_group_id)
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !enrolled {
+        return Ok(());
+    }
+    if in_other {
+        let general: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM lab_groups WHERE course_id = ?1 AND name = 'General'",
+        )
+        .bind(course_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(general) = general {
+            leave_group(conn, &general, user_id, true).await?;
+        }
+    } else {
+        let general = ensure_default_group(&mut *conn, course_id).await?;
+        insert_member(conn, &general, user_id).await?;
+    }
+    Ok(())
+}
+
+async fn insert_member(
+    conn: &mut sqlx::SqliteConnection,
+    group_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO group_members (group_id, user_id, created_at) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(group_id, user_id) DO NOTHING",
+    )
+    .bind(group_id)
     .bind(user_id)
     .bind(Utc::now())
     .execute(&mut *conn)
     .await?;
-
     Ok(())
 }
 
-async fn ensure_default_group(
+async fn course_of(conn: &mut sqlx::SqliteConnection, group_id: &str) -> anyhow::Result<String> {
+    Ok(
+        sqlx::query_scalar("SELECT course_id FROM lab_groups WHERE id = ?1")
+            .bind(group_id)
+            .fetch_one(&mut *conn)
+            .await?,
+    )
+}
+
+pub(crate) async fn join_group(
+    conn: &mut sqlx::SqliteConnection,
+    group_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    insert_member(conn, group_id, user_id).await?;
+    let course_id = course_of(conn, group_id).await?;
+    settle_general(conn, &course_id, user_id).await
+}
+
+async fn leave_group(
+    conn: &mut sqlx::SqliteConnection,
+    group_id: &str,
+    user_id: &str,
+    keep_report_pins: bool,
+) -> anyhow::Result<bool> {
+    let removed = sqlx::query("DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2")
+        .bind(group_id)
+        .bind(user_id)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected()
+        > 0;
+    for sql in [
+        "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND user_id = ?2 \
+         AND (?3 = 0 OR report_id IS NULL OR report_id IN \
+              (SELECT submission_id FROM report_members WHERE user_id = ?2 AND status = 'pending'))",
+        "UPDATE users SET default_group_id = NULL WHERE default_group_id = ?1 AND id = ?2",
+        "DELETE FROM report_members WHERE user_id = ?2 AND status = 'pending' \
+         AND submission_id IN (SELECT id FROM submissions WHERE group_id = ?1)",
+    ] {
+        sqlx::query(sql)
+            .bind(group_id)
+            .bind(user_id)
+            .bind(keep_report_pins)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(removed)
+}
+
+pub(crate) async fn ensure_default_group(
     conn: &mut sqlx::SqliteConnection,
     course_id: &str,
 ) -> anyhow::Result<String> {
     let existing = sqlx::query_as::<_, LabGroup>(
         r#"
-        SELECT id, course_id, name, table_count, group_type
+        SELECT id, course_id, name, subgroup_count, group_type
         FROM lab_groups
         WHERE course_id = ?1 AND name = 'General'
         LIMIT 1
@@ -217,7 +442,7 @@ async fn ensure_default_group(
         course_id,
         CreateGroup {
             name: "General".into(),
-            table_count: Some(4),
+            subgroup_count: Some(4),
             group_type: Some("regular".into()),
         },
     )
@@ -230,30 +455,43 @@ pub async fn add_group_member(
     group_id: &str,
     input: AddGroupMember,
 ) -> anyhow::Result<Option<()>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_group_course_open(&mut tx, group_id).await?;
     let user = sqlx::query_as::<_, (String,)>(
-        "SELECT id FROM users WHERE id = ?1 AND role = 'estudiante'",
+        r#"
+        SELECT u.id
+        FROM users u
+        JOIN lab_groups g ON g.id = ?2
+        JOIN course_members cm ON cm.course_id = g.course_id AND cm.user_id = u.id
+        WHERE u.id = ?1 AND u.role = 'estudiante'
+        "#,
     )
     .bind(input.user_id)
-    .fetch_optional(pool)
+    .bind(group_id)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some((user_id,)) = user else {
         return Ok(None);
     };
 
-    sqlx::query(
-        r#"
-        INSERT INTO group_members (group_id, user_id, created_at)
-        VALUES (?1, ?2, ?3)
-        ON CONFLICT(group_id, user_id) DO NOTHING
-        "#,
+    let grouped_into_general: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lab_groups t \
+         JOIN group_members gm ON gm.user_id = ?2 \
+         JOIN lab_groups g ON g.id = gm.group_id AND g.course_id = t.course_id \
+         WHERE t.id = ?1 AND t.name = 'General' AND g.name <> 'General')",
     )
     .bind(group_id)
-    .bind(user_id)
-    .bind(Utc::now())
-    .execute(pool)
+    .bind(&user_id)
+    .fetch_one(&mut *tx)
     .await?;
-
+    if grouped_into_general {
+        anyhow::bail!(
+            "ya está en otro grupo del curso: General es solo para quienes no tienen grupo"
+        );
+    }
+    join_group(&mut tx, group_id, &user_id).await?;
+    tx.commit().await?;
     Ok(Some(()))
 }
 
@@ -262,18 +500,26 @@ pub async fn remove_group_member(
     group_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
-    let result = sqlx::query(
-        r#"
-        DELETE FROM group_members
-        WHERE group_id = ?1 AND user_id = ?2
-        "#,
+    let mut tx = crate::db::begin_write(pool).await?;
+    super::ensure_group_course_open(&mut tx, group_id).await?;
+    let general: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lab_groups WHERE id = ?1 AND name = 'General')",
     )
     .bind(group_id)
-    .bind(user_id)
-    .execute(pool)
+    .fetch_one(&mut *tx)
     .await?;
-
-    Ok(result.rows_affected() > 0)
+    if general {
+        anyhow::bail!(
+            "General es el grupo de quienes no tienen otro: para sacarlo de ahí, sumalo a otro grupo"
+        );
+    }
+    let removed = leave_group(&mut tx, group_id, user_id, false).await?;
+    if removed {
+        let course_id = course_of(&mut tx, group_id).await?;
+        settle_general(&mut tx, &course_id, user_id).await?;
+    }
+    tx.commit().await?;
+    Ok(removed)
 }
 
 pub async fn groups_for_course(
@@ -281,17 +527,40 @@ pub async fn groups_for_course(
     course_id: &str,
 ) -> anyhow::Result<Vec<GroupSummary>> {
     let groups = sqlx::query_as::<_, LabGroup>(
-        "SELECT id, course_id, name, table_count, group_type FROM lab_groups WHERE course_id = ?1 ORDER BY name",
+        "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE course_id = ?1 ORDER BY name",
     )
     .bind(course_id)
     .fetch_all(pool)
     .await?;
+    let names: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT sn.group_id, sn.number, sn.name FROM subgroup_names sn \
+         JOIN lab_groups g ON g.id = sn.group_id WHERE g.course_id = ?1",
+    )
+    .bind(course_id)
+    .fetch_all(pool)
+    .await?;
+    let mut names_by_group: std::collections::HashMap<
+        String,
+        std::collections::HashMap<i64, String>,
+    > = std::collections::HashMap::new();
+    for (group_id, number, name) in names {
+        names_by_group
+            .entry(group_id)
+            .or_default()
+            .insert(number, name);
+    }
 
     let mut summaries = Vec::with_capacity(groups.len());
     for group in groups {
-        let members = sqlx::query_as::<_, AuthUser>(
+        #[derive(FromRow)]
+        struct MemberRow {
+            #[sqlx(flatten)]
+            user: AuthUser,
+            subgroup_number: Option<i64>,
+        }
+        let rows = sqlx::query_as::<_, MemberRow>(
             r#"
-            SELECT u.id, u.username, u.email, u.display_name, u.role
+            SELECT u.id, u.username, u.email, u.display_name, u.role, gm.subgroup_number
             FROM group_members gm
             JOIN users u ON u.id = gm.user_id
             WHERE gm.group_id = ?1
@@ -301,13 +570,21 @@ pub async fn groups_for_course(
         .bind(&group.id)
         .fetch_all(pool)
         .await?;
+        let member_subgroups = rows
+            .iter()
+            .filter_map(|row| Some((row.user.id.clone(), row.subgroup_number?)))
+            .collect();
+        let members = rows.into_iter().map(|row| row.user).collect();
+        let subgroup_names = names_by_group.remove(&group.id).unwrap_or_default();
 
         summaries.push(GroupSummary {
             id: group.id,
             name: group.name,
-            table_count: group.table_count,
+            subgroup_count: group.subgroup_count,
             group_type: group.group_type,
             members,
+            subgroup_names,
+            member_subgroups,
         });
     }
 

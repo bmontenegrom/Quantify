@@ -5,6 +5,7 @@
       "formula": "1/(2*pi*math::sqrt(L*(C1+C2)))",
       "has_uncertainty": true,
       "name": "Frecuencia de pasaje teorica",
+      "nu": null,
       "symbol": "fpasaje",
       "u": 60.90117035771163,
       "u_expanded": 121.80234071542326,
@@ -15,6 +16,7 @@
       "formula": "1/(2*pi*math::sqrt(L*C2))",
       "has_uncertainty": true,
       "name": "Frecuencia de bloqueo teorica",
+      "nu": null,
       "symbol": "fbloqueo",
       "u": 120.26270495730273,
       "u_expanded": 240.52540991460546,
@@ -25,6 +27,14 @@
   "intermediates": [
     {
       "name": "Frecuencia angular",
+      "nu": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
       "symbol": "omega",
       "u": [
         0.0,
@@ -54,6 +64,14 @@
     },
     {
       "name": "Razon de amplitud VR/Vg",
+      "nu": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
       "symbol": "razon",
       "u": [
         0.0,
@@ -83,6 +101,14 @@
     },
     {
       "name": "Desfasaje",
+      "nu": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
       "symbol": "phi",
       "u": [
         0.0,
@@ -118,6 +144,7 @@
       "result": {
         "mean": 99.8,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 0.5992,
@@ -135,6 +162,7 @@
       "result": {
         "mean": 1.01e-7,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 2.07e-9,
@@ -152,6 +180,7 @@
       "result": {
         "mean": 4.68e-8,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 9.860000000000001e-10,
@@ -169,6 +198,7 @@
       "result": {
         "mean": 4234.0,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 21.17,
@@ -186,6 +216,7 @@
       "result": {
         "mean": 7194.0,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 35.97,
@@ -203,6 +234,7 @@
       "result": {
         "mean": 0.01,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 0.00025,

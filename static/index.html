@@ -12,8 +12,8 @@
         <p class="eyebrow">Laboratorio de fisica</p>
         <h1>Quantify</h1>
         <label>
-          Email
-          <input name="email" type="email" required autocomplete="username" placeholder="correo@ejemplo.com" />
+          Email o cédula
+          <input name="email" type="text" required autocomplete="username" placeholder="correo@ejemplo.com o 1.234.567-8" />
         </label>
         <label>
           Contrasena
@@ -21,6 +21,26 @@
         </label>
         <button type="submit">Entrar</button>
         <span id="login-status" role="status"></span>
+      </form>
+      <form id="first-login-form" class="login-card hidden">
+        <p class="eyebrow">Primer ingreso</p>
+        <h1>Elegí tu clave</h1>
+        <p class="submission-meta">Entraste con tu cédula. Elegí una clave nueva y cargá tu email para seguir.</p>
+        <label>
+          Email
+          <input name="email" type="email" required autocomplete="email" />
+        </label>
+        <label>
+          Clave nueva
+          <input name="new_password" type="password" required minlength="8" autocomplete="new-password" />
+        </label>
+        <label>
+          Repetir clave
+          <input name="repeat" type="password" required minlength="8" autocomplete="new-password" />
+        </label>
+        <button type="submit">Guardar y entrar</button>
+        <button type="button" id="first-login-logout" class="back-link">Salir y entrar con otra cuenta</button>
+        <span id="first-login-status" role="status"></span>
       </form>
     </section>
 
@@ -48,9 +68,9 @@
         <button class="tab teacher-only" data-view="students">Estudiantes</button>
         <button class="tab teacher-only" data-view="groups">Grupos</button>
         <button class="tab teacher-only" data-view="courses">Cursos</button>
-        <button class="tab teacher-only" data-view="users">Usuarios</button>
-        <button class="tab teacher-only" data-view="practices">Prácticas</button>
-        <button class="tab teacher-only" data-view="instruments">Instrumentos</button>
+        <button class="tab teacher-only manager-only" data-view="users">Usuarios</button>
+        <button class="tab teacher-only manager-only" data-view="practices">Prácticas</button>
+        <button class="tab teacher-only manager-only" data-view="instruments">Instrumentos</button>
 
         <button class="tab" data-view="account">Datos</button>
       </nav>
@@ -82,8 +102,8 @@
               <select name="group_id" id="group-select" required></select>
             </label>
             <label>
-              Mesa
-              <select name="table_number" id="table-select" required></select>
+              Subgrupo
+              <select name="subgroup_number" id="subgroup-select" required></select>
             </label>
           </div>
 
@@ -122,8 +142,8 @@
               <label>Grupo
                 <select id="submission-filter-group"><option value="">Todos</option></select>
               </label>
-              <label>Mesa
-                <select id="submission-filter-table"><option value="">Todas</option></select>
+              <label>Subgrupo
+                <select id="submission-filter-subgroup"><option value="">Todos</option></select>
               </label>
             </div>
             <button id="refresh-submissions" type="button">Actualizar</button>
@@ -140,7 +160,7 @@
           <p>Define componentes evaluables y carga puntajes por estudiante.</p>
         </div>
 
-        <section class="panel">
+        <section class="panel manager-only">
           <h3>Nuevo componente</h3>
           <form id="grade-component-form" class="grade-component-form">
             <label>
@@ -206,7 +226,7 @@
           <p>Administra cada grupo desde una ficha con nombre, curso y estudiantes asignados.</p>
         </div>
 
-        <section id="group-workspace" class="panel hidden"></section>
+        <section id="group-workspace" class="panel hidden" data-course-scope></section>
 
         <section class="panel catalog-panel">
           <div class="list-head">
@@ -222,13 +242,36 @@
           <p>Administra cada curso desde una ficha con grupos, subgrupos y practicas habilitadas.</p>
         </div>
 
-        <section id="course-workspace" class="panel hidden"></section>
+        <section id="course-workspace" class="panel hidden" data-course-scope></section>
+
+        <section id="institute-panel" class="panel hidden"></section>
 
         <section class="panel catalog-panel">
           <div class="list-head">
             <h3>Directorio de cursos</h3>
             <span id="admin-status" class="submission-meta"></span>
           </div>
+          <details id="course-create-panel" class="add-panel hidden">
+            <summary>Nuevo curso</summary>
+            <p class="submission-meta">Después de crearlo, asignale el personal docente desde la ficha del curso.</p>
+            <form id="course-create-form" class="detail-form detail-form-grid">
+              <label id="course-institute-field">
+                Instituto
+                <select name="institute_id"></select>
+              </label>
+              <label>
+                Nombre
+                <input name="name" required placeholder="Física 103" />
+              </label>
+              <label>
+                Período
+                <input name="term" required placeholder="2027" />
+              </label>
+              <div class="detail-actions">
+                <button type="submit">Crear curso</button>
+              </div>
+            </form>
+          </details>
           <div id="course-catalog" class="course-catalog"></div>
         </section>
       </section>
@@ -254,8 +297,6 @@
               Rol
               <select name="role" required>
                 <option value="estudiante">estudiante</option>
-                <option value="docente">docente</option>
-                <option value="admin">admin</option>
               </select>
             </label>
             <label>
@@ -344,10 +385,14 @@
                 </select>
               </label>
               <label class="student-only hidden">
-                Mesa por defecto
-                <select name="default_table_number" id="account-default-table">
-                  <option value="">— sin mesa —</option>
+                Subgrupo por defecto
+                <select name="default_subgroup_number" id="account-default-subgroup">
+                  <option value="">— sin subgrupo —</option>
                 </select>
+              </label>
+              <label class="student-only hidden">
+                Nombre del subgrupo
+                <input name="subgroup_name" id="account-subgroup-name" maxlength="40" placeholder="Opcional, p. ej. Los Ohmios" disabled />
               </label>
               <div class="detail-actions">
                 <button type="submit">Guardar cambios</button>

@@ -12,6 +12,7 @@ export const ARTIFACTS = join(ROOT, "tests", "e2e", "artifacts");
 
 export const STUDENT = { email: "estudiante@quantify.local", password: "estudiante123" };
 export const TEACHER = { email: "docente@quantify.local", password: "docente123" };
+export const ADMIN = { email: "admin@quantify.local", password: "admin123" };
 
 let currentStep = "(inicio)";
 
@@ -83,6 +84,29 @@ export async function apiPost(page, url, body) {
     },
     { url, body },
   );
+}
+
+export async function addStudentToSecondGroup(login) {
+  const { page, context } = await login(ADMIN, "admin");
+  const group = await apiPost(page, "/api/academic/courses/fisica-experimental-i-2026/groups", { name: "Grupo 2" });
+  const student = await page.evaluate(async (email) => {
+    const academic = await (await fetch("/api/academic/context")).json();
+    return academic.students.find((s) => s.email === email).id;
+  }, STUDENT.email);
+  await apiPost(page, `/api/academic/groups/${group.id}/members`, { user_id: student });
+  await context.close();
+  return group.id;
+}
+
+export async function cancelDemoSubmission(page, practiceId) {
+  await page.evaluate(async (practiceId) => {
+    const me = await (await fetch("/api/auth/me")).json();
+    const mine = await (await fetch("/api/submissions")).json();
+    for (const s of mine.filter((item) => item.practice_id === practiceId)) {
+      const r = await fetch(`/api/submissions/${s.id}`, { method: "DELETE", headers: { "x-csrf-token": me.csrf_token } });
+      if (!r.ok) throw new Error(`no se pudo cancelar la entrega de demo: ${await r.text()}`);
+    }
+  }, practiceId);
 }
 
 export async function waitForDraft(page, expected) {

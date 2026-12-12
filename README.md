@@ -43,21 +43,69 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   apreciación o fabricante) y calibración; exportable e importable.
 
 **Incertidumbres**
-- Tipo A (`s/√n`), tipo B según la escala del instrumento, combinada y expandida (`k = 2`).
+- Tipo A (`s/√n`), tipo B según la escala del instrumento, combinada y expandida con un factor de
+  cobertura k configurable por práctica y por parte (1 a 4, `k = 2` por defecto) o con la t de
+  Student a un nivel de confianza (68,27, 90, 95, 95,45 o 99 %), donde cada resultado se expande
+  con sus propios grados de libertad efectivos (ν_eff truncado al entero inferior, como la GUM) y todos ven `U (t, 95 %)` y `ν` junto a cada U (si ν
+  queda indefinido, U se expande con k = 2; cuando la causa es el ajuste, por ejemplo una regresión
+  con 2 puntos, un aviso lo dice);
+  cada dato de cátedra con U declara el k con el que se dio.
 - Propagación analítica con números duales (derivadas exactas, sin diferencias finitas), con las
   correlaciones como fuentes compartidas: una magnitud que entra por varios caminos cuenta una vez.
+- Grados de libertad efectivos (Welch–Satterthwaite) de cada resultado con U: tipo A `n − 1`, tipo B
+  y datos de cátedra ∞, pendiente y ordenada del ajuste `n − 2`. El docente ve la columna ν y
+  `ν_eff` junto a cada U; U no cambia.
 - U de los mensurandos, de las intermedias y derivadas por punto (tabla "Por corrida") y de los
   agregados; las intermedias por réplica respetan que las lecturas de una réplica se tomaron juntas.
 - Regresión lineal con pendiente, ordenada, sus incertidumbres y R²; interpolación inversa con la U
   de la recta; barras de error en el gráfico; las magnitudes compartidas de los ejes se suman a la U
   de la recta (el panel muestra la U del ajuste y la total).
+- Regresión ponderada (opcional, por práctica o por parte; «Ajuste» en el editor): pesos
+  `1/u(y)²` con la incertidumbre propia de cada punto en el eje y (ISO/TS 28037 §6); x se toma
+  exacta. u de pendiente y ordenada salen solo de los pesos, ν por Welch–Satterthwaite (∞ si todo
+  es tipo B, también con 2 puntos) y, con más de 2 puntos, χ² con n − 2 grados de libertad: si
+  supera el cuantil 1 − α (α de la práctica) aparece un aviso, U no cambia. Las magnitudes
+  compartidas y los datos de cátedra por punto no entran en los pesos ni en χ²: se suman a la U
+  total como en el ajuste común; las barras de error del gráfico sí las incluyen. Una magnitud
+  medida en los dos ejes entra entera en u(y). Si algún punto no tiene u(y) utilizable (falta, es
+  0 o no es finita) se usa el ajuste común con un aviso. La opción solo se borra al
+  cambiar a mano el tipo de análisis de ese nivel (la práctica sin partes, o la parte) fuera de
+  regresión lineal; cualquier otra edición la conserva y se ignora mientras no haya regresión.
+- Expresión del resultado por curso: cifras significativas de U (1, 2 o automático: 2 si empieza
+  con 1 o 2) y notación (automática, decimal o científica); el valor se redondea a los decimales
+  de U.
 - Avisos cuando una U no se puede calcular o cae en un quiebre de la fórmula.
 
 **Curso y revisión**
-- Cursos, grupos, mesas, estudiantes y prácticas habilitadas por curso; roles de admin, docente y
-  estudiante.
+- Cursos, grupos, subgrupos (con nombre opcional, que ponen sus integrantes o el docente; el docente los asigna en un tablero por grupo, con arrastrar, "Repartir" y excepciones por práctica), estudiantes y prácticas habilitadas por curso.
+- Mover un informe a otro grupo o subgrupo desde la entrega: sus integrantes se mueven con él para esa práctica y se invita al subgrupo de destino. Un estudiante que ya entregó una práctica queda en el subgrupo de ese informe aunque el docente le cambie el habitual. Cada estudiante integra un solo informe por práctica en el curso.
+- Roles admin, docente y estudiante.
+- Importación de inscriptos desde el ODS de bedelía: vista previa (cuentas nuevas, alumnos que ya
+  tienen cuenta, avisos y errores) y confirmación; cada horario es un grupo y reimportar no duplica.
+  Los alumnos nuevos entran con su cédula como usuario y clave, y en el primer ingreso eligen su
+  clave y cargan su email. Se puede entrar con email o con cédula.
+- Institutos o cátedras: cada curso y cada práctica pertenecen a un instituto. El admin crea los
+  institutos y nombra a quién los administra; quien administra un instituto crea sus cursos, suma
+  docentes al instituto y administra todos sus cursos. El catálogo de prácticas es por instituto
+  (las plantillas de la biblioteca y exportar/importar sirven para compartirlas).
+- Personal docente por curso: cada curso tiene sus docentes, elegidos entre los del instituto, y en
+  cada uno el admin o quien administra el instituto marca quién lo administra (estructura del curso
+  y prácticas) y quién es docente común (revisión, notas y grupos). Un docente solo ve los cursos
+  donde está asignado, y puede administrar uno y ser docente común en otro.
+- Duplicar un curso (el admin o quien administra su instituto), incluso archivado, con otro nombre
+  y periodo: copia grupos, prácticas, instrumentos, personal y valores de referencia (salvo los de
+  resultados borrados), sin alumnos, entregas ni notas.
 - Revisión docente de cada entrega; el docente puede habilitar que el alumno vea el cálculo
-  automático y compare sus propios resultados, con una tolerancia por mensurando.
+  automático y compare sus propios resultados, con una tolerancia por mensurando para el valor y
+  otra para U.
+- Pruebas de compatibilidad en "medido vs teórico": t = Δ/√(u₁² + u₂²) con incertidumbres estándar
+  y ν de Welch–Satterthwaite, contra la t de Student a la significación de la práctica (1, 5 o 10 %),
+  a dos colas o a una (medido mayor o menor que el teórico, por resultado); solo el docente ve el
+  veredicto.
+- Valores de referencia por resultado en cada práctica del curso, para el curso, un grupo o un
+  subgrupo (vale el más específico), con U y k: la entrega muestra el apartamiento % y la prueba
+  de compatibilidad del resultado de la app y del cargado por el alumno. El alumno la ve si el
+  docente activa «Mostrar al alumno» y habilita los resultados de su entrega.
 - Notas por curso: preguntas, informes y parciales, con normalización a un total.
 
 ## Stack
@@ -136,7 +184,7 @@ El script borra la base (`data\quantify.db*`) y los uploads (`data\uploads`), re
 
 La carga es **por formulario**, no por archivo. En la pestaña **Entregas** el estudiante:
 
-1. Elige **Curso → Grupo → Práctica → Mesa**.
+1. Elige **Curso → Grupo → Práctica → Subgrupo**.
 2. Aparecen los campos de la práctica según su tipo de análisis:
 
    **Prácticas estadísticas** — un bloque por magnitud. Cada bloque tiene una o más filas de
@@ -342,12 +390,12 @@ El sistema guarda las entregas contra entidades reales: **cursos**, **grupos de 
 Para desarrollo se siembra automáticamente:
 
 - Curso: `Física Experimental I` (2026)
-- Grupo: `Grupo 1` (4 mesas)
+- Grupo: `Grupo 1` (4 subgrupos)
 - Estudiante: `estudiante@quantify.local`, inscripto en el curso y el grupo
 - Prácticas habilitadas: las de la tabla anterior
 
 El docente o admin administra todo esto desde las pestañas **Cursos**, **Grupos**, **Estudiantes** y
-**Usuarios**: crear usuarios, asignar estudiantes a grupos, asignar mesas por práctica y resetear
+**Usuarios**: crear usuarios, asignar estudiantes a grupos, asignar subgrupos por práctica y resetear
 contraseñas. El login es el email (único en la base, pensado para sumar notificaciones por correo
 más adelante). Cada usuario puede cambiar su propia contraseña desde la pestaña **Cuenta**.
 
@@ -413,8 +461,8 @@ Los datos persistentes quedan en `./data`. Ver `deploy/ubuntu.md` para más deta
 - **Auth**: `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/profile`,
   `POST /auth/password`
 - **Usuarios**: `GET/POST /users`, `POST /users/{id}`, `POST /users/{id}/password`
-- **Académico**: `GET /academic/context`; CRUD de cursos, grupos, subgrupos, miembros, prácticas
-  habilitadas y mesas (`/academic/courses…`, `/academic/groups…`)
+- **Académico**: `GET /academic/context`; CRUD de cursos, grupos, miembros, prácticas
+  habilitadas y subgrupos (`/academic/courses…`, `/academic/groups…`)
 - **Notas**: `GET /grades`, `POST /grades/components`, `POST /grades/scores`
 - **Prácticas**: `GET /practices`, `GET /practices/{id}/definition`, y edición de
   `analysis-kind`, `regression-formulas`, `quantities` y `results`

@@ -8,7 +8,7 @@ use super::{
 use crate::analysis;
 use crate::db::{InstrumentScale, PracticeQuantity, PracticeResult};
 use crate::practices::{PracticeAggregate, PracticeIntermediate, PracticePointResult};
-use crate::uncertainty::{self, BModel, ScaleSpec};
+use crate::uncertainty::{self, BModel, Coverage, ScaleSpec};
 use evalexpr::Node;
 use std::collections::HashMap;
 
@@ -113,14 +113,53 @@ fn endpoint_of(symbol: &str) -> Option<(&str, &'static str)> {
         .find_map(|suffix| Some((symbol.strip_suffix(suffix)?, suffix)))
 }
 
-type PointUs<'a> = HashMap<&'a str, Vec<(f64, f64)>>;
+type PointUs<'a> = HashMap<&'a str, Vec<(f64, f64, f64)>>;
 
-fn u_at(point_us: &PointUs, symbol: &str, i: usize) -> (f64, f64) {
+fn u_at(point_us: &PointUs, symbol: &str, i: usize) -> (f64, f64, f64) {
     point_us
         .get(symbol)
         .and_then(|v| v.get(i).or_else(|| v.last()))
         .copied()
-        .unwrap_or((f64::NAN, f64::NAN))
+        .unwrap_or((f64::NAN, f64::NAN, f64::INFINITY))
+}
+
+fn expanded_quietly(coverage: Coverage, u: f64, nu: f64) -> f64 {
+    uncertainty::expand(u, coverage.factor(nu).unwrap_or(uncertainty::DEFAULT_K))
+}
+
+fn expanded(
+    coverage: Coverage,
+    (u, nu): (f64, f64),
+    fit_undefined: bool,
+    symbol: &str,
+    warnings: &mut Vec<String>,
+) -> f64 {
+    let factor = coverage.factor(nu);
+    if fit_undefined && factor.is_none() && u.is_finite() && u > 0.0 {
+        let w = format!("{symbol}{T_FALLBACK}");
+        if !warnings.contains(&w) {
+            warnings.push(w);
+        }
+    }
+    uncertainty::expand(u, factor.unwrap_or(uncertainty::DEFAULT_K))
+}
+
+const T_FALLBACK: &str = ": sin grados de libertad para t, U con k = 2.";
+
+fn merge_t_fallback_warnings(warnings: &mut Vec<String>) {
+    let Some(at) = warnings.iter().position(|w| w.ends_with(T_FALLBACK)) else {
+        return;
+    };
+    let symbols: Vec<&str> = warnings
+        .iter()
+        .filter_map(|w| w.strip_suffix(T_FALLBACK))
+        .collect();
+    let merged = format!(
+        "Sin grados de libertad para t ({}): U con k = 2.",
+        symbols.join(", ")
+    );
+    warnings.retain(|w| !w.ends_with(T_FALLBACK));
+    warnings.insert(at, merged);
 }
 
 fn point_uncertainties<'a>(
@@ -145,7 +184,7 @@ fn point_uncertainties<'a>(
                 ));
                 out.insert(
                     q.symbol.as_str(),
-                    vec![(f64::NAN, f64::NAN); replicas.len().max(1)],
+                    vec![(f64::NAN, f64::NAN, f64::INFINITY); replicas.len().max(1)],
                 );
                 continue;
             }
@@ -153,10 +192,10 @@ fn point_uncertainties<'a>(
         let per_point = replicas
             .iter()
             .map(|values| match &type_b {
-                Some(type_b) => uncertainty::measured_with(values, type_b),
-                None => uncertainty::measured_quantity(values, None),
+                Some(type_b) => uncertainty::measured_with(values, uncertainty::DEFAULT_K, type_b),
+                None => uncertainty::measured_quantity(values, None, uncertainty::DEFAULT_K),
             })
-            .map(|r| (r.u_c, r.u_b))
+            .map(|r| (r.u_c, r.u_b, r.nu))
             .collect();
         out.insert(q.symbol.as_str(), per_point);
     }
@@ -170,10 +209,11 @@ struct RunCtx<'a> {
     on_means: HashMap<&'a str, bool>,
     formulas: &'a HashMap<&'a str, &'a Node>,
     point_us: &'a PointUs<'a>,
-    us: &'a HashMap<String, f64>,
+    us: &'a Us,
     means: Option<&'a HashMap<String, f64>>,
     exact: Option<&'a HashMap<&'a str, f64>>,
-    factors: &'a [Vec<(&'a str, f64)>],
+    factors: &'a [Factor<'a>],
+    coverage: Coverage,
 }
 
 #[derive(Default)]
@@ -184,7 +224,9 @@ struct RunState<'a> {
 
 struct RunU {
     u: f64,
+    nu: f64,
     kink: bool,
+    fit_undefined: bool,
     missing: bool,
     replicas: Vec<f64>,
 }
@@ -207,7 +249,8 @@ impl<'a> RunCtx<'a> {
         compiled: &'a CompiledIntermediates<'a>,
         formulas: &'a HashMap<&'a str, &'a Node>,
         point_us: &'a PointUs<'a>,
-        us: &'a HashMap<String, f64>,
+        us: &'a Us,
+        coverage: Coverage,
     ) -> Self {
         Self {
             compiled,
@@ -223,6 +266,7 @@ impl<'a> RunCtx<'a> {
             means: None,
             exact: None,
             factors: &[],
+            coverage,
         }
     }
 
@@ -272,28 +316,45 @@ impl<'a> RunCtx<'a> {
                 .or_else(|| ctx.get(s))
                 .copied()
                 .unwrap_or(f64::NAN);
-            let (v, u) = if self.point_us.contains_key(s) {
-                let (u_c, u_b) = u_at(self.point_us, s, i);
-                (v, if varies(s) { u_b } else { u_c })
+            let (v, u, nu) = if self.point_us.contains_key(s) {
+                let (u_c, u_b, nu) = u_at(self.point_us, s, i);
+                if varies(s) {
+                    (v, u_b, f64::INFINITY)
+                } else {
+                    (v, u_c, nu)
+                }
             } else if self.per_point.contains(s) {
-                (f64::NAN, f64::NAN)
+                (f64::NAN, f64::NAN, f64::INFINITY)
             } else if let Some(&exact) = self.exact.and_then(|e| e.get(s)) {
-                (exact, 0.0)
+                (exact, 0.0, f64::INFINITY)
             } else {
-                (v, self.us.get(s).copied().unwrap_or(0.0))
+                let (u, nu) = self.us.get(s).copied().unwrap_or(NO_U);
+                (v, u, nu)
             };
             missing.set(missing.get() || !v.is_finite() || !u.is_finite());
-            (v, u)
+            (v, u, nu)
         };
         let propagated = propagate(tree, self.formulas, &leaf, self.factors);
-        let u = if per_replica {
-            uncertainty::combine(uncertainty::type_a(&replicas).2, propagated.u)
+        let (u, nu) = if per_replica {
+            let u_a = uncertainty::type_a(&replicas).2;
+            let dof = replicas.len().saturating_sub(1) as f64;
+            let parts = [(u_a, dof), (propagated.u, propagated.nu)];
+            (
+                uncertainty::combine(u_a, propagated.u),
+                if propagated.nu.is_nan() {
+                    f64::NAN
+                } else {
+                    uncertainty::welch_satterthwaite(&parts)
+                },
+            )
         } else {
-            propagated.u
+            (propagated.u, propagated.nu)
         };
         RunU {
             u,
+            nu,
             kink: propagated.kink,
+            fit_undefined: propagated.fit_undefined,
             missing: missing.get(),
             replicas,
         }
@@ -301,7 +362,7 @@ impl<'a> RunCtx<'a> {
 }
 
 struct ReplicaPoints {
-    type_a: Vec<f64>,
+    type_a: Vec<(f64, f64)>,
     varied: std::collections::HashSet<String>,
 }
 
@@ -313,7 +374,7 @@ fn per_replica_points(
     leaf_point: &HashMap<String, (&str, usize, f64)>,
     run_leaves: &HashMap<String, (usize, bool)>,
     inputs: &PointInputs,
-    leaf: &dyn Fn(&str) -> (f64, f64),
+    leaf: &dyn Fn(&str) -> (f64, f64, f64),
 ) -> ReplicaPoints {
     let (points, on_means) = replica_groups(tree, deps, leaf_point, run_leaves, inputs);
     let mut out = ReplicaPoints {
@@ -334,7 +395,8 @@ fn per_replica_points(
             .map(|r| replica_value(tree, deps, &order, fixed.clone(), &varying, r))
             .collect();
         if values.iter().all(|v| v.is_finite()) {
-            out.type_a.push(uncertainty::type_a(&values).2);
+            out.type_a
+                .push((uncertainty::type_a(&values).2, (n - 1) as f64));
             out.varied.extend(
                 leaves
                     .iter()
@@ -409,7 +471,7 @@ type BoundGroup<'a> = (HashMap<&'a str, f64>, Vec<(&'a str, &'a [f64])>);
 fn bind_group<'a>(
     vars: &[&'a str],
     leaves: &[(&str, &'a [f64])],
-    leaf: &dyn Fn(&str) -> (f64, f64),
+    leaf: &dyn Fn(&str) -> (f64, f64, f64),
 ) -> BoundGroup<'a> {
     let mut fixed = HashMap::new();
     let mut varying = Vec::new();
@@ -443,6 +505,7 @@ fn replica_value<'a>(
 struct Load<'a> {
     symbol: &'a str,
     u: f64,
+    nu: f64,
     slope: f64,
     intercept: f64,
 }
@@ -481,6 +544,7 @@ fn intermediate_uncertainties<'a>(
             values: Vec::new(),
             u: Vec::new(),
             u_expanded: Vec::new(),
+            nu: Vec::new(),
         })
         .collect();
     let mut not_derivable = vec![false; compiled.len()];
@@ -523,9 +587,15 @@ fn intermediate_uncertainties<'a>(
             state.reps.insert(symbol, r.replicas);
             out[k].values.push(value);
             out[k].u.push(u);
-            out[k]
-                .u_expanded
-                .push(uncertainty::expand(u, uncertainty::EXPANSION_K));
+            let nu = uncertainty::nu_of(u, r.nu);
+            out[k].nu.push(nu);
+            out[k].u_expanded.push(expanded(
+                run.coverage,
+                (u, nu),
+                r.fit_undefined,
+                &it.symbol,
+                warnings,
+            ));
         }
         states.push(state);
     }
@@ -545,13 +615,15 @@ fn intermediate_uncertainties<'a>(
     (out, states)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_quantities(
     quantities: &[&PracticeQuantity],
     by_quantity: &HashMap<&str, &MeasurementInput>,
     scales: &HashMap<String, InstrumentScale>,
     operator: Option<usize>,
+    coverage: Coverage,
     means: &mut HashMap<String, f64>,
-    us: &mut HashMap<String, f64>,
+    us: &mut Us,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<Vec<QuantityComputation>> {
     let mut computed = Vec::with_capacity(quantities.len());
@@ -559,13 +631,14 @@ fn compute_quantities(
         let measurement = by_quantity.get(quantity.id.as_str()).copied();
         let instrument = measurement.map_or((None, None), |m| m.instrument_for(operator));
         let values = quantity_values(measurement, operator);
-        let result = if quantity.is_given {
+        let mut result = if quantity.is_given {
             given_result(quantity, measurement, values, warnings)
         } else {
             measured_result(quantity, instrument.1, values, scales, warnings)?
         };
+        result.u_expanded = expanded_quietly(coverage, result.u_c, result.nu);
         means.insert(quantity.symbol.clone(), result.mean);
-        us.insert(quantity.symbol.clone(), result.u_c);
+        us.insert(quantity.symbol.clone(), (result.u_c, result.nu));
         computed.push(QuantityComputation {
             quantity_id: quantity.id.clone(),
             symbol: quantity.symbol.clone(),
@@ -608,7 +681,10 @@ fn given_result(
             quantity.name, quantity.symbol
         ));
     }
-    uncertainty::measured_given(value, u_exp)
+    let given_k = Some(quantity.given_k)
+        .filter(|&k| crate::practices::valid_k(k))
+        .unwrap_or(uncertainty::DEFAULT_K);
+    uncertainty::measured_given(value, u_exp, given_k)
 }
 
 fn measured_result(
@@ -626,8 +702,8 @@ fn measured_result(
     }
     Ok(
         match scale_type_b(quantity, scale_id, scales, !values.is_empty(), warnings)? {
-            Some(type_b) => uncertainty::measured_with(values, type_b),
-            None => uncertainty::measured_quantity(values, None),
+            Some(type_b) => uncertainty::measured_with(values, uncertainty::DEFAULT_K, type_b),
+            None => uncertainty::measured_quantity(values, None, uncertainty::DEFAULT_K),
         },
     )
 }
@@ -661,9 +737,11 @@ fn measured_result(
 ///     &HashMap::new(),
 ///     &[m("L", vec![1.0], Some(0.002)), m("T", vec![2.0, 2.0], None)],
 ///     None,
+///     3.0,
 /// )
 /// .unwrap();
 /// assert!((analysis.derived[0].value - std::f64::consts::PI.powi(2)).abs() < 1e-9);
+/// assert_eq!(analysis.derived[0].u_expanded, 3.0 * analysis.derived[0].u);
 /// ```
 pub fn compute(
     quantities: &[PracticeQuantity],
@@ -671,7 +749,9 @@ pub fn compute(
     scales: &HashMap<String, InstrumentScale>,
     measurements: &[MeasurementInput],
     determinations: Option<&crate::practices::Determinations>,
+    coverage: impl Into<Coverage>,
 ) -> anyhow::Result<FormAnalysis> {
+    let coverage = coverage.into();
     let mut warnings = Vec::new();
     let by_quantity: HashMap<&str, &MeasurementInput> = measurements
         .iter()
@@ -685,24 +765,29 @@ pub fn compute(
             scales,
             &by_quantity,
             determinations,
+            coverage,
             warnings,
         );
     }
 
     let all: Vec<&PracticeQuantity> = quantities.iter().collect();
     let mut means = HashMap::new();
-    let mut us = HashMap::new();
+    let mut us = Us::new();
     let computed = compute_quantities(
         &all,
         &by_quantity,
         scales,
         None,
+        coverage,
         &mut means,
         &mut us,
         &mut warnings,
     )?;
-    let (derived, _) = derive_results(results, &symbols, &means, &us, &[], &mut warnings)?;
+    let (derived, _) =
+        derive_results(results, &symbols, &means, &us, &[], coverage, &mut warnings)?;
     Ok(FormAnalysis {
+        k: coverage.k(),
+        confidence: coverage.confidence(),
         quantities: computed,
         regression: None,
         scatters: Vec::new(),
@@ -713,6 +798,7 @@ pub fn compute(
         aggregates: Vec::new(),
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     })
 }
 
@@ -813,6 +899,7 @@ fn compute_determinations(
     scales: &HashMap<String, InstrumentScale>,
     by_quantity: &HashMap<&str, &MeasurementInput>,
     determinations: &crate::practices::Determinations,
+    coverage: Coverage,
     mut warnings: Vec<String>,
 ) -> anyhow::Result<FormAnalysis> {
     let count = determinations.count.max(1) as usize;
@@ -826,12 +913,13 @@ fn compute_determinations(
         by_quantity,
         scales,
         None,
+        coverage,
         &mut ex.means,
         &mut ex.us,
         &mut warnings,
     )?;
     let per_quantities = (1..=count)
-        .map(|k| ex.quantities_at(k, &repeated, by_quantity, scales))
+        .map(|k| ex.quantities_at(k, &repeated, by_quantity, scales, coverage))
         .collect::<anyhow::Result<Vec<_>>>()?;
 
     let repeated_symbols = per_determination_symbols(quantities, results);
@@ -851,6 +939,7 @@ fn compute_determinations(
         &ex.means,
         &ex.us,
         &[],
+        coverage,
         &mut derive_warnings,
     )?;
     ex.regroup_warnings(derive_warnings, &expanded);
@@ -859,6 +948,8 @@ fn compute_determinations(
     let (by_determination, shared) = ex.split_by_determination(derived, results);
 
     Ok(FormAnalysis {
+        k: coverage.k(),
+        confidence: coverage.confidence(),
         quantities: common_computed,
         regression: None,
         scatters: Vec::new(),
@@ -878,13 +969,14 @@ fn compute_determinations(
         aggregates: Vec::new(),
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     })
 }
 
 struct Expansion<'a> {
     count: usize,
     means: HashMap<String, f64>,
-    us: HashMap<String, f64>,
+    us: Us,
     allowed: Vec<String>,
     renamed: HashMap<String, (String, usize)>,
     averaged: HashMap<String, &'a str>,
@@ -912,15 +1004,17 @@ impl<'a> Expansion<'a> {
         repeated: &[&PracticeQuantity],
         by_quantity: &HashMap<&str, &MeasurementInput>,
         scales: &HashMap<String, InstrumentScale>,
+        coverage: Coverage,
     ) -> anyhow::Result<Vec<QuantityComputation>> {
         let mut local_means = HashMap::new();
-        let mut local_us = HashMap::new();
+        let mut local_us = Us::new();
         let mut local_warnings = Vec::new();
         let computed = compute_quantities(
             repeated,
             by_quantity,
             scales,
             Some(k - 1),
+            coverage,
             &mut local_means,
             &mut local_us,
             &mut local_warnings,
@@ -1532,8 +1626,9 @@ struct AxisFit<'a> {
 
 fn shared_loads<'q>(
     shared: &[&'q PracticeQuantity],
-    us: &HashMap<String, f64>,
+    us: &Us,
     axes: &AxisFit,
+    weights: Option<&[f64]>,
     inputs: &PointInputs,
     warnings: &mut Vec<String>,
 ) -> Vec<Load<'q>> {
@@ -1551,19 +1646,23 @@ fn shared_loads<'q>(
         .iter()
         .map(|q| q.symbol.as_str())
         .filter_map(|m| {
-            let u = us.get(m).copied().filter(|u| u.is_finite() && *u > 0.0)?;
+            let (u, nu) = us
+                .get(m)
+                .copied()
+                .filter(|(u, _)| u.is_finite() && *u > 0.0)?;
             if !on_axes.contains(m) {
                 return None;
             }
-            shared_load(m, u, axes, inputs, warnings)
+            shared_load(m, (u, nu), axes, weights, inputs, warnings)
         })
         .collect()
 }
 
 fn shared_load<'q>(
     m: &'q str,
-    u: f64,
+    (u, nu): (f64, f64),
     axes: &AxisFit,
+    weights: Option<&[f64]>,
     inputs: &PointInputs,
     warnings: &mut Vec<String>,
 ) -> Option<Load<'q>> {
@@ -1578,7 +1677,10 @@ fn shared_load<'q>(
             d
         })
         .collect();
-    let (slope, intercept) = analysis::line_sensitivity(axes.points, &d_points);
+    let (slope, intercept) = match weights {
+        Some(w) => analysis::weighted_line_sensitivity(axes.points, &d_points, w),
+        None => analysis::line_sensitivity(axes.points, &d_points),
+    };
     if !(slope.is_finite() && intercept.is_finite()) {
         warnings.push(format!(
             "No se puede calcular cuánto mueve \"{m}\" la recta (la fórmula de un eje no es derivable ahí o le falta un valor en algún punto); su incertidumbre se toma como independiente de la pendiente y la ordenada."
@@ -1593,39 +1695,103 @@ fn shared_load<'q>(
     Some(Load {
         symbol: m,
         u,
+        nu,
         slope,
         intercept,
     })
 }
 
-type LineFactors<'a> = Vec<Vec<(&'a str, f64)>>;
+struct Factor<'a> {
+    loads: Vec<(&'a str, f64)>,
+    nu: f64,
+    source: &'a str,
+}
+
+struct LineTotals {
+    u_slope: Option<f64>,
+    u_intercept: Option<f64>,
+    nu_slope: Option<f64>,
+    nu_intercept: Option<f64>,
+}
+
+fn undefined_nus((nu_slope, nu_mean_y, nu_intercept): (f64, f64, f64)) -> (bool, bool) {
+    (
+        nu_slope.is_nan(),
+        nu_mean_y.is_nan() || nu_intercept.is_nan(),
+    )
+}
 
 fn line_factors<'q>(
     fit: &analysis::LinearRegression,
+    (nu_slope, nu_mean_y, nu_intercept): (f64, f64, f64),
     loads: &[Load<'q>],
-) -> (LineFactors<'q>, Option<f64>, Option<f64>) {
+) -> (Vec<Factor<'q>>, LineTotals) {
     let mut line = vec![
-        vec![
-            ("slope", fit.u_slope),
-            ("intercept", -fit.mean_x * fit.u_slope),
-        ],
-        vec![("intercept", fit.u_mean_y)],
+        Factor {
+            loads: vec![
+                ("slope", fit.u_slope),
+                ("intercept", -fit.mean_x * fit.u_slope),
+            ],
+            nu: nu_slope,
+            source: "",
+        },
+        Factor {
+            loads: vec![("intercept", fit.u_mean_y)],
+            nu: nu_mean_y,
+            source: "",
+        },
     ];
-    let (mut u_slope, mut u_intercept) = (fit.u_slope, fit.u_intercept);
+    let mut slope_parts = vec![(fit.u_slope, nu_slope)];
+    let mut intercept_parts = vec![(fit.u_intercept, nu_intercept)];
     for l in loads {
-        line.push(vec![
-            ("slope", l.slope * l.u),
-            ("intercept", l.intercept * l.u),
-            (l.symbol, l.u),
-        ]);
-        u_slope = uncertainty::combine(u_slope, l.slope * l.u);
-        u_intercept = uncertainty::combine(u_intercept, l.intercept * l.u);
+        line.push(Factor {
+            loads: vec![
+                ("slope", l.slope * l.u),
+                ("intercept", l.intercept * l.u),
+                (l.symbol, l.u),
+            ],
+            nu: l.nu,
+            source: l.symbol,
+        });
+        slope_parts.push((l.slope * l.u, l.nu));
+        intercept_parts.push((l.intercept * l.u, l.nu));
     }
-    if loads.is_empty() {
-        (line, None, None)
+    let total = |parts: &[(f64, f64)], undefined: bool| {
+        let u = parts[1..]
+            .iter()
+            .fold(parts[0].0, |u, &(c, _)| uncertainty::combine(u, c));
+        let nu = if undefined {
+            f64::NAN
+        } else {
+            uncertainty::nu_of(u, uncertainty::welch_satterthwaite(parts))
+        };
+        (u, nu)
+    };
+    let (slope_undefined, intercept_undefined) = undefined_nus((nu_slope, nu_mean_y, nu_intercept));
+    let undefined = |own: bool, sensitivity: fn(&Load) -> f64| {
+        own || loads.iter().any(|l| l.nu.is_nan() && sensitivity(l) != 0.0)
+    };
+    let totals = if loads.is_empty() {
+        LineTotals {
+            u_slope: None,
+            u_intercept: None,
+            nu_slope: None,
+            nu_intercept: None,
+        }
     } else {
-        (line, Some(u_slope), Some(u_intercept))
-    }
+        let (u_slope, nu_slope) = total(&slope_parts, undefined(slope_undefined, |l| l.slope));
+        let (u_intercept, nu_intercept) = total(
+            &intercept_parts,
+            undefined(intercept_undefined, |l| l.intercept),
+        );
+        LineTotals {
+            u_slope: Some(u_slope),
+            u_intercept: Some(u_intercept),
+            nu_slope: Some(nu_slope),
+            nu_intercept: Some(nu_intercept),
+        }
+    };
+    (line, totals)
 }
 
 fn point_result_symbols(
@@ -1707,10 +1873,7 @@ fn axis_point_us(
             let mut axis_u = |k: usize, value: f64| {
                 let r = run.run_u(&axes.axis_trees[k], false, i, ctx, state);
                 let (not_derivable, on_kink) = &mut flags[k];
-                uncertainty::expand(
-                    r.checked(value, not_derivable, on_kink),
-                    uncertainty::EXPANSION_K,
-                )
+                uncertainty::expand(r.checked(value, not_derivable, on_kink), run.coverage.z())
             };
             (axis_u(0, x), axis_u(1, y))
         })
@@ -1724,9 +1887,135 @@ fn axis_point_us(
     u_points
 }
 
+type WeightedUs = (Vec<(f64, f64)>, Option<String>);
+
+fn y_point_us(
+    quantities: &[PracticeQuantity],
+    measurements: &[MeasurementInput],
+    by_quantity: &HashMap<&str, &MeasurementInput>,
+    scales: &HashMap<String, InstrumentScale>,
+    means: &HashMap<String, f64>,
+    axes: &AxisFit,
+    coverage: Coverage,
+) -> Result<WeightedUs, String> {
+    let mut ignored = Vec::new();
+    let per_point: Vec<&PracticeQuantity> = quantities
+        .iter()
+        .filter(|q| q.measured_per_point())
+        .collect();
+    let formulas: HashMap<&str, &Node> = axes
+        .compiled
+        .iter()
+        .map(|(it, tree)| (it.symbol.as_str(), tree))
+        .collect();
+    let on_y = dependencies(&axes.axis_trees[1], &formulas).1;
+    let measured_on_y = per_point.iter().any(|q| on_y.contains(&q.symbol.as_str()));
+    let point_us = used_point_us(
+        &per_point,
+        |s| on_y.contains(&s),
+        by_quantity,
+        scales,
+        &mut ignored,
+    );
+    let no_shared = Us::new();
+    let run = RunCtx {
+        means: Some(means),
+        ..RunCtx::new(
+            PointInputs::new(quantities, measurements),
+            quantities,
+            axes.compiled,
+            &formulas,
+            &point_us,
+            &no_shared,
+            coverage,
+        )
+    };
+    let (_, states) = intermediate_uncertainties(&run, axes.contexts, &mut ignored);
+    let mut kinks = Vec::new();
+    let u_y = axes
+        .contexts
+        .iter()
+        .zip(&states)
+        .zip(axes.points)
+        .enumerate()
+        .map(|(i, ((ctx, state), &(_, y)))| {
+            let (mut not_derivable, mut on_kink) = (false, false);
+            let r = run.run_u(&axes.axis_trees[1], false, i, ctx, state);
+            let u = r.checked(y, &mut not_derivable, &mut on_kink);
+            if on_kink {
+                kinks.push((i + 1).to_string());
+            }
+            if u.is_finite() && u > 0.0 {
+                Ok((u, r.nu))
+            } else if not_derivable {
+                Err(weighted_fallback(&format!(
+                    "en el punto {} la fórmula del eje y no es derivable",
+                    i + 1
+                )))
+            } else if u == 0.0 && !measured_on_y {
+                Err(weighted_fallback(
+                    "la incertidumbre de y viene solo de datos de cátedra o magnitudes compartidas, que no entran en los pesos",
+                ))
+            } else if u == 0.0 {
+                Err(weighted_fallback(&format!(
+                    "en el punto {} la incertidumbre de y vale 0 (sin instrumento, réplicas iguales o la fórmula del eje y no cambia ahí)",
+                    i + 1
+                )))
+            } else {
+                Err(weighted_fallback(&format!(
+                    "el punto {} no tiene incertidumbre de y",
+                    i + 1
+                )))
+            }
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let kink_warning = (!kinks.is_empty()).then(|| {
+        format!(
+            "El ajuste ponderado toma la incertidumbre de y en un quiebre de la fórmula del eje y (punto {}); el peso de ese punto es aproximado.",
+            kinks.join(", ")
+        )
+    });
+    Ok((u_y, kink_warning))
+}
+
+fn weighted_fit_failure(u_y: &[f64]) -> String {
+    let weights = analysis::relative_weights(u_y);
+    weighted_fallback(if weights.iter().all(|w| w.is_finite() && *w > 0.0) {
+        "no se pudo calcular el ajuste ponderado con esos pesos"
+    } else {
+        "las incertidumbres de y son demasiado dispares"
+    })
+}
+
+fn weighted_fallback(reason: &str) -> String {
+    format!("No se pudo hacer el ajuste ponderado: {reason}. Se muestra el ajuste común.")
+}
+
+fn chi_squared_warning(chi_squared: f64, dof: u32, alpha: f64) -> Option<String> {
+    use statrs::distribution::{ChiSquared, ContinuousCDF};
+    let limit = ChiSquared::new(f64::from(dof))
+        .ok()?
+        .inverse_cdf(1.0 - alpha / 100.0);
+    (chi_squared > limit).then(|| {
+        format!(
+            "Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = {}, ν = {dof}).",
+            if !chi_squared.is_finite() {
+                "∞".to_string()
+            } else if chi_squared >= 1e4 {
+                format!("{chi_squared:.3e}").replace('.', ",")
+            } else {
+                let digits = 3 - chi_squared.log10().floor().clamp(0.0, 3.0) as usize;
+                format!("{chi_squared:.digits$}").replace('.', ",")
+            }
+        )
+    })
+}
+
 struct PointResultSeries {
     values: Vec<f64>,
     u: Vec<f64>,
+    nu: Vec<f64>,
+    fit_undefined: Vec<bool>,
     not_derivable: bool,
     on_kink: bool,
 }
@@ -1741,6 +2030,8 @@ fn point_series(
     let mut series = PointResultSeries {
         values: Vec::new(),
         u: Vec::new(),
+        nu: Vec::new(),
+        fit_undefined: Vec::new(),
         not_derivable: false,
         on_kink: false,
     };
@@ -1749,9 +2040,10 @@ fn point_series(
         bound.extend(extras);
         let value = eval_compiled(tree, &bound);
         let r = run.run_u(tree, false, i, ctx, state);
-        series
-            .u
-            .push(r.checked(value, &mut series.not_derivable, &mut series.on_kink));
+        let u = r.checked(value, &mut series.not_derivable, &mut series.on_kink);
+        series.u.push(u);
+        series.nu.push(uncertainty::nu_of(u, r.nu));
+        series.fit_undefined.push(r.fit_undefined);
         series.values.push(value);
     }
     series
@@ -1786,10 +2078,15 @@ fn point_result_outputs(
                 u_expanded: series
                     .u
                     .iter()
-                    .map(|&u| uncertainty::expand(u, uncertainty::EXPANSION_K))
+                    .zip(&series.nu)
+                    .zip(&series.fit_undefined)
+                    .map(|((&u, &nu), &fit)| {
+                        expanded(run.coverage, (u, nu), fit, &pr.symbol, warnings)
+                    })
                     .collect(),
                 values: series.values,
                 u: series.u,
+                nu: series.nu,
             }
         })
         .collect()
@@ -1818,7 +2115,7 @@ struct AggregateEnv<'a> {
     series_len: HashMap<&'a str, usize>,
     intermediates: &'a [PracticeIntermediate],
     n_points: usize,
-    point_leaves: HashMap<String, (f64, f64)>,
+    point_leaves: HashMap<String, (f64, f64, f64)>,
     leaf_point: HashMap<String, (&'a str, usize, f64)>,
     run_leaves: HashMap<String, (usize, bool)>,
     owned_trees: Vec<(String, Node)>,
@@ -1829,9 +2126,10 @@ struct AggregateEnv<'a> {
 struct AggregateInputs<'a> {
     formulas: &'a HashMap<&'a str, &'a Node>,
     exact: &'a HashMap<&'a str, f64>,
-    us: &'a HashMap<String, f64>,
-    line: &'a [Vec<(&'a str, f64)>],
+    us: &'a Us,
+    line: &'a [Factor<'a>],
     point_inputs: &'a PointInputs<'a>,
+    coverage: Coverage,
 }
 
 impl<'a> AggregateEnv<'a> {
@@ -1898,15 +2196,17 @@ impl<'a> AggregateEnv<'a> {
 
     fn add_point_leaves(&mut self, q: &'a PracticeQuantity, series: &[f64], point_us: &PointUs) {
         for (k, &value) in series.iter().enumerate() {
-            let (u_c, u_b) = u_at(point_us, &q.symbol, k);
+            let (u_c, u_b, nu) = u_at(point_us, &q.symbol, k);
             self.point_leaves
-                .insert(point_leaf(&q.symbol, k), (value, u_c));
+                .insert(point_leaf(&q.symbol, k), (value, u_c, nu));
             self.leaf_point
                 .insert(point_leaf(&q.symbol, k), (q.id.as_str(), k, u_b));
         }
         if series.is_empty() {
-            self.point_leaves
-                .insert(point_leaf(&q.symbol, 0), (f64::NAN, f64::NAN));
+            self.point_leaves.insert(
+                point_leaf(&q.symbol, 0),
+                (f64::NAN, f64::NAN, f64::INFINITY),
+            );
         }
     }
 
@@ -1926,7 +2226,7 @@ impl<'a> AggregateEnv<'a> {
                     Ok(tree) => self.owned_trees.push((run_leaf(&it.symbol, i), tree)),
                     Err(_) => {
                         self.point_leaves
-                            .insert(run_leaf(&it.symbol, i), (f64::NAN, f64::NAN));
+                            .insert(run_leaf(&it.symbol, i), (f64::NAN, f64::NAN, f64::INFINITY));
                     }
                 }
             }
@@ -1955,18 +2255,20 @@ impl<'a> AggregateEnv<'a> {
         }
     }
 
-    fn leaf(&self, s: &str, inputs: &AggregateInputs) -> (f64, f64) {
+    fn leaf(&self, s: &str, inputs: &AggregateInputs) -> (f64, f64, f64) {
         if let Some(&point) = self.point_leaves.get(s) {
             point
         } else if let Some(&v) = inputs.exact.get(s) {
-            (v, 0.0)
+            (v, 0.0, f64::INFINITY)
         } else if self.exact_aggregates.contains(s) {
-            (self.values.get(s).copied().unwrap_or(f64::NAN), 0.0)
-        } else {
             (
-                self.values.get(s).copied().unwrap_or(0.0),
-                inputs.us.get(s).copied().unwrap_or(0.0),
+                self.values.get(s).copied().unwrap_or(f64::NAN),
+                0.0,
+                f64::INFINITY,
             )
+        } else {
+            let (u, nu) = inputs.us.get(s).copied().unwrap_or(NO_U);
+            (self.values.get(s).copied().unwrap_or(0.0), u, nu)
         }
     }
 
@@ -1987,14 +2289,20 @@ impl<'a> AggregateEnv<'a> {
             &leaf,
         );
         let leaf_b = |s: &str| match self.leaf_point.get(s) {
-            Some(&(_, _, u_b)) if by_point.varied.contains(s) => (leaf(s).0, u_b),
+            Some(&(_, _, u_b)) if by_point.varied.contains(s) => (leaf(s).0, u_b, f64::INFINITY),
             _ => leaf(s),
         };
         let mut propagated = propagate(tree, &deps, &leaf_b, inputs.line);
-        propagated.u = by_point
-            .type_a
+        let mut parts = by_point.type_a;
+        let u = parts
             .iter()
-            .fold(propagated.u, |u, &a| uncertainty::combine(u, a));
+            .fold(propagated.u, |u, &(a, _)| uncertainty::combine(u, a));
+        parts.push((propagated.u, propagated.nu));
+        propagated.u = u;
+        if !propagated.nu.is_nan() {
+            propagated.nu =
+                uncertainty::nu_of(propagated.u, uncertainty::welch_satterthwaite(&parts));
+        }
         propagated
     }
 
@@ -2009,13 +2317,17 @@ impl<'a> AggregateEnv<'a> {
             (_, false) => Propagated {
                 value,
                 u: 0.0,
+                nu: f64::INFINITY,
                 kink: false,
+                fit_undefined: false,
             },
             (Some(tree), true) => self.propagate_with_replicas(tree, inputs),
             (None, true) => Propagated {
                 value,
                 u: f64::NAN,
+                nu: f64::NAN,
                 kink: false,
+                fit_undefined: false,
             },
         }
     }
@@ -2029,7 +2341,7 @@ impl<'a> AggregateEnv<'a> {
             (true, Some(tree)) => self.owned_trees.push((agg.symbol.clone(), tree)),
             (true, None) => {
                 self.point_leaves
-                    .insert(agg.symbol.clone(), (value, f64::NAN));
+                    .insert(agg.symbol.clone(), (value, f64::NAN, f64::INFINITY));
             }
         }
     }
@@ -2062,14 +2374,22 @@ impl<'a> AggregateEnv<'a> {
         };
         warnings.extend(aggregate_warning(agg, value, u, propagated.kink));
         self.record(agg, value, canonical_tree);
+        let nu = uncertainty::nu_of(u, propagated.nu);
         Some(AggregateComputation {
             symbol: agg.symbol.clone(),
             name: agg.name.clone(),
             unit: agg.unit.clone(),
             value,
             u,
-            u_expanded: uncertainty::expand(u, uncertainty::EXPANSION_K),
+            u_expanded: expanded(
+                inputs.coverage,
+                (u, nu),
+                propagated.fit_undefined,
+                &agg.symbol,
+                warnings,
+            ),
             has_uncertainty: agg.has_uncertainty,
+            nu,
         })
     }
 
@@ -2137,7 +2457,7 @@ fn aggregate_warning(agg: &PracticeAggregate, value: f64, u: f64, kink: bool) ->
 /// # };
 /// let analysis = compute_regresion(
 ///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
-///     &[m("x", vec![1.0, 2.0, 3.0]), m("y", vec![2.0, 4.0, 6.0])],
+///     &[m("x", vec![1.0, 2.0, 3.0]), m("y", vec![2.0, 4.0, 6.0])], 2.0,
 /// )
 /// .unwrap();
 /// assert!((analysis.regression.unwrap().slope - 2.0).abs() < 1e-12);
@@ -2153,7 +2473,65 @@ pub fn compute_regresion(
     x_formula: &str,
     y_formula: &str,
     measurements: &[MeasurementInput],
+    coverage: impl Into<Coverage>,
 ) -> anyhow::Result<FormAnalysis> {
+    compute_regresion_weighted(
+        quantities,
+        intermediates,
+        results,
+        point_results,
+        aggregates,
+        scales,
+        x_formula,
+        y_formula,
+        measurements,
+        coverage,
+        false,
+        crate::practices::DEFAULT_ALPHA,
+    )
+}
+
+/// Como `compute_regresion`; con `weighted` ajusta con pesos 1/u(y)² (ISO/TS 28037 §6).
+///
+/// ```
+/// # use std::collections::HashMap;
+/// # use quantify::computation::{compute_regresion_weighted, MeasurementInput};
+/// # use quantify::db::PracticeQuantity;
+/// # let q = |symbol: &str| PracticeQuantity {
+/// #     id: symbol.into(), practice_id: "p".into(), symbol: symbol.into(), name: symbol.into(),
+/// #     unit: String::new(), repeated: false, quantity: None, position: 0, is_given: false,
+/// #     replicas_per_point: None, per_point: true, has_uncertainty: true, optional: false,
+/// #     default_value: None, slot_count: None, ..Default::default()
+/// # };
+/// # let m = |id: &str, values: Vec<f64>| MeasurementInput {
+/// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
+/// #     point_replicas: None, operator_replicas: None,
+/// #     operator_instruments: None,
+/// # };
+/// let analysis = compute_regresion_weighted(
+///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
+///     &[m("x", vec![1.0, 2.0, 3.0]), m("y", vec![2.0, 4.0, 6.0])], 2.0, true, 5.0,
+/// )
+/// .unwrap();
+/// assert!(!analysis.regression.unwrap().weighted);
+/// assert!(analysis.warnings[0].contains("incertidumbre de y vale 0"));
+/// ```
+#[allow(clippy::too_many_arguments)]
+pub fn compute_regresion_weighted(
+    quantities: &[PracticeQuantity],
+    intermediates: &[PracticeIntermediate],
+    results: &[PracticeResult],
+    point_results: &[PracticePointResult],
+    aggregates: &[PracticeAggregate],
+    scales: &HashMap<String, InstrumentScale>,
+    x_formula: &str,
+    y_formula: &str,
+    measurements: &[MeasurementInput],
+    coverage: impl Into<Coverage>,
+    weighted: bool,
+    alpha: f64,
+) -> anyhow::Result<FormAnalysis> {
+    let coverage = coverage.into();
     let (points, mut warnings, contexts, axis_trees) = build_points(
         quantities,
         intermediates,
@@ -2163,8 +2541,8 @@ pub fn compute_regresion(
         "se necesitan al menos 2 puntos para el ajuste lineal",
     )?;
 
-    let fit = analysis::linear_regression("x", "y", &points)
-        .ok_or_else(|| anyhow::anyhow!("no se pudo ajustar la recta (¿todos los x iguales?)"))?;
+    let no_fit = || anyhow::anyhow!("no se pudo ajustar la recta (¿todos los x iguales?)");
+    let plain_fit = analysis::linear_regression("x", "y", &points).ok_or_else(no_fit)?;
 
     let by_quantity: HashMap<&str, &MeasurementInput> = measurements
         .iter()
@@ -2175,34 +2553,94 @@ pub fn compute_regresion(
         .filter(|q| !q.measured_per_point())
         .collect();
     let mut means: HashMap<String, f64> = HashMap::new();
-    let mut us: HashMap<String, f64> = HashMap::new();
+    let mut us = Us::new();
     compute_quantities(
         &shared,
         &by_quantity,
         scales,
         None,
+        coverage,
         &mut means,
         &mut us,
         &mut warnings,
     )?;
-    means.insert("slope".into(), fit.slope);
-    means.insert("intercept".into(), fit.intercept);
-    let mut allowed: Vec<String> = shared.iter().map(|q| q.symbol.clone()).collect();
-    allowed.push("slope".into());
-    allowed.push("intercept".into());
     let quantity_symbols: Vec<String> = quantities.iter().map(|q| q.symbol.clone()).collect();
     let (compiled_intermediates, _) = compile_intermediates(quantity_symbols, intermediates)?;
-    let point_inputs = PointInputs::new(quantities, measurements);
     let axes = AxisFit {
         points: &points,
         contexts: &contexts,
         axis_trees: &axis_trees,
         compiled: &compiled_intermediates,
     };
-    let loads = shared_loads(&shared, &us, &axes, &point_inputs, &mut warnings);
-    let (line, u_slope_total, u_intercept_total) = line_factors(&fit, &loads);
-    let (derived, result_trees) =
-        derive_results(results, &allowed, &means, &us, &line, &mut warnings)?;
+    let weighted_fit = weighted.then(|| {
+        let (u_y, kink_warning) = y_point_us(
+            quantities,
+            measurements,
+            &by_quantity,
+            scales,
+            &means,
+            &axes,
+            coverage,
+        )?;
+        let (u_y, nu_y): (Vec<f64>, Vec<f64>) = u_y.into_iter().unzip();
+        let (fit, chi_squared) = analysis::weighted_linear_regression("x", "y", &points, &u_y)
+            .ok_or_else(|| weighted_fit_failure(&u_y))?;
+        warnings.extend(kink_warning);
+        let weights = analysis::relative_weights(&u_y);
+        let nus = analysis::weighted_fit_nus(&points, &u_y, &nu_y);
+        Ok::<_, String>((fit, (weights, nus), chi_squared))
+    });
+    let (fit, weights, chi_squared) = match weighted_fit {
+        Some(Ok((fit, weights, chi_squared))) => (fit, Some(weights), chi_squared),
+        Some(Err(warning)) => {
+            warnings.push(warning);
+            (plain_fit, None, None)
+        }
+        None => (plain_fit, None, None),
+    };
+    let weighted = weights.is_some();
+    let chi_squared_dof = chi_squared.map(|_| (points.len() - 2) as u32);
+    if let (Some(chi2), Some(dof)) = (chi_squared, chi_squared_dof) {
+        warnings.extend(chi_squared_warning(chi2, dof, alpha));
+    }
+    let chi_squared = chi_squared.filter(|c| c.is_finite());
+    let chi_squared_dof = chi_squared.and(chi_squared_dof);
+    means.insert("slope".into(), fit.slope);
+    means.insert("intercept".into(), fit.intercept);
+    let mut allowed: Vec<String> = shared.iter().map(|q| q.symbol.clone()).collect();
+    allowed.push("slope".into());
+    allowed.push("intercept".into());
+    let point_inputs = PointInputs::new(quantities, measurements);
+    let loads = shared_loads(
+        &shared,
+        &us,
+        &axes,
+        weights.as_ref().map(|(w, _)| w.as_slice()),
+        &point_inputs,
+        &mut warnings,
+    );
+    let nus = match (&weights, points.len()) {
+        (Some((_, nus)), _) => *nus,
+        (None, n) if n > 2 => ((n - 2) as f64, (n - 2) as f64, (n - 2) as f64),
+        _ => (f64::NAN, f64::NAN, f64::NAN),
+    };
+    let fit_nu = |u: f64, nu: f64| {
+        if u == 0.0 && !nu.is_nan() {
+            f64::INFINITY
+        } else {
+            uncertainty::nu_of(u, nu)
+        }
+    };
+    let (line, totals) = line_factors(&fit, nus, &loads);
+    let (derived, result_trees) = derive_results(
+        results,
+        &allowed,
+        &means,
+        &us,
+        &line,
+        coverage,
+        &mut warnings,
+    )?;
 
     let mut extras: HashMap<&str, f64> = HashMap::new();
     extras.insert("slope", fit.slope);
@@ -2263,6 +2701,7 @@ pub fn compute_regresion(
             &formulas,
             &point_us,
             &us,
+            coverage,
         )
     };
     let (intermediates_out, mut states) =
@@ -2301,14 +2740,38 @@ pub fn compute_regresion(
         us: &us,
         line: &line,
         point_inputs: &run.inputs,
+        coverage,
     };
     let aggregates_out: Vec<AggregateComputation> = aggregates
         .iter()
         .filter_map(|agg| env.aggregate(agg, &inputs, &mut warnings))
         .collect();
     env.endpoint_mismatch_warnings(&per_point, &mut warnings);
+    let (nu_slope, nu_intercept) = (fit_nu(fit.u_slope, nus.0), fit_nu(fit.u_intercept, nus.2));
+    let (slope_undefined, intercept_undefined) = undefined_nus(nus);
+    let u_slope_total_expanded = totals.u_slope.map(|u| {
+        expanded(
+            coverage,
+            (u, totals.nu_slope.unwrap_or(f64::NAN)),
+            slope_undefined,
+            "pendiente total",
+            &mut warnings,
+        )
+    });
+    let u_intercept_total_expanded = totals.u_intercept.map(|u| {
+        expanded(
+            coverage,
+            (u, totals.nu_intercept.unwrap_or(f64::NAN)),
+            intercept_undefined,
+            "intercepto total",
+            &mut warnings,
+        )
+    });
+    merge_t_fallback_warnings(&mut warnings);
 
     Ok(FormAnalysis {
+        k: coverage.k(),
+        confidence: coverage.confidence(),
         quantities: Vec::new(),
         regression: Some(RegressionResult {
             points,
@@ -2316,13 +2779,24 @@ pub fn compute_regresion(
             intercept: fit.intercept,
             u_slope: fit.u_slope,
             u_intercept: fit.u_intercept,
-            u_slope_total,
-            u_intercept_total,
+            u_slope_expanded: expanded_quietly(coverage, fit.u_slope, nu_slope),
+            u_intercept_expanded: expanded_quietly(coverage, fit.u_intercept, nu_intercept),
+            u_slope_total_expanded,
+            u_intercept_total_expanded,
+            u_slope_total: totals.u_slope,
+            u_intercept_total: totals.u_intercept,
+            nu_slope,
+            nu_intercept,
+            nu_slope_total: totals.nu_slope,
+            nu_intercept_total: totals.nu_intercept,
             shared: loads.iter().map(|l| l.symbol.to_string()).collect(),
             r_squared: fit.r_squared,
             u_points,
             x_label: x_formula.to_string(),
             y_label: y_formula.to_string(),
+            weighted,
+            chi_squared,
+            chi_squared_dof,
         }),
         scatters: Vec::new(),
         derived,
@@ -2332,6 +2806,7 @@ pub fn compute_regresion(
         aggregates: aggregates_out,
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     })
 }
 
@@ -2354,7 +2829,7 @@ pub fn compute_regresion(
 /// let curve = CurveSpec { x_formula: "R", y_formula: "I*I*R", x_log: false };
 /// let (analysis, _) = compute_curva(
 ///     &[q("R"), q("I")], &[], &[curve],
-///     &[m("R", vec![1.0, 2.0]), m("I", vec![1.0, 0.5])],
+///     &[m("R", vec![1.0, 2.0]), m("I", vec![1.0, 0.5])], 2.0,
 /// )
 /// .unwrap();
 /// assert_eq!(analysis.scatters[0].points, vec![(1.0, 1.0), (2.0, 0.5)]);
@@ -2364,7 +2839,9 @@ pub fn compute_curva(
     intermediates: &[PracticeIntermediate],
     curves: &[CurveSpec],
     measurements: &[MeasurementInput],
+    coverage: impl Into<Coverage>,
 ) -> anyhow::Result<(FormAnalysis, Vec<PointContext>)> {
+    let coverage = coverage.into();
     let mut scatters = Vec::with_capacity(curves.len());
     let mut warnings = Vec::new();
     let mut contexts: Vec<PointContext> = Vec::new();
@@ -2399,6 +2876,8 @@ pub fn compute_curva(
     }
 
     let analysis = FormAnalysis {
+        k: coverage.k(),
+        confidence: coverage.confidence(),
         quantities: Vec::new(),
         regression: None,
         scatters,
@@ -2409,6 +2888,7 @@ pub fn compute_curva(
         aggregates: Vec::new(),
         warnings,
         parts: Vec::new(),
+        compatibility: std::collections::BTreeMap::new(),
     };
     Ok((analysis, contexts))
 }
@@ -2422,8 +2902,14 @@ type CompiledResults = Vec<(String, Node)>;
 struct Propagated {
     value: f64,
     u: f64,
+    nu: f64,
     kink: bool,
+    fit_undefined: bool,
 }
+
+type Us = HashMap<String, (f64, f64)>;
+
+const NO_U: (f64, f64) = (0.0, f64::INFINITY);
 
 fn dependencies<'a>(
     tree: &'a Node,
@@ -2466,16 +2952,19 @@ fn dependencies<'a>(
 fn propagate(
     tree: &Node,
     formulas: &HashMap<&str, &Node>,
-    leaf: &dyn Fn(&str) -> (f64, f64),
-    factors: &[Vec<(&str, f64)>],
+    leaf: &dyn Fn(&str) -> (f64, f64, f64),
+    factors: &[Factor],
 ) -> Propagated {
     let (order, vars) = dependencies(tree, formulas);
-    let (means, mut us): (Vec<f64>, Vec<f64>) = vars.iter().map(|v| leaf(v)).unzip();
+    let leaves: Vec<(f64, f64, f64)> = vars.iter().map(|v| leaf(v)).collect();
+    let means: Vec<f64> = leaves.iter().map(|l| l.0).collect();
+    let mut us: Vec<f64> = leaves.iter().map(|l| l.1).collect();
     let position = |symbol: &str| vars.iter().position(|v| *v == symbol);
     let factor_loads: Vec<Vec<(usize, f64)>> = factors
         .iter()
         .map(|factor| {
             factor
+                .loads
                 .iter()
                 .filter_map(|&(s, load)| Some((position(s)?, load)))
                 .collect()
@@ -2505,10 +2994,53 @@ fn propagate(
     } else {
         f64::NAN
     };
+    let mut sources: Vec<(&str, f64, f64, bool)> = Vec::new();
+    for (loads, factor) in factor_loads.iter().zip(factors) {
+        let c = loads
+            .iter()
+            .map(|&(i, l)| uncertainty::unless_zero(outcome.d[i], l))
+            .sum::<f64>();
+        let sensitive = loads.iter().any(|&(i, _)| outcome.d[i] != 0.0);
+        match sources.iter_mut().find(|(s, ..)| *s == factor.source) {
+            Some(entry) => {
+                if entry.2.total_cmp(&factor.nu).is_ne() {
+                    entry.2 = f64::NAN;
+                }
+                entry.1 = uncertainty::combine(entry.1, c);
+                entry.3 |= sensitive;
+            }
+            None => sources.push((factor.source, c, factor.nu, sensitive)),
+        }
+    }
+    let undefined = outcome
+        .d
+        .iter()
+        .zip(&us)
+        .zip(&leaves)
+        .any(|((&g, &u), l)| uncertainty::unless_zero(g, u) != 0.0 && l.2.is_nan())
+        || sources
+            .iter()
+            .any(|&(_, _, nu, sensitive)| sensitive && nu.is_nan());
+    let contributions: Vec<(f64, f64)> = outcome
+        .d
+        .iter()
+        .zip(&us)
+        .zip(&leaves)
+        .map(|((&g, &u), l)| (uncertainty::unless_zero(g, u), l.2))
+        .chain(sources.iter().map(|&(_, c, nu, _)| (c, nu)))
+        .collect();
     Propagated {
         value,
         u,
+        nu: if undefined {
+            f64::NAN
+        } else {
+            uncertainty::nu_of(u, uncertainty::welch_satterthwaite(&contributions))
+        },
         kink: outcome.kink,
+        fit_undefined: sources
+            .iter()
+            .any(|&(source, _, nu, sensitive)| source.is_empty() && sensitive && nu.is_nan()),
     }
 }
 
@@ -2516,8 +3048,9 @@ fn derive_results(
     results: &[PracticeResult],
     allowed: &[String],
     means_by_symbol: &HashMap<String, f64>,
-    u_by_symbol: &HashMap<String, f64>,
-    factors: &[Vec<(&str, f64)>],
+    u_by_symbol: &Us,
+    factors: &[Factor],
+    coverage: Coverage,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<(Vec<DerivedComputation>, CompiledResults)> {
     let mut scope = allowed.to_vec();
@@ -2547,18 +3080,29 @@ fn derive_results(
                 continue;
             };
             let leaf = |s: &str| match exact.get(s) {
-                Some(&value) => (value, 0.0),
-                None => (
-                    means_by_symbol.get(s).copied().unwrap_or(0.0),
-                    u_by_symbol.get(s).copied().unwrap_or(0.0),
-                ),
+                Some(&value) => (value, 0.0, f64::INFINITY),
+                None => {
+                    let (u, nu) = u_by_symbol.get(s).copied().unwrap_or(NO_U);
+                    (means_by_symbol.get(s).copied().unwrap_or(0.0), u, nu)
+                }
             };
             let propagated = propagate(tree, &formulas, &leaf, factors);
             notes[i] = result_note(result, &propagated);
-            let Propagated { value, u, .. } = propagated;
+            let Propagated {
+                value,
+                u,
+                nu,
+                fit_undefined,
+                ..
+            } = propagated;
             if !result.has_uncertainty {
                 exact.insert(result.symbol.as_str(), value);
             }
+            let nu = if result.has_uncertainty {
+                nu
+            } else {
+                uncertainty::nu_of(value, f64::INFINITY)
+            };
             computed[i] = Some(DerivedComputation {
                 symbol: result.symbol.clone(),
                 name: result.name.clone(),
@@ -2567,7 +3111,8 @@ fn derive_results(
                 formula: result.formula.clone(),
                 value,
                 u,
-                u_expanded: uncertainty::expand(u, uncertainty::EXPANSION_K),
+                u_expanded: expanded(coverage, (u, nu), fit_undefined, &result.symbol, warnings),
+                nu,
             });
         }
     }
@@ -2623,7 +3168,7 @@ fn result_uses(results: &[PracticeResult], trees: &[Option<Node>]) -> Vec<Vec<us
 }
 
 fn result_note(result: &PracticeResult, propagated: &Propagated) -> Option<String> {
-    let Propagated { value, u, kink } = *propagated;
+    let Propagated { value, u, kink, .. } = *propagated;
     let PracticeResult {
         name,
         symbol,
@@ -2688,10 +3233,132 @@ pub async fn analyze_definition(
     }
     let scales = load_scales(pool, measurements).await?;
     check_scales(measurements, &scales)?;
-    if definition.parts.is_empty() {
-        return run_kind(definition, &scales, measurements);
+    let mut analysis = if definition.parts.is_empty() {
+        run_kind(definition, &scales, measurements)?
+    } else {
+        analyze_parts(definition, &scales, measurements)?
+    };
+    set_compatibilities(definition, &mut analysis);
+    Ok(analysis)
+}
+
+type Compatibilities = std::collections::BTreeMap<String, crate::uncertainty::Compatibility>;
+
+fn set_compatibilities(
+    definition: &crate::practices::PracticeDefinition,
+    analysis: &mut FormAnalysis,
+) {
+    let comparisons = definition.comparisons();
+    let alpha = definition.alpha();
+    let test = |measured: &[&QuantityComputation], d: &DerivedComputation| {
+        let comparison = comparisons.get(&d.symbol).filter(|c| c.convertible)?;
+        let m = &measured
+            .iter()
+            .rev()
+            .find(|q| q.symbol == comparison.with)?
+            .result;
+        let tails = definition
+            .results
+            .iter()
+            .find(|r| r.symbol == d.symbol)
+            .map_or("dos", |r| r.tails.as_str());
+        let measured_u = definition
+            .quantities
+            .iter()
+            .find(|q| q.symbol == comparison.with)
+            .is_none_or(|q| q.has_uncertainty);
+        let (u_m, nu_m) = if measured_u {
+            (m.u_c * comparison.factor.abs(), m.nu)
+        } else {
+            (0.0, f64::INFINITY)
+        };
+        let (u_t, nu_t) = if d.has_uncertainty {
+            (d.u, d.nu)
+        } else {
+            (0.0, f64::INFINITY)
+        };
+        crate::uncertainty::compatibility(
+            m.mean * comparison.factor - d.value,
+            u_m,
+            nu_m,
+            u_t,
+            nu_t,
+            tails,
+            alpha,
+        )
+        .map(|c| crate::uncertainty::Compatibility {
+            with: comparison.with.clone(),
+            ..c
+        })
+    };
+    let section = |a: &FormAnalysis,
+                   measured: Vec<&QuantityComputation>,
+                   theoretical: Vec<&DerivedComputation>| {
+        let mut out = Compatibilities::new();
+        if a.regression.is_some() {
+            return out;
+        }
+        for d in theoretical {
+            out.extend(test(&measured, d).map(|c| (d.symbol.clone(), c)));
+        }
+        if !a.scatters.is_empty() {
+            return out;
+        }
+        for (k, det) in a.determinations.iter().enumerate() {
+            let measured: Vec<&QuantityComputation> =
+                measured.iter().copied().chain(&det.quantities).collect();
+            for d in &det.derived {
+                out.extend(test(&measured, d).map(|c| (format!("{}#{}", d.symbol, k + 1), c)));
+            }
+        }
+        out
+    };
+    let top_quantities: Vec<&str> = analysis
+        .quantities
+        .iter()
+        .map(|q| q.symbol.as_str())
+        .collect();
+    let top_derived: Vec<&str> = analysis.derived.iter().map(|d| d.symbol.as_str()).collect();
+    let shown_above = |d: &&DerivedComputation| {
+        top_derived.contains(&d.symbol.as_str())
+            && comparisons
+                .get(&d.symbol)
+                .is_some_and(|c| top_quantities.contains(&c.with.as_str()))
+    };
+    let parts: Vec<Compatibilities> = analysis
+        .parts
+        .iter()
+        .map(|p| {
+            let a = &p.analysis;
+            let shared = |symbol: &String| {
+                top_quantities.contains(&symbol.as_str()) || top_derived.contains(&symbol.as_str())
+            };
+            let has_shared = a.quantities.iter().any(|q| shared(&q.symbol))
+                || a.derived.iter().any(|d| shared(&d.symbol));
+            let (measured, theoretical): (Vec<_>, Vec<_>) = if has_shared {
+                (a.quantities.iter().collect(), a.derived.iter().collect())
+            } else {
+                (
+                    analysis.quantities.iter().chain(&a.quantities).collect(),
+                    analysis.derived.iter().chain(&a.derived).collect(),
+                )
+            };
+            let theoretical = theoretical
+                .into_iter()
+                .filter(|d| !shown_above(d))
+                .collect();
+            section(a, measured, theoretical)
+        })
+        .collect();
+    let top = section(
+        analysis,
+        analysis.quantities.iter().collect(),
+        analysis.derived.iter().collect(),
+    );
+    analysis.compatibility = top;
+    for (part, map) in analysis.parts.iter_mut().zip(parts) {
+        part.analysis.compatibility = map;
     }
-    analyze_parts(definition, &scales, measurements)
 }
 
 fn check_measurement(
@@ -2847,12 +3514,43 @@ fn analyze_parts(
                 continue;
             }
         };
-        part_analysis
-            .quantities
-            .retain(|q| !shared_symbols.contains(&q.symbol.as_str()));
+        let coverage = view.coverage();
+        if coverage == shared.coverage() {
+            part_analysis
+                .quantities
+                .retain(|q| !shared_symbols.contains(&q.symbol.as_str()));
+        } else {
+            let missing: Vec<QuantityComputation> = analysis
+                .quantities
+                .iter()
+                .filter(|s| {
+                    !part_analysis
+                        .quantities
+                        .iter()
+                        .any(|q| q.symbol == s.symbol)
+                })
+                .map(|s| {
+                    let mut q = s.clone();
+                    q.result.u_expanded = expanded_quietly(coverage, q.result.u_c, q.result.nu);
+                    q
+                })
+                .collect();
+            part_analysis.quantities.splice(0..0, missing);
+        }
         part_analysis
             .derived
             .retain(|d| !shared_results.contains(&d.symbol.as_str()));
+        if coverage != shared.coverage() {
+            let derived: Vec<DerivedComputation> = analysis
+                .derived
+                .iter()
+                .map(|d| DerivedComputation {
+                    u_expanded: expanded_quietly(coverage, d.u, d.nu),
+                    ..d.clone()
+                })
+                .collect();
+            part_analysis.derived.splice(0..0, derived);
+        }
         part_analysis
             .warnings
             .retain(|w| !analysis.warnings.contains(w));
@@ -2902,6 +3600,7 @@ fn run_kind_raw(
             scales,
             measurements,
             definition.determinations.as_ref(),
+            definition.coverage(),
         ),
     }
 }
@@ -2919,7 +3618,7 @@ fn run_regresion(
             "la practica es de regresion pero no tiene definidas las formulas de los ejes"
         );
     };
-    compute_regresion(
+    compute_regresion_weighted(
         &definition.quantities,
         &definition.intermediates,
         &definition.results,
@@ -2929,6 +3628,9 @@ fn run_regresion(
         x_formula,
         y_formula,
         measurements,
+        definition.coverage(),
+        definition.regression.as_ref().is_some_and(|r| r.weighted),
+        definition.alpha(),
     )
 }
 
@@ -2954,7 +3656,9 @@ fn run_curva(
         &definition.intermediates,
         &curves,
         measurements,
+        definition.coverage(),
     )?;
+    let coverage = definition.coverage();
     let scalar_qtys: Vec<&PracticeQuantity> = definition
         .quantities
         .iter()
@@ -2966,12 +3670,13 @@ fn run_curva(
         .map(|m| (m.quantity_id.as_str(), m))
         .collect();
     let mut means = HashMap::new();
-    let mut us = HashMap::new();
+    let mut us = Us::new();
     analysis.quantities = compute_quantities(
         &scalar_qtys,
         &by_quantity,
         scales,
         None,
+        coverage,
         &mut means,
         &mut us,
         &mut analysis.warnings,
@@ -3011,6 +3716,7 @@ fn run_curva(
         &formulas,
         &point_us,
         &us,
+        coverage,
     );
     (analysis.intermediates, _) =
         intermediate_uncertainties(&run, &contexts, &mut analysis.warnings);
@@ -3034,6 +3740,7 @@ fn run_curva(
         &means,
         &us,
         &[],
+        coverage,
         &mut analysis.warnings,
     )?
     .0;
@@ -3045,7 +3752,7 @@ fn add_curve_maximum(
     per_point_syms: &[String],
     contexts: &[PointContext],
     means: &mut HashMap<String, f64>,
-    us: &mut HashMap<String, f64>,
+    us: &mut Us,
     symbols: &mut Vec<String>,
 ) {
     let mut best: Option<(usize, f64)> = None;
@@ -3061,7 +3768,7 @@ fn add_curve_maximum(
     };
     let mut put = |symbol: String, value: f64| {
         means.insert(symbol.clone(), value);
-        us.insert(symbol.clone(), 0.0);
+        us.insert(symbol.clone(), NO_U);
         symbols.push(symbol);
     };
     put(format!("{s}_max"), max_value);
@@ -3091,4 +3798,93 @@ async fn load_scales(
         scales.insert(scale_id.to_string(), scale);
     }
     Ok(scales)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nan_nu_at_the_mean_x_leaves_the_slope_total_defined() {
+        let points = [(1.0, 1.0), (2.0, 2.0), (3.0, 3.0)];
+        let nus = analysis::weighted_fit_nus(&points, &[1.0, 1.0, 1.0], &[5.0, f64::NAN, 5.0]);
+        assert!(
+            !nus.0.is_nan() && nus.1.is_nan() && nus.2.is_nan(),
+            "{nus:?}"
+        );
+        let fit = analysis::linear_regression("x", "y", &points).unwrap();
+        let load = Load {
+            symbol: "c",
+            u: 0.1,
+            nu: f64::INFINITY,
+            slope: 1.0,
+            intercept: 1.0,
+        };
+        let (_, totals) = line_factors(&fit, nus, &[load]);
+        assert!(!totals.nu_slope.unwrap().is_nan(), "{:?}", totals.nu_slope);
+        assert!(totals.nu_intercept.unwrap().is_nan());
+    }
+
+    #[test]
+    fn each_total_is_undefined_only_by_its_own_nus() {
+        let (inf, nan) = (f64::INFINITY, f64::NAN);
+        assert_eq!(undefined_nus((inf, 3.0, inf)), (false, false));
+        assert_eq!(undefined_nus((inf, nan, inf)), (false, true));
+        assert_eq!(undefined_nus((inf, inf, nan)), (false, true));
+        assert_eq!(undefined_nus((nan, inf, inf)), (true, false));
+        assert_eq!(undefined_nus((nan, nan, nan)), (true, true));
+    }
+
+    #[test]
+    fn a_failed_weighted_fit_says_disparate_only_when_the_weights_underflow() {
+        assert_eq!(
+            weighted_fit_failure(&[1.0, 1e-200]),
+            "No se pudo hacer el ajuste ponderado: las incertidumbres de y son demasiado dispares. Se muestra el ajuste común."
+        );
+        assert_eq!(
+            weighted_fit_failure(&[1.0, 2.0]),
+            "No se pudo hacer el ajuste ponderado: no se pudo calcular el ajuste ponderado con esos pesos. Se muestra el ajuste común."
+        );
+    }
+
+    #[test]
+    fn an_overflowing_chi_squared_still_warns() {
+        assert_eq!(
+            chi_squared_warning(f64::INFINITY, 2, 5.0).as_deref(),
+            Some("Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = ∞, ν = 2).")
+        );
+        let shown = |chi: f64| {
+            let w = chi_squared_warning(chi, 2, 5.0).unwrap();
+            w[w.find("χ² = ").unwrap() + "χ² = ".len()..w.find(", ν").unwrap()].to_string()
+        };
+        assert_eq!(shown(12.34567), "12,35");
+        assert_eq!(shown(123.4567), "123,5");
+        assert_eq!(shown(6543.21), "6543");
+        assert_eq!(shown(1.234567e7), "1,235e7");
+    }
+
+    #[test]
+    fn a_source_whose_factors_disagree_on_nu_is_undefined() {
+        let tree = compile_formula("a + b", &["a".to_string(), "b".to_string()]).unwrap();
+        let leaf = |_: &str| (1.0, 0.1, f64::INFINITY);
+        let factor = |s: &'static str, nu: f64| Factor {
+            loads: vec![(s, 0.1)],
+            nu,
+            source: "c",
+        };
+        let same = propagate(
+            &tree,
+            &HashMap::new(),
+            &leaf,
+            &[factor("a", 3.0), factor("b", 3.0)],
+        );
+        assert!((same.nu - 3.0).abs() < 1e-9, "{}", same.nu);
+        let mixed = propagate(
+            &tree,
+            &HashMap::new(),
+            &leaf,
+            &[factor("a", 3.0), factor("b", 5.0)],
+        );
+        assert!(mixed.u.is_finite() && mixed.nu.is_nan(), "{}", mixed.nu);
+    }
 }

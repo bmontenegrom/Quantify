@@ -55,12 +55,12 @@ await withE2E({ port: PORT, dbName: "quantify-visual-teacher.db" }, async ({ log
     const me = await (await fetch("/api/auth/me")).json();
     const { courses } = await (await fetch("/api/academic/context")).json();
     const course = courses[0];
-    const table = await fetch(`/api/academic/groups/${course.groups[0].id}/practice-table`, {
+    const table = await fetch(`/api/academic/groups/${course.groups[0].id}/practice-subgroup`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-csrf-token": me.csrf_token },
-      body: JSON.stringify({ practice_id: "hidrostatica", table_number: 1 }),
+      body: JSON.stringify({ practice_id: "hidrostatica", subgroup_number: 1 }),
     });
-    if (!table.ok) return `practice-table: ${await table.text()}`;
+    if (!table.ok) return `practice-subgroup: ${await table.text()}`;
     const def = await (await fetch("/api/practices/hidrostatica/definition")).json();
     const count = def.parts.find((p) => p.determinations)?.determinations.count;
     const measurements = def.quantities.map((q) => ({
@@ -78,7 +78,7 @@ await withE2E({ port: PORT, dbName: "quantify-visual-teacher.db" }, async ({ log
         course_id: course.id,
         group_id: course.groups[0].id,
         practice_id: "hidrostatica",
-        table_number: 1,
+        subgroup_number: 1,
         measurements,
       }),
     });

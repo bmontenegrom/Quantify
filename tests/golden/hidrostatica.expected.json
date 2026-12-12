@@ -10,6 +10,7 @@
             "formula": "promedio de E en las 3 determinaciones",
             "has_uncertainty": true,
             "name": "Empuje (promedio)",
+            "nu": null,
             "symbol": "E_medio",
             "u": 0.00013810064276349794,
             "u_expanded": 0.0002762012855269959,
@@ -20,6 +21,7 @@
             "formula": "promedio de rho en las 3 determinaciones",
             "has_uncertainty": true,
             "name": "Densidad de la goma (promedio)",
+            "nu": null,
             "symbol": "rho_medio",
             "u": 229.35652422575188,
             "u_expanded": 458.71304845150377,
@@ -34,6 +36,7 @@
                 "formula": "((m_1*b1 + m_2*b2 + m_3*b3 + m_4*b4 + m_5*b5 + m_6*b6 + m_7*b7 + m_8*b8 + m_9*b9)/b_E)*g_ac/1000",
                 "has_uncertainty": true,
                 "name": "Empuje",
+                "nu": null,
                 "symbol": "E",
                 "u": 0.0001393128972294389,
                 "u_expanded": 0.0002786257944588778,
@@ -44,6 +47,7 @@
                 "formula": "rho_f*m_goma*b_E*1000/(m_1*b1 + m_2*b2 + m_3*b3 + m_4*b4 + m_5*b5 + m_6*b6 + m_7*b7 + m_8*b8 + m_9*b9)",
                 "has_uncertainty": true,
                 "name": "Densidad de la goma",
+                "nu": null,
                 "symbol": "rho",
                 "u": 229.30426125624916,
                 "u_expanded": 458.6085225124983,
@@ -58,6 +62,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -75,6 +80,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -92,6 +98,7 @@
                 "result": {
                   "mean": 1.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.002886751345948129,
@@ -109,6 +116,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -126,6 +134,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -143,6 +152,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -160,6 +170,7 @@
                 "result": {
                   "mean": 2.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.002886751345948129,
@@ -177,6 +188,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -194,6 +206,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -214,6 +227,7 @@
                 "formula": "((m_1*b1 + m_2*b2 + m_3*b3 + m_4*b4 + m_5*b5 + m_6*b6 + m_7*b7 + m_8*b8 + m_9*b9)/b_E)*g_ac/1000",
                 "has_uncertainty": true,
                 "name": "Empuje",
+                "nu": null,
                 "symbol": "E",
                 "u": 0.00013874008287708612,
                 "u_expanded": 0.00027748016575417225,
@@ -224,6 +238,7 @@
                 "formula": "rho_f*m_goma*b_E*1000/(m_1*b1 + m_2*b2 + m_3*b3 + m_4*b4 + m_5*b5 + m_6*b6 + m_7*b7 + m_8*b8 + m_9*b9)",
                 "has_uncertainty": true,
                 "name": "Densidad de la goma",
+                "nu": null,
                 "symbol": "rho",
                 "u": 230.3982943538479,
                 "u_expanded": 460.7965887076958,
@@ -238,6 +253,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -255,6 +271,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -272,6 +289,7 @@
                 "result": {
                   "mean": 1.02,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.002886751345948129,
@@ -289,6 +307,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -306,6 +325,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -323,6 +343,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -340,6 +361,7 @@
                 "result": {
                   "mean": 1.98,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.002886751345948129,
@@ -357,6 +379,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -374,6 +397,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -394,6 +418,7 @@
                 "formula": "((m_1*b1 + m_2*b2 + m_3*b3 + m_4*b4 + m_5*b5 + m_6*b6 + m_7*b7 + m_8*b8 + m_9*b9)/b_E)*g_ac/1000",
                 "has_uncertainty": true,
                 "name": "Empuje",
+                "nu": null,
                 "symbol": "E",
                 "u": 0.00013960399547997826,
                 "u_expanded": 0.0002792079909599565,
@@ -404,6 +429,7 @@
                 "formula": "rho_f*m_goma*b_E*1000/(m_1*b1 + m_2*b2 + m_3*b3 + m_4*b4 + m_5*b5 + m_6*b6 + m_7*b7 + m_8*b8 + m_9*b9)",
                 "has_uncertainty": true,
                 "name": "Densidad de la goma",
+                "nu": null,
                 "symbol": "rho",
                 "u": 228.76168361333268,
                 "u_expanded": 457.52336722666536,
@@ -418,6 +444,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -435,6 +462,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -452,6 +480,7 @@
                 "result": {
                   "mean": 0.99,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.002886751345948129,
@@ -469,6 +498,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -486,6 +516,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -503,6 +534,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -520,6 +552,7 @@
                 "result": {
                   "mean": 2.01,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.002886751345948129,
@@ -537,6 +570,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -554,6 +588,7 @@
                 "result": {
                   "mean": 0.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -576,6 +611,7 @@
             "result": {
               "mean": 12.5,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.3761094698798919,
@@ -593,6 +629,7 @@
             "result": {
               "mean": 0.998,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0010801234497346435,
@@ -610,6 +647,7 @@
             "result": {
               "mean": 10.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -627,6 +665,7 @@
             "result": {
               "mean": 1.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -644,6 +683,7 @@
             "result": {
               "mean": 2.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -661,6 +701,7 @@
             "result": {
               "mean": 3.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -678,6 +719,7 @@
             "result": {
               "mean": 4.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -695,6 +737,7 @@
             "result": {
               "mean": 5.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -712,6 +755,7 @@
             "result": {
               "mean": 6.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -729,6 +773,7 @@
             "result": {
               "mean": 7.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -746,6 +791,7 @@
             "result": {
               "mean": 8.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -763,6 +809,7 @@
             "result": {
               "mean": 9.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.05,
@@ -792,6 +839,7 @@
             "formula": "promedio de gamma en las 3 determinaciones",
             "has_uncertainty": false,
             "name": "Tension superficial (promedio)",
+            "nu": null,
             "symbol": "gamma_medio",
             "u": 0.0,
             "u_expanded": 0.0,
@@ -806,6 +854,7 @@
                 "formula": "mw*g_ac*dw*100/(2*l*d*1000)",
                 "has_uncertainty": false,
                 "name": "Tension superficial",
+                "nu": null,
                 "symbol": "gamma",
                 "u": 0.00011316065276970882,
                 "u_expanded": 0.00022632130553941764,
@@ -820,6 +869,7 @@
                 "result": {
                   "mean": 0.5,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.002886751345948129,
@@ -837,6 +887,7 @@
                 "result": {
                   "mean": 4.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -857,6 +908,7 @@
                 "formula": "mw*g_ac*dw*100/(2*l*d*1000)",
                 "has_uncertainty": false,
                 "name": "Tension superficial",
+                "nu": null,
                 "symbol": "gamma",
                 "u": 0.00011316065275198921,
                 "u_expanded": 0.00022632130550397843,
@@ -871,6 +923,7 @@
                 "result": {
                   "mean": 0.52,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.002886751345948129,
@@ -888,6 +941,7 @@
                 "result": {
                   "mean": 4.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -908,6 +962,7 @@
                 "formula": "mw*g_ac*dw*100/(2*l*d*1000)",
                 "has_uncertainty": false,
                 "name": "Tension superficial",
+                "nu": null,
                 "symbol": "gamma",
                 "u": 0.00011316065276889123,
                 "u_expanded": 0.00022632130553778247,
@@ -922,6 +977,7 @@
                 "result": {
                   "mean": 0.49,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.002886751345948129,
@@ -939,6 +995,7 @@
                 "result": {
                   "mean": 4.0,
                   "n": 1,
+                  "nu": null,
                   "s": 0.0,
                   "u_a": 0.0,
                   "u_b": 0.0,
@@ -961,6 +1018,7 @@
             "result": {
               "mean": 5.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0,
@@ -978,6 +1036,7 @@
             "result": {
               "mean": 10.0,
               "n": 1,
+              "nu": null,
               "s": 0.0,
               "u_a": 0.0,
               "u_b": 0.0,
@@ -1007,6 +1066,7 @@
       "result": {
         "mean": 9.8,
         "n": 1,
+        "nu": null,
         "s": 0.0,
         "u_a": 0.0,
         "u_b": 0.0,

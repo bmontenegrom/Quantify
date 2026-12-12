@@ -1,6 +1,6 @@
 use super::{
-    current_user, ensure_submission_access, ensure_submission_member, read_text, require_teacher,
-    required, Health, SharedState,
+    current_user, ensure_submission_access, ensure_submission_member, read_text,
+    require_submission_staff, required, Health, SharedState,
 };
 use crate::{
     analysis,
@@ -52,17 +52,36 @@ pub(super) async fn submission_definition(
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))
 }
 
-fn analysis_hidden_for(role: &str, results_visible: bool) -> bool {
-    !matches!(role, "docente" | "admin") && !results_visible
+fn analysis_hidden_for(role: db::Role, results_visible: bool) -> bool {
+    !role.is_staff() && !results_visible
 }
 
 fn gate_analysis(
     mut submission: db::SubmissionDetail,
     user: &db::AuthUser,
 ) -> db::SubmissionDetail {
-    if analysis_hidden_for(&user.role, submission.results_visible_to_student) {
+    if analysis_hidden_for(user.role, submission.results_visible_to_student) {
         submission.analysis = serde_json::Value::Null;
         submission.result_tolerances.clear();
+        submission.result_tolerances_u.clear();
+    }
+    if !user.role.is_staff() {
+        if !(submission.show_reference && submission.results_visible_to_student) {
+            submission.references.clear();
+        }
+        if let Some(analysis) = submission.analysis.as_object_mut() {
+            analysis.remove("compatibility");
+            for part in analysis
+                .get_mut("parts")
+                .and_then(|p| p.as_array_mut())
+                .into_iter()
+                .flatten()
+            {
+                if let Some(a) = part.get_mut("analysis").and_then(|a| a.as_object_mut()) {
+                    a.remove("compatibility");
+                }
+            }
+        }
     }
     submission
 }
@@ -114,6 +133,13 @@ pub(super) async fn create_submission(
             "no tenes acceso a ese curso, grupo o practica",
         ));
     }
+    let mut conn = state.pool.acquire().await?;
+    if db::has_report_for_practice(&mut conn, &user.id, &practice_id, &course_id).await? {
+        return Err(AppError::bad_request(
+            "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo.",
+        ));
+    }
+    drop(conn);
 
     let submission = NewSubmission {
         submitted_by_user_id: user.id.clone(),
@@ -126,7 +152,14 @@ pub(super) async fn create_submission(
     };
 
     let created = db::create_submission(&state.pool, &state.upload_dir, submission)
-        .await?
+        .await
+        .map_err(|err| {
+            if err.is::<std::io::Error>() || err.is::<serde_json::Error>() {
+                AppError::from(err)
+            } else {
+                AppError::from_domain_or_db(err)
+            }
+        })?
         .ok_or_else(|| {
             AppError::bad_request(
                 "La práctica todavía no tiene una versión publicada: publicala para recibir entregas.",
@@ -194,7 +227,9 @@ pub(super) async fn edit_form_submission(
             .editable_until
             .map(|until| chrono::Utc::now() >= until)
             .unwrap_or(true);
-        let message = if expired {
+        let message = if !detail.course_active {
+            "El curso fue archivado: ya no podés modificar esta entrega."
+        } else if expired {
             "El plazo de edición venció: ya no podés modificar esta entrega."
         } else {
             "No podés editar una entrega que ya fue corregida."
@@ -242,7 +277,9 @@ pub(super) async fn cancel_submission(
             .editable_until
             .map(|until| chrono::Utc::now() >= until)
             .unwrap_or(true);
-        let message = if expired {
+        let message = if !detail.course_active {
+            "El curso fue archivado: ya no podés cancelar esta entrega."
+        } else if expired {
             "El plazo de edición venció: ya no podés cancelar esta entrega."
         } else {
             "No podés cancelar una entrega que ya fue corregida."
@@ -250,7 +287,9 @@ pub(super) async fn cancel_submission(
         return Err(AppError::bad_request(message));
     }
 
-    db::delete_submission(&state.pool, &id).await?;
+    db::delete_submission(&state.pool, &id)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -260,7 +299,7 @@ pub(super) async fn review_submission(
     Path(id): Path<String>,
     Json(review): Json<ReviewSubmission>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     if !matches!(
         review.status.as_str(),
         "pendiente" | "observada" | "aprobada"
@@ -292,7 +331,12 @@ pub(super) async fn set_student_results(
     let submission = db::submission_detail(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    let is_teacher = matches!(user.role.as_str(), "docente" | "admin");
+    let is_teacher = user.role.is_staff();
+    if !submission.course_active && !is_teacher {
+        return Err(AppError::bad_request(
+            "El curso fue archivado: ya no podés modificar esta entrega.",
+        ));
+    }
     if submission.results_visible_to_student && !is_teacher {
         return Err(AppError::bad_request(
             "no podes modificar tus calculos una vez que el docente habilito los resultados",
@@ -303,7 +347,9 @@ pub(super) async fn set_student_results(
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     computation::check_student_result_symbols(&definition, &body.results)
         .map_err(AppError::bad_request)?;
-    db::save_student_results(&state.pool, &id, &body.results).await?;
+    db::save_student_results(&state.pool, &id, &body.results, !is_teacher)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     let updated = db::submission_detail(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
@@ -323,7 +369,7 @@ pub(super) async fn submission_invitations(
 pub(super) struct ExistingReportQuery {
     practice_id: String,
     group_id: String,
-    table_number: i64,
+    subgroup_number: i64,
 }
 
 pub(super) async fn existing_report(
@@ -332,8 +378,17 @@ pub(super) async fn existing_report(
     Query(q): Query<ExistingReportQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let user = current_user(&state, &headers).await?;
+    let course_id = db::course_of_group(&state.pool, &q.group_id)
+        .await?
+        .unwrap_or_default();
+    if !db::user_can_submit(&state.pool, &user, &course_id, &q.group_id, &q.practice_id).await? {
+        return Err(AppError::forbidden(
+            "no tenes acceso a ese curso, grupo o practica",
+        ));
+    }
     let submission_id =
-        db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, q.table_number).await?;
+        db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, q.subgroup_number)
+            .await?;
     match submission_id {
         None => Ok(Json(serde_json::Value::Null)),
         Some(sid) => {
@@ -371,9 +426,24 @@ pub(super) async fn accept_invitation(
                 "No tenés una invitación para este informe.",
             ));
         }
+        db::AcceptOutcome::NotInGroup => {
+            return Err(AppError::bad_request(
+                "No sos del grupo de este informe. Pedile al docente que te agregue al grupo.",
+            ));
+        }
+        db::AcceptOutcome::InAnotherReport => {
+            return Err(AppError::bad_request(
+                "Ya estás en otro informe de esta práctica en el curso.",
+            ));
+        }
         db::AcceptOutcome::Expired => {
             return Err(AppError::bad_request(
                 "La ventana de aceptación venció. Pedile al docente que te agregue manualmente.",
+            ));
+        }
+        db::AcceptOutcome::CourseArchived => {
+            return Err(AppError::bad_request(
+                "El curso fue archivado: ya no podés sumarte a este informe.",
             ));
         }
     }
@@ -399,12 +469,19 @@ pub(super) async fn decline_invitation(
     Ok(Json(Health { status: "ok" }))
 }
 
+async fn ensure_course_open(state: &SharedState, submission_id: &str) -> Result<(), AppError> {
+    let mut conn = state.pool.acquire().await?;
+    db::ensure_submission_course_open(&mut conn, submission_id)
+        .await
+        .map_err(AppError::from_domain_or_db)
+}
+
 pub(super) async fn submission_members(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_submission_staff(&state, &headers, &id).await?;
     let members = db::report_members_for(&state.pool, &id).await?;
     Ok(Json(members))
 }
@@ -422,12 +499,13 @@ pub(super) async fn add_submission_member(
     Path(id): Path<String>,
     Json(body): Json<AddMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
-    require_teacher(&state, &headers).await?;
-    let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept).await?;
+    require_submission_staff(&state, &headers, &id).await?;
+    ensure_course_open(&state, &id).await?;
+    let added = db::add_report_member(&state.pool, &id, &body.user_id, body.force_accept)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     if !added {
-        return Err(AppError::not_found(
-            "usuario no encontrado o no es estudiante",
-        ));
+        return Err(super::student_not_added(&state, &body.user_id).await);
     }
     Ok(Json(db::report_members_for(&state.pool, &id).await?))
 }
@@ -443,8 +521,11 @@ pub(super) async fn remove_submission_member(
     Path(id): Path<String>,
     Json(body): Json<RemoveMemberBody>,
 ) -> Result<Json<Vec<db::ReportMember>>, AppError> {
-    require_teacher(&state, &headers).await?;
-    let removed = db::remove_report_member(&state.pool, &id, &body.user_id).await?;
+    require_submission_staff(&state, &headers, &id).await?;
+    ensure_course_open(&state, &id).await?;
+    let removed = db::remove_report_member(&state.pool, &id, &body.user_id)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     if !removed {
         return Err(AppError::not_found("miembro no encontrado en este informe"));
     }
@@ -454,7 +535,7 @@ pub(super) async fn remove_submission_member(
 #[derive(Debug, Deserialize)]
 pub(super) struct UpdateReportMeta {
     group_id: Option<String>,
-    table_number: Option<i64>,
+    subgroup_number: Option<i64>,
 }
 
 pub(super) async fn update_report_meta(
@@ -463,15 +544,23 @@ pub(super) async fn update_report_meta(
     Path(id): Path<String>,
     Json(body): Json<UpdateReportMeta>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    require_teacher(&state, &headers).await?;
+    let course = require_submission_staff(&state, &headers, &id).await?;
+    ensure_course_open(&state, &id).await?;
+    if let (Some(group_id), Some(course)) = (body.group_id.as_deref(), course) {
+        if db::course_of_group(&state.pool, group_id).await?.as_deref() != Some(&course) {
+            return Err(AppError::bad_request(
+                "el grupo no es del curso de la entrega",
+            ));
+        }
+    }
     let updated = db::update_report_meta(
         &state.pool,
         &id,
         body.group_id.as_deref(),
-        body.table_number,
+        body.subgroup_number,
     )
     .await
-    .map_err(|e| AppError::bad_request(e.to_string()))?
+    .map_err(AppError::from_domain_or_db)?
     .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     Ok(Json(updated))
 }
@@ -482,10 +571,10 @@ mod tests {
 
     #[test]
     fn analysis_hidden_only_for_students_without_visibility() {
-        assert!(!analysis_hidden_for("docente", false));
-        assert!(!analysis_hidden_for("admin", false));
-        assert!(!analysis_hidden_for("docente", true));
-        assert!(analysis_hidden_for("estudiante", false));
-        assert!(!analysis_hidden_for("estudiante", true));
+        assert!(!analysis_hidden_for(db::Role::Docente, false));
+        assert!(!analysis_hidden_for(db::Role::Admin, false));
+        assert!(!analysis_hidden_for(db::Role::Docente, true));
+        assert!(analysis_hidden_for(db::Role::Estudiante, false));
+        assert!(!analysis_hidden_for(db::Role::Estudiante, true));
     }
 }

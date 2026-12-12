@@ -83,6 +83,20 @@ impl AppError {
         }
     }
 
+    /// Crea un error 409 Conflict con el mensaje dado.
+    ///
+    /// ```
+    /// use axum::response::IntoResponse;
+    /// let resp = quantify::error::AppError::conflict("ya existe").into_response();
+    /// assert_eq!(resp.status().as_u16(), 409);
+    /// ```
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::CONFLICT,
+            message: message.into(),
+        }
+    }
+
     /// Crea un error 413 Payload Too Large con el mensaje dado.
     ///
     /// ```
@@ -120,6 +134,9 @@ impl AppError {
     /// assert_eq!(domain.message(), "la practica no existe");
     /// let db = AppError::from_domain_or_db(sqlx::Error::RowNotFound.into());
     /// assert_eq!(db.into_response().status().as_u16(), 500);
+    /// let wrapped = anyhow::Error::from(sqlx::Error::RowNotFound).context("entrega perdida");
+    /// let wrapped = AppError::from_domain_or_db(wrapped);
+    /// assert_eq!(wrapped.into_response().status().as_u16(), 500);
     /// ```
     pub fn from_domain_or_db(err: anyhow::Error) -> Self {
         if err.downcast_ref::<sqlx::Error>().is_some() {

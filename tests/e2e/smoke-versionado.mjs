@@ -53,7 +53,7 @@ await withE2E({ port: PORT, dbName: "quantify-versionado.db" }, async ({ login }
   await sPage.click(`#practice-nav-children .nav-child:has-text("${NAME}")`);
   await sPage.waitForSelector("#measurement-fields .measure-given-value");
   assert(!(await sPage.locator("#draft-preview-banner").isVisible()), "el estudiante no debía ver el aviso del borrador");
-  await sPage.selectOption("#table-select", "1");
+  await sPage.selectOption("#subgroup-select", "1");
   await sPage.waitForLoadState("networkidle");
   const given = sPage.locator(".measurement-row--given").first();
   await given.locator(".measure-given-value").fill("5");
@@ -76,6 +76,11 @@ await withE2E({ port: PORT, dbName: "quantify-versionado.db" }, async ({ login }
   assert((await compareRows.count()) === 1, "medido vs teórico debía tener una fila");
   const cells = await compareRows.first().locator("td").allTextContents();
   assert(/^x\b/.test(cells[0].trim()), `la fila debía ser la de x, fue "${cells[0]}"`);
+
+  step("docente: mueve el informe al subgrupo 3 desde la entrega");
+  await page.selectOption("#submission-detail-body .move-subgroup-select", "3");
+  await page.click("#submission-detail-body .move-report-btn");
+  await page.waitForSelector('#submission-detail-body .submission-meta:has-text("Subgrupo 3")');
 
   step("docente: recién publicada no hay cambios sin publicar");
   await page.click('.tab.teacher-only[data-view="practices"]');
@@ -166,14 +171,20 @@ await withE2E({ port: PORT, dbName: "quantify-versionado.db" }, async ({ login }
   );
 
   step("una entrega nueva usa la fórmula nueva");
-  await sPage.reload();
-  await sPage.waitForSelector("#app-shell:not(.hidden)");
-  await apiPost(sPage, `/api/academic/groups/${groupId}/practice-table`, { practice_id: ID, table_number: 2 });
-  const created = await apiPost(sPage, "/api/submissions/form", {
+  const other = { email: "otra@quantify.local", password: "clave-segura" };
+  const otherUser = await apiPost(page, "/api/users", { ...other, display_name: "Otra Prueba", role: "estudiante" });
+  await apiPost(page, `/api/academic/courses/${courseId}/members`, { user_id: otherUser.id });
+  await apiPost(page, `/api/academic/groups/${groupId}/members`, { user_id: otherUser.id });
+  await apiPost(page, `/api/academic/groups/${groupId}/subgroups`, {
+    practice_id: ID,
+    assignments: [{ user_id: otherUser.id, subgroup_number: 2 }],
+  });
+  const { page: oPage } = await login(other, "otra estudiante");
+  const created = await apiPost(oPage, "/api/submissions/form", {
     course_id: courseId,
     group_id: groupId,
     practice_id: ID,
-    table_number: 2,
+    subgroup_number: 2,
     measurements: [{ quantity_id: x.id, values: [5], given_u: 0.1 }],
     student_results: [],
     practice_version: 2,

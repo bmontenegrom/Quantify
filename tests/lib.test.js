@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  nuText,
+  nuEffHtml,
+  uLabel,
+  definitionExpansion,
   analysisSections,
   determinationsFor,
   symbolPart,
@@ -10,6 +14,11 @@ import {
   practiceGuideSteps,
   guideStepOrNext,
   escapeHtml,
+  subgroupLabel,
+  inheritedReference,
+  mergeDefinitions,
+  referenceNumber,
+  distribute,
   symbolHtml,
   setDisplaySymbols,
   inlineMathHtml,
@@ -38,6 +47,7 @@ import {
   scatterPlot,
   compareResults,
   compareMeasuredVsTheoretical,
+  hasCompatibilityTest,
   comparisonPairs,
   compareOptionGroups,
   draftMeasurementsByQuantity,
@@ -97,6 +107,26 @@ function gradebooksFixture() {
     },
   ];
 }
+
+test("distribute reparte a los sin subgrupo, en orden alfabético, al subgrupo con menos integrantes", () => {
+  const members = ["Zoe", "Ana", "Beto", "Carla", "Dani"].map((name) => ({ id: name, display_name: name }));
+  const current = { Zoe: 1, Ana: null, Beto: null, Carla: null, Dani: 2 };
+  const moves = distribute(members, 3, (id) => current[id]);
+  assert.deepEqual([...moves], [
+    ["Ana", 3],
+    ["Beto", 1],
+    ["Carla", 2],
+  ]);
+  assert.equal(distribute(members, 0, (id) => current[id]).size, 0);
+  assert.equal(distribute(members, 3, () => 1).size, 0);
+});
+
+test("subgroupLabel muestra el nombre si lo hay, escapado", () => {
+  assert.equal(subgroupLabel(2, null), "Subgrupo 2");
+  assert.equal(subgroupLabel(2, ""), "Subgrupo 2");
+  assert.equal(subgroupLabel(2, "Los Ohmios"), "2 · Los Ohmios");
+  assert.equal(subgroupLabel(3, "<b>A&B</b>"), "3 · &lt;b&gt;A&amp;B&lt;/b&gt;");
+});
 
 test("escapeHtml escapa todos los caracteres especiales", () => {
   assert.equal(escapeHtml("&"), "&amp;");
@@ -190,8 +220,8 @@ test("cssEscape cae al escape de comillas sin window (Node)", () => {
   assert.equal(cssEscape("simple"), "simple");
 });
 
-test("format usa locale es-UY con 5 cifras significativas", () => {
-  assert.equal(format(1234.5678), "1.234,6");
+test("format usa locale es-UY con 5 cifras significativas y sin separador de miles", () => {
+  assert.equal(format(1234.5678), "1234,6");
   assert.equal(format(0), "0");
   assert.equal(format(0.000123456), "0,00012346");
 });
@@ -283,13 +313,16 @@ test("studentGroups devuelve los grupos del estudiante con datos del curso", () 
   assert.equal(groups[0].courseTerm, "2026");
 });
 
-test("availableCoursesForStudent excluye los cursos actuales", () => {
+test("availableCoursesForStudent ofrece los cursos que administro y no tiene", () => {
   const academic = academicFixture();
+  academic.courses.forEach((course) => (course.can_manage = true));
   assert.deepEqual(
     availableCoursesForStudent(academic, "s1").map((c) => c.id),
     ["c2"],
   );
   assert.deepEqual(availableCoursesForStudent(academic, "s2"), []);
+  academic.courses.find((course) => course.id === "c2").can_manage = false;
+  assert.deepEqual(availableCoursesForStudent(academic, "s1"), []);
 });
 
 test("availableGroupsForStudent ofrece grupos no asignados dentro de sus cursos", () => {
@@ -298,6 +331,8 @@ test("availableGroupsForStudent ofrece grupos no asignados dentro de sus cursos"
     availableGroupsForStudent(academic, "s1").map((g) => g.id),
     ["g2"],
   );
+  academic.courses[0].active = false;
+  assert.deepEqual(availableGroupsForStudent(academic, "s1"), []);
 });
 
 test("studentGradebooks proyecta solo las libretas con resumen del estudiante", () => {
@@ -355,7 +390,7 @@ test("compatibleInstruments filtra estrictamente por magnitud (sin fallback)", (
 
 test("measureText formatea 'valor ± U' y omite U inválida", () => {
   assert.equal(measureText(50, 5), "50 ± 5");
-  assert.equal(measureText(1234.5, 0), "1.234,5");
+  assert.equal(measureText(1234.5, 0), "1234,5");
   assert.equal(measureText(10, null), "10");
   assert.equal(measureText(10, NaN), "10");
   assert.equal(measureText(10, -1), "10");
@@ -474,6 +509,29 @@ test("compareResults: verdict pass/fail según tolerancia", () => {
   assert.equal(pass.verdict, "pass");
   const [fail] = compareResults(auto, student, { Q: 3 });
   assert.equal(fail.verdict, "fail");
+});
+
+test("compareResults: verdictU pasa, falla o queda sin tolerancia de U", () => {
+  const auto = [{ symbol: "Q", name: "Area", unit: "mm2", value: 100, u_expanded: 2 }];
+  const student = [{ symbol: "Q", value: 104, u_expanded: 2.15 }];
+  assert.equal(compareResults(auto, student).at(0).verdictU, null);
+  assert.equal(compareResults(auto, student, {}, { Q: 10 }).at(0).verdictU, "pass");
+  assert.equal(compareResults(auto, student, {}, { Q: 5 }).at(0).verdictU, "fail");
+  assert.equal(compareResults(auto, [{ symbol: "Q", value: 104 }], {}, { Q: 5 }).at(0).verdictU, null);
+  assert.equal(compareResults([{ ...auto[0], has_uncertainty: false }], student, {}, { Q: 10 }).at(0).verdictU, null);
+});
+
+test("compareMeasuredVsTheoretical toma la prueba por símbolo teórico y sufijo", () => {
+  const quantities = [{ symbol: "X", name: "X", unit: "u", result: { mean: 2, u_expanded: 0.1 } }];
+  const derived = [{ symbol: "X_t", name: "X", unit: "u", value: 2.1, u_expanded: 0.1 }];
+  const pairs = new Map([["X_t", { with: "X", factor: 1 }]]);
+  const c = { statistic: 1, critical: 2, tails: "dos", alpha: 5, compatible: true, with: "X" };
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs).at(0).compatibility, null);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: c }).at(0).compatibility, c);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { "X_t#2": c }, "#2").at(0).compatibility, c);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: c }, "#2").at(0).compatibility, null);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: { ...c, with: "Y" } }).at(0).compatibility, null);
+  assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: { ...c, with: undefined } }).at(0).compatibility, null);
 });
 
 test("draftMeasurementsByQuantity: columna de un valor por punto", () => {
@@ -1156,4 +1214,120 @@ test("exactNumber: todos los dígitos, coma decimal y potencia de 10 si es muy g
   assert.equal(exactNumber(8.5, 0.1), "8,5");
   assert.equal(exactNumber(1, 2e-7), "1");
   assert.equal(exactNumber(6.02214076e23, 0.0001), "6,02214076 × 10²³");
+});
+
+test("nuText redondea hacia abajo, null es ∞ y lo ausente o NaN no se muestra", () => {
+  assert.equal(nuText(3), "3");
+  assert.equal(nuText(7.9), "7");
+  assert.equal(nuText(92.99999999999999), "93");
+  assert.equal(nuText(null), "∞");
+  assert.equal(nuText(Infinity), "∞");
+  assert.equal(nuText(1e5), "100000");
+  assert.equal(nuText(1e5 + 1), "∞");
+  assert.equal(nuText(1e21), "∞");
+  assert.equal(nuText(undefined), null);
+  assert.equal(nuText("NaN"), null);
+  assert.equal(nuEffHtml(undefined), "");
+  assert.ok(nuEffHtml(12.4).includes("ν_eff = 12"));
+  assert.ok(nuEffHtml(12.4, "ν").includes(">ν = 12<"));
+});
+
+test("uLabel muestra el k con coma decimal, cae a 2 si falta, y en modo t el nivel", () => {
+  assert.equal(uLabel({ k: 2 }), "U (k = 2)");
+  assert.equal(uLabel({ k: 1.96 }), "U (k = 1,96)");
+  assert.equal(uLabel({ k: 1.234567 }), "U (k = 1,234567)");
+  assert.equal(uLabel(undefined), "U (k = 2)");
+  assert.equal(uLabel({ k: NaN }), "U (k = 2)");
+  assert.equal(uLabel({ k: 2, confidence: 95 }), "U (t, 95 %)");
+  assert.equal(uLabel({ k: 2, confidence: 95.45 }), "U (t, 95,45 %)");
+});
+
+test("definitionExpansion usa la de la parte, si no la de la práctica, si no k = 2", () => {
+  const def = {
+    expansion: { mode: "k", k: 3 },
+    parts: [{ id: "a", expansion: { mode: "k", k: 1.5 } }, { id: "b" }, { id: "c", expansion: { mode: "t", confidence: 99 } }],
+  };
+  assert.deepEqual(definitionExpansion(def, "a"), { k: 1.5 });
+  assert.deepEqual(definitionExpansion(def, "b"), { k: 3 });
+  assert.deepEqual(definitionExpansion(def, "c"), { k: 2, confidence: 99 });
+  assert.deepEqual(definitionExpansion(def), { k: 3 });
+  assert.deepEqual(definitionExpansion({}), { k: 2 });
+  const t = { expansion: { mode: "t", confidence: 95 }, parts: [{ id: "a" }] };
+  assert.equal(uLabel(definitionExpansion(t, "a")), "U (t, 95 %)");
+});
+
+test("analysisSections saca de la parte lo compartido re-expandido y lo deja para comparar", () => {
+  const shared = { symbol: "L", result: { u_expanded: 0.2 } };
+  const again = { symbol: "L", result: { u_expanded: 0.25 } };
+  const own = { symbol: "T" };
+  const [, a, b] = analysisSections({
+    k: 2,
+    quantities: [shared],
+    derived: [{ symbol: "g" }],
+    parts: [
+      { title: "A", analysis: { k: 2, confidence: 95, quantities: [again, own], derived: [{ symbol: "g", u_expanded: 1 }, { symbol: "h" }] } },
+      { title: "B", analysis: { k: 2, quantities: [own], derived: [{ symbol: "h" }] } },
+    ],
+  });
+  assert.deepEqual(a.analysis.quantities, [own]);
+  assert.deepEqual(a.analysis.derived, [{ symbol: "h" }]);
+  assert.deepEqual(a.measured, [again, own]);
+  assert.equal(a.theoretical[0].u_expanded, 1);
+  assert.equal(b.measured, undefined);
+  assert.deepEqual(b.analysis.quantities, [own]);
+});
+
+test("analysisSections hereda el k del análisis en las partes que no lo traen", () => {
+  const [, a, b] = analysisSections({ k: 3, parts: [{ title: "A", analysis: {} }, { title: "B", analysis: { k: 1.5 } }] });
+  assert.equal(a.analysis.k, 3);
+  assert.equal(b.analysis.k, 1.5);
+  const [, c, d] = analysisSections({ k: 2, confidence: 95, parts: [{ title: "C", analysis: {} }, { title: "D", analysis: { k: 3 } }] });
+  assert.equal(c.analysis.confidence, 95);
+  assert.equal(d.analysis.confidence, undefined);
+});
+
+test("hasCompatibilityTest: con partes mira cada parte y la sección compartida", () => {
+  const result = (symbol, compare_with) => ({ symbol, compare_with });
+  const def = (analysis_kind, results, parts = [], symbol_parts = {}) => ({ analysis_kind, results, parts, resolved: { symbol_parts } });
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "")])), false);
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")])), true);
+  assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")])), false);
+  const reg = { id: "a", effective_kind: "regresion_lineal" };
+  const inPart = { t: "a", x: "a" };
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg], inPart)), false);
+  assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")], [{ id: "a", effective_kind: "estadistico" }], inPart)), true);
+  assert.equal(hasCompatibilityTest(def("regresion_lineal", [result("t", "x")], [reg])), true);
+  const est = { id: "b", effective_kind: "estadistico" };
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], inPart)), false);
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "a" })), false);
+  assert.equal(hasCompatibilityTest(def("estadistico", [result("t", "x")], [reg, est], { x: "b" })), true);
+});
+
+test("la referencia heredada sale del grupo y si no del curso", () => {
+  const refs = [
+    { result_id: "r1", group_id: null, subgroup_number: null, value: 1 },
+    { result_id: "r1", group_id: "g1", subgroup_number: null, value: 2 },
+    { result_id: "r2", group_id: null, subgroup_number: null, value: 3 },
+  ];
+  assert.equal(inheritedReference(refs, "r1"), null);
+  assert.equal(inheritedReference(refs, "r1", "g1").value, 1);
+  assert.equal(inheritedReference(refs, "r1", "g1", 2).value, 2);
+  assert.equal(inheritedReference(refs, "r1", "g2", 1).value, 1);
+  assert.equal(inheritedReference(refs, "r3", "g1", 1), null);
+});
+
+test("las referencias listan los resultados del borrador y de la versión publicada", () => {
+  const draft = { results: [{ id: "r1", symbol: "g2" }, { id: "r3", symbol: "n" }], display_symbols: { g2: "g_2" } };
+  const published = { results: [{ id: "r1", symbol: "g" }, { id: "r2", symbol: "h" }], display_symbols: { g: "g_0" } };
+  const merged = mergeDefinitions(draft, published);
+  assert.deepEqual(merged.results.map((r) => r.symbol), ["g2", "n", "h"]);
+  assert.deepEqual(merged.display_symbols, { g: "g_0", g2: "g_2" });
+});
+
+test("los números de una referencia rechazan lo inválido y lo no finito", () => {
+  const input = (value, badInput = false) => ({ value, validity: { badInput } });
+  assert.equal(referenceNumber(input(" 0.2 "), "U"), 0.2);
+  assert.equal(referenceNumber(input(""), "U"), null);
+  assert.throws(() => referenceNumber(input("", true), "U"), /U: no es un número válido/);
+  assert.throws(() => referenceNumber(input("1e999"), "Valor"), /Valor: no es un número válido/);
 });
