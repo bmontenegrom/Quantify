@@ -111,7 +111,14 @@ pub(super) async fn serialize_practice_edits(
     let request = axum::extract::Request::from_parts(parts, axum::body::Body::from(body));
     let lock = PracticeLock::new(&practice_id);
     let _guard = lock.mutex().lock().await;
-    next.run(request).await
+    let response = next.run(request).await;
+    if response.status().is_success() {
+        if let Err(error) = practices::clear_stale_part_regression(&state.pool, &practice_id).await
+        {
+            return AppError::from(error).into_response();
+        }
+    }
+    response
 }
 
 async fn load_definition(

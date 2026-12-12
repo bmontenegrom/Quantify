@@ -266,8 +266,7 @@ pub async fn update_section(
     input: &SectionInput,
 ) -> anyhow::Result<Option<bool>> {
     let part_id = input.part_id.as_deref().filter(|p| !p.is_empty());
-    let mut tx = crate::db::begin_write(pool).await?;
-    if !part_belongs(&mut *tx, practice_id, part_id).await? {
+    if !part_belongs(pool, practice_id, part_id).await? {
         return Ok(None);
     }
     let changed = sqlx::query(
@@ -279,11 +278,9 @@ pub async fn update_section(
     .bind(input.title.trim())
     .bind(part_id)
     .bind(input.help_text.as_deref().map(str::trim))
-    .execute(&mut *tx)
+    .execute(pool)
     .await?
     .rows_affected();
-    clear_stale_part_regression(&mut tx, practice_id).await?;
-    tx.commit().await?;
     Ok(Some(changed > 0))
 }
 
@@ -314,9 +311,8 @@ pub async fn set_member_section(
     member_id: &str,
     section_id: Option<&str>,
 ) -> anyhow::Result<bool> {
-    let mut tx = crate::db::begin_write(pool).await?;
     if let Some(section_id) = section_id {
-        if !belongs(&mut *tx, "practice_sections", section_id, practice_id).await? {
+        if !belongs(pool, "practice_sections", section_id, practice_id).await? {
             return Ok(false);
         }
     }
@@ -330,18 +326,18 @@ pub async fn set_member_section(
     .bind(practice_id)
     .bind(member_id)
     .bind(section_id)
-    .execute(&mut *tx)
+    .execute(pool)
     .await?
     .rows_affected();
-    clear_stale_part_regression(&mut tx, practice_id).await?;
-    tx.commit().await?;
     Ok(changed > 0)
 }
 
-async fn clear_stale_part_regression(
-    conn: &mut sqlx::SqliteConnection,
+pub async fn clear_stale_part_regression(
+    pool: &SqlitePool,
     practice_id: &str,
 ) -> anyhow::Result<()> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let conn = &mut *tx;
     let Some(definition) = super::definition_in(conn, practice_id).await? else {
         return Ok(());
     };
@@ -359,5 +355,6 @@ async fn clear_stale_part_regression(
         .execute(&mut *conn)
         .await?;
     }
+    tx.commit().await?;
     Ok(())
 }

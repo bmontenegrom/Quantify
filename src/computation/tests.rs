@@ -8842,6 +8842,15 @@ fn changing_the_regression_is_a_structural_change() {
         ..Default::default()
     };
     assert!(regression_line(compare(published, draft).changes).is_empty());
+    let published = crate::practices::PracticeDefinition {
+        analysis_kind: Some(REGRESSION_KIND.into()),
+        parts: vec![part("A", Some(REGRESSION_KIND), Some(weighted(true)))],
+        ..Default::default()
+    };
+    assert_eq!(
+        regression_line(compare(published, flat(REGRESSION_KIND, None)).changes),
+        ["Cambia la regresión (ponderada → común)"]
+    );
 }
 
 #[tokio::test]
@@ -9098,80 +9107,4 @@ async fn leaving_the_linear_regression_clears_the_weighted_fit() {
         .await
         .unwrap();
     assert!(definition().await.parts[0].regression.is_none());
-}
-
-#[tokio::test]
-async fn moving_the_series_to_another_part_clears_the_old_part_regression() {
-    use crate::practices::{PartInput, SectionInput, SectionMember};
-    let (pool, _dir) = setup().await;
-    let part = |title: &str| PartInput {
-        title: title.into(),
-        help_text: None,
-    };
-    let a = crate::practices::create_part(&pool, "fluidos-1", &part("A"))
-        .await
-        .unwrap();
-    let b = crate::practices::create_part(&pool, "fluidos-1", &part("B"))
-        .await
-        .unwrap();
-    let section = |part_id: &str| SectionInput {
-        title: part_id.into(),
-        part_id: Some(part_id.into()),
-        help_text: None,
-    };
-    let sa = crate::practices::create_section(&pool, "fluidos-1", &section(&a.id))
-        .await
-        .unwrap()
-        .unwrap();
-    let sb = crate::practices::create_section(&pool, "fluidos-1", &section(&b.id))
-        .await
-        .unwrap()
-        .unwrap();
-    let definition = || async {
-        crate::practices::definition(&pool, "fluidos-1")
-            .await
-            .unwrap()
-            .unwrap()
-    };
-    let series: Vec<String> = definition()
-        .await
-        .quantities
-        .iter()
-        .filter(|q| q.measured_per_point())
-        .map(|q| q.id.clone())
-        .collect();
-    let move_series = |section_id: String| {
-        let (pool, series) = (pool.clone(), series.clone());
-        async move {
-            for id in &series {
-                assert!(crate::practices::set_member_section(
-                    &pool,
-                    "fluidos-1",
-                    SectionMember::Quantity,
-                    id,
-                    Some(&section_id),
-                )
-                .await
-                .unwrap());
-            }
-        }
-    };
-    move_series(sa.id.clone()).await;
-    assert_eq!(definition().await.series_part().unwrap().id, a.id);
-    crate::practices::set_regression(&pool, "fluidos-1", Some(&a.id), Some(&weighted(true)))
-        .await
-        .unwrap();
-    let regression_of_a = |def: crate::practices::PracticeDefinition| {
-        def.parts
-            .iter()
-            .find(|p| p.id == a.id)
-            .unwrap()
-            .regression
-            .clone()
-    };
-    assert_eq!(regression_of_a(definition().await), Some(weighted(true)));
-    move_series(sb.id.clone()).await;
-    assert_eq!(definition().await.series_part().unwrap().id, b.id);
-    move_series(sa.id.clone()).await;
-    assert_eq!(regression_of_a(definition().await), None);
 }

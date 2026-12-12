@@ -6687,3 +6687,114 @@ async fn a_published_weighted_regression_stays_with_the_submissions_made_under_i
     assert!(submission_weighted(&app, &second).await.is_null());
     assert_eq!(submission_weighted(&app, &first).await, json!(true));
 }
+
+#[tokio::test]
+async fn a_part_that_stops_being_the_series_loses_its_weighted_fit() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    sqlx::query("UPDATE practices SET status = 'borrador' WHERE id = 'fluidos-1'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for title in ["A", "B"] {
+        let (status, part) = app
+            .post(
+                "/practices/fluidos-1/parts",
+                &teacher,
+                json!({ "title": title }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{part}");
+        ids.push(part["id"].as_str().unwrap().to_string());
+    }
+    let (a, b) = (ids[0].clone(), ids[1].clone());
+    let regression_of_a = || async {
+        let (_, def) = app
+            .get("/practices/fluidos-1/definition", Some(&teacher))
+            .await;
+        def["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == a.as_str())
+            .unwrap()["regression"]
+            .clone()
+    };
+    let weigh_a = || async {
+        let (status, body) = app
+            .post(
+                &format!("/practices/fluidos-1/parts/{a}/regression"),
+                &teacher,
+                json!({ "regression": { "weighted": true } }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(regression_of_a().await, json!({ "weighted": true }));
+    };
+
+    weigh_a().await;
+    for up in [true, false] {
+        let (status, body) = app
+            .post(
+                &format!("/practices/fluidos-1/parts/{b}/move"),
+                &teacher,
+                json!({ "up": up }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    assert!(regression_of_a().await.is_null());
+
+    let (status, section) = app
+        .post(
+            "/practices/fluidos-1/sections",
+            &teacher,
+            json!({ "title": "Serie" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{section}");
+    let section = section["id"].as_str().unwrap().to_string();
+    let (_, def) = app
+        .get("/practices/fluidos-1/definition", Some(&teacher))
+        .await;
+    for q in def["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["per_point"] == true && q["is_given"] == false)
+    {
+        let (status, body) = app
+            .post(
+                &format!(
+                    "/practices/fluidos-1/quantities/{}/section",
+                    q["id"].as_str().unwrap()
+                ),
+                &teacher,
+                json!({ "section_id": section }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let section_in = |part: Option<&str>| {
+        let (app, teacher, uri) = (
+            &app,
+            &teacher,
+            format!("/practices/fluidos-1/sections/{section}"),
+        );
+        let part = part.map(str::to_string);
+        async move {
+            let (status, body) = app
+                .post(&uri, teacher, json!({ "title": "Serie", "part_id": part }))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    };
+    section_in(Some(&a)).await;
+    weigh_a().await;
+    for part in [None, Some(b.as_str()), None, Some(a.as_str())] {
+        section_in(part).await;
+    }
+    assert!(regression_of_a().await.is_null());
+}
