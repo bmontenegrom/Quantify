@@ -1336,6 +1336,10 @@ function regressionFitHtml(def, part) {
         ${option("ponderado", "Ponderado (1/u_y²)")}
       </select>
     </label>
+    ${part ? "" : (def?.parts ?? [])
+      .filter((p) => p.effective_kind === "regresion_lineal" && p.regression)
+      .map((p) => `<p class="submission-meta" data-regression-override>La parte ${escapeHtml(p.title)} tiene su propio ajuste y lo reemplaza.</p>`)
+      .join("")}
   `;
 }
 

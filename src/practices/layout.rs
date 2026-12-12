@@ -114,9 +114,10 @@ pub async fn create_part(
 pub async fn save_part_kinds(
     pool: &SqlitePool,
     definition: &super::PracticeDefinition,
+    changed_part: &str,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
-    write_kinds(&mut tx, definition).await?;
+    write_kinds(&mut tx, definition, Some(changed_part)).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -136,7 +137,7 @@ pub async fn delete_part_saving_kinds(
     if deleted == 0 {
         return Ok(false);
     }
-    write_kinds(&mut tx, after).await?;
+    write_kinds(&mut tx, after, None).await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -144,6 +145,7 @@ pub async fn delete_part_saving_kinds(
 async fn write_kinds(
     conn: &mut sqlx::SqliteConnection,
     definition: &super::PracticeDefinition,
+    changed_part: Option<&str>,
 ) -> anyhow::Result<()> {
     let regression = |kind: &str| kind == super::REGRESSION_KIND;
     for part in &definition.parts {
@@ -155,7 +157,7 @@ async fn write_kinds(
         .bind(&part.analysis_kind)
         .bind(&part.id)
         .bind(&definition.practice_id)
-        .bind(regression(definition.part_kind(part)))
+        .bind(changed_part != Some(part.id.as_str()) || regression(definition.part_kind(part)))
         .execute(&mut *conn)
         .await?;
     }

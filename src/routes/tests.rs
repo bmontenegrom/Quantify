@@ -6707,7 +6707,7 @@ async fn a_part_keeps_its_weighted_fit_until_its_kind_changes_explicitly() {
         .await
         .unwrap();
     let mut ids = Vec::new();
-    for title in ["A", "B"] {
+    for title in ["A", "B", "C"] {
         let (status, part) = app
             .post(
                 "/practices/fluidos-1/parts",
@@ -6718,7 +6718,20 @@ async fn a_part_keeps_its_weighted_fit_until_its_kind_changes_explicitly() {
         assert_eq!(status, StatusCode::OK, "{part}");
         ids.push(part["id"].as_str().unwrap().to_string());
     }
-    let (a, b) = (ids[0].clone(), ids[1].clone());
+    let (a, b, c) = (ids[0].clone(), ids[1].clone(), ids[2].clone());
+    let kind_of = |part: String, kind: &'static str| {
+        let (app, teacher) = (&app, &teacher);
+        async move {
+            let (status, body) = app
+                .post(
+                    &format!("/practices/fluidos-1/parts/{part}/analysis-kind"),
+                    teacher,
+                    json!({ "analysis_kind": kind }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    };
     let regression_of_a = || async {
         let (_, def) = app
             .get("/practices/fluidos-1/definition", Some(&teacher))
@@ -6809,19 +6822,37 @@ async fn a_part_keeps_its_weighted_fit_until_its_kind_changes_explicitly() {
 
     section_in(Some(b.as_str())).await;
     assert_eq!(regression_of_a().await, json!({ "weighted": true }));
+    kind_of(c.clone(), "estadistico").await;
+    assert_eq!(regression_of_a().await, json!({ "weighted": true }));
     let (status, body) = app
-        .post(
-            &format!("/practices/fluidos-1/parts/{a}/analysis-kind"),
-            &teacher,
-            json!({ "analysis_kind": "estadistico" }),
-        )
+        .delete(&format!("/practices/fluidos-1/parts/{c}"), &teacher)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(regression_of_a().await, json!({ "weighted": true }));
+    section_in(None).await;
+    kind_of(a.clone(), "regresion_lineal").await;
+    section_in(Some(a.as_str())).await;
+    let (_, def) = app
+        .get("/practices/fluidos-1/definition", Some(&teacher))
+        .await;
+    let part_a = def["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == a.as_str())
+        .unwrap();
+    assert_eq!(part_a["effective_kind"], json!("regresion_lineal"), "{def}");
+    assert_eq!(part_a["regression"], json!({ "weighted": true }));
+    section_in(None).await;
+    kind_of(b.clone(), "regresion_lineal").await;
+    assert_eq!(regression_of_a().await, json!({ "weighted": true }));
+    section_in(Some(b.as_str())).await;
+    kind_of(a.clone(), "estadistico").await;
     assert!(regression_of_a().await.is_null());
 }
 
 #[tokio::test]
-async fn a_new_draft_part_is_not_reported_as_a_regression_change() {
+async fn a_new_series_part_is_compared_with_the_published_series_fit() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
     app.course_with_student(&teacher).await;
@@ -6914,10 +6945,15 @@ async fn a_new_draft_part_is_not_reported_as_a_regression_change() {
         changes.iter().any(|c| c == "Se agrega la parte B"),
         "{draft}"
     );
-    assert!(
-        !changes
-            .iter()
-            .any(|c| c.as_str().unwrap().starts_with("Cambia la regresión")),
+    let regression: Vec<&Value> = changes
+        .iter()
+        .filter(|c| c.as_str().unwrap().starts_with("Cambia la regresión"))
+        .collect();
+    assert_eq!(
+        regression,
+        [&json!(
+            "Cambia la regresión de la parte B (ponderada → común)"
+        )],
         "{draft}"
     );
 }

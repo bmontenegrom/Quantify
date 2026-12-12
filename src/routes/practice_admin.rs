@@ -3177,7 +3177,7 @@ pub(super) async fn set_part_kind(
     let after = with_part_kind(&before, &pid, kind)
         .ok_or_else(|| AppError::not_found("parte no encontrada"))?;
     guard_change(&before, &after, "cambiar el tipo de la parte")?;
-    practices::save_part_kinds(&state.pool, &after).await?;
+    practices::save_part_kinds(&state.pool, &after, &pid).await?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -5682,7 +5682,9 @@ mod tests {
         let after = with_part_kind(&fluidos, &barrido, "regresion_lineal").unwrap();
         assert_eq!(after.series_part().unwrap().id, barrido);
         assert!(guard_change(&fluidos, &after, "x").is_ok());
-        practices::save_part_kinds(&pool, &after).await.unwrap();
+        practices::save_part_kinds(&pool, &after, &barrido)
+            .await
+            .unwrap();
         let saved = practices::definition(&pool, "fluidos-1")
             .await
             .unwrap()
@@ -5853,7 +5855,9 @@ mod tests {
             .unwrap()
             .unwrap();
         let chosen = with_part_kind(&cc, "p2-cc-serie", "estadistico").unwrap();
-        practices::save_part_kinds(&pool, &chosen).await.unwrap();
+        practices::save_part_kinds(&pool, &chosen, "p2-cc-serie")
+            .await
+            .unwrap();
         let draft = with_new_part(&chosen);
         let part = practices::create_part(
             &pool,

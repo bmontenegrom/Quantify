@@ -98,8 +98,14 @@ await withE2E({ port: process.env.E2E_PORT ?? "8215", dbName: "quantify-regresio
   };
   await choose(partFit, "comun", "Ajuste común guardado");
   assert((await partRegression())?.weighted === false, "la parte debía tener ajuste común propio");
+  await page.waitForSelector("#practice-workspace [data-regression-override]");
+  assert(
+    (await page.textContent("#practice-workspace [data-regression-override]")).includes("La parte Ajuste tiene su propio ajuste"),
+    "la práctica debía avisar que la parte reemplaza su ajuste",
+  );
   await choose(partFit, "", "La parte hereda el ajuste de la práctica");
   assert((await partRegression()) === null, "la parte debía volver a heredar");
+  await page.waitForSelector("#practice-workspace [data-regression-override]", { state: "detached" });
   await choose(practiceFit, "comun", "Ajuste común guardado");
   assert((await partFit.locator('option[value=""]').textContent()).includes("Común"), "la herencia debía seguir a la práctica");
 });

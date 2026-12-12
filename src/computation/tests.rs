@@ -8842,7 +8842,10 @@ fn changing_the_regression_is_a_structural_change() {
         ],
         ..Default::default()
     };
-    assert!(regression_line(compare(published, draft(None)).changes).is_empty());
+    assert_eq!(
+        regression_line(compare(published, draft(None)).changes),
+        ["Cambia la regresión de la parte B (ponderada → común)"]
+    );
     let published_common = crate::practices::PracticeDefinition {
         analysis_kind: Some(REGRESSION_KIND.into()),
         regression: Some(weighted(true)),
@@ -8851,7 +8854,10 @@ fn changing_the_regression_is_a_structural_change() {
     };
     let mut reverse = draft(Some(weighted(true)));
     reverse.parts[1].regression = Some(weighted(false));
-    assert!(regression_line(compare(published_common, reverse).changes).is_empty());
+    assert_eq!(
+        regression_line(compare(published_common, reverse).changes),
+        ["Cambia la regresión de la parte B (común → ponderada)"]
+    );
     let published = crate::practices::PracticeDefinition {
         analysis_kind: Some(REGRESSION_KIND.into()),
         parts: vec![part("A", Some(REGRESSION_KIND), Some(weighted(true)))],
@@ -9100,7 +9106,7 @@ async fn leaving_the_linear_regression_clears_the_weighted_fit() {
         def
     };
     let def = with_kind(definition().await, crate::practices::REGRESSION_KIND);
-    crate::practices::save_part_kinds(&pool, &def)
+    crate::practices::save_part_kinds(&pool, &def, &def.parts[0].id)
         .await
         .unwrap();
     let part = def.parts[0].id.clone();
@@ -9109,11 +9115,11 @@ async fn leaving_the_linear_regression_clears_the_weighted_fit() {
         .unwrap();
     assert_eq!(definition().await.parts[0].regression, Some(weighted(true)));
     let def = with_kind(definition().await, "estadistico");
-    crate::practices::save_part_kinds(&pool, &def)
+    crate::practices::save_part_kinds(&pool, &def, &def.parts[0].id)
         .await
         .unwrap();
     let def = with_kind(definition().await, crate::practices::REGRESSION_KIND);
-    crate::practices::save_part_kinds(&pool, &def)
+    crate::practices::save_part_kinds(&pool, &def, &def.parts[0].id)
         .await
         .unwrap();
     assert!(definition().await.parts[0].regression.is_none());
