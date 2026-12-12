@@ -181,21 +181,16 @@ fn regression_changes(published: &PracticeDefinition, draft: &PracticeDefinition
     }
     let label = |weighted: bool| if weighted { "ponderada" } else { "común" };
     let before = regression_views(published);
-    let series = before.first().is_some_and(|(_, w)| *w);
-    let inherited = |part: Option<&super::PracticePart>| {
-        if part.is_none() || published.parts.is_empty() {
-            series
-        } else {
-            weighted(&published.regression)
-        }
-    };
+    let unmatched = before
+        .first()
+        .map_or(weighted(&published.regression), |(_, w)| *w);
     regression_views(draft)
         .into_iter()
         .filter_map(|(part, weighted)| {
             let old = before
                 .iter()
                 .find(|(p, _)| p.map(|p| &p.id) == part.map(|p| &p.id))
-                .map_or_else(|| inherited(part), |(_, w)| *w);
+                .map_or(unmatched, |(_, w)| *w);
             let change = format!("({} → {})", label(old), label(weighted));
             (old != weighted).then(|| match part {
                 Some(p) => format!("Cambia la regresión de la parte {} {change}", p.title),

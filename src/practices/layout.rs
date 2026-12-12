@@ -336,6 +336,16 @@ pub async fn clear_stale_part_regression(
     pool: &SqlitePool,
     practice_id: &str,
 ) -> anyhow::Result<()> {
+    let any: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM practice_parts WHERE practice_id = ?1 AND json_valid(config_json) \
+         AND json_extract(config_json, '$.regression') IS NOT NULL LIMIT 1",
+    )
+    .bind(practice_id)
+    .fetch_optional(pool)
+    .await?;
+    if any.is_none() {
+        return Ok(());
+    }
     let mut tx = crate::db::begin_write(pool).await?;
     let conn = &mut *tx;
     let Some(definition) = super::definition_in(conn, practice_id).await? else {

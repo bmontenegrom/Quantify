@@ -115,7 +115,9 @@ pub(super) async fn serialize_practice_edits(
     if response.status().is_success() {
         if let Err(error) = practices::clear_stale_part_regression(&state.pool, &practice_id).await
         {
-            return AppError::from(error).into_response();
+            tracing::error!(
+                "no se pudo limpiar el ajuste de las partes de {practice_id}: {error:#}"
+            );
         }
     }
     response

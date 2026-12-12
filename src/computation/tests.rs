@@ -8833,15 +8833,31 @@ fn changing_the_regression_is_a_structural_change() {
         parts: vec![part("A", Some(REGRESSION_KIND), Some(weighted(true)))],
         ..Default::default()
     };
-    let draft = crate::practices::PracticeDefinition {
+    let draft = |regression| crate::practices::PracticeDefinition {
         analysis_kind: Some(REGRESSION_KIND.into()),
+        regression,
         parts: vec![
-            part("A", Some("estadistico"), Some(weighted(true))),
             part("B", Some(REGRESSION_KIND), None),
+            part("A", Some("estadistico"), Some(weighted(true))),
         ],
         ..Default::default()
     };
-    assert!(regression_line(compare(published, draft).changes).is_empty());
+    assert_eq!(
+        regression_line(compare(published, draft(None)).changes),
+        ["Cambia la regresión de la parte B (ponderada → común)"]
+    );
+    let published_common = crate::practices::PracticeDefinition {
+        analysis_kind: Some(REGRESSION_KIND.into()),
+        regression: Some(weighted(true)),
+        parts: vec![part("A", Some(REGRESSION_KIND), Some(weighted(false)))],
+        ..Default::default()
+    };
+    let mut reverse = draft(Some(weighted(true)));
+    reverse.parts[1].regression = Some(weighted(false));
+    assert_eq!(
+        regression_line(compare(published_common, reverse).changes),
+        ["Cambia la regresión de la parte B (común → ponderada)"]
+    );
     let published = crate::practices::PracticeDefinition {
         analysis_kind: Some(REGRESSION_KIND.into()),
         parts: vec![part("A", Some(REGRESSION_KIND), Some(weighted(true)))],
