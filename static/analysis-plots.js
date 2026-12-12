@@ -10,7 +10,7 @@ export function regressionMarkup(regression, expansion) {
   const expanded = (stored, u) => stored ?? (u == null ? null : kOf(expansion?.k) * u);
   const r = regression;
   const barsLabel = expansion?.confidence != null ? `U (${exactNumber(expansion.confidence)} %, ν = ∞)` : uLabel(expansion);
-  return `
+  return `${r.weighted ? weightedNote(r) : ""}
     <div class="metrics">
       <div class="metric">
         <div class="metric-label">Pendiente${uTag(Math.max(r.u_slope ?? 0, r.u_slope_total ?? 0), expansion)}</div>
@@ -34,6 +34,14 @@ export function regressionMarkup(regression, expansion) {
     ${plot?.scatter.some(isClipped) ? `<p class="submission-meta">Las barras con flecha siguen fuera del gráfico: su incertidumbre es mayor que lo dibujado.</p>` : ""}
     ${plot?.scatter.some((p) => p.noU) ? `<p class="submission-meta">Los puntos huecos no tienen incertidumbre en al menos un eje (el que no lleva barra): falta la de alguna magnitud o la fórmula no es derivable ahí (ver avisos).</p>` : ""}
   `;
+}
+
+function weightedNote(r) {
+  const chi = r.chi_squared != null ? `: χ² = ${format(r.chi_squared)} (ν = ${r.chi_squared_dof})` : "";
+  const shared = r.shared?.length
+    ? ` Los pesos y χ² usan solo la incertidumbre propia de cada punto; las barras de error incluyen además ${r.shared.map(escapeHtml).join(", ")}.`
+    : "";
+  return `<p class="submission-meta">Ajuste ponderado (1/u_y²)${chi}.${shared}</p>`;
 }
 
 function lineUncertainty(regression, value, [uFit, uFitExpanded, nuFit], [uTotal, uTotalExpanded, nuTotal], expansion) {

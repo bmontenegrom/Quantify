@@ -303,6 +303,25 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     entrega la tabla «Valor de referencia» con App y Alumno y la nota de α y colas. Smoke
     `tests/e2e/smoke-valor-referencia.mjs`.
 15. **`feat(regresion): regresión ponderada`**: opción por parte; pesos `1/u_y²`; mismas salidas.
+    **Hecho:** `regression: {weighted}` en el `config_json` de la práctica y de cada parte (la
+    parte hereda la de la práctica salvo que tenga la suya; cambio estructural, versiona), con
+    `POST /practices/{id}/regression` y `POST /practices/{id}/parts/{pid}/regression` (cuerpo
+    `{"regression": {"weighted": bool} | null}`, 400 fuera de `regresion_lineal`); salir de
+    regresión lineal borra la opción. El motor (ISO/TS 28037 §6) pesa cada punto con
+    `wᵢ = 1/u(yᵢ)²`, con la u propia del eje y (x exacta; una magnitud medida en los dos ejes entra
+    entera en u(y)); `u(b) = 1/√Σw(x−x̄_w)²` y `u(a)` salen solo de los pesos, ν por
+    Welch–Satterthwaite sobre las contribuciones de cada u(yᵢ) (∞ si todas son tipo B, también con 2
+    puntos) y `χ² = Σw·r²` con `n − 2` grados de libertad (si n > 2); si supera el cuantil `1 − α`
+    (α de la práctica) se avisa en español y U no cambia. Las magnitudes compartidas y los datos de
+    cátedra por punto (constantes compartidas) no entran en los pesos ni en χ², para no contarlas
+    dos veces: van por la U total con la sensibilidad ponderada; las barras de error (`u_points`)
+    sí las incluyen. Si algún punto no tiene u(y) utilizable (falta, 0 o no finita) se cae al ajuste
+    común con un aviso. Salidas nuevas `weighted` (solo si el ajuste fue ponderado),
+    `chi_squared` y `chi_squared_dof` (juntas); sin la opción no cambia ningún número ni clave
+    (golden intactos). Referencia de test: ISO/TS 28037 §6.3 ej. 2. En el front, el editor tiene
+    «Ajuste: Común / Ponderado (1/u_y²)» (en la parte, también «Hereda de la práctica») y el panel
+    del ajuste rotula «Ajuste ponderado (1/u_y²)» con `χ² = … (ν = …)` y la nota de las barras.
+    Smoke `tests/e2e/smoke-regresion-ponderada.mjs`.
 
 ### Fase 6 — Archivos
 

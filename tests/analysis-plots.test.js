@@ -76,3 +76,15 @@ test("regressionMarkup en modo t usa las U del motor, muestra ν a todos y las b
   const k = regressionMarkup({ ...base, u_points: reg.u_points }, { k: 3 });
   assert.ok(k.includes("2,0 ± 0,3") && k.includes("Barras de error: ± U (k = 3)."), k);
 });
+
+test("regressionMarkup sin weighted no cambia; con weighted rotula el ajuste y muestra χ²", () => {
+  const plain = regressionMarkup(base);
+  assert.equal(regressionMarkup({ ...base, weighted: false }), plain);
+  assert.ok(!plain.includes("ponderado") && !plain.includes("χ²"));
+  const html = regressionMarkup({ ...base, weighted: true, chi_squared: 4.131, chi_squared_dof: 4 });
+  assert.ok(html.includes("Ajuste ponderado (1/u_y²): χ² = 4,131 (ν = 4)."), html);
+  const two = regressionMarkup({ ...base, weighted: true });
+  assert.ok(two.includes("Ajuste ponderado (1/u_y²).") && !two.includes("χ²"), two);
+  const shared = regressionMarkup({ ...base, weighted: true, shared: ["rho"], u_slope_total: 0.15, u_intercept_total: 0.25 });
+  assert.ok(shared.includes("las barras de error incluyen además rho"), shared);
+});
