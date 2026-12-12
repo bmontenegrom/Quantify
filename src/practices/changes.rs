@@ -5,7 +5,7 @@ use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const COSMETIC_KEYS: [&str; 10] = [
+const COSMETIC_KEYS: [&str; 11] = [
     "description",
     "name",
     "title",
@@ -16,6 +16,7 @@ const COSMETIC_KEYS: [&str; 10] = [
     "input_widget",
     "compare_with",
     "show_live",
+    "tolerance_u",
 ];
 const VOLATILE_KEYS: [&str; 3] = ["status", "current_version", "position"];
 const FREELY_ORDERED: [&str; 5] = [
@@ -113,12 +114,149 @@ fn without_determination_looks(definition: &PracticeDefinition) -> PracticeDefin
             d.display = Default::default();
         }
     };
-    let mut definition = definition.clone();
-    plain(&mut definition.determinations);
-    for part in &mut definition.parts {
+    let mut normal = with_effective_k(definition);
+    plain(&mut normal.determinations);
+    for part in &mut normal.parts {
         plain(&mut part.determinations);
     }
-    definition
+    normal
+}
+
+fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
+    let mut normal = definition.clone();
+    for q in &mut normal.quantities {
+        if !(q.is_given && q.has_uncertainty && super::valid_k(q.given_k)) {
+            q.given_k = crate::uncertainty::DEFAULT_K;
+        }
+    }
+    let used = definition.parts.is_empty() || has_content(&definition.shared_view());
+    let default = crate::uncertainty::Coverage::K(crate::uncertainty::DEFAULT_K);
+    normal.expansion =
+        (used && definition.coverage() != default).then(|| definition.coverage().into());
+    normal.compatibility =
+        (definition.alpha() != super::DEFAULT_ALPHA).then(|| super::Compatibility {
+            alpha: definition.alpha(),
+        });
+    let weighted = |r: &Option<super::RegressionConfig>| {
+        r.as_ref()
+            .is_some_and(|r| r.weighted)
+            .then_some(super::RegressionConfig { weighted: true })
+    };
+    let regression = super::REGRESSION_KIND;
+    normal.regression = weighted(&definition.regression).filter(|_| {
+        definition.parts.is_empty() && definition.analysis_kind.as_deref() == Some(regression)
+    });
+    for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
+        part.expansion = definition
+            .part_has_content(original)
+            .then(|| definition.part_view(original).coverage().into());
+        part.regression = weighted(&definition.part_view(original).regression)
+            .filter(|_| definition.part_kind(original) == regression);
+    }
+    normal
+}
+
+fn weighted(regression: &Option<super::RegressionConfig>) -> bool {
+    regression.as_ref().is_some_and(|r| r.weighted)
+}
+
+fn regression_views(def: &PracticeDefinition) -> Vec<(Option<&super::PracticePart>, bool)> {
+    if def.parts.is_empty() {
+        let regression = def.analysis_kind.as_deref() == Some(super::REGRESSION_KIND);
+        return regression
+            .then_some((None, weighted(&def.regression)))
+            .into_iter()
+            .collect();
+    }
+    def.parts
+        .iter()
+        .filter(|p| def.part_kind(p) == super::REGRESSION_KIND)
+        .map(|p| (Some(p), weighted(&def.part_view(p).regression)))
+        .collect()
+}
+
+fn regression_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
+    if published.analysis_kind != draft.analysis_kind {
+        return Vec::new();
+    }
+    let label = |weighted: bool| if weighted { "ponderada" } else { "común" };
+    let before = regression_views(published);
+    let unmatched = before
+        .first()
+        .map_or(weighted(&published.regression), |(_, w)| *w);
+    regression_views(draft)
+        .into_iter()
+        .filter_map(|(part, weighted)| {
+            let old = before
+                .iter()
+                .find(|(p, _)| p.map(|p| &p.id) == part.map(|p| &p.id))
+                .map_or(unmatched, |(_, w)| *w);
+            let change = format!("({} → {})", label(old), label(weighted));
+            (old != weighted).then(|| match part {
+                Some(p) => format!("Cambia la regresión de la parte {} {change}", p.title),
+                None => format!("Cambia la regresión {change}"),
+            })
+        })
+        .collect()
+}
+
+fn has_content(view: &PracticeDefinition) -> bool {
+    !(view.quantities.is_empty()
+        && view.results.is_empty()
+        && view.intermediates.is_empty()
+        && view.point_results.is_empty()
+        && view.aggregates.is_empty())
+}
+
+fn coverage_text(c: crate::uncertainty::Coverage) -> String {
+    let number = |x: f64| x.to_string().replace('.', ",");
+    match c {
+        crate::uncertainty::Coverage::K(k) => format!("k = {}", number(k)),
+        crate::uncertainty::Coverage::T(p) => format!("t {} %", number(p)),
+    }
+}
+
+fn k_changes(original: [&PracticeDefinition; 2], normal: [&PracticeDefinition; 2]) -> Vec<String> {
+    let [published, draft] = original;
+    let change = |from, to| format!("({} → {})", coverage_text(from), coverage_text(to));
+    let practice_changed = published.coverage() != draft.coverage();
+    let mut inherited = normal[0].expansion != normal[1].expansion;
+    let mut parts = Vec::new();
+    for new in &normal[1].parts {
+        let Some(old) = normal[0].parts.iter().find(|p| p.id == new.id) else {
+            continue;
+        };
+        let find = |def: &PracticeDefinition| def.parts.iter().find(|p| p.id == new.id).cloned();
+        let (Some(old_part), Some(new_part)) = (find(published), find(draft)) else {
+            continue;
+        };
+        let (from, to) = (
+            published.part_view(&old_part).coverage(),
+            draft.part_view(&new_part).coverage(),
+        );
+        if old.expansion == new.expansion || from == to {
+            continue;
+        }
+        let own = [&old_part, &new_part]
+            .iter()
+            .any(|p| p.expansion.as_ref().is_some_and(super::Expansion::is_valid));
+        if own || !practice_changed {
+            parts.push(format!(
+                "Cambia la incertidumbre expandida de la parte {} {}",
+                new.title,
+                change(from, to)
+            ));
+        } else {
+            inherited = true;
+        }
+    }
+    let practice = (practice_changed && inherited).then(|| {
+        format!(
+            "Cambia la incertidumbre expandida {}",
+            change(published.coverage(), draft.coverage())
+        )
+    });
+    practice.into_iter().chain(parts).collect()
 }
 
 fn structure(definition: &PracticeDefinition) -> anyhow::Result<Value> {
@@ -165,7 +303,7 @@ fn diff_items<T: Serialize>(
     key: impl Fn(&T) -> Item,
     changes: &mut Vec<String>,
 ) -> anyhow::Result<()> {
-    let ignored = [COSMETIC_KEYS.as_slice(), &["position"]].concat();
+    let ignored = [COSMETIC_KEYS.as_slice(), &["position", "tails"]].concat();
     let old: Vec<(Item, &T)> = before.iter().map(|x| (key(x), x)).collect();
     let new: Vec<Item> = after.iter().map(&key).collect();
     for (item, value) in new.iter().zip(after) {
@@ -218,6 +356,7 @@ fn list_changes(
     if (&published.x_formula, &published.y_formula) != (&draft.x_formula, &draft.y_formula) {
         changes.push("Cambian los ejes de la regresión".to_string());
     }
+    let original = [published, draft];
     let (published, draft) = (
         &without_determination_looks(published),
         &without_determination_looks(draft),
@@ -225,11 +364,23 @@ fn list_changes(
     if published.determinations != draft.determinations {
         changes.push("Cambian las determinaciones".to_string());
     }
+    changes.extend(k_changes(original, [published, draft]));
+    changes.extend(regression_changes(original[0], original[1]));
+    let without_k = |parts: &[super::PracticePart]| -> Vec<super::PracticePart> {
+        parts
+            .iter()
+            .map(|p| super::PracticePart {
+                expansion: None,
+                regression: None,
+                ..p.clone()
+            })
+            .collect()
+    };
     diff_items(
         "la parte",
         None,
-        &published.parts,
-        &draft.parts,
+        &without_k(&published.parts),
+        &without_k(&draft.parts),
         |p| Item {
             id: p.id.clone(),
             label: p.title.clone(),
@@ -300,15 +451,30 @@ fn list_changes(
 }
 
 fn tolerance_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
-    draft
-        .results
-        .iter()
-        .filter(|result| {
-            let before = published.results.iter().find(|r| r.id == result.id);
-            before.is_some_and(|r| r.tolerance != result.tolerance)
-        })
-        .map(|result| format!("Cambia la tolerancia de {}", result.symbol))
-        .collect()
+    let alpha = (published.alpha() != draft.alpha()).then(|| {
+        format!(
+            "Cambia la significación ({} % → {} %)",
+            published.alpha(),
+            draft.alpha()
+        )
+    });
+    let results = draft.results.iter().flat_map(|result| {
+        let before = published.results.iter().find(|r| r.id == result.id);
+        [
+            before
+                .is_some_and(|r| r.tolerance != result.tolerance)
+                .then(|| format!("Cambia la tolerancia de {}", result.symbol)),
+            before
+                .is_some_and(|r| r.tails != result.tails)
+                .then(|| format!("Cambian las colas de {}", result.symbol)),
+            before
+                .is_some_and(|r| r.tolerance_u != result.tolerance_u)
+                .then(|| format!("Cambia la tolerancia de U de {}", result.symbol)),
+        ]
+        .into_iter()
+        .flatten()
+    });
+    alpha.into_iter().chain(results).collect()
 }
 
 fn display_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
@@ -394,7 +560,9 @@ pub fn change_kind(
         return Ok(DraftChangeKind::Structural);
     }
     Ok(
-        if shape(published, &VOLATILE_KEYS)? == shape(draft, &VOLATILE_KEYS)? {
+        if shape(&with_effective_k(published), &VOLATILE_KEYS)?
+            == shape(&with_effective_k(draft), &VOLATILE_KEYS)?
+        {
             DraftChangeKind::None
         } else {
             DraftChangeKind::Cosmetic
@@ -444,6 +612,7 @@ pub fn compare_definitions(
         .concat(),
         DraftChangeKind::Structural => [
             list_changes(published, draft)?,
+            tolerance_changes(published, draft),
             display_changes(published, draft),
         ]
         .concat(),

@@ -1,16 +1,17 @@
 import { state } from "./state.js";
-import { escapeHtml, symbolHtml, setDisplaySymbols, inlineMathHtml, unitHtml, format, canReview, measureText, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
-import { measuredVsTheoreticalMarkup, comparisonMarkup, pointResultsComparisonMarkup } from "./analysis-compare.js";
+import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
-export { regressionMarkup, scatterMarkup };
+export { regressionMarkup, scatterMarkup, derivedBlockMarkup };
 
 export function renderAnalysis(target, submission, includeReview = false, definition = null) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
   setDisplaySymbols(submission.display_symbols);
+  setResultFormat({ u_sig_figs: submission.u_sig_figs, notation: submission.notation });
   target.classList.remove("detail-empty");
 
   if (submission.entry_mode === "form") {
@@ -22,8 +23,10 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       body += formAnalysisMarkup(submission.analysis, pairs);
       if (studentResults.length) {
         const tolerances = { ...(submission.result_tolerances ?? {}) };
+        const tolerancesU = { ...(submission.result_tolerances_u ?? {}) };
         for (const r of expandDeterminationResults(definition, definition?.results ?? [])) {
           if (r.base && !r.determination && tolerances[r.base] != null) tolerances[r.symbol] ??= tolerances[r.base];
+          if (r.base && !r.determination && tolerancesU[r.base] != null) tolerancesU[r.symbol] ??= tolerancesU[r.base];
         }
         const finalAggregateSymbols = new Set(
           (definition?.aggregates ?? []).filter((a) => a.is_final).map((a) => a.symbol),
@@ -37,6 +40,8 @@ export function renderAnalysis(target, submission, includeReview = false, defini
             studentResults,
             tolerances,
             title,
+            analysis,
+            tolerancesU,
           );
           for (const [k, det] of (analysis.determinations ?? []).entries()) {
             const suffix = `#${k + 1}`;
@@ -45,7 +50,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
               .filter((s) => s.symbol.endsWith(suffix) && own.has(s.symbol.slice(0, -suffix.length)))
               .map((s) => ({ ...s, symbol: s.symbol.slice(0, -suffix.length) }));
             if (mine.length) {
-              body += comparisonMarkup(det.derived ?? [], mine, tolerances, title ? `${title} — ${det.label}` : det.label);
+              body += comparisonMarkup(det.derived ?? [], mine, tolerances, title ? `${title} — ${det.label}` : det.label, analysis, tolerancesU);
             }
           }
           body += pointResultsComparisonMarkup(analysis, studentResults, title);
@@ -54,6 +59,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     } else {
       body += `<p class="submission-meta">El docente todavia no habilito los resultados de esta entrega.</p>`;
     }
+    body += referenceMarkup(submission.references);
     body += measurementMetaMarkup(submission, definition);
     body += studentResultsFormMarkup(submission, definition, isTeacher);
     target.innerHTML = `
@@ -80,7 +86,8 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     const reviewForm = target.querySelector(".review-form");
     if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id, definition));
     const studentForm = target.querySelector(".student-results-form");
-    if (studentForm && (isTeacher || !submission.results_visible_to_student)) {
+    const studentLocked = submission.results_visible_to_student || submission.course_active === false;
+    if (studentForm && (isTeacher || !studentLocked)) {
       studentForm.addEventListener("submit", (event) => saveStudentResults(event, submission.id));
     }
     wireMembersEditor(target, submission.id);
@@ -112,6 +119,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     ${renderStats(analysis.numeric_columns)}
     ${regression ? renderRegression(regression) : ""}
     ${renderWarnings(analysis.warnings)}
+    ${referenceMarkup(submission.references)}
     ${includeReview ? renderReviewForm(submission) : ""}
   `;
 
@@ -192,110 +200,18 @@ function measurementMetaMarkup(submission, definition) {
   return `<section class="panel meta-panel"><h4>Depuración de series</h4>${blocks}</section>`;
 }
 
-function quantitiesTableMarkup(quantities) {
-  if (!quantities.length) return `<p class="submission-meta">Sin magnitudes cargadas.</p>`;
-  return `
-    <div class="data-table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr><th>Magnitud</th><th>n</th><th>media</th><th>s</th><th>u_A</th><th>u_B</th><th>u_c</th><th>U</th></tr>
-        </thead>
-        <tbody>
-          ${quantities
-            .map(
-              (q) => `
-              <tr>
-                <td class="directory-primary"><strong>${symbolHtml(q.symbol)}</strong> <span class="submission-meta">${unitHtml(q.unit)}</span></td>
-                <td>${q.result.n}</td>
-                <td>${format(q.result.mean)}</td>
-                <td>${format(q.result.s)}</td>
-                <td>${format(q.result.u_a)}</td>
-                <td>${format(q.result.u_b)}</td>
-                <td>${format(q.result.u_c)}</td>
-                <td>${format(q.result.u_expanded)}</td>
-              </tr>`,
-            )
-            .join("")}
-        </tbody>
-      </table>
-    </div>`;
-}
-
-export function derivedBlockMarkup(derived, heading = "Mensurandos") {
-  if (!derived.length) return "";
-  return `
-    ${heading ? `<h3>${escapeHtml(heading)}</h3>` : ""}
-    <div class="metrics">
-      ${derived
-        .map(
-          (d) => `
-          <div class="metric">
-            <div class="metric-label">${symbolHtml(d.symbol)}${d.unit ? ` (${unitHtml(d.unit)})` : ""}</div>
-            <div class="metric-value metric-text">${escapeHtml(measureText(d.value, hasUncertainty(d) ? d.u_expanded : null))}</div>
-            <div class="submission-meta">${escapeHtml(d.formula)}</div>
-          </div>`,
-        )
-        .join("")}
-    </div>`;
-}
-
-function pointResultsMarkup(pointResults) {
-  if (!pointResults.length) return "";
-  const n = Math.max(0, ...pointResults.map((p) => p.values.length));
-  const headers = pointResults
-    .map((p) => `<th>${symbolHtml(p.symbol)} <span class="submission-meta">${unitHtml(p.unit)}</span></th>`)
-    .join("");
-  const rows = Array.from({ length: n }, (_, i) => {
-    const cell = (p) => {
-      const value = p.values[i];
-      if (value == null) return "";
-      const u = p.u_expanded?.[i];
-      if (Array.isArray(p.u_expanded) && u == null && Number.isFinite(value)) return `${measureText(value, null)} ± ?`;
-      return measureText(value, u);
-    };
-    const cells = pointResults.map((p) => `<td>${cell(p)}</td>`).join("");
-    return `<tr><td>${i + 1}</td>${cells}</tr>`;
-  }).join("");
-  return `
-    <h3>Por corrida</h3>
-    <div class="data-table-wrap">
-      <table class="data-table">
-        <thead><tr><th>#</th>${headers}</tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>`;
-}
-
-function aggregatesMarkup(aggregates) {
-  if (!aggregates.length) return "";
-  const valueText = (a) => {
-    if (!Number.isFinite(a.value)) return '<span class="error-inline">—</span>';
-    if (!hasUncertainty(a)) return measureText(a.value, null);
-    if ("u_expanded" in a && a.u_expanded == null) return `${measureText(a.value, null)} ± ?`;
-    return measureText(a.value, a.u_expanded);
-  };
-  const rows = aggregates
-    .map(
-      (a) =>
-        `<tr><td>${symbolHtml(a.symbol)}</td><td>${inlineMathHtml(a.name)}</td>` +
-        `<td>${valueText(a)} <span class="submission-meta">${unitHtml(a.unit)}</span></td></tr>`,
-    )
-    .join("");
-  return `
-    <h3>Mensurandos agregados</h3>
-    <div class="data-table-wrap">
-      <table class="data-table">
-        <thead><tr><th>Símbolo</th><th>Nombre</th><th>Valor</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>`;
-}
-
 export function formAnalysisMarkup(analysis, pairs) {
   const sections = analysisSections(analysis);
   if (sections.length === 1) return singleAnalysisMarkup(analysis, pairs);
   const [shared, ...parts] = sections;
   const sharedQuantities = shared.analysis.quantities ?? [];
+  const sharedMeasured = new Set(sharedQuantities.map((q) => q.symbol));
+  const sharedDerived = shared.analysis.derived ?? [];
+  const sharedTheoretical = new Set(sharedDerived.map((d) => d.symbol));
+  const theoretical = (s) =>
+    (s.theoretical ?? [...sharedDerived, ...(s.analysis.derived ?? [])]).filter(
+      (d) => !(sharedTheoretical.has(d.symbol) && sharedMeasured.has(pairs.get(d.symbol)?.with)),
+    );
   const sharedHasData =
     (shared.analysis.quantities?.length ?? 0) + (shared.analysis.derived?.length ?? 0) > 0;
   return [...(sharedHasData ? [shared] : []), ...parts]
@@ -303,25 +219,26 @@ export function formAnalysisMarkup(analysis, pairs) {
       (s) => `
       <section class="analysis-part">
         <h3 class="analysis-part-title">${escapeHtml(s.title)}</h3>
-        ${singleAnalysisMarkup(s.analysis, pairs, s === shared ? sharedQuantities : [...sharedQuantities, ...(s.analysis.quantities ?? [])])}
+        ${s === shared ? singleAnalysisMarkup(s.analysis, pairs) : singleAnalysisMarkup(s.analysis, pairs, s.measured ?? [...sharedQuantities, ...(s.analysis.quantities ?? [])], theoretical(s))}
       </section>`,
     )
     .join("") + (sharedHasData ? "" : renderWarnings(shared.analysis.warnings ?? []));
 }
 
-function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ?? []) {
+function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ?? [], theoretical = analysis.derived ?? []) {
+  const compatibility = analysis.compatibility ?? {};
   const quantities = analysis.quantities ?? [];
   const derived = analysis.derived ?? [];
-  const quantitiesTable = quantitiesTableMarkup(quantities);
-  const derivedBlock = derivedBlockMarkup(derived);
+  const quantitiesTable = quantitiesTableMarkup(quantities, analysis);
+  const derivedBlock = derivedBlockMarkup(derived, undefined, analysis);
 
   if (analysis.regression) {
     return `
       <h3>Ajuste lineal</h3>
-      ${regressionMarkup(analysis.regression)}
+      ${regressionMarkup(analysis.regression, analysis)}
       ${derivedBlock}
-      ${pointResultsMarkup([...(analysis.intermediates ?? []), ...(analysis.point_results ?? [])])}
-      ${aggregatesMarkup(analysis.aggregates ?? [])}
+      ${pointResultsMarkup([...(analysis.intermediates ?? []), ...(analysis.point_results ?? [])], analysis)}
+      ${aggregatesMarkup(analysis.aggregates ?? [], analysis)}
       ${renderWarnings(analysis.warnings ?? [])}
     `;
   }
@@ -343,22 +260,22 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
     return `
       <h3>${title}</h3>
       ${blocks}
-      ${pointResultsMarkup(analysis.intermediates ?? [])}
+      ${pointResultsMarkup(analysis.intermediates ?? [], analysis)}
       ${quantitiesSection}
       ${derivedBlock}
-      ${measuredVsTheoreticalMarkup(measured, derived, pairs)}
+      ${measuredVsTheoreticalMarkup(measured, theoretical, pairs, analysis, compatibility)}
       ${renderWarnings(analysis.warnings ?? [])}
     `;
   }
 
   const determinationBlocks = (analysis.determinations ?? [])
     .map(
-      (det) => `
+      (det, k) => `
         <section class="operator-result panel">
           <h4>${escapeHtml(det.label)}</h4>
-          ${quantitiesTableMarkup(det.quantities ?? [])}
-          ${derivedBlockMarkup(det.derived ?? [], "")}
-          ${measuredVsTheoreticalMarkup([...measured, ...(det.quantities ?? [])], det.derived ?? [], pairs)}
+          ${quantitiesTableMarkup(det.quantities ?? [], analysis)}
+          ${derivedBlockMarkup(det.derived ?? [], "", analysis)}
+          ${measuredVsTheoreticalMarkup([...measured, ...(det.quantities ?? [])], det.derived ?? [], pairs, analysis, compatibility, `#${k + 1}`)}
         </section>`,
     )
     .join("");
@@ -368,7 +285,7 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
     ${quantities.length || !determinationBlocks ? quantitiesTable : ""}
     ${determinationBlocks}
     ${derivedBlock}
-    ${measuredVsTheoreticalMarkup(measured, derived, pairs)}
+    ${measuredVsTheoreticalMarkup(measured, theoretical, pairs, analysis, compatibility)}
     ${renderWarnings(analysis.warnings ?? [])}
   `;
 }
@@ -380,8 +297,11 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
     ...finalAggregates,
   ];
   if (!measurands.length) return "";
-  const locked = submission.results_visible_to_student && !isTeacher;
+  const archived = submission.course_active === false;
+  const locked = (submission.results_visible_to_student || archived) && !isTeacher;
   const saved = new Map((submission.student_results ?? []).map((s) => [s.symbol, s]));
+  const labelFor = (m) => uLabel(definitionExpansion(definition, symbolPart(definition, m.base ?? m.symbol)));
+  const ks = new Set(measurands.filter(hasUncertainty).map(labelFor));
   const rows = measurands
     .map((m) => {
       const s = saved.get(m.symbol);
@@ -389,7 +309,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
       const u = s && s.u_expanded != null ? escapeHtml(String(s.u_expanded)) : "";
       const dis = locked ? "disabled" : "";
       const uCell = hasUncertainty(m)
-        ? `<td><input class="student-u" data-symbol="${escapeHtml(m.symbol)}" type="number" step="any" value="${u}" ${dis} placeholder="U" /></td>`
+        ? `<td><input class="student-u" data-symbol="${escapeHtml(m.symbol)}" type="number" step="any" value="${u}" ${dis} placeholder="U" />${ks.size > 1 ? ` <span class="submission-meta">${labelFor(m)}</span>` : ""}</td>`
         : `<td class="submission-meta">sin U</td>`;
       return `
         <tr>
@@ -402,7 +322,9 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
   const title = isTeacher ? "Resultado final entregado" : "Resultado final";
   const helpText = isTeacher
     ? "Cargá o corregí el valor final que el alumno entregó (por ejemplo, en papel la semana siguiente)."
-    : locked
+    : archived
+      ? "El curso fue archivado; tu resultado final quedó congelado."
+      : locked
       ? "El docente habilitó los resultados; tu resultado final quedó congelado."
       : "Opcional: ingresá tu valor y tu U (podés hacerlo ahora o el docente lo carga más adelante). Editable hasta que el docente habilite los resultados.";
   return `
@@ -411,7 +333,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
       <p class="submission-meta">${helpText}</p>
       <div class="data-table-wrap">
         <table class="data-table">
-          <thead><tr><th>Mensurando</th><th>Valor</th><th>U</th></tr></thead>
+          <thead><tr><th>Mensurando</th><th>Valor</th><th>${ks.size > 1 ? "U" : labelFor(measurands.find(hasUncertainty) ?? {})}</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>

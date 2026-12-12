@@ -46,6 +46,7 @@ pub async fn import_course(
 ) -> anyhow::Result<usize> {
     let count = payload.instruments.len();
     let mut tx = crate::db::begin_write(pool).await?;
+    crate::courses::ensure_course_open(&mut tx, course_id).await?;
     for instrument in &payload.instruments {
         let create = CreateInstrument {
             course_id: course_id.to_string(),

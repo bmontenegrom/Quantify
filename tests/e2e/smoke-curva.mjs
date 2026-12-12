@@ -39,7 +39,7 @@ await withE2E({ port: PORT, dbName: "quantify-curva.db" }, async ({ login }) => 
   step("estudiante: abre la práctica Filtros desde el nav");
   await sPage.click('#practice-nav-children .nav-child:has-text("Filtros")');
   await sPage.waitForSelector(".series-table");
-  await sPage.selectOption("#table-select", "1");
+  await sPage.selectOption("#subgroup-select", "1");
 
   step("estudiante: completa los escalares y un barrido de 3 puntos");
   await fillSweep(sPage);

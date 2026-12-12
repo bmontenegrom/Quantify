@@ -88,12 +88,13 @@ pub async fn create_practice(
     pool: &SqlitePool,
     input: &NewPracticeInput,
     created_by: &str,
+    institute_id: &str,
 ) -> anyhow::Result<Practice> {
     let mut tx = crate::db::begin_write(pool).await?;
     let id = free_practice_id(&mut tx, &slugify(&input.name)).await?;
     sqlx::query(
-        "INSERT INTO practices (id, name, description, analysis_kind, status, created_by, created_at) \
-         VALUES (?1, ?2, ?3, ?4, 'borrador', ?5, ?6)",
+        "INSERT INTO practices (id, name, description, analysis_kind, status, created_by, created_at, \
+         institute_id) VALUES (?1, ?2, ?3, ?4, 'borrador', ?5, ?6, ?7)",
     )
     .bind(&id)
     .bind(input.name.trim())
@@ -101,6 +102,7 @@ pub async fn create_practice(
     .bind(input.analysis_kind.trim())
     .bind(created_by)
     .bind(chrono::Utc::now())
+    .bind(institute_id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

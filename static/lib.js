@@ -1,11 +1,55 @@
 
 export function escapeHtml(value) {
-  return String(value)
+  return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
+}
+
+export function subgroupLabel(number, name) {
+  return name ? `${escapeHtml(number)} · ${escapeHtml(name)}` : `Subgrupo ${escapeHtml(number)}`;
+}
+
+export function inheritedReference(references, resultId, groupId = null, subgroupNumber = null) {
+  if (groupId == null) return null;
+  const at = (g, n) => references.find((r) => r.result_id === resultId && (r.group_id ?? null) === g && (r.subgroup_number ?? null) === n);
+  return (subgroupNumber != null ? at(groupId, null) : null) ?? at(null, null) ?? null;
+}
+
+export function referenceNumber(input, label) {
+  const text = input.value.trim();
+  if (input.validity?.badInput) throw new Error(`${label}: no es un número válido`);
+  if (text === "") return null;
+  const n = Number(text);
+  if (!Number.isFinite(n)) throw new Error(`${label}: no es un número válido`);
+  return n;
+}
+
+export function mergeDefinitions(draft, published) {
+  const results = [...(draft.results ?? [])];
+  for (const r of published.results ?? []) if (!results.some((d) => d.id === r.id)) results.push(r);
+  return { results, display_symbols: { ...published.display_symbols, ...draft.display_symbols } };
+}
+
+export function distribute(members, subgroupCount, current) {
+  const counts = new Map(Array.from({ length: subgroupCount }, (_, i) => [i + 1, 0]));
+  for (const member of members) {
+    const n = current(member.id);
+    if (n != null && counts.has(n)) counts.set(n, counts.get(n) + 1);
+  }
+  const moves = new Map();
+  const unassigned = members
+    .filter((member) => current(member.id) == null)
+    .sort((a, b) => a.display_name.localeCompare(b.display_name, "es"));
+  for (const member of unassigned) {
+    const [target] = [...counts.entries()].sort(([na, ca], [nb, cb]) => ca - cb || na - nb)[0] ?? [];
+    if (target == null) break;
+    moves.set(member.id, target);
+    counts.set(target, counts.get(target) + 1);
+  }
+  return moves;
 }
 
 const GREEK_NAMES = { rho: "ρ", gamma: "γ", mu: "μ", phi: "φ", tau: "τ", omega: "ω" };
@@ -83,8 +127,31 @@ export function exactNumber(value, uncertainty = null) {
   return (decimalsOf(v) < places ? v.toFixed(places) : String(v)).replace(".", ",");
 }
 
+export const kOf = (k) => (Number.isFinite(k) ? k : 2);
+
+export function nuText(nu) {
+  if (nu === undefined || nu === "NaN") return null;
+  if (nu === null || nu > 1e5) return "∞";
+  return Number.isFinite(nu) ? String(Math.floor(nu + 1e-9)) : null;
+}
+
+export function nuEffHtml(nu, label = "ν_eff") {
+  const text = nuText(nu);
+  return text == null ? "" : ` <span class="submission-meta nu-eff">${label} = ${text}</span>`;
+}
+
+export function uLabel(expansion) {
+  return expansion?.confidence != null ? `U (t, ${exactNumber(expansion.confidence)} %)` : `U (k = ${exactNumber(kOf(expansion?.k))})`;
+}
+
+export function definitionExpansion(definition, partId = null) {
+  const part = partId ? (definition?.parts ?? []).find((p) => p.id === partId) : null;
+  const expansion = part?.expansion ?? definition?.expansion;
+  return expansion?.mode === "t" ? { k: 2, confidence: expansion.confidence } : { k: kOf(expansion?.k) };
+}
+
 export function format(value) {
-  return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5 });
+  return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5, useGrouping: false });
 }
 
 export function num(value) {
@@ -144,11 +211,17 @@ export function studentCourses(academic, studentId) {
   );
 }
 
+export function openCourses(academic) {
+  return (academic?.courses ?? []).filter((course) => course.active !== false);
+}
+
 export function allGroups(academic) {
   return academic.courses.flatMap((course) =>
     course.groups.map((group) => ({
       ...group,
       courseId: course.id,
+      courseCanManage: course.can_manage,
+      courseActive: course.active !== false,
       courseName: course.name,
       courseTerm: course.term,
     })),
@@ -159,18 +232,18 @@ export function studentGroups(academic, studentId) {
   return academic.courses.flatMap((course) =>
     course.groups
       .filter((group) => group.members.some((member) => member.id === studentId))
-      .map((group) => ({ ...group, courseName: course.name, courseTerm: course.term })),
+      .map((group) => ({ ...group, courseActive: course.active !== false, courseName: course.name, courseTerm: course.term })),
   );
 }
 
 export function availableCoursesForStudent(academic, studentId) {
   const currentCourses = new Set(studentCourses(academic, studentId).map((course) => course.id));
-  return academic.courses.filter((course) => !currentCourses.has(course.id));
+  return openCourses(academic).filter((course) => course.can_manage && !currentCourses.has(course.id));
 }
 
 export function availableGroupsForStudent(academic, studentId) {
   const currentGroups = new Set(studentGroups(academic, studentId).map((group) => group.id));
-  return studentCourses(academic, studentId).flatMap((course) =>
+  return studentCourses(academic, studentId).filter((course) => course.active !== false).flatMap((course) =>
     course.groups
       .filter((group) => !currentGroups.has(group.id))
       .map((group) => ({ ...group, courseName: course.name, courseTerm: course.term })),
@@ -223,10 +296,93 @@ export function compatibleInstruments(instruments, magnitude) {
   return list.filter((instrument) => instrument.quantity === magnitude);
 }
 
+const resolvedFormat = (rule) => ({ u_sig_figs: rule?.u_sig_figs ?? "auto", notation: rule?.notation ?? "auto" });
+let resultFormat = resolvedFormat();
+
+export function setResultFormat(rule) {
+  resultFormat = resolvedFormat(rule);
+}
+
+const exponentOf = (x) => Number(Math.abs(x).toExponential().split("e")[1]);
+const shift = (x, k) => {
+  const [mantissa, exponent] = x.toExponential().split("e");
+  return Number(`${mantissa}e${Number(exponent) + k}`);
+};
+const roundAt = (x, d) => Math.sign(x) * shift(Math.round(shift(Math.abs(x), -d)), d) + 0;
+const fixed = (x, places) => x.toFixed(Math.min(places, 100)).replace(".", ",");
+const times10 = (e) => ` × 10${sup(String(e))}`;
+
+function uFigures(U, setting) {
+  if (setting === "1" || setting === "2") return Number(setting);
+  return U.toExponential()[0] <= "2" ? 2 : 1;
+}
+
+const scientificNoU = (v) => {
+  const [mantissa, exponent] = v.toExponential(4).split("e");
+  return format(Number(mantissa)) + times10(Number(exponent));
+};
+const beyondThreshold = (x) => x >= 1e6 || x < 1e-4;
+
+const withoutRule = (x, notation) =>
+  notation === "cientifica" || (notation === "auto" && x !== 0 && beyondThreshold(Math.abs(x)))
+    ? scientificNoU(x)
+    : format(x);
+const joined = (parts) => ({ ...parts, text: `${parts.value} ± ${parts.u}` });
+const unrounded = (v, U, notation) => joined({ value: withoutRule(v, notation), u: withoutRule(U, notation) });
+
+export function measureParts(value, U, rule = resultFormat) {
+  if (value == null) return { value: "—", u: null, text: "—" };
+  const v = Number(value);
+  const { u_sig_figs, notation } = resolvedFormat(rule);
+  if (!Number.isFinite(v)) return { value: format(v), u: null, text: format(v) };
+  if (U == null || !Number.isFinite(U) || U <= 0) {
+    const text = withoutRule(v, notation);
+    return { value: text, u: null, text };
+  }
+  let n = uFigures(U, u_sig_figs);
+  const uRounded = roundAt(U, exponentOf(U) - (n - 1));
+  if (u_sig_figs !== "1" && u_sig_figs !== "2" && n === 1 && uRounded.toExponential()[0] === "1") n = 2;
+  const d = exponentOf(uRounded) - (n - 1);
+  const rounded = roundAt(v, d);
+  if (![rounded, uRounded].every(Number.isFinite)) return unrounded(v, U, notation);
+  if (rounded !== 0 && exponentOf(rounded) - d + 1 > 15) {
+    const decimalU = notation === "decimal" && -d <= 100;
+    return joined({
+      value: withoutRule(v, notation),
+      u: decimalU
+        ? fixed(uRounded, Math.max(0, -d))
+        : fixed(shift(uRounded, -exponentOf(uRounded)), n - 1) + times10(exponentOf(uRounded)),
+    });
+  }
+  const places = Math.max(0, -d);
+  const scientific =
+    notation === "cientifica" ||
+    places > 100 ||
+    Math.max(Math.abs(rounded), uRounded) >= 1e21 ||
+    (notation === "auto" && beyondThreshold(Math.max(Math.abs(v), U)));
+  if (!scientific) {
+    const parts = { value: fixed(rounded, places), u: fixed(uRounded, places) };
+    return { ...parts, text: `${parts.value} ± ${parts.u}` };
+  }
+  const e = exponentOf(Math.max(Math.abs(rounded), uRounded));
+  const mantissaPlaces = Math.max(0, e - d);
+  const [vScaled, uScaled] = [shift(rounded, -e), shift(uRounded, -e)];
+  if (![vScaled, uScaled].every(Number.isFinite)) return unrounded(v, U, notation);
+  const mantissa = fixed(vScaled, mantissaPlaces);
+  const uMantissa = fixed(uScaled, mantissaPlaces);
+  return {
+    value: mantissa + times10(e),
+    u: uMantissa + times10(e),
+    text: `(${mantissa} ± ${uMantissa})${times10(e)}`,
+  };
+}
+
 export function measureText(value, u) {
-  const base = format(value);
-  if (u == null || !Number.isFinite(u) || u <= 0) return base;
-  return `${base} ± ${format(u)}`;
+  return measureParts(value, u).text;
+}
+
+export function plainMeasureText(value, u) {
+  return u == null || !Number.isFinite(u) || u <= 0 ? exactNumber(value) : `${exactNumber(value)} ± ${exactNumber(u)}`;
 }
 
 export function regressionPlot(points, slope, intercept, { uPoints = [], width = 320, height = 220, pad = 32 } = {}) {
@@ -422,6 +578,16 @@ export function symbolPart(definition, symbol) {
   return definition?.resolved?.symbol_parts?.[symbol] ?? null;
 }
 
+export function hasCompatibilityTest(def) {
+  const compared = (def?.results ?? []).filter((r) => r.compare_with);
+  if (!compared.length) return false;
+  if (!def.parts?.length) return def.analysis_kind !== "regresion_lineal";
+  return compared.some((r) => {
+    const id = symbolPart(def, r.symbol) ?? symbolPart(def, r.compare_with);
+    return id == null || def.parts.find((p) => p.id === id)?.effective_kind !== "regresion_lineal";
+  });
+}
+
 export function determinationsFor(definition, symbol) {
   return definition?.resolved?.determinations?.[symbol] ?? null;
 }
@@ -478,7 +644,7 @@ export function exampleMeasurements(definition, { points = 5, replicas = 3, inst
   });
 }
 
-export function compareResults(autoDerived, studentResults, tolerances = {}) {
+export function compareResults(autoDerived, studentResults, tolerances = {}, tolerancesU = {}) {
   const auto = autoDerived ?? [];
   const byStudent = new Map((studentResults ?? []).map((s) => [s.symbol, s]));
   return auto.map((d) => {
@@ -491,18 +657,22 @@ export function compareResults(autoDerived, studentResults, tolerances = {}) {
       tol != null && dValuePct != null
         ? Math.abs(dValuePct) <= tol ? "pass" : "fail"
         : null;
+    const dUPct = relPct(su, d.u_expanded);
+    const tolU = tolerancesU[d.symbol] ?? null;
+    const verdictU = hasUncertainty(d) && tolU != null && dUPct != null ? (Math.abs(dUPct) <= tolU ? "pass" : "fail") : null;
     return {
       symbol: d.symbol,
       name: d.name,
       unit: d.unit,
       hasUncertainty: hasUncertainty(d),
-      auto: { value: d.value, u: d.u_expanded },
+      auto: { value: d.value, u: d.u_expanded, ...("nu" in d ? { nu: d.nu } : {}) },
       student: s ? { value: sv, u: su } : null,
       dValue: sv == null ? null : sv - d.value,
       dValuePct,
       dU: su == null || d.u_expanded == null ? null : su - d.u_expanded,
-      dUPct: relPct(su, d.u_expanded),
+      dUPct,
       verdict,
+      verdictU,
     };
   });
 }
@@ -531,9 +701,21 @@ export function draftedQuantityIds(measurements) {
 export function analysisSections(analysis) {
   const parts = analysis?.parts ?? [];
   if (!parts.length) return [{ title: null, analysis }];
+  const sharedSymbols = new Set([...(analysis.quantities ?? []), ...(analysis.derived ?? [])].map((x) => x.symbol));
+  const isShared = (x) => sharedSymbols.has(x.symbol);
   return [
     { title: "Datos compartidos", analysis },
-    ...parts.map((p) => ({ title: p.title, analysis: p.analysis })),
+    ...parts.map((p) => {
+      const part = p.analysis?.k == null && analysis.k != null ? { ...p.analysis, k: analysis.k, confidence: analysis.confidence } : p.analysis;
+      if (![...(part?.quantities ?? []), ...(part?.derived ?? [])].some(isShared)) return { title: p.title, analysis: part };
+      const own = (list) => (list ?? []).filter((x) => !isShared(x));
+      return {
+        title: p.title,
+        analysis: { ...part, quantities: own(part.quantities), derived: own(part.derived) },
+        measured: part.quantities ?? [],
+        theoretical: part.derived ?? [],
+      };
+    }),
   ];
 }
 
@@ -584,7 +766,7 @@ export function comparisonPairs(definition) {
   return new Map(Object.entries(definition?.resolved?.comparisons ?? {}));
 }
 
-export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Map()) {
+export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Map(), compatibility = {}, suffix = "") {
   const byQuantity = new Map((quantities ?? []).map((q) => [q.symbol, q]));
   return (derived ?? []).reduce((rows, d) => {
     const pair = pairs.get(d.symbol);
@@ -594,7 +776,7 @@ export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Ma
     const mean = q.result?.mean;
     const u = q.result?.u_expanded;
     const ev = mean == null ? null : mean * factor;
-    const eu = u == null ? null : u * factor;
+    const eu = u == null ? null : u * Math.abs(factor);
     rows.push({
       symbol: q.symbol,
       theoreticalSymbol: d.symbol,
@@ -606,6 +788,7 @@ export function compareMeasuredVsTheoretical(quantities, derived, pairs = new Ma
       dValuePct: relPct(ev, d.value),
       dU: eu == null || d.u_expanded == null || !Number.isFinite(eu) ? null : eu - d.u_expanded,
       dUPct: relPct(eu, d.u_expanded),
+      compatibility: [compatibility?.[d.symbol + suffix]].find((c) => c?.with === pair.with) ?? null,
     });
     return rows;
   }, []);

@@ -51,6 +51,8 @@ pub struct QuantityInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub default_u: Option<Option<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_k: Option<f64>,
 }
 
 impl QuantityInput {
@@ -92,6 +94,16 @@ impl QuantityInput {
             return Some("Un dato de cátedra con valor fijo necesita su U (cero o positiva).");
         }
         None
+    }
+
+    /// Por qué el k de la U dada no se puede guardar, o `None` si se puede (o no viene).
+    ///
+    /// ```
+    /// let q = |k| quantify::practices::QuantityInput { given_k: Some(k), ..Default::default() };
+    /// assert!(q(1.96).given_k_problem().is_none() && q(5.0).given_k_problem().is_some());
+    /// ```
+    pub fn given_k_problem(&self) -> Option<&'static str> {
+        self.given_k.filter(|&k| !valid_k(k)).map(|_| K_RANGE)
     }
 
     /// La magnitud física tal como se guarda: canónica, y vacía pasa a no declarada.
@@ -136,6 +148,7 @@ impl Default for QuantityInput {
             per_determination: false,
             fixed: false,
             default_u: None,
+            given_k: None,
         }
     }
 }
@@ -160,9 +173,47 @@ pub struct ResultInput {
     pub has_uncertainty: bool,
     #[serde(default)]
     pub compare_with: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tails: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tolerance_u: Option<Option<f64>>,
 }
 
+pub const TAILS: [&str; 3] = ["dos", "mayor", "menor"];
+pub const TAILS_ERROR: &str = "Las colas tienen que ser «dos», «mayor» o «menor».";
+pub const TOLERANCE_U_ERROR: &str = "La tolerancia de U no puede ser negativa.";
+
 impl ResultInput {
+    /// Revisa que las colas sean de la lista y que la tolerancia de U no sea negativa.
+    ///
+    /// ```
+    /// let input = |tails: &str, u: f64| serde_json::from_value::<quantify::practices::ResultInput>(serde_json::json!({"symbol": "g", "name": "g", "unit": "", "formula": "1", "tails": tails, "tolerance_u": u})).unwrap();
+    /// assert!(input("mayor", 5.0).validate_comparison().is_ok() && input("ambas", 5.0).validate_comparison().is_err() && input("dos", -1.0).validate_comparison().is_err());
+    /// ```
+    pub fn validate_comparison(&self) -> Result<(), &'static str> {
+        if self.tails().is_some_and(|t| !TAILS.contains(&t)) {
+            return Err(TAILS_ERROR);
+        }
+        if self.tolerance_u.flatten().is_some_and(|u| u < 0.0) {
+            return Err(TOLERANCE_U_ERROR);
+        }
+        Ok(())
+    }
+
+    /// Las colas de la prueba, sin espacios alrededor.
+    ///
+    /// ```
+    /// let input: quantify::practices::ResultInput = serde_json::from_value(serde_json::json!({"symbol": "g", "name": "g", "unit": "", "formula": "1", "tails": "mayor "})).unwrap();
+    /// assert_eq!(input.tails(), Some("mayor"));
+    /// ```
+    pub fn tails(&self) -> Option<&str> {
+        self.tails.as_deref().map(str::trim)
+    }
+
     /// El mensurando con el que se compara, sin espacios alrededor.
     ///
     /// ```
@@ -198,6 +249,168 @@ pub struct PracticeDefinition {
     pub current_version: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<Compatibility>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegressionConfig {
+    pub weighted: bool,
+}
+
+pub const DEFAULT_ALPHA: f64 = 5.0;
+pub const REGRESSION_KIND: &str = "regresion_lineal";
+pub const ALPHAS: [f64; 3] = [1.0, 5.0, 10.0];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Compatibility {
+    pub alpha: f64,
+}
+
+impl Compatibility {
+    /// Revisa que la significación sea 1 %, 5 % o 10 %.
+    ///
+    /// ```
+    /// let c = |alpha| quantify::practices::Compatibility { alpha }.validate().is_ok();
+    /// assert!(c(1.0) && c(10.0) && !c(2.5));
+    /// ```
+    pub fn validate(&self) -> Result<(), String> {
+        if ALPHAS.contains(&self.alpha) {
+            Ok(())
+        } else {
+            Err("La significación tiene que ser 1 %, 5 % o 10 %.".into())
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.validate().is_ok()
+    }
+}
+
+const K_RANGE: &str = "El factor de cobertura k tiene que ser un número de 1 a 4.";
+
+fn confidence_levels_error() -> String {
+    let levels: Vec<String> = crate::uncertainty::CONFIDENCE_LEVELS
+        .iter()
+        .map(|p| format!("{} %", p.to_string().replace('.', ",")))
+        .collect();
+    let (last, rest) = levels.split_last().unwrap();
+    format!(
+        "El nivel de confianza de t de Student tiene que ser {} o {last}.",
+        rest.join("; ")
+    )
+}
+
+pub(crate) fn valid_k(k: f64) -> bool {
+    (1.0..=4.0).contains(&k)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Expansion {
+    #[serde(default = "k_mode")]
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub k: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+}
+
+fn k_mode() -> String {
+    "k".into()
+}
+
+impl Expansion {
+    pub fn is_valid(&self) -> bool {
+        self.validate().is_ok()
+    }
+
+    /// Revisa que sea `{"mode": "k", "k"}` con 1 ≤ k ≤ 4 o `{"mode": "t", "confidence"}` con un nivel de la lista.
+    ///
+    /// ```
+    /// let e = |mode: &str, k, confidence| quantify::practices::Expansion { mode: mode.into(), k, confidence };
+    /// assert!(e("k", Some(1.96), None).validate().is_ok() && e("k", Some(4.5), None).validate().is_err() && e("t", None, Some(95.0)).validate().is_ok());
+    /// ```
+    pub fn validate(&self) -> Result<(), String> {
+        match (self.mode.as_str(), self.k, self.confidence) {
+            ("k", Some(k), None) if valid_k(k) => Ok(()),
+            ("k", _, Some(_)) => Err("Con un factor k no se indica nivel de confianza.".into()),
+            ("k", _, _) => Err(K_RANGE.into()),
+            ("t", None, Some(p)) if crate::uncertainty::CONFIDENCE_LEVELS.contains(&p) => Ok(()),
+            ("t", Some(_), _) => Err("Con t de Student no se indica factor k.".into()),
+            ("t", _, _) => Err(confidence_levels_error()),
+            _ => Err(
+                "La incertidumbre expandida se configura con un factor k o con t de Student."
+                    .into(),
+            ),
+        }
+    }
+
+    pub fn coverage(&self) -> Option<crate::uncertainty::Coverage> {
+        use crate::uncertainty::Coverage;
+        self.validate().ok()?;
+        match self.mode.as_str() {
+            "t" => self.confidence.map(Coverage::T),
+            _ => self.k.map(Coverage::K),
+        }
+    }
+}
+
+impl From<crate::uncertainty::Coverage> for Expansion {
+    fn from(c: crate::uncertainty::Coverage) -> Self {
+        use crate::uncertainty::Coverage;
+        match c {
+            Coverage::K(k) => Expansion {
+                mode: "k".into(),
+                k: Some(k),
+                confidence: None,
+            },
+            Coverage::T(p) => Expansion {
+                mode: "t".into(),
+                k: None,
+                confidence: Some(p),
+            },
+        }
+    }
+}
+
+impl PracticeDefinition {
+    /// Cómo se expanden las incertidumbres: la expansión configurada si es válida, o k = 2.
+    ///
+    /// ```
+    /// use quantify::practices::{Expansion, PracticeDefinition};
+    /// use quantify::uncertainty::Coverage;
+    /// let c = |mode: &str, k, confidence| PracticeDefinition { expansion: Some(Expansion { mode: mode.into(), k, confidence }), ..Default::default() }.coverage();
+    /// assert_eq!((PracticeDefinition::default().coverage(), c("k", Some(3.0), None), c("t", None, Some(95.0))), (Coverage::K(2.0), Coverage::K(3.0), Coverage::T(95.0)));
+    /// assert_eq!((c("k", Some(9.0), None), c("t", Some(3.0), None), c("t", None, Some(80.0))), (Coverage::K(2.0), Coverage::K(2.0), Coverage::K(2.0)));
+    /// ```
+    pub fn coverage(&self) -> crate::uncertainty::Coverage {
+        self.expansion
+            .as_ref()
+            .and_then(Expansion::coverage)
+            .unwrap_or(crate::uncertainty::Coverage::K(
+                crate::uncertainty::DEFAULT_K,
+            ))
+    }
+
+    /// La significación de las pruebas de compatibilidad en %: la configurada si es válida, o 5.
+    ///
+    /// ```
+    /// use quantify::practices::{Compatibility, PracticeDefinition};
+    /// let a = |alpha| PracticeDefinition { compatibility: Some(Compatibility { alpha }), ..Default::default() }.alpha();
+    /// assert_eq!((PracticeDefinition::default().alpha(), a(1.0), a(3.0)), (5.0, 1.0, 5.0));
+    /// ```
+    pub fn alpha(&self) -> f64 {
+        self.compatibility
+            .as_ref()
+            .filter(|c| c.is_valid())
+            .map_or(DEFAULT_ALPHA, |c| c.alpha)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,17 +460,35 @@ impl Determinations {
 pub struct PracticeConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<Compatibility>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
 }
 
 impl PracticeConfig {
-    /// Lee el `config_json` guardado; uno vacío o ilegible queda sin configuración.
+    /// Lee el `config_json` guardado, cada clave por separado; una vacía o ilegible queda sin configurar.
     ///
     /// ```
-    /// let c = quantify::practices::PracticeConfig::parse(r#"{"determinations":{"count":3,"label":"Medida"}}"#);
-    /// assert_eq!(c.determinations.unwrap().count, 3);
+    /// let c = quantify::practices::PracticeConfig::parse(r#"{"determinations":{"count":3,"label":"Medida"},"expansion":{"mode":"k","k":3}}"#);
+    /// assert_eq!((c.determinations.unwrap().count, c.expansion.unwrap().k), (3, Some(3.0)));
     /// ```
     pub fn parse(json: &str) -> Self {
-        serde_json::from_str(json).unwrap_or_default()
+        let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+        fn field<T: serde::de::DeserializeOwned>(
+            value: &serde_json::Value,
+            key: &str,
+        ) -> Option<T> {
+            serde_json::from_value(value[key].clone()).ok().flatten()
+        }
+        Self {
+            determinations: field(&value, "determinations"),
+            expansion: field(&value, "expansion").filter(Expansion::is_valid),
+            compatibility: field(&value, "compatibility").filter(Compatibility::is_valid),
+            regression: field(&value, "regression"),
+        }
     }
 
     /// Lo escribe como `config_json`; sin configuración queda `{}`.
@@ -284,6 +515,12 @@ pub struct PracticePart {
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, sqlx::FromRow)]

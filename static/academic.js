@@ -10,6 +10,7 @@ import { renderUsers } from "./users.js";
 
 export async function loadAcademic() {
   state.academic = await fetchJson("/api/academic/context");
+  document.documentElement.toggleAttribute("data-can-manage", Boolean(state.academic.can_manage));
   state.practices = state.academic.practices;
 
   const { renderStudentSelectors } = await import("./forms.js");

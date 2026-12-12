@@ -7,11 +7,13 @@ import { unitChoices } from "./forms-shared.js";
 
 function draftKey() {
   const uid = state.user?.id ?? "anon";
-  return `quantify-draft:${uid}:${courseSelect.value}:${groupSelect.value}:${practiceSelect.value}`;
+  const groupId = measurementFields.dataset.groupId ?? groupSelect.value;
+  return `quantify-draft:${uid}:${courseSelect.value}:${groupId}:${practiceSelect.value}`;
 }
 
 export function saveDraft() {
   if (state.draftPreviewPracticeId || state.editingSubmissionId || state.restoringCancelledSubmission || !state.practiceForm) return;
+  if (measurementFields.dataset.groupId === undefined) return;
   if (state.practiceForm.definition.practice_id !== practiceSelect.value) return;
   const draft = {
     measurements: collectMeasurements(),

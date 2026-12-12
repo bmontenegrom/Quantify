@@ -95,7 +95,7 @@ await withE2E({ port: PORT, dbName: "quantify-determinaciones.db" }, async ({ lo
       ),
     m.id,
   );
-  await sPage.selectOption("#table-select", "1");
+  await sPage.selectOption("#subgroup-select", "1");
   await sPage.waitForLoadState("networkidle");
   await sPage.click("#submit-button");
   await sPage.waitForSelector('#submit-status:has-text("Entrega guardada")', { timeout: 15_000 });
@@ -255,7 +255,7 @@ await withE2E({ port: PORT, dbName: "quantify-determinaciones.db" }, async ({ lo
   await sPage.waitForSelector("#app-shell:not(.hidden)");
   await sPage.click('#practice-nav-children .nav-child:has-text("Mixta")');
   await sPage.waitForSelector(".series-table", { state: "attached" });
-  await sPage.selectOption("#table-select", "1");
+  await sPage.selectOption("#subgroup-select", "1");
   const partTabs = sPage.locator("#practice-part-tabs .part-tab");
   await partTabs.nth(0).click();
   const pGroup = sPage.locator(`#measurement-fields .operator-quantity[data-quantity-id="${P.id}"]`);

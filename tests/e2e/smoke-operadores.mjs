@@ -103,7 +103,7 @@ await withE2E({ port: PORT, dbName: "quantify-operadores.db" }, async ({ login }
   assert((await instrumentOf(1).inputValue()) === "", "el operador 2 debía seguir sin instrumento");
 
   step("estudiante: entrega y solo el operador con instrumento suma su incertidumbre");
-  await sPage.selectOption("#table-select", "1");
+  await sPage.selectOption("#subgroup-select", "1");
   await sPage.waitForLoadState("networkidle");
   await sPage.click("#submit-button");
   await sPage.waitForSelector('#submit-status:has-text("Entrega guardada")', { timeout: 15_000 });

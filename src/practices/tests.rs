@@ -72,6 +72,8 @@ fn sample_result() -> ResultInput {
     ResultInput {
         display_symbol: None,
         compare_with: None,
+        tails: None,
+        tolerance_u: None,
         symbol: "Q".into(),
         name: "Area".into(),
         unit: "mm2".into(),
@@ -983,6 +985,7 @@ async fn seeded_p3_formulas_compute() {
         &Default::default(),
         &m3,
         None,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     let tau_t = a3
@@ -1172,6 +1175,7 @@ async fn seeded_fluidos2_populates_and_computes() {
         def.x_formula.as_deref().unwrap(),
         def.y_formula.as_deref().unwrap(),
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
 
@@ -1309,6 +1313,7 @@ async fn seeded_filtros_populates_and_computes() {
         &def.intermediates,
         &curves,
         &measurements,
+        crate::uncertainty::DEFAULT_K,
     )
     .unwrap();
     assert_eq!(analysis.scatters.len(), 2);
@@ -1667,14 +1672,14 @@ async fn practice_lifecycle_create_duplicate_status_and_delete() {
         analysis_kind: "estadistico".into(),
     };
 
-    let a = create_practice(&pool, &new("Péndulo de prueba"), "u1")
+    let a = create_practice(&pool, &new("Péndulo de prueba"), "u1", "instituto")
         .await
         .unwrap();
     assert_eq!(
         (a.id.as_str(), a.status.as_str()),
         ("pendulo-de-prueba", "borrador")
     );
-    let b = create_practice(&pool, &new("Péndulo de prueba"), "u1")
+    let b = create_practice(&pool, &new("Péndulo de prueba"), "u1", "instituto")
         .await
         .unwrap();
     assert_eq!(b.id, "pendulo-de-prueba-2");
@@ -1774,6 +1779,7 @@ async fn only_published_practices_reach_courses_and_students() {
             analysis_kind: "estadistico".into(),
         },
         "u1",
+        "instituto",
     )
     .await
     .unwrap();
@@ -1810,18 +1816,53 @@ async fn only_published_practices_reach_courses_and_students() {
         active: true,
         submission_edit_hours: 0.0,
         acceptance_window_hours: 0.0,
+        u_sig_figs: "auto".into(),
+        notation: "auto".into(),
+        institute_id: None,
         members: vec![],
+        staff: vec![],
+        can_manage: false,
         groups: vec![],
         practices: db::practices_for_course(&pool, course).await.unwrap(),
-        subgroups: vec![],
-        table_assignments: vec![],
+        subgroup_assignments: vec![],
     };
     crate::courses::hide_unpublished(&mut summary);
     assert!(summary.practices.iter().all(|p| p.id != "borrador"));
-    let student_catalog = db::practices_for_role(&pool, "estudiante").await.unwrap();
-    assert!(student_catalog.iter().all(|p| p.id != "borrador"));
-    let teacher_catalog = db::practices_for_role(&pool, "docente").await.unwrap();
-    assert!(teacher_catalog.iter().any(|p| p.id == "borrador"));
+    for (id, role) in [("dentro", "docente"), ("fuera", "docente")] {
+        sqlx::query(
+            "INSERT INTO users (id, username, email, display_name, role, password_hash, created_at) \
+             VALUES (?1, ?1, ?1, ?1, ?2, 'x', '2026-01-01')",
+        )
+        .bind(id)
+        .bind(role)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO institute_staff (institute_id, user_id, manager, created_at) \
+         VALUES ('instituto', 'dentro', 0, '2026-01-01')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let catalog = |id: &str, role| {
+        let pool = pool.clone();
+        let user = db::AuthUser {
+            id: id.into(),
+            username: String::new(),
+            email: None,
+            display_name: String::new(),
+            role,
+            document: None,
+        };
+        async move { db::practices_for_user(&pool, &user).await.unwrap() }
+    };
+    let has_draft = |list: Vec<db::Practice>| list.iter().any(|p| p.id == "borrador");
+    assert!(!has_draft(catalog("", db::Role::Estudiante).await));
+    assert!(has_draft(catalog("", db::Role::Admin).await));
+    assert!(has_draft(catalog("dentro", db::Role::Docente).await));
+    assert!(!has_draft(catalog("fuera", db::Role::Docente).await));
 }
 
 #[tokio::test]
@@ -2288,6 +2329,7 @@ async fn a_quantity_measured_without_a_version_waits_for_the_first_publish() {
             analysis_kind: "estadistico".into(),
         },
         "u1",
+        "instituto",
     )
     .await
     .unwrap()
@@ -2937,6 +2979,7 @@ async fn a_practice_without_a_version_has_no_draft_changes() {
             analysis_kind: "estadistico".into(),
         },
         "u1",
+        "instituto",
     )
     .await
     .unwrap();
@@ -3394,7 +3437,7 @@ async fn a_submission_without_version_reads_the_published_version_everywhere() {
         let pool = pool.clone();
         async move {
             sqlx::query(
-                "UPDATE practice_results SET tolerance = ?1 WHERE practice_id = ?2 AND symbol = 'Q'",
+                "UPDATE practice_results SET tolerance = ?1, tolerance_u = ?1 * 10 WHERE practice_id = ?2 AND symbol = 'Q'",
             )
             .bind(value)
             .bind(practice)
@@ -3436,6 +3479,7 @@ async fn a_submission_without_version_reads_the_published_version_everywhere() {
         .unwrap();
     assert_eq!(detail.display_symbols["T1"], "T_publicado");
     assert_eq!(detail.result_tolerances["Q"], 1.0);
+    assert_eq!(detail.result_tolerances_u["Q"], 10.0);
 }
 
 fn presentation_of(definition: &PracticeDefinition, symbol: &str) -> (String, String) {
@@ -4382,4 +4426,196 @@ async fn a_fixed_given_uses_the_definition_and_ignores_the_client() {
     let l = copied.quantities.iter().find(|q| q.symbol == "L").unwrap();
     assert!(l.fixed);
     assert_eq!(l.default_u, Some(0.002));
+}
+
+#[test]
+fn aggregates_belong_to_the_series_part_and_use_its_k() {
+    let k = |k| Some(Expansion::from(crate::uncertainty::Coverage::K(k)));
+    let def = PracticeDefinition {
+        analysis_kind: Some("regresion_lineal".into()),
+        expansion: k(2.0),
+        parts: vec![
+            PracticePart {
+                id: "stat".into(),
+                analysis_kind: Some("estadistico".into()),
+                ..Default::default()
+            },
+            PracticePart {
+                id: "serie".into(),
+                analysis_kind: Some("regresion_lineal".into()),
+                expansion: k(3.0),
+                ..Default::default()
+            },
+        ],
+        aggregates: vec![PracticeAggregate {
+            symbol: "g_med".into(),
+            is_final: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let part = def.resolved().symbol_parts.get("g_med").cloned();
+    assert_eq!(part.as_deref(), Some("serie"));
+    let serie = def.parts.iter().find(|p| p.id == "serie").unwrap();
+    assert_eq!(def.part_view(serie).coverage().k(), 3.0);
+}
+
+#[tokio::test]
+async fn a_template_keeps_student_t_and_rejects_an_unknown_level() {
+    let (pool, _dir) = setup().await;
+    let t = |p| Expansion::from(crate::uncertainty::Coverage::T(p));
+    let def = definition(&pool, "p3-relajacion").await.unwrap().unwrap();
+    set_expansion(&pool, "p3-relajacion", None, Some(&t(95.0)))
+        .await
+        .unwrap();
+    set_expansion(
+        &pool,
+        "p3-relajacion",
+        Some(&def.parts[1].id),
+        Some(&t(99.0)),
+    )
+    .await
+    .unwrap();
+    let exported = export_template(&pool, "p3-relajacion", ExportSource::Borrador)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(exported.expansion, Some(t(95.0)));
+    let copy = import_template(&pool, &exported, "u1").await.unwrap();
+    let copied = definition(&pool, &copy.id).await.unwrap().unwrap();
+    assert_eq!(copied.expansion, Some(t(95.0)));
+    assert_eq!(copied.parts[0].expansion, None);
+    assert_eq!(copied.parts[1].expansion, Some(t(99.0)));
+
+    let mut invalid = exported;
+    invalid.parts[0].expansion = Some(t(97.0));
+    assert!(check_template(&invalid).unwrap_err().contains("68,27 %"));
+    assert!(import_template(&pool, &invalid, "u1").await.is_err());
+}
+
+#[tokio::test]
+async fn compatibility_settings_are_versioned_and_travel_in_templates() {
+    let (pool, _dir) = setup().await;
+    crate::computation::tests::p1_partes(&pool).await;
+    let practice = "p1-partes";
+    let changes =
+        |pool: SqlitePool| async move { draft_changes(&pool, practice).await.unwrap().unwrap() };
+    assert_eq!(changes(pool.clone()).await.kind, DraftChangeKind::None);
+    let def = definition(&pool, practice).await.unwrap().unwrap();
+    assert!(def
+        .results
+        .iter()
+        .all(|r| r.tails == "dos" && r.tolerance_u.is_none()));
+    assert_eq!(def.alpha(), 5.0);
+
+    set_compatibility(&pool, practice, Some(&Compatibility { alpha: 5.0 }))
+        .await
+        .unwrap();
+    assert_eq!(changes(pool.clone()).await.kind, DraftChangeKind::None);
+    let update = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(sql)
+                .bind(practice)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    update(
+        "UPDATE practice_results SET tolerance_u = 2.0 WHERE practice_id = ?1 AND symbol = 'g1'",
+    )
+    .await;
+    let cosmetic = changes(pool.clone()).await;
+    assert_eq!(cosmetic.kind, DraftChangeKind::Cosmetic);
+    assert_eq!(cosmetic.changes, ["Cambia la tolerancia de U de g1"]);
+
+    update("UPDATE practice_results SET tails = 'mayor' WHERE practice_id = ?1 AND symbol = 'g1'")
+        .await;
+    let tails = changes(pool.clone()).await;
+    assert_eq!(tails.kind, DraftChangeKind::Structural);
+    assert_eq!(
+        tails.changes,
+        ["Cambian las colas de g1", "Cambia la tolerancia de U de g1"]
+    );
+    update("UPDATE practice_results SET tails = 'dos' WHERE practice_id = ?1 AND symbol = 'g1'")
+        .await;
+    set_compatibility(&pool, practice, Some(&Compatibility { alpha: 1.0 }))
+        .await
+        .unwrap();
+    let alpha = changes(pool.clone()).await;
+    assert_eq!(alpha.kind, DraftChangeKind::Structural);
+    assert_eq!(
+        alpha.changes,
+        [
+            "Cambia la significación (5 % → 1 %)",
+            "Cambia la tolerancia de U de g1"
+        ]
+    );
+    update("UPDATE practice_results SET tails = 'mayor' WHERE practice_id = ?1 AND symbol = 'g1'")
+        .await;
+
+    sqlx::query(
+        "UPDATE practice_results SET formula = '2*L', tolerance = 3.0 \
+         WHERE practice_id = ?1 AND symbol = 'g2'",
+    )
+    .bind(practice)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let structural = changes(pool.clone()).await;
+    assert_eq!(structural.kind, DraftChangeKind::Structural);
+    for expected in [
+        "Cambia la fórmula de g2",
+        "Cambia la significación (5 % → 1 %)",
+        "Cambian las colas de g1",
+        "Cambia la tolerancia de U de g1",
+        "Cambia la tolerancia de g2",
+    ] {
+        assert!(
+            structural.changes.iter().any(|c| c == expected),
+            "{expected}: {:?}",
+            structural.changes
+        );
+    }
+
+    let exported = export_template(&pool, practice, ExportSource::Borrador)
+        .await
+        .unwrap()
+        .unwrap();
+    let json = serde_json::to_value(&exported).unwrap();
+    assert_eq!(json["compatibility"]["alpha"], serde_json::json!(1.0));
+    let g1 = json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["symbol"] == "g1")
+        .unwrap();
+    assert_eq!(
+        (&g1["tails"], &g1["tolerance_u"]),
+        (&serde_json::json!("mayor"), &serde_json::json!(2.0))
+    );
+    let copy = import_template(&pool, &exported, "u1").await.unwrap();
+    let again = export_template(&pool, &copy.id, ExportSource::Borrador)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(serde_json::to_value(&again).unwrap(), json);
+
+    for (key, value) in [
+        ("compatibility", serde_json::json!({"alpha": 2})),
+        (
+            "results",
+            serde_json::json!([{"symbol": "y", "name": "y", "unit": "", "formula": "2", "tails": "ambas"}]),
+        ),
+        (
+            "results",
+            serde_json::json!([{"symbol": "y", "name": "y", "unit": "", "formula": "2", "tolerance_u": -1}]),
+        ),
+    ] {
+        let mut bad = json.clone();
+        bad[key] = value;
+        let bad: PracticeTemplate = serde_json::from_value(bad).unwrap();
+        assert!(check_template(&bad).is_err(), "{key}");
+    }
 }

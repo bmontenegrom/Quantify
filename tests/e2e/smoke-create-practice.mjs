@@ -196,7 +196,7 @@ await withE2E({ port: PORT, dbName: "quantify-create-practice.db" }, async ({ lo
   const { page: sPage } = await login(STUDENT, "estudiante");
   await sPage.click(`#practice-nav-children .nav-child:has-text("${NAME}")`);
   await sPage.waitForSelector("#measurement-fields .measurement-row");
-  await sPage.selectOption("#table-select", "1");
+  await sPage.selectOption("#subgroup-select", "1");
   await sPage.waitForLoadState("networkidle");
   const tabs = sPage.locator("#practice-part-tabs .part-tab");
   await tabs.nth(1).waitFor();

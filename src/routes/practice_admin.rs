@@ -1,4 +1,8 @@
-use super::{current_user, ensure_submission_access, require_teacher, Health, SharedState};
+use super::{
+    chosen_institute, current_user, ensure_sees_practice, ensure_submission_access,
+    require_manager, require_practice_editor, require_practice_viewer, require_staff, Health,
+    SharedState,
+};
 use crate::{
     computation, db,
     error::AppError,
@@ -92,7 +96,7 @@ pub(super) async fn serialize_practice_edits(
         .into_response();
     };
     let (parts, body) = request.into_parts();
-    if let Err(error) = require_teacher(&state, &parts.headers).await {
+    if let Err(error) = require_practice_editor(&state, &parts.headers, &practice_id).await {
         return error.into_response();
     }
     let mut buffered = axum::extract::Request::new(body);
@@ -128,12 +132,29 @@ fn validate_practice_name(name: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct InstituteTarget {
+    #[serde(default)]
+    institute_id: Option<String>,
+}
+
+async fn target_institute(
+    state: &SharedState,
+    user: &db::AuthUser,
+    target: InstituteTarget,
+) -> Result<String, AppError> {
+    let allowed = db::practice_institutes(&state.pool, user).await?;
+    chosen_institute(state, target.institute_id, allowed).await
+}
+
 pub(super) async fn create_practice(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    Query(target): Query<InstituteTarget>,
     Json(input): Json<practices::NewPracticeInput>,
 ) -> Result<Json<db::Practice>, AppError> {
-    let user = require_teacher(&state, &headers).await?;
+    let user = require_manager(&state, &headers).await?;
+    let institute = target_institute(&state, &user, target).await?;
     validate_practice_name(&input.name)?;
     if !ANALYSIS_KINDS.contains(&input.analysis_kind.trim()) {
         return Err(AppError::bad_request(
@@ -141,7 +162,7 @@ pub(super) async fn create_practice(
         ));
     }
     Ok(Json(
-        practices::create_practice(&state.pool, &input, &user.id).await?,
+        practices::create_practice(&state.pool, &input, &user.id, &institute).await?,
     ))
 }
 
@@ -151,7 +172,7 @@ pub(super) async fn update_practice(
     Path(id): Path<String>,
     Json(input): Json<practices::PracticeInfoInput>,
 ) -> Result<Json<db::Practice>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     validate_practice_name(&input.name)?;
     practices::update_practice(&state.pool, &id, &input)
         .await?
@@ -171,7 +192,7 @@ pub(super) async fn duplicate_practice(
     Path(id): Path<String>,
     Json(body): Json<DuplicateBody>,
 ) -> Result<Json<db::Practice>, AppError> {
-    let user = require_teacher(&state, &headers).await?;
+    let user = require_manager(&state, &headers).await?;
     let source = practices::practice(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("practica no encontrada"))?;
@@ -197,7 +218,7 @@ pub(super) async fn export_practice(
     Path(id): Path<String>,
     Query(query): Query<ExportQuery>,
 ) -> Result<Json<practices::PracticeTemplate>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_practice_viewer(&state, &headers, &id).await?;
     if let Some(template) = practices::export_template(&state.pool, &id, query.version).await? {
         return Ok(Json(template));
     }
@@ -214,9 +235,11 @@ pub(super) async fn export_practice(
 pub(super) async fn import_practice(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    Query(target): Query<InstituteTarget>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<db::Practice>, AppError> {
-    let user = require_teacher(&state, &headers).await?;
+    let user = require_manager(&state, &headers).await?;
+    let institute = target_institute(&state, &user, target).await?;
     let not_a_template =
         || AppError::bad_request("El archivo no es una práctica exportada de Quantify.");
     let version = body
@@ -234,7 +257,7 @@ pub(super) async fn import_practice(
     practices::check_template(&template).map_err(AppError::bad_request)?;
     validate_template_items(&template)?;
     Ok(Json(
-        practices::import_template(&state.pool, &template, &user.id).await?,
+        practices::import_template_in(&state.pool, &template, &user.id, Some(&institute)).await?,
     ))
 }
 
@@ -250,7 +273,7 @@ pub(super) async fn list_library(
     State(state): State<SharedState>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<LibraryEntry>>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_staff(&state, &headers).await?;
     let mut entries = Vec::new();
     for (key, _) in practices::LIBRARY {
         let Some(template) = practices::library_template(key) else {
@@ -271,15 +294,17 @@ pub(super) async fn create_from_library(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(key): Path<String>,
+    Query(target): Query<InstituteTarget>,
 ) -> Result<Json<db::Practice>, AppError> {
-    let user = require_teacher(&state, &headers).await?;
+    let user = require_manager(&state, &headers).await?;
+    let institute = target_institute(&state, &user, target).await?;
     let mut template = practices::library_template(&key)
         .ok_or_else(|| AppError::not_found("plantilla no encontrada"))??;
     practices::check_template(&template).map_err(AppError::bad_request)?;
     validate_template_items(&template)?;
     template.name = format!("{} (desde plantilla)", template.name);
     Ok(Json(
-        practices::import_template(&state.pool, &template, &user.id).await?,
+        practices::import_template_in(&state.pool, &template, &user.id, Some(&institute)).await?,
     ))
 }
 
@@ -647,7 +672,7 @@ pub(super) async fn practice_problems(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Problem>>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_practice_viewer(&state, &headers, &id).await?;
     let def = load_definition(&state, &id).await?;
     let mut problems = draft_problems(&def);
     problems.extend(unit_warnings(&def));
@@ -748,7 +773,7 @@ pub(super) async fn set_practice_status(
     Path(id): Path<String>,
     Json(body): Json<StatusBody>,
 ) -> Result<Json<db::Practice>, AppError> {
-    let user = require_teacher(&state, &headers).await?;
+    let user = require_manager(&state, &headers).await?;
     let status = body.status.trim();
     if status == "publicada" {
         match practices::publish_draft(&state.pool, &id, Some(&user.id), publish_problems).await? {
@@ -811,7 +836,7 @@ pub(super) async fn publish_practice_version(
     Path(id): Path<String>,
     Json(body): Json<PublishVersionBody>,
 ) -> Result<Json<PublishedVersion>, AppError> {
-    let user = require_teacher(&state, &headers).await?;
+    let user = require_manager(&state, &headers).await?;
     match practices::publish_checked(
         &state.pool,
         &id,
@@ -851,7 +876,7 @@ pub(super) async fn practice_draft_changes(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Option<practices::DraftChanges>>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_practice_viewer(&state, &headers, &id).await?;
     Ok(Json(practices::draft_changes(&state.pool, &id).await?))
 }
 
@@ -860,7 +885,7 @@ pub(super) async fn delete_practice(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     match practices::delete_practice(&state.pool, &id).await? {
         practices::DeletePractice::Deleted => Ok(Json(Health { status: "ok" })),
         practices::DeletePractice::NotFound => Err(AppError::not_found("practica no encontrada")),
@@ -887,7 +912,7 @@ pub(super) async fn practice_definition(
 ) -> Result<Json<DefinitionView>, AppError> {
     let user = current_user(&state, &headers).await?;
     ensure_student_can_see(&state, &user, &id, &["publicada", "archivada"]).await?;
-    if matches!(user.role.as_str(), "docente" | "admin") && !query.published {
+    if user.role.is_staff() && !query.published {
         let definition = load_definition(&state, &id).await?;
         return Ok(Json(DefinitionView {
             compare_options: Some(definition.compare_options()),
@@ -979,11 +1004,16 @@ async fn ensure_student_can_see(
     practice_id: &str,
     allowed: &[&str],
 ) -> Result<(), AppError> {
-    if matches!(user.role.as_str(), "docente" | "admin") {
-        return Ok(());
+    if user.role.is_staff() {
+        return ensure_sees_practice(state, user, practice_id).await;
     }
     match practices::practice(&state.pool, practice_id).await? {
-        Some(p) if allowed.contains(&p.status.as_str()) => Ok(()),
+        Some(p)
+            if allowed.contains(&p.status.as_str())
+                && db::student_sees_practice(&state.pool, &user.id, practice_id).await? =>
+        {
+            Ok(())
+        }
         _ => Err(AppError::not_found("practica no encontrada")),
     }
 }
@@ -1002,18 +1032,20 @@ pub(super) struct AnalyzePreviewBody {
 async fn preview_definition(
     state: &SharedState,
     headers: &HeaderMap,
+    user: &db::AuthUser,
     id: &str,
     body: &AnalyzePreviewBody,
 ) -> Result<practices::PracticeDefinition, AppError> {
-    let user = current_user(state, headers).await?;
-    ensure_student_can_see(state, &user, id, &["publicada"]).await?;
+    if body.draft || body.submission_id.is_none() {
+        ensure_student_can_see(state, user, id, &["publicada"]).await?;
+    }
     if body.draft {
-        require_teacher(state, headers).await?;
+        require_staff(state, headers).await?;
     }
     Ok(match &body.submission_id {
         _ if body.draft => load_definition(state, id).await?,
         Some(submission_id) => {
-            ensure_submission_access(state, &user, submission_id).await?;
+            ensure_submission_access(state, user, submission_id).await?;
             practices::submission_definition(&state.pool, submission_id)
                 .await?
                 .filter(|d| d.practice_id == id)
@@ -1035,11 +1067,18 @@ pub(super) async fn analyze_preview(
     Path(id): Path<String>,
     Json(body): Json<AnalyzePreviewBody>,
 ) -> Result<Json<computation::FormAnalysis>, AppError> {
-    let definition = preview_definition(&state, &headers, &id, &body).await?;
+    let user = current_user(&state, &headers).await?;
+    let definition = preview_definition(&state, &headers, &user, &id, &body).await?;
     let measurements = computation::with_fixed_values(&definition.quantities, &body.measurements);
-    let analysis = computation::analyze_definition(&state.pool, &definition, &measurements)
+    let mut analysis = computation::analyze_definition(&state.pool, &definition, &measurements)
         .await
         .map_err(AppError::from_domain_or_db)?;
+    if !user.role.is_staff() {
+        analysis.compatibility.clear();
+        for part in &mut analysis.parts {
+            part.analysis.compatibility.clear();
+        }
+    }
     Ok(Json(analysis))
 }
 
@@ -1049,7 +1088,8 @@ pub(super) async fn live_values(
     Path(id): Path<String>,
     Json(body): Json<AnalyzePreviewBody>,
 ) -> Result<Json<Vec<Vec<computation::LiveValue>>>, AppError> {
-    let view = preview_definition(&state, &headers, &id, &body)
+    let user = current_user(&state, &headers).await?;
+    let view = preview_definition(&state, &headers, &user, &id, &body)
         .await?
         .point_view();
     let measurements = computation::with_fixed_values(&view.quantities, &body.measurements);
@@ -1064,7 +1104,7 @@ pub(super) async fn set_practice_analysis_kind(
     Path(id): Path<String>,
     Json(body): Json<SetAnalysisKindBody>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let kind = parse_analysis_kind(&body.analysis_kind)?;
     let before = load_definition(&state, &id).await?;
     if !before.parts.is_empty() {
@@ -1106,7 +1146,7 @@ async fn save_determinations(
     part_id: Option<&str>,
     body: DeterminationsBody,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(state, headers).await?;
+    require_manager(state, headers).await?;
     let def = load_definition(state, id).await?;
     let determinations = body.determinations.map(|d| practices::Determinations {
         label: d.label.trim().to_string(),
@@ -1173,13 +1213,179 @@ pub(super) async fn set_part_determinations(
     save_determinations(&state, &headers, &id, Some(&pid), body).await
 }
 
+fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
+fn parse_body<T: serde::de::DeserializeOwned>(body: serde_json::Value) -> Result<T, AppError> {
+    serde_json::from_value(body).map_err(|e| AppError::bad_request(format!("Cuerpo inválido: {e}")))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExpansionBody {
+    #[serde(deserialize_with = "nullable")]
+    expansion: Option<practices::Expansion>,
+}
+
+async fn save_expansion(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+    part_id: Option<&str>,
+    body: serde_json::Value,
+) -> Result<Json<Health>, AppError> {
+    require_manager(state, headers).await?;
+    let body: ExpansionBody = parse_body(body)?;
+    if let Some(e) = &body.expansion {
+        e.validate().map_err(AppError::bad_request)?;
+    }
+    let def = load_definition(state, id).await?;
+    let mut after = def.clone();
+    match part_id {
+        None => after.expansion = body.expansion.clone(),
+        Some(pid) => {
+            after
+                .parts
+                .iter_mut()
+                .find(|p| p.id == pid)
+                .ok_or_else(|| AppError::not_found("parte no encontrada"))?
+                .expansion = body.expansion.clone();
+        }
+    }
+    guard_change(&def, &after, "cambiar la incertidumbre expandida")?;
+    if !practices::set_expansion(&state.pool, id, part_id, body.expansion.as_ref()).await? {
+        return Err(AppError::not_found("practica no encontrada"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+pub(super) async fn set_practice_expansion(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    save_expansion(&state, &headers, &id, None, body).await
+}
+
+pub(super) async fn set_part_expansion(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((id, pid)): Path<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    save_expansion(&state, &headers, &id, Some(&pid), body).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RegressionBody {
+    #[serde(deserialize_with = "nullable")]
+    regression: Option<practices::RegressionConfig>,
+}
+
+async fn save_regression(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+    part_id: Option<&str>,
+    body: serde_json::Value,
+) -> Result<Json<Health>, AppError> {
+    require_manager(state, headers).await?;
+    let body: RegressionBody = parse_body(body)?;
+    let mut tx = crate::db::begin_write(&state.pool).await?;
+    let def = practices::definition_in(&mut tx, id)
+        .await?
+        .ok_or_else(|| AppError::not_found("practica no encontrada"))?;
+    let mut after = def.clone();
+    let kind = match part_id {
+        None => {
+            after.regression = body.regression.clone();
+            def.analysis_kind.as_deref().unwrap_or_default()
+        }
+        Some(pid) => {
+            let part = after
+                .parts
+                .iter_mut()
+                .find(|p| p.id == pid)
+                .ok_or_else(|| AppError::not_found("parte no encontrada"))?;
+            part.regression = body.regression.clone();
+            def.part_kind(part)
+        }
+    };
+    let chosen = match part_id {
+        None => body.regression.as_ref().is_some_and(|r| r.weighted),
+        Some(_) => body.regression.is_some(),
+    };
+    if chosen && kind != practices::REGRESSION_KIND {
+        return Err(AppError::bad_request(
+            "El ajuste ponderado solo se puede elegir en una regresión lineal.",
+        ));
+    }
+    guard_change(&def, &after, "cambiar la regresión")?;
+    practices::set_regression(&mut *tx, id, part_id, body.regression.as_ref()).await?;
+    tx.commit().await?;
+    Ok(Json(Health { status: "ok" }))
+}
+
+pub(super) async fn set_practice_regression(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    save_regression(&state, &headers, &id, None, body).await
+}
+
+pub(super) async fn set_part_regression(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((id, pid)): Path<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    save_regression(&state, &headers, &id, Some(&pid), body).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CompatibilityBody {
+    #[serde(deserialize_with = "nullable")]
+    compatibility: Option<practices::Compatibility>,
+}
+
+pub(super) async fn set_practice_compatibility(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    require_manager(&state, &headers).await?;
+    let body: CompatibilityBody = parse_body(body)?;
+    if let Some(c) = &body.compatibility {
+        c.validate().map_err(AppError::bad_request)?;
+    }
+    let def = load_definition(&state, &id).await?;
+    let mut after = def.clone();
+    after.compatibility = body.compatibility.clone();
+    guard_change(&def, &after, "cambiar la significación")?;
+    if !practices::set_compatibility(&state.pool, &id, body.compatibility.as_ref()).await? {
+        return Err(AppError::not_found("practica no encontrada"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
 pub(super) async fn set_practice_regression_formulas(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<RegressionFormulasBody>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &id).await?;
     check_axes(&def, &body.x_formula, &body.y_formula)?;
     let mut after = def.clone();
@@ -1203,7 +1409,7 @@ pub(super) async fn create_quantity(
     Path(id): Path<String>,
     Json(mut input): Json<QuantityInput>,
 ) -> Result<Json<db::PracticeQuantity>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     input.per_point = input.stored_per_point();
     validate_quantity_in(&load_definition(&state, &id).await?, &input, None)?;
     guard_symbol(
@@ -1244,6 +1450,7 @@ fn with_updated_quantity(
     q.fixed = input.fixed;
     q.default_value = input.default_value.unwrap_or(q.default_value);
     q.default_u = input.default_u.unwrap_or(q.default_u);
+    q.given_k = input.given_k.unwrap_or(q.given_k);
     if let Some(mode) = &input.label_mode {
         q.label_mode.clone_from(mode);
     }
@@ -1275,7 +1482,7 @@ pub(super) async fn update_quantity(
     Path((practice_id, qid)): Path<(String, String)>,
     Json(mut input): Json<QuantityInput>,
 ) -> Result<Json<db::PracticeQuantity>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     input.per_point = input.stored_per_point();
     let before = load_definition(&state, &practice_id).await?;
     if let Some(saved) = before.quantities.iter().find(|q| q.id == qid) {
@@ -1314,7 +1521,7 @@ pub(super) async fn delete_quantity(
     headers: HeaderMap,
     Path((id, qid)): Path<(String, String)>,
 ) -> Result<Json<RemovedQuantity>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let before = load_definition(&state, &id).await?;
     let mut after = before.clone();
     let removed = before
@@ -1345,7 +1552,7 @@ pub(super) async fn create_curve(
     Path(id): Path<String>,
     Json(input): Json<CurveInput>,
 ) -> Result<Json<practices::PracticeCurve>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &id).await?;
     validate_curve(&def, &input)?;
     Ok(Json(
@@ -1359,7 +1566,7 @@ pub(super) async fn update_curve(
     Path((id, cid)): Path<(String, String)>,
     Json(input): Json<CurveInput>,
 ) -> Result<Json<practices::PracticeCurve>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &id).await?;
     validate_curve(&def, &input)?;
     let updated = practices::update_curve(&state.pool, &id, &cid, input)
@@ -1382,7 +1589,7 @@ async fn move_in_list(
     item_id: &str,
     up: bool,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(state, headers).await?;
+    require_manager(state, headers).await?;
     let action = "cambiar el orden";
     move_guarded(&state.pool, list, practice_id, item_id, up, action).await?;
     Ok(Json(Health { status: "ok" }))
@@ -1445,7 +1652,7 @@ pub(super) async fn create_intermediate(
     Path(id): Path<String>,
     Json(input): Json<IntermediateInput>,
 ) -> Result<Json<practices::PracticeIntermediate>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &id).await?;
     validate_intermediate(&def, &input, None)?;
     guard_symbol(
@@ -1470,7 +1677,7 @@ pub(super) async fn update_intermediate(
     Path((id, iid)): Path<(String, String)>,
     Json(input): Json<IntermediateInput>,
 ) -> Result<Json<practices::PracticeIntermediate>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &id).await?;
     validate_intermediate(&def, &input, Some(&iid))?;
     guard_symbol(
@@ -1506,7 +1713,7 @@ pub(super) async fn delete_intermediate(
     headers: HeaderMap,
     Path((id, iid)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let before = load_definition(&state, &id).await?;
     let mut after = before.clone();
     after.intermediates.retain(|x| x.id != iid);
@@ -1570,7 +1777,7 @@ pub(super) async fn create_point_result(
     Path(id): Path<String>,
     Json(input): Json<PointResultInput>,
 ) -> Result<Json<practices::PracticePointResult>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &id).await?;
     validate_point_result(&def, &input)?;
     guard_symbol(
@@ -1595,7 +1802,7 @@ pub(super) async fn update_point_result(
     Path((id, pid)): Path<(String, String)>,
     Json(input): Json<PointResultInput>,
 ) -> Result<Json<practices::PracticePointResult>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &id).await?;
     validate_point_result(&def, &input)?;
     guard_symbol(
@@ -1629,7 +1836,7 @@ pub(super) async fn delete_point_result(
     headers: HeaderMap,
     Path((id, pid)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let before = load_definition(&state, &id).await?;
     let mut after = before.clone();
     after.point_results.retain(|x| x.id != pid);
@@ -1683,7 +1890,7 @@ pub(super) async fn create_aggregate(
     Path(id): Path<String>,
     Json(input): Json<AggregateInput>,
 ) -> Result<Json<practices::PracticeAggregate>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &id).await?;
     validate_aggregate(&def, &input, None)?;
     guard_symbol(
@@ -1708,7 +1915,7 @@ pub(super) async fn update_aggregate(
     Path((id, aid)): Path<(String, String)>,
     Json(input): Json<AggregateInput>,
 ) -> Result<Json<practices::PracticeAggregate>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &id).await?;
     validate_aggregate(&def, &input, Some(&aid))?;
     guard_symbol(
@@ -1742,7 +1949,7 @@ pub(super) async fn delete_aggregate(
     headers: HeaderMap,
     Path((id, aid)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let before = load_definition(&state, &id).await?;
     let mut after = before.clone();
     after.aggregates.retain(|x| x.id != aid);
@@ -1875,6 +2082,7 @@ fn quantity_problems(def: &practices::PracticeDefinition) -> Vec<ElementProblem>
                 per_determination: q.per_determination,
                 fixed: q.fixed,
                 default_u: Some(q.default_u),
+                given_k: Some(q.given_k),
             };
             let error = validate_quantity(&input).err()?;
             Some(ElementProblem {
@@ -1992,6 +2200,8 @@ fn formula_problems_in(def: &practices::PracticeDefinition) -> Vec<ElementProble
         let input = ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: r.symbol.clone(),
             name: r.name.clone(),
             unit: r.unit.clone(),
@@ -2287,7 +2497,7 @@ pub(super) async fn delete_curve(
     headers: HeaderMap,
     Path((id, cid)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let before = load_definition(&state, &id).await?;
     let mut after = before.clone();
     after.curves.retain(|c| c.id != cid);
@@ -2325,6 +2535,8 @@ fn with_new_result(
         is_final: input.is_final,
         has_uncertainty: input.has_uncertainty,
         compare_with: input.compare_with().unwrap_or("").to_string(),
+        tails: input.tails().unwrap_or("dos").to_string(),
+        tolerance_u: input.tolerance_u.flatten(),
     });
     if let Some(section) = after
         .sections
@@ -2349,6 +2561,12 @@ fn with_updated_result(
     if let Some(compare_with) = input.compare_with() {
         item.compare_with = compare_with.to_string();
     }
+    if let Some(tails) = input.tails() {
+        item.tails = tails.to_string();
+    }
+    if let Some(tolerance_u) = input.tolerance_u {
+        item.tolerance_u = tolerance_u;
+    }
     let new_symbol = item.symbol.clone();
     for symbol in after.sections.iter_mut().flat_map(|s| s.results.iter_mut()) {
         if *symbol == old_symbol {
@@ -2364,7 +2582,7 @@ pub(super) async fn create_result(
     Path(id): Path<String>,
     Json(body): Json<NewResultBody>,
 ) -> Result<Json<db::PracticeResult>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let NewResultBody {
         result: input,
         section_id,
@@ -2401,7 +2619,7 @@ pub(super) async fn update_result(
     Path((practice_id, rid)): Path<(String, String)>,
     Json(input): Json<ResultInput>,
 ) -> Result<Json<db::PracticeResult>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let def = load_definition(&state, &practice_id).await?;
     let own = def
         .results
@@ -2436,7 +2654,7 @@ pub(super) async fn delete_result(
     headers: HeaderMap,
     Path((id, rid)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let before = load_definition(&state, &id).await?;
     let mut after = before.clone();
     after.results.retain(|x| x.id != rid);
@@ -2458,25 +2676,46 @@ pub(super) async fn set_result_tolerance(
     Path((practice_id, rid)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
-    let tolerance = match body.get("tolerance") {
-        Some(serde_json::Value::Null) | None => None,
-        Some(serde_json::Value::Number(n)) => {
-            let v = n
-                .as_f64()
-                .ok_or_else(|| AppError::bad_request("tolerancia debe ser un numero"))?;
-            if v < 0.0 {
-                return Err(AppError::bad_request("tolerancia no puede ser negativa"));
+    require_manager(&state, &headers).await?;
+    let keys = [
+        (
+            "tolerance",
+            "La tolerancia",
+            "tolerancia no puede ser negativa",
+        ),
+        (
+            "tolerance_u",
+            "La tolerancia de U",
+            practices::TOLERANCE_U_ERROR,
+        ),
+    ];
+    let mut changes = [None, None];
+    for ((key, what, negative), change) in keys.into_iter().zip(&mut changes) {
+        let tolerance = match body.get(key) {
+            None => continue,
+            Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::Number(n)) => match n.as_f64() {
+                Some(v) if v < 0.0 => return Err(AppError::bad_request(negative)),
+                Some(v) => Some(v),
+                None => return Err(AppError::bad_request(format!("{what} debe ser un numero"))),
+            },
+            _ => {
+                return Err(AppError::bad_request(format!(
+                    "{what} debe ser un numero o null"
+                )))
             }
-            Some(v)
-        }
-        _ => {
-            return Err(AppError::bad_request(
-                "tolerancia debe ser un numero o null",
-            ))
-        }
-    };
-    if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, tolerance).await? {
+        };
+        *change = Some(tolerance);
+    }
+    if changes == [None, None] {
+        return Err(AppError::bad_request(
+            "Falta la tolerancia (tolerance) o la tolerancia de U (tolerance_u).",
+        ));
+    }
+    let [tolerance, tolerance_u] = changes;
+    if !practices::set_result_tolerance(&state.pool, &rid, &practice_id, tolerance, tolerance_u)
+        .await?
+    {
         return Err(AppError::not_found("mensurando no encontrado"));
     }
     Ok(Json(Health { status: "ok" }))
@@ -2632,7 +2871,7 @@ fn validate_quantity(input: &QuantityInput) -> Result<(), AppError> {
             "El cronómetro solo aplica a una magnitud física \"tiempo\" que no sea un dato dado.",
         ));
     }
-    if let Some(problem) = input.fixed_problem() {
+    if let Some(problem) = input.fixed_problem().or_else(|| input.given_k_problem()) {
         return Err(AppError::bad_request(problem));
     }
     Ok(())
@@ -2718,6 +2957,7 @@ fn validate_result(
             return Err(AppError::bad_request("tolerancia no puede ser negativa"));
         }
     }
+    input.validate_comparison().map_err(AppError::bad_request)?;
     computation::check_formula(input.formula.trim(), &result_scope(def))
         .map_err(|e| AppError::bad_request(e.to_string()))
 }
@@ -2828,7 +3068,7 @@ pub(super) async fn create_part(
     Path(id): Path<String>,
     Json(input): Json<practices::PartInput>,
 ) -> Result<Json<practices::PracticePart>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     require_title(&input.title)?;
     let before = load_definition(&state, &id).await?;
     if before.determinations.is_some() {
@@ -2902,7 +3142,7 @@ pub(super) async fn set_part_kind(
     Path((id, pid)): Path<(String, String)>,
     Json(body): Json<PartKindBody>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let kind = parse_analysis_kind(&body.analysis_kind)?;
     let before = load_definition(&state, &id).await?;
     if practices::is_point_based(Some(kind))
@@ -2916,7 +3156,7 @@ pub(super) async fn set_part_kind(
     let after = with_part_kind(&before, &pid, kind)
         .ok_or_else(|| AppError::not_found("parte no encontrada"))?;
     guard_change(&before, &after, "cambiar el tipo de la parte")?;
-    practices::save_part_kinds(&state.pool, &after).await?;
+    practices::save_part_kinds(&state.pool, &after, &pid).await?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -2998,7 +3238,7 @@ pub(super) async fn update_part(
     Path((id, pid)): Path<(String, String)>,
     Json(input): Json<practices::PartInput>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     require_title(&input.title)?;
     if !practices::update_part(&state.pool, &id, &pid, &input).await? {
         return Err(AppError::not_found("parte no encontrada"));
@@ -3011,7 +3251,7 @@ pub(super) async fn delete_part(
     headers: HeaderMap,
     Path((id, pid)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let before = load_definition(&state, &id).await?;
     let after = with_part_deleted(&before, &pid);
     guard_change(&before, &after, "eliminar la parte")?;
@@ -3027,7 +3267,7 @@ pub(super) async fn move_part(
     Path((id, pid)): Path<(String, String)>,
     Json(body): Json<MoveBody>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let list = practices::Orderable::Parts;
     move_guarded(&state.pool, list, &id, &pid, body.up, "mover la parte").await?;
     Ok(Json(Health { status: "ok" }))
@@ -3039,7 +3279,7 @@ pub(super) async fn create_section(
     Path(id): Path<String>,
     Json(input): Json<practices::SectionInput>,
 ) -> Result<Json<practices::PracticeSection>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     require_title(&input.title)?;
     ensure_practice(&state, &id).await?;
     practices::create_section(&state.pool, &id, &input)
@@ -3054,7 +3294,7 @@ pub(super) async fn update_section(
     Path((id, sid)): Path<(String, String)>,
     Json(input): Json<practices::SectionInput>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     require_title(&input.title)?;
     let before = load_definition(&state, &id).await?;
     let part_id = input.part_id.clone().filter(|p| !p.is_empty());
@@ -3080,7 +3320,7 @@ pub(super) async fn delete_section(
     headers: HeaderMap,
     Path((id, sid)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(&state, &headers).await?;
+    require_manager(&state, &headers).await?;
     let before = load_definition(&state, &id).await?;
     let mut after = before.clone();
     after.sections.retain(|s| s.id != sid);
@@ -3122,7 +3362,7 @@ async fn set_section(
     member_id: &str,
     body: SetSectionBody,
 ) -> Result<Json<Health>, AppError> {
-    require_teacher(state, headers).await?;
+    require_manager(state, headers).await?;
     let section_id = body.section_id.as_deref().filter(|s| !s.is_empty());
     let before = load_definition(state, practice_id).await?;
     let exists = match member {
@@ -3264,6 +3504,9 @@ mod tests {
             display_symbols: Default::default(),
             current_version: None,
             determinations: None,
+            expansion: None,
+            compatibility: None,
+            regression: None,
         };
         let input = |symbol: &str, formula: &str| IntermediateInput {
             display_symbol: None,
@@ -3356,6 +3599,9 @@ mod tests {
             display_symbols: Default::default(),
             current_version: None,
             determinations: None,
+            expansion: None,
+            compatibility: None,
+            regression: None,
         };
         let input = |symbol: &str, formula: &str| AggregateInput {
             display_symbol: None,
@@ -3586,6 +3832,8 @@ mod tests {
         let input = ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "g".into(),
             name: "g".into(),
             unit: String::new(),
@@ -3847,10 +4095,15 @@ mod tests {
             display_symbols: Default::default(),
             current_version: None,
             determinations: None,
+            expansion: None,
+            compatibility: None,
+            regression: None,
         };
         let r = |unit: &str| ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "M_medio".into(),
             name: "Coeficiente medio".into(),
             unit: unit.into(),
@@ -4247,6 +4500,7 @@ mod tests {
     }
 
     async fn session_token(pool: &sqlx::SqlitePool, role: &str) -> String {
+        crate::db::seed_academic(pool).await.unwrap();
         let (user_id,): (String,) = sqlx::query_as("SELECT id FROM users WHERE role = ?1 LIMIT 1")
             .bind(role)
             .fetch_one(pool)
@@ -4276,7 +4530,7 @@ mod tests {
         let student = session_token(&pool, "estudiante").await;
         let teacher = session_token(&pool, "docente").await;
         let request = |token: Option<&str>, body: axum::body::Body| {
-            let mut builder = axum::http::Request::post("/practices/lock-body/quantities")
+            let mut builder = axum::http::Request::post("/practices/p3-relajacion/quantities")
                 .header("content-type", "application/json");
             if let Some(token) = token {
                 builder = builder.header("cookie", format!("quantify_session={token}"));
@@ -4319,7 +4573,7 @@ mod tests {
             .await
             .expect("el middleware debía empezar a leer el cuerpo")
             .unwrap();
-        let lock = PracticeLock::new("lock-body");
+        let lock = PracticeLock::new("p3-relajacion");
         assert!(lock.mutex().try_lock().is_ok());
         pending.abort();
     }
@@ -4484,6 +4738,8 @@ mod tests {
                 let input = |formula: &str| ResultInput {
                     display_symbol: None,
                     compare_with: None,
+                    tails: None,
+                    tolerance_u: None,
                     symbol: r.symbol.clone(),
                     name: r.name.clone(),
                     unit: r.unit.clone(),
@@ -4533,6 +4789,8 @@ mod tests {
         let input = |formula: &str| ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "R".into(),
             name: "R".into(),
             unit: String::new(),
@@ -4702,6 +4960,7 @@ mod tests {
                 analysis_kind: "regresion_lineal".into(),
             },
             "u1",
+            "instituto",
         )
         .await
         .unwrap();
@@ -4951,6 +5210,8 @@ mod tests {
         let input = |symbol: &str, formula: &str, compare_with: &str| ResultInput {
             display_symbol: None,
             compare_with: Some(compare_with.into()),
+            tails: None,
+            tolerance_u: None,
             symbol: symbol.into(),
             name: symbol.into(),
             unit: "V".into(),
@@ -5150,6 +5411,8 @@ mod tests {
         let input = ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: "I_serie".into(),
             name: i_s.name.clone(),
             unit: i_s.unit.clone(),
@@ -5398,7 +5661,9 @@ mod tests {
         let after = with_part_kind(&fluidos, &barrido, "regresion_lineal").unwrap();
         assert_eq!(after.series_part().unwrap().id, barrido);
         assert!(guard_change(&fluidos, &after, "x").is_ok());
-        practices::save_part_kinds(&pool, &after).await.unwrap();
+        practices::save_part_kinds(&pool, &after, &barrido)
+            .await
+            .unwrap();
         let saved = practices::definition(&pool, "fluidos-1")
             .await
             .unwrap()
@@ -5569,7 +5834,9 @@ mod tests {
             .unwrap()
             .unwrap();
         let chosen = with_part_kind(&cc, "p2-cc-serie", "estadistico").unwrap();
-        practices::save_part_kinds(&pool, &chosen).await.unwrap();
+        practices::save_part_kinds(&pool, &chosen, "p2-cc-serie")
+            .await
+            .unwrap();
         let draft = with_new_part(&chosen);
         let part = practices::create_part(
             &pool,
@@ -5629,6 +5896,8 @@ mod tests {
         let input = |symbol: &str, formula: &str| ResultInput {
             display_symbol: None,
             compare_with: None,
+            tails: None,
+            tolerance_u: None,
             symbol: symbol.into(),
             name: symbol.into(),
             unit: "m".into(),
@@ -5809,7 +6078,12 @@ mod tests {
             })
         };
         let import = |headers: HeaderMap, symbol: &str| {
-            import_practice(State(state.clone()), headers, Json(template(symbol)))
+            import_practice(
+                State(state.clone()),
+                headers,
+                Query(InstituteTarget::default()),
+                Json(template(symbol)),
+            )
         };
         let status = |r: Result<Json<db::Practice>, AppError>| {
             r.err()
@@ -5848,10 +6122,15 @@ mod tests {
             let state = state.clone();
             let headers = teacher.clone();
             async move {
-                let practice = import_practice(State(state.clone()), headers, Json(body))
-                    .await
-                    .unwrap_or_else(|e| panic!("{}", e.message()))
-                    .0;
+                let practice = import_practice(
+                    State(state.clone()),
+                    headers,
+                    Query(InstituteTarget::default()),
+                    Json(body),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{}", e.message()))
+                .0;
                 let def = practices::definition(&state.pool, &practice.id)
                     .await
                     .unwrap()
@@ -5914,6 +6193,7 @@ mod tests {
         let not_a_template = import_practice(
             State(state.clone()),
             teacher.clone(),
+            Query(InstituteTarget::default()),
             Json(serde_json::json!({"instruments": []})),
         )
         .await
@@ -5924,6 +6204,7 @@ mod tests {
         let future = import_practice(
             State(state.clone()),
             teacher.clone(),
+            Query(InstituteTarget::default()),
             Json(serde_json::json!({"schema_version": 2, "quantities": {"otra": "forma"}})),
         )
         .await
@@ -5932,6 +6213,7 @@ mod tests {
         let typo = import_practice(
             State(state.clone()),
             teacher.clone(),
+            Query(InstituteTarget::default()),
             Json(serde_json::json!({"schema_version": 1, "name": "X", "quantities": {"otra": "forma"}})),
         )
         .await
@@ -5943,16 +6225,21 @@ mod tests {
             .0;
         assert_eq!(library.len(), practices::LIBRARY.len());
         for (key, _) in practices::LIBRARY {
-            let created =
-                create_from_library(State(state.clone()), teacher.clone(), Path(key.to_string()))
-                    .await
-                    .unwrap_or_else(|e| panic!("{key}: {}", e.message()));
+            let created = create_from_library(
+                State(state.clone()),
+                teacher.clone(),
+                Path(key.to_string()),
+                Query(InstituteTarget::default()),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{key}: {}", e.message()));
             assert!(created.name.ends_with("(desde plantilla)"), "{key}");
         }
         let from_library = create_from_library(
             State(state.clone()),
             teacher.clone(),
             Path("fluidos-1".into()),
+            Query(InstituteTarget::default()),
         )
         .await
         .unwrap()
@@ -5962,7 +6249,8 @@ mod tests {
         assert!(create_from_library(
             State(state.clone()),
             teacher.clone(),
-            Path("no-existe".into())
+            Path("no-existe".into()),
+            Query(InstituteTarget::default())
         )
         .await
         .is_err());
@@ -6002,6 +6290,7 @@ mod tests {
             let imported = import_practice(
                 State(state.clone()),
                 teacher.clone(),
+                Query(InstituteTarget::default()),
                 Json(serde_json::to_value(exported).unwrap()),
             )
             .await

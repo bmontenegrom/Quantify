@@ -9,9 +9,11 @@ import { renderGroupsPage } from "./groups.js";
 import { renderCoursesPage } from "./courses.js";
 import { closeStudentWorkspace } from "./students.js";
 import { closeGroupWorkspace } from "./groups.js";
+import { canLeaveBoard } from "./group-board.js";
 import { closeCourseWorkspace } from "./courses.js";
 
 export function selectView(view) {
+  if (view !== "groups" && !canLeaveBoard(null)) return;
   document.querySelectorAll(".tab").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
   document.querySelectorAll(".view").forEach((item) => item.classList.remove("active"));
   document.querySelector(`#${view}-view`).classList.add("active");
@@ -59,6 +61,7 @@ export function renderPracticeNav() {
 
   practiceNavChildren.querySelectorAll(".nav-child").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!canLeaveBoard(null)) return;
       closeSidebarOnMobile();
       import("./forms.js")
         .then(({ exitEditMode }) => {
@@ -71,6 +74,7 @@ export function renderPracticeNav() {
 }
 
 export async function selectPracticeFromNav(practiceId, courseId = null) {
+  if (!canLeaveBoard(null)) return;
   const withPractice = (state.academic?.courses ?? []).filter((c) =>
     (c.practices ?? []).some((p) => p.id === practiceId)
   );
@@ -98,6 +102,7 @@ export function highlightPracticeNav() {
 
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => {
+    if (!canLeaveBoard(null)) return;
     closeSidebarOnMobile();
     import("./forms.js").then(({ exitEditMode }) => exitEditMode()).catch(showError);
     if (tab.dataset.view === "students" && state.activeStudentId) {

@@ -30,8 +30,8 @@ await withE2E({ port: PORT, dbName: "quantify-smoke.db" }, async ({ login }) => 
   assert(/\bt\b/.test(headers), `la tabla de la serie debía tener columna t (vi: ${headers})`);
   await sPage.screenshot({ path: join(ARTIFACTS, "fluidos2-form.png"), fullPage: true });
 
-  step("estudiante: selecciona mesa");
-  await sPage.selectOption("#table-select", "1");
+  step("estudiante: selecciona subgrupo");
+  await sPage.selectOption("#subgroup-select", "1");
 
   step("estudiante: completa los escalares compartidos");
   const shared = { h_max: 0.36, R_cap: 0.001, L_cap: 0.1, R_recip: 0.05, rho: 1000, Temp: 20 };
@@ -98,7 +98,7 @@ await withE2E({ port: PORT, dbName: "quantify-smoke.db" }, async ({ login }) => 
     .inputValue();
   assert(restoredRho === String(shared.rho), `el borrador debía restaurar rho (vi: ${restoredRho})`);
   await sPage.waitForSelector('.series-preview h4:has-text("Vista previa del ajuste")', { timeout: 10_000 });
-  await sPage.selectOption("#table-select", "1");
+  await sPage.selectOption("#subgroup-select", "1");
 
   step("estudiante: entrega el formulario");
   await sPage.click("#submit-button");

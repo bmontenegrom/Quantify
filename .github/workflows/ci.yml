@@ -12,6 +12,7 @@ jobs:
   rust:
     name: Rust (cargo test)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Instalar toolchain estable
@@ -34,6 +35,7 @@ jobs:
   js:
     name: Frontend (node --test)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,6 +47,7 @@ jobs:
   e2e:
     name: E2E (Playwright)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -1,4 +1,5 @@
 import { state } from "./state.js";
+import { canLeaveBoard } from "./group-board.js";
 import { practiceCatalog, practiceWorkspace, practiceStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
@@ -25,6 +26,7 @@ import {
   downloadJson,
   readJsonFile,
   determinationsFor,
+  hasCompatibilityTest,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -419,6 +421,9 @@ export function renderPracticesPage() {
         ? `<p class="submission-meta">El análisis se elige en cada parte, en «Partes».</p>`
         : renderAnalysisKindForm(practice, def)}
       ${!def?.parts?.length && statistical ? determinationsFormHtml(def, null, def?.determinations) : ""}
+      ${expansionFormHtml(def, null)}
+      ${kind === "regresion_lineal" ? regressionFitHtml(def, null) : ""}
+      ${hasCompatibilityTest(def) || def?.compatibility != null ? compatibilityFormHtml(def) : ""}
     </section>
 
     ${renderLayoutSection(practice, def)}
@@ -490,6 +495,21 @@ export function renderPracticesPage() {
   practiceWorkspace.querySelectorAll("[data-determinations-form]").forEach((form) => {
     form.addEventListener("submit", (event) => saveDeterminations(event, practice.id));
   });
+  practiceWorkspace.querySelectorAll("[data-expansion-form]").forEach((form) => {
+    form.addEventListener("submit", (event) => saveExpansion(event, practice.id));
+    form.elements.mode.addEventListener("change", () => {
+      form.querySelectorAll("[data-expansion-field]").forEach((field) => {
+        field.hidden = field.dataset.expansionField !== form.elements.mode.value;
+        field.querySelector("input, select").disabled = field.hidden;
+      });
+    });
+  });
+  practiceWorkspace.querySelector("[data-compatibility-form]")?.addEventListener("submit", (event) => saveCompatibility(event, practice.id));
+  practiceWorkspace.querySelectorAll('#new-result-form [name="compare_with"], [data-edit-result-form] [name="compare_with"]').forEach((select) => {
+    select.addEventListener("change", () => {
+      select.form.querySelector("[data-tails-field]").hidden = select.value === "";
+    });
+  });
   practiceWorkspace.querySelector("#new-quantity-form")?.addEventListener("submit", saveNewQuantity);
   practiceWorkspace.querySelector("#new-result-form")?.addEventListener("submit", saveNewResult);
   practiceWorkspace.querySelector('#new-result-form [name="section_id"]')?.addEventListener("change", (e) => {
@@ -499,6 +519,7 @@ export function renderPracticesPage() {
     const initial = [...select.options].find((o) => o.defaultSelected)?.value ?? "";
     select.innerHTML = compareOptionsHtml(compareOptionGroups(def, { section }, value), initial);
     select.value = value;
+    e.target.form.querySelector("[data-tails-field]").hidden = select.value === "";
     const help = e.target.form.querySelector(".formula-help");
     const open = help.open;
     help.outerHTML = formulaHelpFor(formulaScope(def, "result", { section }));
@@ -535,6 +556,9 @@ export function renderPracticesPage() {
   });
   practiceWorkspace.querySelectorAll("[data-layout-delete]").forEach((btn) => {
     btn.addEventListener("click", () => deleteLayoutItem(btn.dataset.layoutDelete, btn.dataset.id, practice.id));
+  });
+  practiceWorkspace.querySelectorAll("[data-regression-fit]").forEach((select) => {
+    select.addEventListener("change", () => saveRegressionFit(select, practice.id));
   });
   practiceWorkspace.querySelectorAll("[data-part-kind]").forEach((select) => {
     select.addEventListener("change", () => setPartKind(select.dataset.id, select.value, practice.id));
@@ -766,24 +790,61 @@ function renderNewPracticeForm() {
     </form>`;
 }
 
+function editableInstitutes() {
+  return (state.academic?.institutes ?? []).filter((institute) => institute.can_edit_practices);
+}
+
+function withInstitute(url) {
+  const editable = editableInstitutes();
+  if (editable.length < 2) return url;
+  const chosen = editable.some((i) => i.id === state.practiceInstituteId) ? state.practiceInstituteId : editable[0].id;
+  return `${url}?institute_id=${encodeURIComponent(chosen)}`;
+}
+
+function renderInstitutePicker() {
+  const editable = editableInstitutes();
+  if (editable.length < 2) return "";
+  return `
+    <label class="detail-form compact">
+      Instituto de las prácticas nuevas
+      <select id="practice-institute">
+        ${editable.map((i) => `<option value="${escapeHtml(i.id)}"${i.id === state.practiceInstituteId ? " selected" : ""}>${escapeHtml(i.name)}</option>`).join("")}
+      </select>
+    </label>`;
+}
+
+function instituteName(id) {
+  const institutes = state.academic?.institutes ?? [];
+  if (institutes.length < 2) return "";
+  const name = institutes.find((i) => i.id === id)?.name;
+  return name ? `<div class="submission-meta">${escapeHtml(name)}</div>` : "";
+}
+
 function renderPracticeDirectory() {
   if (!practiceCatalog) return;
+  const editable = new Set(editableInstitutes().map((i) => i.id));
+  const canEdit = (p) => state.user?.role === "admin" || editable.has(p.institute_id);
 
   const rows = state.practices.map((p) => `
     <tr>
-      <td class="directory-primary"><strong>${escapeHtml(p.name)}</strong></td>
+      <td class="directory-primary"><strong>${escapeHtml(p.name)}</strong>${instituteName(p.institute_id)}</td>
       <td>${practiceStatusChip(p.status)}</td>
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(p.analysis_kind))}</span></td>
       <td>${escapeHtml(p.description)}</td>
       <td class="directory-actions">
-        <button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
-        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>
+        ${
+          canEdit(p)
+            ? `<button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
+        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>`
+            : `<span class="submission-meta">Sin permiso de edición</span>`
+        }
       </td>
     </tr>
   `);
 
   const libraryOpen = practiceCatalog.querySelector('details[open][data-add-panel="template"]') !== null;
   practiceCatalog.innerHTML = `
+    ${renderInstitutePicker()}
     <details class="add-panel" data-add-panel="practice">
       <summary>Nueva práctica</summary>
       <p class="submission-meta">Se crea como borrador: cargale magnitudes y mensurandos, y publicala para poder habilitarla en un curso.</p>
@@ -816,6 +877,9 @@ function renderPracticeDirectory() {
   `;
 
   practiceCatalog.querySelector("#new-practice-form")?.addEventListener("submit", createPractice);
+  practiceCatalog.querySelector("#practice-institute")?.addEventListener("change", (e) => {
+    state.practiceInstituteId = e.target.value;
+  });
   practiceCatalog.querySelectorAll("[data-practice-open]").forEach((btn) => {
     btn.addEventListener("click", () => openPracticeWorkspace(btn.dataset.practiceId));
   });
@@ -873,7 +937,7 @@ async function renderLibrary() {
       setBusy(true);
       try {
         await createAndOpen(
-          () => postJson(`/api/practice-templates/${encodeURIComponent(btn.dataset.templateKey)}/create`, {}),
+          () => postJson(withInstitute(`/api/practice-templates/${encodeURIComponent(btn.dataset.templateKey)}/create`), {}),
           "Práctica creada desde plantilla",
         );
       } finally {
@@ -919,7 +983,7 @@ async function createAndOpen(request, done, { guided = false } = {}) {
 async function createPractice(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
-  await createAndOpen(() => postJson("/api/practices", payload), "Práctica creada en borrador", { guided: true });
+  await createAndOpen(() => postJson(withInstitute("/api/practices"), payload), "Práctica creada en borrador", { guided: true });
 }
 
 async function exportPractice(practiceId, version) {
@@ -944,7 +1008,7 @@ async function importPractice(event) {
   withPracticeStatus("Importando…", { keep: true });
   try {
     await createAndOpen(
-      async () => postJson("/api/practice-templates/import", await readJsonFile(file)),
+      async () => postJson(withInstitute("/api/practice-templates/import"), await readJsonFile(file)),
       "Práctica importada en borrador",
     );
   } finally {
@@ -1222,6 +1286,102 @@ function determinationsFormHtml(def, part, d) {
   `;
 }
 
+const CONFIDENCE_LEVELS = [68.27, 90, 95, 95.45, 99];
+const commaNumber = (n) => String(n).replace(".", ",");
+
+function expansionText(expansion) {
+  return expansion?.mode === "t" ? `t ${commaNumber(expansion.confidence)} %` : `k = ${commaNumber(expansion?.k ?? 2)}`;
+}
+
+function expansionFormHtml(def, part) {
+  const own = part ? part.expansion : def?.expansion;
+  const mode = own ? (own.mode ?? "k") : part ? "" : "k";
+  const partAttr = part ? ` data-part-id="${escapeHtml(part.id)}"` : "";
+  const option = (value, label, selected) => `<option value="${value}"${selected ? " selected" : ""}>${label}</option>`;
+  const confidence = [own, def?.expansion].find((e) => e?.mode === "t")?.confidence ?? 95;
+  return `
+    <form class="detail-form detail-form-grid" data-expansion-form${partAttr}>
+      <label>Incertidumbre expandida
+        <select name="mode">
+          ${part ? option("", `Hereda de la práctica (${expansionText(def?.expansion)})`, mode === "") : ""}
+          ${option("k", "Factor k", mode === "k")}
+          ${option("t", "t de Student", mode === "t")}
+        </select>
+      </label>
+      <label data-expansion-field="k"${mode === "k" ? "" : " hidden"}>k (factor de cobertura)
+        <input name="k" type="number" min="1" max="4" step="any" value="${[own, def?.expansion].find((e) => e && e.mode !== "t")?.k ?? 2}" title="U = k·u, de 1 a 4" required${mode === "k" ? "" : " disabled"} />
+      </label>
+      <label data-expansion-field="t"${mode === "t" ? "" : " hidden"}>Nivel de confianza
+        <select name="confidence"${mode === "t" ? "" : " disabled"}>
+          ${CONFIDENCE_LEVELS.map((p) => option(p, `${commaNumber(p)} %`, p === confidence)).join("")}
+        </select>
+      </label>
+      <div class="detail-actions"><button type="submit">Guardar</button></div>
+    </form>
+  `;
+}
+
+const fitText = (regression) => (regression?.weighted ? "Ponderado (1/u_y²)" : "Común");
+
+function regressionFitHtml(def, part) {
+  const own = part ? part.regression : def?.regression;
+  const value = own ? (own.weighted ? "ponderado" : "comun") : part ? "" : "comun";
+  const option = (v, label) => `<option value="${v}"${v === value ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  const partAttr = part ? ` data-part-id="${escapeHtml(part.id)}"` : "";
+  return `
+    <label class="detail-form">Ajuste
+      <select data-regression-fit${partAttr} title="Ponderado: cada punto pesa 1/u(y)², con la incertidumbre propia del eje y (ISO/TS 28037 §6)">
+        ${part ? option("", `Hereda de la práctica (${fitText(def?.regression)})`) : ""}
+        ${option("comun", "Común")}
+        ${option("ponderado", "Ponderado (1/u_y²)")}
+      </select>
+    </label>
+    ${part ? "" : (def?.parts ?? [])
+      .filter((p) => p.effective_kind === "regresion_lineal" && p.regression)
+      .map((p) => `<p class="submission-meta" data-regression-override>La parte ${escapeHtml(p.title)} tiene su propio ajuste y lo reemplaza.</p>`)
+      .join("")}
+  `;
+}
+
+async function saveRegressionFit(select, practiceId) {
+  const regression = select.value === "" ? null : { weighted: select.value === "ponderado" };
+  const part = select.dataset.partId;
+  const url = part
+    ? `/api/practices/${practiceId}/parts/${part}/regression`
+    : `/api/practices/${practiceId}/regression`;
+  const message = regression ? `Ajuste ${fitText(regression).toLowerCase()} guardado` : "La parte hereda el ajuste de la práctica";
+  await runPracticeAction(async () => {
+    await postJson(url, { regression });
+    await reloadDefinition(practiceId);
+  }, message);
+}
+
+const ALPHAS = [1, 5, 10];
+const TAILS = [["dos", "Dos colas"], ["mayor", "Medido mayor"], ["menor", "Medido menor"]];
+
+function compatibilityFormHtml(def) {
+  const alpha = def?.compatibility?.alpha ?? 5;
+  return `
+    <form class="detail-form detail-form-grid" data-compatibility-form>
+      <label>Significación
+        <select name="alpha">
+          ${ALPHAS.map((a) => `<option value="${a}"${a === alpha ? " selected" : ""}>${a} %</option>`).join("")}
+        </select>
+      </label>
+      <div class="detail-actions"><button type="submit">Guardar</button></div>
+    </form>
+  `;
+}
+
+async function saveCompatibility(event, practiceId) {
+  event.preventDefault();
+  const alpha = Number(event.currentTarget.elements.alpha.value);
+  await runPracticeAction(async () => {
+    await postJson(`/api/practices/${practiceId}/compatibility`, { compatibility: { alpha } });
+    await reloadDefinition(practiceId);
+  }, "Significación guardada");
+}
+
 function adminSection({ step, id, title, count, help = "", list, addLabel, form }) {
   return `
     <section class="panel workspace-panel admin-section" data-guide-step="${step}">
@@ -1410,6 +1570,9 @@ function renderQuantityForm(qty, practiceId) {
       <label data-for-roles="catedra">U fija
         <input name="default_u" type="number" min="0" step="any" value="${v("default_u")}" placeholder="solo con valor fijo" />
       </label>
+      <label data-for-roles="catedra">k de la U dada
+        <input name="given_k" type="number" min="1" max="4" step="any" value="${v("given_k")}" placeholder="2" title="La U que da la cátedra se divide por este k" />
+      </label>
       ${selectFieldHtml("Rótulo en el formulario", "label_mode", [
         ["nombre", "Nombre"],
         ["simbolo", "Símbolo"],
@@ -1511,6 +1674,11 @@ function renderResultForm(res, practiceId, def = null) {
           value="${res?.tolerance != null ? escapeHtml(String(res.tolerance)) : ""}"
           placeholder="sin veredicto" />
       </label>
+      <label>Tolerancia de U (%)
+        <input name="tolerance_u" type="number" min="0" step="any"
+          value="${res?.tolerance_u != null ? escapeHtml(String(res.tolerance_u)) : ""}"
+          placeholder="sin veredicto de U" />
+      </label>
       <label>
         <input name="is_final" type="checkbox" ${res?.is_final ? "checked" : ""} />
         Resultado final (el alumno lo entrega para comparar)
@@ -1521,6 +1689,11 @@ function renderResultForm(res, practiceId, def = null) {
       </label>
       <label>Comparar con (medido vs teórico)
         <select name="compare_with">${compareOptionsHtml(compareOptionGroups(def, { result: res?.symbol }, res?.compare_with ?? ""), res?.compare_with ?? "")}</select>
+      </label>
+      <label data-tails-field${res?.compare_with ? "" : " hidden"}>Prueba
+        <select name="tails">
+          ${TAILS.map(([value, text]) => `<option value="${value}"${value === (res?.tails ?? "dos") ? " selected" : ""}>${text}</option>`).join("")}
+        </select>
       </label>
       <div class="detail-actions">
         <button type="submit">${res ? "Guardar" : "Agregar"}</button>
@@ -1536,6 +1709,9 @@ function renderResultsList(def, practiceId) {
 
   const rows = results.flatMap((r, i) => {
     const tolLabel = r.tolerance != null ? `${escapeHtml(String(r.tolerance))} %` : `<span class="submission-meta">—</span>`;
+    const tolU = r.tolerance_u != null ? `U: ${escapeHtml(String(r.tolerance_u))} %` : "";
+    const tails = r.compare_with ? new Map(TAILS).get(r.tails ?? "dos") ?? "Dos colas" : "";
+    const extra = [tolU, tails].filter(Boolean).join(" · ");
     const finalLabel = r.is_final ? "Sí" : "";
     const editing = isEditing("result", r.id);
     const baseRow = `
@@ -1544,7 +1720,7 @@ function renderResultsList(def, practiceId) {
         <td>${inlineMathHtml(r.name)}</td>
         <td>${r.unit ? unitHtml(r.unit) : '<span class="submission-meta">adimensional</span>'}${inputUnitsHint(def, r.symbol)}</td>
         <td><code>${escapeHtml(r.formula)}</code></td>
-        <td>${tolLabel}</td>
+        <td>${tolLabel}${extra ? `<br><span class="submission-meta">${extra}</span>` : ""}</td>
         <td>${finalLabel}</td>
         <td>${sectionSelectHtml(def, "results", r)}</td>
         <td class="directory-actions">
@@ -1572,6 +1748,7 @@ function renderResultsList(def, practiceId) {
 }
 
 export async function openPracticeWorkspace(practiceId, { guided = false } = {}) {
+  if (!canLeaveBoard(null)) return false;
   state.activePracticeId = practiceId;
   state.practiceGuide = guided ? { practiceId, step: "datos" } : null;
   state.practiceGuideLastStep = null;
@@ -1641,6 +1818,32 @@ async function saveDeterminations(event, practiceId) {
   }, count ? "Determinaciones guardadas" : "Determinaciones quitadas");
 }
 
+async function saveExpansion(event, practiceId) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const { mode, k, confidence } = form.elements;
+  const expansion =
+    mode.value === "t"
+      ? { mode: "t", confidence: Number(confidence.value) }
+      : mode.value === "k" && k.value !== ""
+        ? { mode: "k", k: Number(k.value) }
+        : null;
+  const part = form.dataset.partId;
+  const url = part
+    ? `/api/practices/${practiceId}/parts/${part}/expansion`
+    : `/api/practices/${practiceId}/expansion`;
+  const message =
+    expansion?.mode === "t"
+      ? "Nivel de confianza guardado"
+      : expansion
+        ? "Factor de cobertura guardado"
+        : "La parte hereda la incertidumbre expandida de la práctica";
+  await runPracticeAction(async () => {
+    await postJson(url, { expansion });
+    await reloadDefinition(practiceId);
+  }, message);
+}
+
 async function savePracticeRegressionFormulas(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -1702,6 +1905,7 @@ function quantityPayloadFromForm(form) {
     default_value: raw.default_value === "" || raw.default_value == null ? null : Number(raw.default_value),
     fixed: "fixed" in raw,
     default_u: "default_u" in raw ? (raw.default_u === "" ? null : Number(raw.default_u)) : undefined,
+    given_k: "given_k" in raw ? (raw.given_k === "" ? 2 : Number(raw.given_k)) : undefined,
   };
 }
 
@@ -1833,6 +2037,8 @@ function renderLayoutSection(practice, def) {
           ).join("")}
         </select>
         ${p.effective_kind === "estadistico" ? determinationsFormHtml(def, p, p.determinations) : ""}
+        ${expansionFormHtml(def, p)}
+        ${p.effective_kind === "regresion_lineal" ? regressionFitHtml(def, p) : ""}
       </td>
       <td class="directory-actions">
         ${moveButtonsHtml("parts", p.id, i, parts.length)}
@@ -1971,6 +2177,8 @@ async function saveNewResult(event) {
         unit: raw.unit,
         formula: raw.formula,
         tolerance: parseTolerance(raw.tolerance ?? ""),
+        tolerance_u: parseTolerance(raw.tolerance_u ?? ""),
+        tails: raw.tails ?? "dos",
         is_final: raw.is_final === "on",
         has_uncertainty: raw.has_uncertainty === "on",
         display_symbol: raw.display_symbol,
@@ -1998,6 +2206,8 @@ async function saveEditResult(event) {
         unit: raw.unit,
         formula: raw.formula,
         tolerance: parseTolerance(raw.tolerance ?? ""),
+        tolerance_u: parseTolerance(raw.tolerance_u ?? ""),
+        tails: raw.tails ?? "dos",
         is_final: raw.is_final === "on",
         has_uncertainty: raw.has_uncertainty === "on",
         display_symbol: raw.display_symbol,

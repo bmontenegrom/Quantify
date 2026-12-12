@@ -109,6 +109,7 @@ pub fn api_router(state: SharedState) -> Router {
         .route("/auth/me", get(me))
         .route("/auth/profile", post(update_profile))
         .route("/auth/password", post(change_password))
+        .route("/auth/first-login", post(first_login))
         .route("/users", get(users).post(create_user))
         .route("/users/{id}", post(update_user))
         .route("/users/{id}/password", post(reset_password))
@@ -117,10 +118,17 @@ pub fn api_router(state: SharedState) -> Router {
         .route("/grades/scores", post(upsert_grade_score))
         .route("/academic/context", get(academic_context))
         .route("/academic/courses", post(create_course))
+        .route("/academic/institutes", post(create_institute))
+        .route("/academic/institutes/{id}", post(rename_institute))
+        .route("/academic/institutes/{id}/staff", post(add_institute_staff))
+        .route(
+            "/academic/institutes/{id}/staff/remove",
+            post(remove_institute_staff),
+        )
         .route("/academic/courses/{id}", post(update_course))
+        .route("/academic/courses/{id}/duplicate", post(duplicate_course))
         .route("/academic/groups/{id}", post(update_group))
         .route("/academic/courses/{id}/groups", post(create_group))
-        .route("/academic/courses/{id}/subgroups", post(create_subgroup))
         .route(
             "/academic/courses/{id}/practices",
             post(enable_course_practice),
@@ -129,16 +137,43 @@ pub fn api_router(state: SharedState) -> Router {
             "/academic/courses/{id}/practices/remove",
             post(disable_course_practice),
         )
+        .route(
+            "/academic/courses/{id}/practices/{pid}/references",
+            get(practice_references).post(upsert_reference),
+        )
+        .route(
+            "/academic/courses/{id}/practices/{pid}/references/{rid}",
+            axum::routing::delete(delete_reference),
+        )
+        .route(
+            "/academic/courses/{id}/practices/{pid}/show-reference",
+            post(set_show_reference),
+        )
         .route("/academic/courses/{id}/members", post(add_course_member))
+        .route(
+            "/academic/courses/{id}/members/remove",
+            post(remove_course_member),
+        )
+        .route("/academic/courses/{id}/import", post(import_course_members))
+        .route("/academic/courses/{id}/staff", post(add_course_staff))
+        .route(
+            "/academic/courses/{id}/staff/remove",
+            post(remove_course_staff),
+        )
         .route("/academic/groups/{id}/members", post(add_group_member))
         .route(
             "/academic/groups/{id}/members/remove",
             post(remove_group_member),
         )
         .route(
-            "/academic/groups/{id}/practice-table",
-            post(set_practice_table),
+            "/academic/groups/{id}/practice-subgroup",
+            post(set_practice_subgroup),
         )
+        .route(
+            "/academic/groups/{id}/subgroups/{number}/name",
+            post(set_subgroup_name),
+        )
+        .route("/academic/groups/{id}/subgroups", post(assign_subgroups))
         .route(
             "/academic/groups/{group_id}/members/{user_id}/remove",
             post(remove_group_member_path),
@@ -255,6 +290,20 @@ fn practice_edit_routes(state: SharedState) -> Router<SharedState> {
             "/practices/{id}/parts/{pid}/determinations",
             post(set_part_determinations),
         )
+        .route("/practices/{id}/expansion", post(set_practice_expansion))
+        .route(
+            "/practices/{id}/compatibility",
+            post(set_practice_compatibility),
+        )
+        .route(
+            "/practices/{id}/parts/{pid}/expansion",
+            post(set_part_expansion),
+        )
+        .route("/practices/{id}/regression", post(set_practice_regression))
+        .route(
+            "/practices/{id}/parts/{pid}/regression",
+            post(set_part_regression),
+        )
         .route("/practices/{id}/quantities", post(create_quantity))
         .route(
             "/practices/{id}/quantities/{qid}",
@@ -324,7 +373,7 @@ async fn list_practices(
     headers: HeaderMap,
 ) -> Result<Json<Vec<db::Practice>>, AppError> {
     let user = current_user(&state, &headers).await?;
-    Ok(Json(db::practices_for_role(&state.pool, &user.role).await?))
+    Ok(Json(db::practices_for_user(&state.pool, &user).await?))
 }
 
 async fn read_text(field: axum::extract::multipart::Field<'_>) -> Result<String, AppError> {
@@ -359,6 +408,17 @@ fn validate_password(password: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+fn email_taken(err: anyhow::Error) -> AppError {
+    unique_name("ya existe un usuario con ese email")(err)
+}
+
+fn unique_name(message: &'static str) -> impl Fn(anyhow::Error) -> AppError {
+    move |err| match err.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Database(db)) if db.is_unique_violation() => AppError::conflict(message),
+        _ => AppError::from(err),
+    }
+}
+
 fn is_valid_email(email: &str) -> bool {
     let email = email.trim();
     let Some((local, domain)) = email.split_once('@') else {
@@ -381,30 +441,260 @@ async fn ensure_submission_member(
     submission_id: &str,
     forbidden: &str,
 ) -> Result<(), AppError> {
-    if matches!(user.role.as_str(), "docente" | "admin")
-        || db::is_accepted_member(&state.pool, submission_id, &user.id).await?
-    {
+    let allowed = if user.role == crate::users::Role::Admin {
+        true
+    } else if user.role.is_staff() {
+        let course = found(
+            db::course_of_submission(&state.pool, submission_id).await?,
+            "entrega no encontrada",
+        )?;
+        db::is_course_staff(&state.pool, user, &course).await?
+    } else {
+        db::is_accepted_member(&state.pool, submission_id, &user.id).await?
+    };
+    if allowed {
         return Ok(());
     }
     Err(AppError::forbidden(forbidden))
 }
 
-async fn current_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+async fn session_user(
+    state: &SharedState,
+    headers: &HeaderMap,
+) -> Result<(db::AuthUser, bool), AppError> {
     let token = session_token(headers).ok_or_else(|| AppError::unauthorized("login requerido"))?;
-    db::user_by_session(&state.pool, &token)
+    db::session_user(&state.pool, &token)
         .await?
         .ok_or_else(|| AppError::unauthorized("sesion invalida o vencida"))
 }
 
-async fn require_teacher(
+async fn current_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+    match session_user(state, headers).await? {
+        (_, true) => Err(AppError::forbidden(
+            "primero elegi tu clave y tu email (primer ingreso)",
+        )),
+        (user, false) => Ok(user),
+    }
+}
+
+async fn pending_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+    Ok(session_user(state, headers).await?.0)
+}
+
+fn found<T>(value: Option<T>, message: &str) -> Result<T, AppError> {
+    value.ok_or_else(|| AppError::not_found(message))
+}
+
+async fn student_not_added(state: &SharedState, user_id: &str) -> AppError {
+    match db::user_role(&state.pool, user_id).await {
+        Ok(Some(db::Role::Estudiante)) => {
+            AppError::bad_request("el estudiante no esta inscripto en el curso")
+        }
+        Ok(_) => AppError::not_found("estudiante no encontrado"),
+        Err(err) => AppError::from(err),
+    }
+}
+
+async fn require_role(
+    state: &SharedState,
+    headers: &HeaderMap,
+    allowed: fn(db::Role) -> bool,
+    message: &str,
+) -> Result<db::AuthUser, AppError> {
+    let user = current_user(state, headers).await?;
+    if allowed(user.role) {
+        Ok(user)
+    } else {
+        Err(AppError::forbidden(message))
+    }
+}
+
+async fn require_admin(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+    require_role(
+        state,
+        headers,
+        |role| role == db::Role::Admin,
+        "se requiere rol admin",
+    )
+    .await
+}
+
+async fn require_manager(
     state: &SharedState,
     headers: &HeaderMap,
 ) -> Result<db::AuthUser, AppError> {
-    let user = current_user(state, headers).await?;
-    if matches!(user.role.as_str(), "docente" | "admin") {
+    let user = require_staff(state, headers).await?;
+    if db::manages_any_course(&state.pool, &user).await? {
         Ok(user)
     } else {
-        Err(AppError::forbidden("se requiere rol docente"))
+        Err(AppError::forbidden("se requiere administrar algun curso"))
+    }
+}
+
+async fn require_staff(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+    require_role(
+        state,
+        headers,
+        db::Role::is_staff,
+        "se requiere rol docente",
+    )
+    .await
+}
+
+async fn require_course_staff(
+    state: &SharedState,
+    headers: &HeaderMap,
+    course_id: &str,
+) -> Result<db::AuthUser, AppError> {
+    let user = require_staff(state, headers).await?;
+    if !db::is_course_staff(&state.pool, &user, course_id).await? {
+        return Err(AppError::forbidden("no sos docente de este curso"));
+    }
+    ensure_course_exists(state, course_id).await?;
+    Ok(user)
+}
+
+async fn require_course_manager(
+    state: &SharedState,
+    headers: &HeaderMap,
+    course_id: &str,
+) -> Result<db::AuthUser, AppError> {
+    let user = require_staff(state, headers).await?;
+    if !db::is_course_manager(&state.pool, &user, course_id).await? {
+        return Err(AppError::forbidden("no administras este curso"));
+    }
+    ensure_course_exists(state, course_id).await?;
+    Ok(user)
+}
+
+async fn require_open_course(state: &SharedState, course_id: &str) -> Result<(), AppError> {
+    let mut conn = state.pool.acquire().await?;
+    crate::courses::ensure_course_open(&mut conn, course_id)
+        .await
+        .map_err(AppError::from_domain_or_db)
+}
+
+async fn require_open_group(state: &SharedState, group_id: &str) -> Result<(), AppError> {
+    let mut conn = state.pool.acquire().await?;
+    crate::courses::ensure_group_course_open(&mut conn, group_id)
+        .await
+        .map_err(AppError::from_domain_or_db)
+}
+
+async fn chosen_institute(
+    state: &SharedState,
+    requested: Option<String>,
+    allowed: Vec<String>,
+) -> Result<String, AppError> {
+    match requested {
+        Some(id) if allowed.contains(&id) => Ok(id),
+        Some(id) if !db::institute_exists(&state.pool, &id).await? => {
+            Err(AppError::not_found("instituto no encontrado"))
+        }
+        Some(_) => Err(AppError::forbidden("no administras ese instituto")),
+        None if allowed.len() == 1 => Ok(allowed.into_iter().next().unwrap_or_default()),
+        None if allowed.is_empty() => Err(AppError::forbidden("no administras ningun instituto")),
+        None => Err(AppError::bad_request("elegí el instituto")),
+    }
+}
+
+async fn require_practice_editor(
+    state: &SharedState,
+    headers: &HeaderMap,
+    practice_id: &str,
+) -> Result<db::AuthUser, AppError> {
+    let user = require_manager(state, headers).await?;
+    if user.role == db::Role::Admin {
+        return Ok(user);
+    }
+    match db::institute_of_practice(&state.pool, practice_id).await? {
+        Some(institute)
+            if db::practice_institutes(&state.pool, &user)
+                .await?
+                .contains(&institute) =>
+        {
+            Ok(user)
+        }
+        Some(institute)
+            if db::visible_institutes(&state.pool, &user)
+                .await?
+                .contains(&institute) =>
+        {
+            Err(AppError::forbidden(
+                "no editas las practicas de este instituto",
+            ))
+        }
+        _ => Err(AppError::not_found("practica no encontrada")),
+    }
+}
+
+async fn ensure_sees_practice(
+    state: &SharedState,
+    user: &db::AuthUser,
+    practice_id: &str,
+) -> Result<(), AppError> {
+    if user.role == db::Role::Admin {
+        return Ok(());
+    }
+    match db::institute_of_practice(&state.pool, practice_id).await? {
+        Some(institute)
+            if db::visible_institutes(&state.pool, user)
+                .await?
+                .contains(&institute) =>
+        {
+            Ok(())
+        }
+        _ => Err(AppError::not_found("practica no encontrada")),
+    }
+}
+
+async fn require_practice_viewer(
+    state: &SharedState,
+    headers: &HeaderMap,
+    practice_id: &str,
+) -> Result<db::AuthUser, AppError> {
+    let user = require_staff(state, headers).await?;
+    ensure_sees_practice(state, &user, practice_id).await?;
+    Ok(user)
+}
+
+async fn ensure_course_exists(state: &SharedState, course_id: &str) -> Result<(), AppError> {
+    if !db::course_exists(&state.pool, course_id).await? {
+        return Err(AppError::not_found("curso no encontrado"));
+    }
+    Ok(())
+}
+
+async fn group_course(
+    state: &SharedState,
+    headers: &HeaderMap,
+    group_id: &str,
+) -> Result<String, AppError> {
+    require_staff(state, headers).await?;
+    found(
+        db::course_of_group(&state.pool, group_id).await?,
+        "grupo no encontrado",
+    )
+}
+
+async fn require_submission_staff(
+    state: &SharedState,
+    headers: &HeaderMap,
+    submission_id: &str,
+) -> Result<Option<String>, AppError> {
+    let user = require_staff(state, headers).await?;
+    let course = found(
+        db::submission_course_row(&state.pool, submission_id).await?,
+        "entrega no encontrada",
+    )?;
+    if user.role == crate::users::Role::Admin {
+        return Ok(course);
+    }
+    let course = found(course, "entrega no encontrada")?;
+    if db::is_course_staff(&state.pool, &user, &course).await? {
+        Ok(Some(course))
+    } else {
+        Err(AppError::forbidden("no sos docente de este curso"))
     }
 }
 

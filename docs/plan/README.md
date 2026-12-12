@@ -14,6 +14,7 @@ las próximas iteraciones.
 5. [`05-refactor-modularizacion.md`](05-refactor-modularizacion.md) — plan de refactor modularizar+dedup (frontend primero, luego motor Rust, luego data/routes).
 6. [`06-practicas-configurables.md`](06-practicas-configurables.md) — roadmap para que el docente cree y edite prácticas desde la UI (partes con su propio análisis, datos compartidos, versionado, plantillas).
 7. [`07-calidad-codigo.md`](07-calidad-codigo.md) — medición de la calidad del código: indicadores, herramientas, regla de coherencia entre mediciones y PRs (primera medición de `development` y mediciones periódicas).
+8. [`08-generalizacion.md`](08-generalizacion.md) — roles de tres niveles, subgrupos en vez de mesas, adjuntos, t de Student y pruebas de compatibilidad, expresión del resultado, calificación y asistencia, importación de bedelía, PDF, mejoras del front y revisión de calidad al cierre.
 
 ## Decisiones tomadas (29-05-2026)
 

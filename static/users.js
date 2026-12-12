@@ -5,6 +5,11 @@ import { escapeHtml, format, studentCourses, studentGroups, studentTotals } from
 import { refreshAcademic, withAdminError } from "./academic.js";
 
 export function renderUsers() {
+  const roleSelect = userForm.querySelector('select[name="role"]');
+  const roles = state.user?.role === "admin" ? ["estudiante", "docente", "admin"] : ["estudiante"];
+  const chosen = roles.includes(roleSelect.value) ? roleSelect.value : "estudiante";
+  roleSelect.innerHTML = roles.map((role) => `<option value="${role}">${role}</option>`).join("");
+  roleSelect.value = chosen;
   const rows = state.academic.users.flatMap((user) => {
     const courses = studentCourses(state.academic, user.id);
     const groups = studentGroups(state.academic, user.id);
@@ -29,7 +34,7 @@ export function renderUsers() {
           <div class="submission-meta">Puntos acumulados</div>
         </td>
         <td class="directory-actions">
-          <button type="button" data-user-action="reset" data-user-id="${escapeHtml(user.id)}">Reset password</button>
+          <button type="button" class="admin-only" data-user-action="reset" data-user-id="${escapeHtml(user.id)}">Reset password</button>
         </td>
       </tr>`;
     const detailRow =

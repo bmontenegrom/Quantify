@@ -3,8 +3,8 @@ use super::crud::{
     insert_result,
 };
 use super::{
-    AggregateInput, CurveInput, Determinations, IntermediateInput, PointResultInput,
-    PracticeDefinition, QuantityInput, ResultInput,
+    AggregateInput, Compatibility, CurveInput, Determinations, Expansion, IntermediateInput,
+    PointResultInput, PracticeDefinition, QuantityInput, RegressionConfig, ResultInput,
 };
 use crate::db::Practice;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,12 @@ pub struct PracticeTemplate {
     pub y_formula: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<Compatibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
     #[serde(default)]
     pub parts: Vec<TemplatePart>,
     #[serde(default)]
@@ -55,6 +61,10 @@ pub struct PracticeTemplate {
 pub struct TemplatePart {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub determinations: Option<Determinations>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regression: Option<RegressionConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     pub title: String,
@@ -172,6 +182,9 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
         x_formula: def.x_formula.clone(),
         y_formula: def.y_formula.clone(),
         determinations: def.determinations.clone(),
+        expansion: def.expansion.clone(),
+        compatibility: def.compatibility.clone(),
+        regression: def.regression.clone(),
         parts: def
             .parts
             .iter()
@@ -185,6 +198,8 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
                 analysis_kind: p.analysis_kind.clone(),
                 help_text: p.help_text.clone(),
                 determinations: p.determinations.clone(),
+                expansion: p.expansion.clone(),
+                regression: p.regression.clone(),
             })
             .collect(),
         sections: def
@@ -223,6 +238,7 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
                 per_determination: q.per_determination,
                 fixed: q.fixed,
                 default_u: q.default_u.map(Some),
+                given_k: (q.given_k != crate::uncertainty::DEFAULT_K).then_some(q.given_k),
             })
             .collect(),
         results: def
@@ -238,6 +254,8 @@ fn template_from(def: &PracticeDefinition, name: String) -> PracticeTemplate {
                 is_final: r.is_final,
                 has_uncertainty: r.has_uncertainty,
                 compare_with: (!r.compare_with.is_empty()).then(|| r.compare_with.clone()),
+                tails: (r.tails != "dos").then(|| r.tails.clone()),
+                tolerance_u: r.tolerance_u.map(Some),
             })
             .collect(),
         intermediates: def
@@ -408,6 +426,15 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
     {
         d.validate()?;
     }
+    for e in std::iter::once(&t.expansion)
+        .chain(t.parts.iter().map(|p| &p.expansion))
+        .flatten()
+    {
+        e.validate()?;
+    }
+    if let Some(c) = &t.compatibility {
+        c.validate()?;
+    }
     if t.determinations.is_some() && !t.parts.is_empty() {
         return Err("Una práctica con partes configura las determinaciones en cada parte.".into());
     }
@@ -424,7 +451,7 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
     if let Some((q, problem)) = t
         .quantities
         .iter()
-        .find_map(|q| Some((q, q.fixed_problem()?)))
+        .find_map(|q| Some((q, q.fixed_problem().or_else(|| q.given_k_problem())?)))
     {
         return Err(format!("La magnitud \"{}\": {problem}", q.symbol));
     }
@@ -463,6 +490,13 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
             "\"{}\" tiene una tolerancia negativa.",
             r.symbol.trim()
         ));
+    }
+    if let Some((r, problem)) = t
+        .results
+        .iter()
+        .find_map(|r| Some((r, r.validate_comparison().err()?)))
+    {
+        return Err(format!("\"{}\": {problem}", r.symbol.trim()));
     }
     let mut seen = HashSet::new();
     for row in t.symbol_rows() {
@@ -518,14 +552,29 @@ pub fn check_template(t: &PracticeTemplate) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 pub async fn import_template(
     pool: &SqlitePool,
     t: &PracticeTemplate,
     created_by: &str,
 ) -> anyhow::Result<Practice> {
+    import_template_in(pool, t, created_by, None).await
+}
+
+pub async fn import_template_in(
+    pool: &SqlitePool,
+    t: &PracticeTemplate,
+    created_by: &str,
+    institute_id: Option<&str>,
+) -> anyhow::Result<Practice> {
     let mut tx = crate::db::begin_write(pool).await?;
     let id = super::lifecycle::free_practice_id(&mut tx, &super::slugify(&t.name)).await?;
     write_template(&mut tx, t, &id, "borrador", Some(created_by)).await?;
+    sqlx::query("UPDATE practices SET institute_id = ?2 WHERE id = ?1")
+        .bind(&id)
+        .bind(institute_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     super::practice(pool, &id)
         .await?
@@ -587,6 +636,8 @@ async fn write_template(
 ) -> anyhow::Result<()> {
     check_template(t).map_err(anyhow::Error::msg)?;
     let (kind, part_kinds) = stored_kinds(t);
+    let regression_kind = |k: Option<&str>| k == Some(super::REGRESSION_KIND);
+    let effective_kinds = effective_part_kinds(t);
     sqlx::query(
         "INSERT INTO practices (id, name, description, analysis_kind, x_formula, y_formula, \
          status, created_by, created_at, config_json) \
@@ -604,13 +655,25 @@ async fn write_template(
     .bind(
         super::PracticeConfig {
             determinations: t.determinations.clone(),
+            expansion: t.expansion.clone(),
+            compatibility: t.compatibility.clone(),
+            regression: t
+                .regression
+                .clone()
+                .filter(|_| regression_kind(kind.as_deref())),
         }
         .to_json(),
     )
     .execute(&mut *tx)
     .await?;
     let mut parts = Vec::new();
-    for (position, (part, part_kind)) in t.parts.iter().zip(&part_kinds).enumerate() {
+    for (position, ((part, part_kind), effective)) in t
+        .parts
+        .iter()
+        .zip(&part_kinds)
+        .zip(&effective_kinds)
+        .enumerate()
+    {
         let keyed = part_key(part).map(|key| format!("{id}-{key}"));
         let part_id = match keyed {
             Some(candidate) if !part_exists(tx, &candidate).await? => candidate,
@@ -630,6 +693,12 @@ async fn write_template(
         .bind(
             super::PracticeConfig {
                 determinations: part.determinations.clone(),
+                expansion: part.expansion.clone(),
+                compatibility: None,
+                regression: part
+                    .regression
+                    .clone()
+                    .filter(|_| regression_kind(Some(effective))),
             }
             .to_json(),
         )

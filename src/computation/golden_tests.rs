@@ -23,6 +23,31 @@ struct GoldenMeasurement {
 struct GoldenInput {
     practice_id: String,
     measurements: Vec<GoldenMeasurement>,
+    #[serde(default)]
+    expansion: Option<crate::practices::Expansion>,
+}
+
+async fn apply_expansion(pool: &sqlx::SqlitePool, input: &GoldenInput) {
+    crate::practices::set_expansion(pool, &input.practice_id, None, input.expansion.as_ref())
+        .await
+        .unwrap();
+}
+
+async fn negate_positions(pool: &sqlx::SqlitePool, practice_id: &str) {
+    for table in [
+        "practice_quantities",
+        "practice_results",
+        "practice_parts",
+        "practice_sections",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET position = -position WHERE practice_id = ?1"
+        )))
+        .bind(practice_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
 }
 
 fn golden_dir() -> PathBuf {
@@ -189,6 +214,7 @@ async fn analysis_value(
         .unwrap_or_else(|e| panic!("{practice_id}: analyze falló: {e:#}"));
     let mut value = serde_json::to_value(&analysis).unwrap();
     strip_ids(&mut value);
+    strip_k(&mut value, 2.0);
     value
 }
 
@@ -218,6 +244,7 @@ async fn golden_practices_match_after_export_import() {
     for input_path in golden_inputs() {
         let input = read_input(&input_path);
         let source = &input.practice_id;
+        apply_expansion(&pool, &input).await;
         let template = crate::practices::export_template(
             &pool,
             source,
@@ -278,6 +305,7 @@ async fn golden_practices_match() {
     let mut failures = Vec::new();
     for input_path in &inputs {
         let input = read_input(input_path);
+        apply_expansion(&pool, &input).await;
         let measurements = golden_measurements(&pool, &input, &input.practice_id, &scales).await;
         let mut actual = analysis_value(&pool, &input.practice_id, &measurements).await;
         let expected_path = expected_path(input_path);
@@ -301,21 +329,9 @@ async fn golden_practices_match() {
             failures.push(format!("{}: {d}", input.practice_id));
         }
 
-        for table in [
-            "practice_quantities",
-            "practice_results",
-            "practice_parts",
-            "practice_sections",
-        ] {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "UPDATE {table} SET position = -position WHERE practice_id = ?1"
-            )))
-            .bind(&input.practice_id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
+        negate_positions(&pool, &input.practice_id).await;
         let mut reordered = analysis_value(&pool, &input.practice_id, &measurements).await;
+        negate_positions(&pool, &input.practice_id).await;
         sorted_lists(&mut reordered);
         sorted_lists(&mut actual);
         if let Some(d) = diff("", &reordered, &actual) {
@@ -422,4 +438,359 @@ async fn determinations_keep_the_numbers_of_the_hand_written_practices() {
 
 fn close_enough(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * b.abs().max(1e-12)
+}
+
+fn scaled_u(
+    path: &str,
+    scaled: &Value,
+    base: &Value,
+    hits: &mut std::collections::BTreeSet<String>,
+) {
+    let close = |a: &Value, b: &Value| match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => (a - 1.5 * b).abs() <= 1e-9 * b.abs().max(1.0),
+        _ => a == b,
+    };
+    match (scaled, base) {
+        (Value::Object(s), Value::Object(b)) => {
+            assert_eq!(s.len(), b.len(), "{path}");
+            for (key, value) in s {
+                let path = format!("{path}.{key}");
+                if key.ends_with("_expanded") || key == "u_points" {
+                    let flat = |v: &Value| -> Vec<Value> {
+                        match v {
+                            Value::Array(items) => items
+                                .iter()
+                                .flat_map(|i| i.as_array().cloned().unwrap_or(vec![i.clone()]))
+                                .collect(),
+                            v => vec![v.clone()],
+                        }
+                    };
+                    let (s, b) = (flat(value), flat(&b[key]));
+                    assert!(
+                        s.len() == b.len() && s.iter().zip(&b).all(|(s, b)| close(s, b)),
+                        "{path}: {s:?} no es 1,5 × {b:?}"
+                    );
+                    let kind = path
+                        .split('.')
+                        .rev()
+                        .find(|s| s.parse::<usize>().is_err() && *s != "result" && *s != key);
+                    hits.insert(if key == "u_points" {
+                        key.clone()
+                    } else {
+                        kind.unwrap_or("").to_string()
+                    });
+                } else {
+                    scaled_u(&path, value, &b[key], hits);
+                }
+            }
+        }
+        (Value::Array(s), Value::Array(b)) => {
+            assert_eq!(s.len(), b.len(), "{path}");
+            for (i, (s, b)) in s.iter().zip(b).enumerate() {
+                scaled_u(&format!("{path}.{i}"), s, b, hits);
+            }
+        }
+        _ => assert_eq!(scaled, base, "{path}"),
+    }
+}
+
+fn strip_k(analysis: &mut Value, k: f64) {
+    let map = analysis.as_object_mut().unwrap();
+    assert_eq!(map.remove("k"), Some(serde_json::json!(k)));
+    for part in map
+        .get_mut("parts")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        strip_k(&mut part["analysis"], k);
+    }
+}
+
+#[tokio::test]
+async fn the_practice_k_expands_every_uncertainty() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let k3: crate::practices::Expansion = crate::uncertainty::Coverage::K(3.0).into();
+    let mut hits = std::collections::BTreeSet::new();
+    for input_path in &golden_inputs() {
+        let input = read_input(input_path);
+        if input.expansion.is_some() {
+            continue;
+        }
+        let id = input.practice_id.as_str();
+        let measurements = golden_measurements(&pool, &input, id, &scales).await;
+        let base = analysis_value(&pool, id, &measurements).await;
+        crate::practices::set_expansion(&pool, id, None, Some(&k3))
+            .await
+            .unwrap();
+        let def = crate::practices::definition(&pool, id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(def.coverage().k(), 3.0);
+        let analysis = analyze(&pool, id, &measurements).await.unwrap();
+        let mut scaled = serde_json::to_value(&analysis).unwrap();
+        strip_ids(&mut scaled);
+        strip_k(&mut scaled, 3.0);
+        scaled_u(id, &scaled, &base, &mut hits);
+    }
+    for kind in [
+        "quantities",
+        "derived",
+        "aggregates",
+        "u_points",
+        "point_results",
+        "intermediates",
+    ] {
+        assert!(hits.contains(kind), "ningún golden cubre {kind}: {hits:?}");
+    }
+}
+
+#[tokio::test]
+async fn golden_p1_estadistica_degrees_of_freedom_by_hand() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let input = read_input(&golden_dir().join("p1-estadistica.input.json"));
+    let measurements = golden_measurements(&pool, &input, &input.practice_id, &scales).await;
+    let analysis = analyze(&pool, &input.practice_id, &measurements)
+        .await
+        .unwrap();
+    for q in &analysis.quantities {
+        assert_eq!(q.result.nu, f64::INFINITY, "{}", q.symbol);
+    }
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
+    assert_eq!(analysis.determinations.len(), 3);
+    for (k, det) in analysis.determinations.iter().enumerate() {
+        let t = &det.quantities[0].result;
+        let derived = |s: &str| det.derived.iter().find(|d| d.symbol == s).unwrap();
+        assert!(!derived("Q").has_uncertainty);
+        if t.n == 0 {
+            assert!(derived("Q").nu.is_nan());
+            assert!(t.nu.is_nan());
+            assert!(derived("g").nu.is_nan());
+            continue;
+        }
+        assert_eq!(derived("Q").nu, f64::INFINITY);
+        let nu_t = t.u_c.powi(4) / (t.u_a.powi(4) / (t.n - 1) as f64);
+        assert!(close(t.nu, nu_t), "operador {}: {} vs {nu_t}", k + 1, t.nu);
+        let g = derived("g");
+        let c_t = 2.0 * g.value * t.u_c / t.mean;
+        let nu = g.u.powi(4) * nu_t / c_t.powi(4);
+        assert!(close(g.nu, nu), "g operador {}: {} vs {nu}", k + 1, g.nu);
+    }
+    let gamma = analysis
+        .derived
+        .iter()
+        .find(|d| d.symbol == "gamma")
+        .unwrap();
+    assert_eq!(gamma.nu, f64::INFINITY);
+}
+
+#[tokio::test]
+async fn golden_t_mode_by_hand() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let run = |name: &'static str| {
+        let (pool, scales) = (pool.clone(), scales.clone());
+        async move {
+            let input = read_input(&golden_dir().join(format!("{name}.input.json")));
+            apply_expansion(&pool, &input).await;
+            let measurements =
+                golden_measurements(&pool, &input, &input.practice_id, &scales).await;
+            analyze(&pool, &input.practice_id, &measurements)
+                .await
+                .unwrap()
+        }
+    };
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
+    let p1 = run("p1-estadistica-t").await;
+    let l = &p1
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "L")
+        .unwrap()
+        .result;
+    assert!(close(l.u_c, 0.001) && close(l.u_expanded, 1.959963984540054 * 0.001));
+    let empty = &p1.determinations[2].quantities[0].result;
+    assert_eq!(empty.n, 0);
+    assert!(close(empty.u_expanded, 2.0 * empty.u_c));
+    assert!(
+        p1.warnings
+            .iter()
+            .all(|w| !w.contains("grados de libertad para t")),
+        "{:?}",
+        p1.warnings
+    );
+    let t = &p1.determinations[1].quantities[0].result;
+    let (u_a, u_b) = (0.001913112646970911, 0.001 / (2.0 * 3.0_f64.sqrt()));
+    let u_c = f64::hypot(u_a, u_b);
+    let nu = u_c.powi(4) / (u_a.powi(4) / 4.0);
+    assert!(close(t.u_c, u_c) && close(t.nu, nu) && close(nu, 4.184223011867908));
+    assert!(close(t.u_expanded, 2.7764451051977987 * u_c));
+    assert!(close(t.u_expanded, 0.0053717815341233766));
+
+    let p2 = run("p2-cc-t").await;
+    let r1 = &p2
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "R1")
+        .unwrap()
+        .result;
+    let u_r1 = (0.008 * 998.0 + 2.0) / 2.0;
+    assert!(close(r1.u_c, u_r1) && close(r1.u_expanded, 1.959963984540054 * u_r1));
+    let serie = &p2
+        .parts
+        .iter()
+        .find(|p| p.title == "Serie")
+        .unwrap()
+        .analysis;
+    let ra = &serie
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "RA_s")
+        .unwrap()
+        .result;
+    assert!(close(ra.u_c, 0.5) && close(ra.u_expanded, 0.979981992270027));
+}
+
+#[tokio::test]
+async fn a_regression_part_with_t_shows_the_shared_quantities_with_t() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let input = read_input(&golden_dir().join("p3-relajacion.input.json"));
+    let mut measurements = golden_measurements(&pool, &input, &input.practice_id, &scales).await;
+    let mut def = crate::practices::definition(&pool, &input.practice_id)
+        .await
+        .unwrap()
+        .unwrap();
+    def.quantities.push(crate::db::PracticeQuantity {
+        id: "c0".into(),
+        practice_id: input.practice_id.clone(),
+        symbol: "c0".into(),
+        name: "c0".into(),
+        repeated: true,
+        has_uncertainty: true,
+        ..Default::default()
+    });
+    measurements.push(MeasurementInput {
+        quantity_id: "c0".into(),
+        values: vec![1.0, 2.0, 3.0],
+        ..Default::default()
+    });
+    let r = def
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "R")
+        .unwrap()
+        .clone();
+    def.quantities.push(crate::db::PracticeQuantity {
+        id: "c1".into(),
+        symbol: "c1".into(),
+        name: "c1".into(),
+        unit: r.unit.clone(),
+        ..def.quantities.last().unwrap().clone()
+    });
+    let r_measurement = measurements.iter().find(|m| m.quantity_id == r.id).unwrap();
+    measurements.push(MeasurementInput {
+        quantity_id: "c1".into(),
+        instrument_id: r_measurement.instrument_id.clone(),
+        scale_id: r_measurement.scale_id.clone(),
+        ..Default::default()
+    });
+    def.results.push(crate::db::PracticeResult {
+        id: "d0".into(),
+        practice_id: input.practice_id.clone(),
+        symbol: "d0".into(),
+        name: "d0".into(),
+        formula: "2*c0".into(),
+        has_uncertainty: true,
+        ..Default::default()
+    });
+    let part = def
+        .parts
+        .iter_mut()
+        .find(|p| p.title == "Parte 2: Desfasaje")
+        .unwrap();
+    part.expansion = Some(crate::uncertainty::Coverage::T(95.0).into());
+    let analysis = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let shared = &analysis
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "c0")
+        .unwrap()
+        .result;
+    let u = 1.0 / 3.0_f64.sqrt();
+    assert!((shared.u_expanded - 2.0 * u).abs() < 1e-12);
+    let regression = analysis
+        .parts
+        .iter()
+        .find(|p| p.title == "Parte 2: Desfasaje")
+        .unwrap();
+    assert_eq!(regression.analysis_kind, "regresion_lineal");
+    let c0 = &regression
+        .analysis
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "c0")
+        .unwrap()
+        .result;
+    assert!((c0.u_expanded - 4.302652729696142 * u).abs() < 1e-9);
+    let d0 = regression
+        .analysis
+        .derived
+        .iter()
+        .find(|d| d.symbol == "d0")
+        .unwrap();
+    assert!((d0.u - 2.0 * u).abs() < 1e-12 && (d0.nu - 2.0).abs() < 1e-9);
+    assert!((d0.u_expanded - 4.302652729696142 * 2.0 * u).abs() < 1e-9);
+    let c1 = &regression
+        .analysis
+        .quantities
+        .iter()
+        .find(|q| q.symbol == "c1")
+        .unwrap()
+        .result;
+    assert!(c1.n == 0 && c1.u_c > 0.0 && c1.nu.is_nan());
+    assert_eq!(c1.u_expanded, 2.0 * c1.u_c);
+    let warnings: Vec<&String> = analysis
+        .warnings
+        .iter()
+        .chain(analysis.parts.iter().flat_map(|p| &p.analysis.warnings))
+        .collect();
+    assert!(
+        warnings
+            .iter()
+            .all(|w| !w.contains("grados de libertad para t")),
+        "{warnings:?}"
+    );
+    let other = analysis
+        .parts
+        .iter()
+        .find(|p| p.title == "Parte 1: Relajación directa")
+        .unwrap();
+    assert!(other.analysis.quantities.iter().all(|q| q.symbol != "c0"));
+    assert!(other.analysis.derived.iter().all(|d| d.symbol != "d0"));
+}
+
+#[tokio::test]
+async fn golden_p2_cc_compatibility_by_hand() {
+    let (pool, _dir, scales) = golden_setup().await;
+    let input = read_input(&golden_dir().join("p2-cc.input.json"));
+    let measurements = golden_measurements(&pool, &input, &input.practice_id, &scales).await;
+    let analysis = analyze(&pool, &input.practice_id, &measurements)
+        .await
+        .unwrap();
+    let all: std::collections::BTreeMap<_, _> = std::iter::once(&analysis.compatibility)
+        .chain(analysis.parts.iter().map(|p| &p.analysis.compatibility))
+        .flatten()
+        .collect();
+    let c = all[&"VR1_s_t".to_string()];
+    let t = (1.536 - 1.533497234173325) / f64::hypot(0.00484, 0.010978391384667174);
+    assert!((c.statistic - t).abs() < 1e-9 && (t - 0.2086).abs() < 1e-4);
+    assert!((c.critical - 1.959963984540054).abs() < 1e-9);
+    assert_eq!(
+        (c.nu, c.tails.as_str(), c.alpha),
+        (f64::INFINITY, "dos", 5.0)
+    );
+    assert!(c.compatible);
+    assert_eq!(all.len(), 6);
 }

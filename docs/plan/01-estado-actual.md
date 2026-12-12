@@ -30,10 +30,10 @@ Snapshot del MVP tal como está en `main` al 29-05-2026 (post Fases 0–2.5).
 ## Modelo de datos actual (tablas)
 
 - `users` (role: estudiante/docente/admin, login por email único), `sessions`.
-- `courses`, `lab_groups` (`table_count` = nº de mesas, `group_type` regular/recuperación).
-- `course_members`, `group_members`, `course_practices`.
-- `practices` (catálogo), `practice_subgroups`, `practice_subgroup_members`.
-- `practice_table_assignments` (mesa asignada a un estudiante por práctica/grupo).
+- `courses`, `lab_groups` (`subgroup_count` = nº de subgrupos, `group_type` regular/recuperación).
+- `course_members`, `group_members` (con `subgroup_number`, el subgrupo por defecto), `course_practices`.
+- `practices` (catálogo).
+- `practice_subgroup_assignments` (subgrupo de un estudiante para una práctica, si difiere del por defecto).
 - `submissions` (CSV + `analysis_json` serializado + estado/comentario/nota docente).
 - `grade_components` (pregunta/informe/parcial, `max_points`/`weight_points`), `grade_scores`.
 
@@ -41,7 +41,7 @@ Snapshot del MVP tal como está en `main` al 29-05-2026 (post Fases 0–2.5).
 
 - Auth: `POST /auth/login`, `/auth/logout`, `GET /auth/me`, `POST /auth/profile`, `/auth/password`.
 - Usuarios: `GET/POST /users`, `POST /users/{id}`, `/users/{id}/password`.
-- Académico: `GET /academic/context`, CRUD de cursos/grupos/subgrupos/miembros/prácticas/mesas.
+- Académico: `GET /academic/context`, CRUD de cursos/grupos/miembros/prácticas y subgrupo por práctica.
 - Notas: `GET /grades`, `POST /grades/components`, `/grades/scores`.
 - Prácticas: `GET /practices` (P1/P2/P3 reales, ver doc 02).
 - Instrumentos (docente/admin): `GET/POST /instruments`, `POST/DELETE /instruments/{id}`,

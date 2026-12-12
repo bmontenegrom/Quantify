@@ -119,10 +119,11 @@ pub async fn create_grade_component(
 }
 
 pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> anyhow::Result<()> {
+    let mut tx = crate::db::begin_write(pool).await?;
     let component: Option<(f64,)> =
         sqlx::query_as("SELECT max_points FROM grade_components WHERE id = ?1")
             .bind(&input.component_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
 
     let Some((max_points,)) = component else {
@@ -131,6 +132,22 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
     if input.raw_points > max_points {
         return Err(anyhow::anyhow!(
             "el puntaje supera el maximo del componente"
+        ));
+    }
+    let enrolled: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT 1 FROM grade_components gc
+        JOIN course_members cm ON cm.course_id = gc.course_id
+        WHERE gc.id = ?1 AND cm.user_id = ?2
+        "#,
+    )
+    .bind(&input.component_id)
+    .bind(&input.student_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if enrolled.is_none() {
+        return Err(anyhow::anyhow!(
+            "el estudiante no esta inscripto en el curso"
         ));
     }
 
@@ -149,8 +166,9 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
     .bind(input.raw_points)
     .bind(input.comment)
     .bind(Utc::now())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -158,20 +176,32 @@ pub async fn gradebook_for_user(
     pool: &SqlitePool,
     user: &AuthUser,
 ) -> anyhow::Result<Vec<CourseGradebook>> {
-    let courses = if matches!(user.role.as_str(), "docente" | "admin") {
+    let courses = if user.role.is_staff() {
         sqlx::query_as::<_, Course>(
-            "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours FROM courses ORDER BY term DESC, name",
+            r#"
+            SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation
+            FROM courses c
+            WHERE ?1 = 'admin'
+               OR EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = c.id AND cs.user_id = ?2)
+               OR EXISTS (
+                    SELECT 1 FROM institute_staff s
+                    WHERE s.institute_id = c.institute_id AND s.user_id = ?2 AND s.manager = 1
+               )
+            ORDER BY term DESC, name
+            "#,
         )
+        .bind(user.role)
+        .bind(&user.id)
         .fetch_all(pool)
         .await?
     } else {
         sqlx::query_as::<_, Course>(
             r#"
-            SELECT DISTINCT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours
+            SELECT DISTINCT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation
             FROM courses c
             JOIN lab_groups g ON g.course_id = c.id
             JOIN group_members gm ON gm.group_id = g.id
-            WHERE gm.user_id = ?1 AND c.active = 1
+            WHERE gm.user_id = ?1
             ORDER BY c.term DESC, c.name
             "#,
         )
@@ -183,7 +213,7 @@ pub async fn gradebook_for_user(
     let mut gradebooks = Vec::with_capacity(courses.len());
     for course in courses {
         let components = grade_components(pool, &course.id).await?;
-        let students = if matches!(user.role.as_str(), "docente" | "admin") {
+        let students = if user.role.is_staff() {
             students_for_course(pool, &course.id).await?
         } else {
             vec![user.clone()]

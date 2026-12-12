@@ -9,7 +9,8 @@ import {
 import { refreshAcademic } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeField } from "./gradebook.js";
 import { selectView } from "./navigation.js";
-import { removeGroupMember } from "./groups.js";
+import { canLeaveBoard } from "./group-board.js";
+import { removeGroupMember, unenrollStudent } from "./groups.js";
 
 export function renderStudentPoints(totals) {
   if (!totals) return `<span class="submission-meta">Sin notas cargadas</span>`;
@@ -86,7 +87,11 @@ export function renderStudentProfileForm(student) {
       </label>
       <label>
         Email
-        <input name="email" type="email" value="${escapeHtml(student.email)}" required />
+        <input name="email" type="email" value="${escapeHtml(student.email)}" />
+      </label>
+      <label>
+        Cédula
+        <input name="document" value="${escapeHtml(student.document)}" placeholder="1.234.567-8" />
       </label>
       <label>
         Rol
@@ -108,18 +113,18 @@ export function renderStudentEnrollmentPanel(student) {
   const currentCourses = studentCourses(state.academic, student.id);
   const availableCourses = availableCoursesForStudent(state.academic, student.id);
   const currentGroups = studentGroups(state.academic, student.id);
-  const groupOptions = availableGroupsForStudent(state.academic, student.id);
+  const groupOptions = availableGroupsForStudent(state.academic, student.id).filter((group) => group.name !== "General");
 
   return `
     <div class="stack-form">
       <div>
         <strong>Cursos actuales</strong>
         <div class="chips">
-          ${currentCourses.map((course) => `<span class="chip">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span>`).join("") || `<span class="chip">Sin cursos</span>`}
+          ${currentCourses.map((course) => `<span class="chip">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span>${course.can_manage && course.active !== false ? `<button type="button" class="btn-danger" data-unenroll data-course-id="${escapeHtml(course.id)}">Dar de baja</button>` : ""}`).join("") || `<span class="chip">Sin cursos</span>`}
         </div>
       </div>
 
-      <form id="student-course-form" class="detail-form compact">
+      <form id="student-course-form" class="detail-form compact manager-only">
         <input name="student_id" type="hidden" value="${escapeHtml(student.id)}" />
         <label>
           Inscribir en curso
@@ -146,7 +151,7 @@ export function renderStudentEnrollmentPanel(student) {
                     (group) => `
                       <div class="inline-row">
                         <span class="chip">${escapeHtml(group.courseName)} - ${escapeHtml(group.name)}</span>
-                        <button type="button" class="btn-danger" data-remove-group-member data-group-id="${escapeHtml(group.id)}" data-student-id="${escapeHtml(student.id)}">Quitar</button>
+                        ${group.name === "General" || !group.courseActive ? "" : `<button type="button" class="btn-danger" data-remove-group-member data-group-id="${escapeHtml(group.id)}" data-student-id="${escapeHtml(student.id)}">Quitar</button>`}
                       </div>
                     `,
                   )
@@ -267,7 +272,7 @@ export function renderStudentsPage() {
     </div>
 
     <div class="workspace-grid">
-      <section class="panel workspace-panel" id="student-profile-panel">
+      <section class="panel workspace-panel admin-only" id="student-profile-panel">
         <h3>Datos del estudiante</h3>
         ${renderStudentProfileForm(student)}
       </section>
@@ -293,6 +298,19 @@ export function renderStudentsPage() {
   studentWorkspace.querySelectorAll("[data-remove-group-member]").forEach((button) => {
     button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, "student"));
   });
+  studentWorkspace.querySelectorAll("[data-unenroll]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      try {
+        if (!(await unenrollStudent(button.dataset.courseId, student.id, student.display_name))) return;
+      } catch (error) {
+        state.studentActionStatus = error.message;
+        renderStudentsPage();
+        return;
+      }
+      state.studentActionStatus = "Estudiante dado de baja del curso";
+      await refreshAcademic("Estudiante dado de baja del curso");
+    });
+  });
   studentWorkspace.querySelectorAll(".grade-input").forEach((input) => {
     input.addEventListener("change", () => saveGradeInput(input));
   });
@@ -301,6 +319,7 @@ export function renderStudentsPage() {
 }
 
 export function openStudentWorkspace(studentId, section = "overview") {
+  if (!canLeaveBoard(null)) return;
   state.activeStudentId = studentId;
   state.studentDetailSection = section;
   renderStudentsPage();
@@ -333,6 +352,7 @@ async function saveStudentEdit(event) {
       display_name: payload.display_name,
       email: payload.email,
       role: payload.role,
+      document: payload.document,
     });
     state.studentActionStatus = "Cambios guardados";
     await refreshAcademic("Estudiante actualizado");

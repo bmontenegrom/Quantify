@@ -12,10 +12,13 @@ export async function loadGrades() {
 }
 
 export function renderGradeCourseOptions() {
-  const options = state.academic.courses
-    .map((course) => `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})</option>`)
+  const option = (course) =>
+    `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})${course.active === false ? " (archivado)" : ""}</option>`;
+  const options = state.academic.courses.map(option).join("");
+  gradeCourseSelect.innerHTML = state.academic.courses
+    .filter((course) => course.can_manage)
+    .map(option)
     .join("");
-  gradeCourseSelect.innerHTML = options;
   gradebookCourseFilter.innerHTML = options;
 }
 

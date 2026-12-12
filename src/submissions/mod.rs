@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use std::collections::HashMap;
 use std::path::Path;
 use uuid::Uuid;
@@ -26,7 +26,8 @@ pub struct PendingInvitation {
     pub practice_name: String,
     pub course: String,
     pub group_name: String,
-    pub table_number: Option<i64>,
+    pub subgroup_number: Option<i64>,
+    pub subgroup_name: Option<String>,
     pub owner_name: String,
     pub invited_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -38,6 +39,9 @@ pub enum AcceptOutcome {
     NotInvited,
     Expired,
     AlreadyAccepted,
+    InAnotherReport,
+    NotInGroup,
+    CourseArchived,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -54,7 +58,8 @@ pub struct SubmissionListItem {
     pub score: Option<f64>,
     pub submitted_at: DateTime<Utc>,
     pub entry_mode: String,
-    pub table_number: Option<i64>,
+    pub subgroup_number: Option<i64>,
+    pub subgroup_name: Option<String>,
     pub member_count: i64,
 }
 
@@ -80,8 +85,13 @@ pub struct SubmissionRecord {
     pub course_id: Option<String>,
     pub group_id: Option<String>,
     pub submission_edit_hours: f64,
-    pub table_number: Option<i64>,
+    pub course_active: bool,
+    pub u_sig_figs: String,
+    pub notation: String,
+    pub subgroup_number: Option<i64>,
+    pub subgroup_name: Option<String>,
     pub student_comment: Option<String>,
+    pub show_reference: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -107,13 +117,42 @@ pub struct SubmissionDetail {
     pub measurement_meta: Option<serde_json::Value>,
     pub editable_until: Option<DateTime<Utc>>,
     pub can_edit: bool,
+    pub course_active: bool,
+    pub u_sig_figs: String,
+    pub notation: String,
     pub measurements: Vec<SubmissionMeasurement>,
-    pub table_number: Option<i64>,
+    pub subgroup_number: Option<i64>,
+    pub subgroup_name: Option<String>,
     pub members: Vec<ReportMember>,
     pub result_tolerances: HashMap<String, f64>,
+    pub result_tolerances_u: HashMap<String, f64>,
     pub display_symbols: std::collections::BTreeMap<String, String>,
     pub comparisons: std::collections::BTreeMap<String, crate::practices::Comparison>,
     pub student_comment: Option<String>,
+    pub show_reference: bool,
+    pub references: std::collections::BTreeMap<String, SubmissionReference>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SubmissionReference {
+    pub value: f64,
+    pub u_expanded: Option<f64>,
+    pub k: f64,
+    pub level: &'static str,
+    pub has_uncertainty: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub averaged: bool,
+    pub app: Option<ReferenceRow>,
+    pub student: Option<ReferenceRow>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReferenceRow {
+    pub value: f64,
+    pub u_expanded: Option<f64>,
+    pub has_uncertainty: bool,
+    pub deviation_pct: Option<f64>,
+    pub compatibility: Option<crate::uncertainty::Compatibility>,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -181,6 +220,62 @@ pub async fn create_submission(
     tokio::fs::write(&csv_path, submission.csv_content.as_bytes()).await?;
     let analysis_json = serde_json::to_string(&submission.analysis)?;
 
+    if let Err(error) = insert_csv_submission(
+        pool,
+        &id,
+        &submission,
+        &csv_path,
+        &analysis_json,
+        submitted_at,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_file(&csv_path).await;
+        return Err(error);
+    }
+
+    submission_detail(pool, &id)
+        .await?
+        .map(Some)
+        .ok_or_else(|| {
+            anyhow::Error::from(sqlx::Error::RowNotFound)
+                .context("no se pudo leer la entrega recien creada")
+        })
+}
+
+async fn insert_csv_submission(
+    pool: &SqlitePool,
+    id: &str,
+    submission: &NewSubmission,
+    csv_path: &Path,
+    analysis_json: &str,
+    submitted_at: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    if crate::courses::course_archived(&mut tx, &submission.course_id).await? {
+        anyhow::bail!("El curso está archivado: ya no se aceptan entregas.");
+    }
+    if crate::courses::is_unenrolled_student(
+        &mut tx,
+        &submission.course_id,
+        &submission.submitted_by_user_id,
+    )
+    .await?
+    {
+        anyhow::bail!("No estás inscripto en el curso: no podés entregar.");
+    }
+    if has_report_for_practice(
+        &mut tx,
+        &submission.submitted_by_user_id,
+        &submission.practice_id,
+        &submission.course_id,
+    )
+    .await?
+    {
+        anyhow::bail!(
+            "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo."
+        );
+    }
     let inserted = sqlx::query(
         r#"
         INSERT INTO submissions (
@@ -195,7 +290,7 @@ pub async fn create_submission(
             AND p.id = ?5 AND p.current_version_id IS NOT NULL
         "#,
     )
-    .bind(&id)
+    .bind(id)
     .bind(&submission.submitted_by_user_id)
     .bind(&submission.group_id)
     .bind(&submission.course_id)
@@ -207,28 +302,25 @@ pub async fn create_submission(
     .bind(&submission.submitted_by_user_id)
     .bind(&submission.course_id)
     .bind(&submission.group_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
     if inserted == 0 {
-        let _ = tokio::fs::remove_file(&csv_path).await;
-        anyhow::bail!("no se pudo crear la entrega {id}");
+        return Err(anyhow::Error::from(sqlx::Error::RowNotFound)
+            .context(format!("no se pudo crear la entrega {id}")));
     }
-
     sqlx::query(
         "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
          VALUES (?1, ?2, 'owner', 'accepted', ?3, ?3)",
     )
-    .bind(&id)
+    .bind(id)
     .bind(&submission.submitted_by_user_id)
     .bind(submitted_at)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-
-    submission_detail(pool, &id)
-        .await?
-        .map(Some)
-        .ok_or_else(|| anyhow::anyhow!("no se pudo leer la entrega recien creada"))
+    drop_other_invitations(&mut tx, id, &submission.submitted_by_user_id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 pub async fn submission_list_for_user(
@@ -238,7 +330,7 @@ pub async fn submission_list_for_user(
     let member_count_sq = "(SELECT COUNT(*) FROM report_members rm \
                             WHERE rm.submission_id = s.id AND rm.status = 'accepted')";
 
-    let is_teacher = matches!(user.role.as_str(), "docente" | "admin");
+    let is_teacher = user.role.is_staff();
 
     let query = if is_teacher {
         format!(
@@ -249,10 +341,20 @@ pub async fn submission_list_for_user(
                 s.practice_id, p.name AS practice_name,
                 s.status, s.score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
-                s.table_number,
+                s.subgroup_number,
+                (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
+            LEFT JOIN lab_groups g ON g.id = s.group_id
+            WHERE ?1 = 'admin' OR EXISTS (
+                SELECT 1 FROM course_staff cs
+                WHERE cs.user_id = ?2 AND cs.course_id = COALESCE(s.course_id, g.course_id)
+            ) OR EXISTS (
+                SELECT 1 FROM institute_staff ist JOIN courses c ON c.institute_id = ist.institute_id
+                WHERE ist.user_id = ?2 AND ist.manager = 1
+                  AND c.id = COALESCE(s.course_id, g.course_id)
+            )
             ORDER BY s.course, s.group_name, s.submitted_at DESC
             "#
         )
@@ -265,7 +367,8 @@ pub async fn submission_list_for_user(
                 s.practice_id, p.name AS practice_name,
                 s.status, s.score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
-                s.table_number,
+                s.subgroup_number,
+                (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
@@ -278,6 +381,8 @@ pub async fn submission_list_for_user(
 
     let rows = if is_teacher {
         sqlx::query_as::<_, SubmissionListItem>(sqlx::AssertSqlSafe(query))
+            .bind(user.role)
+            .bind(&user.id)
             .fetch_all(pool)
             .await?
     } else {
@@ -313,7 +418,7 @@ pub async fn is_accepted_member(
     Ok(row.is_some())
 }
 
-pub async fn resolve_user_table(
+pub async fn resolve_user_subgroup(
     pool: &SqlitePool,
     user_id: &str,
     group_id: &str,
@@ -321,13 +426,11 @@ pub async fn resolve_user_table(
 ) -> anyhow::Result<Option<i64>> {
     let row: Option<(Option<i64>,)> = sqlx::query_as(
         r#"
-        SELECT COALESCE(pta.table_number, udt.table_number)
+        SELECT COALESCE(pta.subgroup_number, gm.subgroup_number)
         FROM group_members gm
-        LEFT JOIN practice_table_assignments pta
+        LEFT JOIN practice_subgroup_assignments pta
             ON pta.group_id = gm.group_id AND pta.user_id = gm.user_id
             AND pta.practice_id = ?3
-        LEFT JOIN user_default_tables udt
-            ON udt.user_id = gm.user_id AND udt.group_id = gm.group_id
         WHERE gm.group_id = ?2 AND gm.user_id = ?1
         LIMIT 1
         "#,
@@ -344,14 +447,14 @@ pub async fn find_existing_report(
     conn: impl sqlx::SqliteExecutor<'_>,
     practice_id: &str,
     group_id: &str,
-    table_number: i64,
+    subgroup_number: i64,
 ) -> anyhow::Result<Option<String>> {
     let row: Option<(String,)> = sqlx::query_as(
-        "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND table_number = ?3",
+        "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND subgroup_number = ?3",
     )
     .bind(practice_id)
     .bind(group_id)
-    .bind(table_number)
+    .bind(subgroup_number)
     .fetch_optional(conn)
     .await?;
     Ok(row.map(|(id,)| id))
@@ -393,12 +496,12 @@ pub async fn report_members_for(
         .collect())
 }
 
-pub async fn invite_table_members(
+pub async fn invite_subgroup_members(
     conn: &mut sqlx::SqliteConnection,
     submission_id: &str,
     group_id: &str,
     practice_id: &str,
-    table_number: i64,
+    subgroup_number: i64,
     owner_user_id: &str,
     invited_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
@@ -408,21 +511,27 @@ pub async fn invite_table_members(
         SELECT ?5, gm.user_id, 'member', 'pending', ?6
         FROM group_members gm
         JOIN users u ON u.id = gm.user_id AND u.role = 'estudiante'
-        LEFT JOIN practice_table_assignments pta
+        LEFT JOIN practice_subgroup_assignments pta
             ON pta.group_id = gm.group_id AND pta.user_id = gm.user_id
             AND pta.practice_id = ?2
-        LEFT JOIN user_default_tables udt
-            ON udt.user_id = gm.user_id AND udt.group_id = gm.group_id
         WHERE gm.group_id = ?1
           AND gm.user_id != ?3
-          AND COALESCE(pta.table_number, udt.table_number) = ?4
+          AND EXISTS (SELECT 1 FROM users owner WHERE owner.id = ?3 AND owner.role = 'estudiante')
+          AND COALESCE(pta.subgroup_number, gm.subgroup_number) = ?4
+          AND NOT EXISTS (
+              SELECT 1 FROM report_members rm
+              JOIN submissions other ON other.id = rm.submission_id
+              JOIN submissions this ON this.id = ?5
+              WHERE rm.user_id = gm.user_id AND rm.status = 'accepted' AND other.id != ?5
+                AND other.practice_id = ?2 AND other.course_id = this.course_id
+          )
         ON CONFLICT(submission_id, user_id) DO NOTHING
         "#,
     )
     .bind(group_id)
     .bind(practice_id)
     .bind(owner_user_id)
-    .bind(table_number)
+    .bind(subgroup_number)
     .bind(submission_id)
     .bind(invited_at)
     .execute(conn)
@@ -440,10 +549,10 @@ pub async fn pending_invitations_for(
         practice_name: String,
         course: String,
         group_name: String,
-        table_number: Option<i64>,
+        subgroup_number: Option<i64>,
+        subgroup_name: Option<String>,
         owner_name: String,
         invited_at: DateTime<Utc>,
-        submitted_at: DateTime<Utc>,
         acceptance_window_hours: f64,
     }
     let rows = sqlx::query_as::<_, Row>(
@@ -453,10 +562,10 @@ pub async fn pending_invitations_for(
             p.name AS practice_name,
             s.course,
             s.group_name,
-            s.table_number,
+            s.subgroup_number,
+            (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             owner_u.display_name AS owner_name,
             rm.invited_at,
-            s.submitted_at,
             COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
@@ -464,7 +573,7 @@ pub async fn pending_invitations_for(
         LEFT JOIN courses c ON c.id = s.course_id
         JOIN report_members rm_owner ON rm_owner.submission_id = s.id AND rm_owner.role = 'owner'
         JOIN users owner_u ON owner_u.id = rm_owner.user_id
-        WHERE rm.user_id = ?1 AND rm.status = 'pending'
+        WHERE rm.user_id = ?1 AND rm.status = 'pending' AND COALESCE(c.active, 1) = 1
         ORDER BY rm.invited_at DESC
         "#,
     )
@@ -476,7 +585,7 @@ pub async fn pending_invitations_for(
     Ok(rows
         .into_iter()
         .filter_map(|r| {
-            let expires_at = r.submitted_at
+            let expires_at = r.invited_at
                 + chrono::Duration::milliseconds((r.acceptance_window_hours * 3_600_000.0) as i64);
             if now >= expires_at {
                 return None;
@@ -486,7 +595,8 @@ pub async fn pending_invitations_for(
                 practice_name: r.practice_name,
                 course: r.course,
                 group_name: r.group_name,
-                table_number: r.table_number,
+                subgroup_number: r.subgroup_number,
+                subgroup_name: r.subgroup_name,
                 owner_name: r.owner_name,
                 invited_at: r.invited_at,
                 expires_at,
@@ -503,13 +613,16 @@ pub async fn accept_report_invitation(
     #[derive(sqlx::FromRow)]
     struct Row {
         status: String,
-        submitted_at: DateTime<Utc>,
+        invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
+        course_active: bool,
     }
+    let mut tx = crate::db::begin_write(pool).await?;
     let row: Option<Row> = sqlx::query_as(
         r#"
-        SELECT rm.status, s.submitted_at,
-               COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
+        SELECT rm.status, rm.invited_at,
+               COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
+               COALESCE(c.active, 1) AS course_active
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         LEFT JOIN courses c ON c.id = s.course_id
@@ -518,7 +631,7 @@ pub async fn accept_report_invitation(
     )
     .bind(submission_id)
     .bind(user_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some(row) = row else {
@@ -528,28 +641,154 @@ pub async fn accept_report_invitation(
     if row.status == "accepted" {
         return Ok(AcceptOutcome::AlreadyAccepted);
     }
+    if !row.course_active {
+        return Ok(AcceptOutcome::CourseArchived);
+    }
 
-    let expires_at = row.submitted_at
+    let expires_at = row.invited_at
         + chrono::Duration::milliseconds((row.acceptance_window_hours * 3_600_000.0) as i64);
     if Utc::now() >= expires_at {
         return Ok(AcceptOutcome::Expired);
     }
+    if !in_report_group(&mut tx, submission_id, user_id).await? {
+        return Ok(AcceptOutcome::NotInGroup);
+    }
+    if in_another_report(&mut tx, submission_id, user_id).await? {
+        return Ok(AcceptOutcome::InAnotherReport);
+    }
 
-    let now = Utc::now();
     sqlx::query(
+        "UPDATE report_members SET status = 'accepted', accepted_at = ?3 \
+         WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending'",
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .bind(Utc::now())
+    .execute(&mut *tx)
+    .await?;
+    join_report(&mut tx, submission_id, user_id).await?;
+    tx.commit().await?;
+
+    Ok(AcceptOutcome::Accepted)
+}
+
+async fn in_report_group(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM submissions s WHERE s.id = ?1 AND (s.group_id IS NULL OR EXISTS \
+         (SELECT 1 FROM group_members gm WHERE gm.group_id = s.group_id AND gm.user_id = ?2))",
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.is_some())
+}
+
+async fn in_another_report(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
         r#"
-        UPDATE report_members
-        SET status = 'accepted', accepted_at = ?3
-        WHERE submission_id = ?1 AND user_id = ?2 AND status = 'pending'
+        SELECT 1 FROM report_members o
+        JOIN submissions os ON os.id = o.submission_id
+        JOIN submissions s ON s.id = ?1
+        JOIN users u ON u.id = o.user_id AND u.role = 'estudiante'
+        WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
+          AND os.practice_id = s.practice_id AND os.course_id = s.course_id
         "#,
     )
     .bind(submission_id)
     .bind(user_id)
-    .bind(now)
-    .execute(pool)
+    .fetch_optional(conn)
     .await?;
+    Ok(row.is_some())
+}
 
-    Ok(AcceptOutcome::Accepted)
+async fn join_report(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let report: Option<(Option<String>, Option<i64>)> =
+        sqlx::query_as("SELECT group_id, subgroup_number FROM submissions WHERE id = ?1")
+            .bind(submission_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    drop_other_invitations(conn, submission_id, user_id).await?;
+    if let Some((Some(group_id), Some(number))) = report {
+        crate::courses::pin_practice_subgroup(conn, submission_id, &group_id, user_id, number)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn drop_other_invitations(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        r#"
+        DELETE FROM report_members
+        WHERE user_id = ?2 AND status = 'pending' AND submission_id != ?1
+          AND submission_id IN (
+              SELECT o.id FROM submissions o JOIN submissions s ON s.id = ?1
+              WHERE o.practice_id = s.practice_id AND o.course_id = s.course_id
+          )
+        "#,
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn has_report_for_practice(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    practice_id: &str,
+    course_id: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT 1 FROM report_members rm
+        JOIN submissions s ON s.id = rm.submission_id
+        JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
+        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2 AND s.course_id = ?3
+        "#,
+    )
+    .bind(user_id)
+    .bind(practice_id)
+    .bind(course_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.is_some())
+}
+
+pub(crate) async fn ensure_submission_course_open(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+) -> anyhow::Result<()> {
+    let active: Option<bool> = sqlx::query_scalar(
+        "SELECT c.active FROM submissions s \
+         LEFT JOIN lab_groups g ON g.id = s.group_id \
+         JOIN courses c ON c.id = COALESCE(s.course_id, g.course_id) \
+         WHERE s.id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if active == Some(false) {
+        anyhow::bail!("El curso fue archivado: ya no podés modificar esta entrega.");
+    }
+    Ok(())
 }
 
 pub async fn add_report_member(
@@ -558,13 +797,37 @@ pub async fn add_report_member(
     user_id: &str,
     force_accept: bool,
 ) -> anyhow::Result<bool> {
-    let exists: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM users WHERE id = ?1 AND role = 'estudiante'")
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await?;
+    let mut tx = crate::db::begin_write(pool).await?;
+    ensure_submission_course_open(&mut tx, submission_id).await?;
+    let exists: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT 1
+        FROM users u
+        JOIN submissions s ON s.id = ?2
+        LEFT JOIN lab_groups g ON g.id = s.group_id
+        WHERE u.id = ?1
+          AND u.role = 'estudiante'
+          AND (
+            COALESCE(s.course_id, g.course_id) IS NULL
+            OR EXISTS (
+                SELECT 1 FROM course_members cm
+                WHERE cm.user_id = u.id AND cm.course_id = COALESCE(s.course_id, g.course_id)
+            )
+          )
+        "#,
+    )
+    .bind(user_id)
+    .bind(submission_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     if exists.is_none() {
         return Ok(false);
+    }
+    if !in_report_group(&mut tx, submission_id, user_id).await? {
+        anyhow::bail!("Agregalo primero al grupo del informe.");
+    }
+    if in_another_report(&mut tx, submission_id, user_id).await? {
+        anyhow::bail!("Ya está en otro informe de esta práctica en el curso.");
     }
 
     let now = Utc::now();
@@ -577,7 +840,9 @@ pub async fn add_report_member(
         VALUES (?1, ?2, 'member', ?3, ?4, ?5)
         ON CONFLICT(submission_id, user_id) DO UPDATE SET
             status = excluded.status,
+            invited_at = excluded.invited_at,
             accepted_at = excluded.accepted_at
+        WHERE report_members.role <> 'owner' AND report_members.status <> 'accepted'
         "#,
     )
     .bind(submission_id)
@@ -585,8 +850,12 @@ pub async fn add_report_member(
     .bind(status)
     .bind(now)
     .bind(accepted_at)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    if force_accept {
+        join_report(&mut tx, submission_id, user_id).await?;
+    }
+    tx.commit().await?;
 
     Ok(true)
 }
@@ -596,21 +865,27 @@ pub async fn remove_report_member(
     submission_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
-    let result =
+    let mut tx = crate::db::begin_write(pool).await?;
+    ensure_submission_course_open(&mut tx, submission_id).await?;
+    let removed =
         sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
             .bind(submission_id)
             .bind(user_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
-
-    if result.rows_affected() == 0 {
+    if removed.rows_affected() == 0 {
         return Ok(false);
     }
+    sqlx::query("DELETE FROM practice_subgroup_assignments WHERE report_id = ?1 AND user_id = ?2")
+        .bind(submission_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
 
     let has_owner: Option<(i64,)> =
         sqlx::query_as("SELECT 1 FROM report_members WHERE submission_id = ?1 AND role = 'owner'")
             .bind(submission_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
 
     if has_owner.is_none() {
@@ -627,9 +902,10 @@ pub async fn remove_report_member(
             "#,
         )
         .bind(submission_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     }
+    tx.commit().await?;
 
     Ok(true)
 }
@@ -638,52 +914,184 @@ pub async fn update_report_meta(
     pool: &SqlitePool,
     submission_id: &str,
     group_id: Option<&str>,
-    table_number: Option<i64>,
+    subgroup_number: Option<i64>,
 ) -> anyhow::Result<Option<SubmissionDetail>> {
-    let current: Option<(String, Option<String>, Option<i64>)> =
-        sqlx::query_as("SELECT practice_id, group_id, table_number FROM submissions WHERE id = ?1")
-            .bind(submission_id)
-            .fetch_optional(pool)
-            .await?;
+    let mut tx = crate::db::begin_write(pool).await?;
+    ensure_submission_course_open(&mut tx, submission_id).await?;
+    let current: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT practice_id, group_id, subgroup_number FROM submissions WHERE id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
-    let Some((practice_id, current_group, current_table)) = current else {
+    let Some((practice_id, current_group, current_subgroup)) = current else {
         return Ok(None);
     };
 
     let new_group = group_id.unwrap_or(current_group.as_deref().unwrap_or(""));
-    let new_table = table_number.or(current_table);
+    let new_subgroup = subgroup_number.or(current_subgroup);
+    let group_changed = group_id.is_some_and(|g| Some(g) != current_group.as_deref());
+    let count: Option<(i64,)> = sqlx::query_as(
+        "SELECT g.subgroup_count FROM lab_groups g JOIN submissions s ON s.id = ?2 \
+         WHERE g.id = ?1 AND (s.course_id IS NULL OR g.course_id = s.course_id)",
+    )
+    .bind(new_group)
+    .bind(submission_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if group_changed && count.is_none() {
+        anyhow::bail!("grupo no encontrado en el curso de la entrega");
+    }
 
-    if let Some(t) = new_table {
+    if let Some(t) = new_subgroup {
+        if subgroup_number.is_some() || group_changed {
+            let Some((count,)) = count else {
+                anyhow::bail!("La entrega no tiene grupo: no se le puede asignar un subgrupo");
+            };
+            if !(1..=count).contains(&t) {
+                anyhow::bail!("El subgrupo {t} no existe en ese grupo (1..={count})");
+            }
+        }
         let collision: Option<(String,)> = sqlx::query_as(
-            "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND table_number = ?3 AND id != ?4",
+            "SELECT id FROM submissions WHERE practice_id = ?1 AND group_id = ?2 AND subgroup_number = ?3 AND id != ?4",
         )
         .bind(&practice_id)
         .bind(new_group)
         .bind(t)
         .bind(submission_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
 
         if collision.is_some() {
-            anyhow::bail!("Ya existe un informe para esa combinación de grupo y mesa");
+            anyhow::bail!("Ya existe un informe para esa combinación de grupo y subgrupo");
         }
     }
 
+    if group_changed || new_subgroup != current_subgroup {
+        move_report_members(
+            &mut tx,
+            submission_id,
+            &practice_id,
+            new_group,
+            new_subgroup,
+            current_group.as_deref().filter(|_| group_changed),
+            group_changed,
+        )
+        .await?;
+    }
     sqlx::query(
         r#"
         UPDATE submissions
         SET group_id = COALESCE(?2, group_id),
-            table_number = ?3
+            group_name = COALESCE((SELECT name FROM lab_groups WHERE id = ?2), group_name),
+            subgroup_number = ?3
         WHERE id = ?1
         "#,
     )
     .bind(submission_id)
     .bind(group_id)
-    .bind(new_table)
-    .execute(pool)
+    .bind(new_subgroup)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     submission_detail(pool, submission_id).await
+}
+
+async fn move_report_members(
+    conn: &mut sqlx::SqliteConnection,
+    submission_id: &str,
+    practice_id: &str,
+    group_id: &str,
+    subgroup_number: Option<i64>,
+    source_group: Option<&str>,
+    group_changed: bool,
+) -> anyhow::Result<()> {
+    let members: Vec<(String, String, bool, String)> = sqlx::query_as(
+        r#"
+        SELECT rm.user_id, u.display_name,
+               u.role != 'estudiante' OR EXISTS
+                   (SELECT 1 FROM group_members gm WHERE gm.group_id = ?2 AND gm.user_id = rm.user_id),
+               rm.role
+        FROM report_members rm JOIN users u ON u.id = rm.user_id
+        WHERE rm.submission_id = ?1 AND rm.status = 'accepted'
+        ORDER BY u.display_name
+        "#,
+    )
+    .bind(submission_id)
+    .bind(group_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let outside: Vec<&str> = members
+        .iter()
+        .filter(|(_, _, in_group, _)| !in_group)
+        .map(|(_, name, _, _)| name.as_str())
+        .collect();
+    if group_changed && !outside.is_empty() {
+        anyhow::bail!(
+            "Agregá primero al grupo de destino a: {}.",
+            outside.join(", ")
+        );
+    }
+    let reported_elsewhere: Vec<String> = sqlx::query_scalar(
+        r#"
+        SELECT DISTINCT u.display_name
+        FROM report_members rm
+        JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
+        JOIN report_members other ON other.user_id = rm.user_id AND other.status = 'accepted'
+        JOIN submissions s ON s.id = other.submission_id
+        WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND s.id != ?1
+          AND s.practice_id = ?2 AND s.course_id = (SELECT course_id FROM submissions WHERE id = ?1)
+        ORDER BY u.display_name
+        "#,
+    )
+    .bind(submission_id)
+    .bind(practice_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if !reported_elsewhere.is_empty() {
+        anyhow::bail!(
+            "Ya están en otro informe de esta práctica en el curso: {}.",
+            reported_elsewhere.join(", ")
+        );
+    }
+    sqlx::query(
+        r#"
+        DELETE FROM practice_subgroup_assignments
+        WHERE practice_id = ?1 AND group_id = ?2 AND user_id IN
+            (SELECT user_id FROM report_members WHERE submission_id = ?3 AND status = 'accepted')
+        "#,
+    )
+    .bind(practice_id)
+    .bind(source_group)
+    .bind(submission_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND status = 'pending'")
+        .bind(submission_id)
+        .execute(&mut *conn)
+        .await?;
+    let Some(number) = subgroup_number else {
+        return Ok(());
+    };
+    for (user_id, _, _, _) in &members {
+        crate::courses::pin_practice_subgroup(conn, submission_id, group_id, user_id, number)
+            .await?;
+    }
+    if let Some((owner, _, _, _)) = members.iter().find(|(_, _, _, role)| role == "owner") {
+        invite_subgroup_members(
+            conn,
+            submission_id,
+            group_id,
+            practice_id,
+            number,
+            owner,
+            Utc::now(),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn submission_detail(
@@ -712,9 +1120,14 @@ pub async fn submission_detail(
             s.measurement_meta_json,
             s.course_id,
             s.group_id,
-            COALESCE(c.submission_edit_hours, 4) AS submission_edit_hours,
-            s.table_number,
-            s.student_comment
+            COALESCE(c.submission_edit_hours, 4.0) AS submission_edit_hours,
+            COALESCE(c.active, 1) AS course_active,
+            COALESCE(c.u_sig_figs, 'auto') AS u_sig_figs,
+            COALESCE(c.notation, 'auto') AS notation,
+            s.subgroup_number,
+            (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
+            s.student_comment,
+            COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = s.course_id AND cp.practice_id = s.practice_id AND cp.enabled = TRUE), 0) AS show_reference
         FROM submissions s
         JOIN practices p ON p.id = s.practice_id
         LEFT JOIN courses c ON c.id = s.course_id
@@ -736,33 +1149,21 @@ pub async fn submission_detail(
     let student_results = student_results_for(pool, &row.id).await?;
     let measurements = measurements_for(pool, &row.id).await?;
     let members = report_members_for(pool, &row.id).await?;
-    let result_tolerances: HashMap<String, f64> = sqlx::query_as::<_, (String, f64)>(
-        "SELECT json_extract(r.value, '$.symbol'), json_extract(r.value, '$.tolerance') \
-         FROM submissions s JOIN practices p ON p.id = s.practice_id \
-         JOIN practice_versions v ON v.id = COALESCE(s.practice_version_id, p.current_version_id), \
-         json_each(v.definition_json, '$.results') r \
-         WHERE s.id = ?1 AND json_extract(r.value, '$.tolerance') IS NOT NULL \
-         UNION ALL \
-         SELECT pr.symbol, pr.tolerance FROM submissions s \
-         JOIN practices p ON p.id = s.practice_id \
-         JOIN practice_results pr ON pr.practice_id = s.practice_id \
-         WHERE s.id = ?1 AND pr.tolerance IS NOT NULL \
-         AND COALESCE(s.practice_version_id, p.current_version_id) IS NULL",
-    )
-    .bind(&row.id)
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .collect();
+    let result_tolerances = result_tolerances_for(pool, &row.id, "tolerance").await?;
+    let result_tolerances_u = result_tolerances_for(pool, &row.id, "tolerance_u").await?;
     let editable_until = row.submitted_at
         + chrono::Duration::milliseconds((row.submission_edit_hours * 3_600_000.0) as i64);
     let can_edit = row.entry_mode == "form"
         && row.status == "pendiente"
         && !row.results_visible_to_student
+        && row.course_active
         && Utc::now() < editable_until;
     let display_symbols = crate::practices::submission_display_symbols(pool, &row.id).await?;
     let comparisons = crate::practices::submission_comparisons(pool, &row.id).await?;
+    let references = submission_references(pool, &row, &analysis, &student_results).await?;
     Ok(Some(SubmissionDetail {
+        show_reference: row.show_reference,
+        references,
         display_symbols,
         comparisons,
         id: row.id,
@@ -786,12 +1187,215 @@ pub async fn submission_detail(
         measurement_meta,
         editable_until: Some(editable_until),
         can_edit,
+        course_active: row.course_active,
+        u_sig_figs: row.u_sig_figs,
+        notation: row.notation,
         measurements,
-        table_number: row.table_number,
+        subgroup_number: row.subgroup_number,
+        subgroup_name: row.subgroup_name,
         members,
         result_tolerances,
+        result_tolerances_u,
         student_comment: row.student_comment,
     }))
+}
+
+async fn submission_references(
+    pool: &SqlitePool,
+    row: &SubmissionRecord,
+    analysis: &serde_json::Value,
+    student_results: &[StudentResult],
+) -> anyhow::Result<std::collections::BTreeMap<String, SubmissionReference>> {
+    let Some(course_id) = row.course_id.as_deref() else {
+        return Ok(Default::default());
+    };
+    let refs = crate::db::resolve_references(
+        pool,
+        course_id,
+        &row.practice_id,
+        row.group_id.as_deref(),
+        row.subgroup_number,
+    )
+    .await?;
+    if refs.is_empty() {
+        return Ok(Default::default());
+    }
+    let definition = match crate::practices::submission_definition(pool, &row.id).await {
+        Ok(Some(definition)) => definition,
+        Ok(None) => return Ok(Default::default()),
+        Err(error) => {
+            tracing::warn!(submission_id = %row.id, %error, "la versión de la entrega es ilegible: sin referencias");
+            return Ok(Default::default());
+        }
+    };
+    Ok(references_for(
+        &definition,
+        analysis,
+        student_results,
+        &refs,
+    ))
+}
+
+fn references_for(
+    definition: &crate::practices::PracticeDefinition,
+    analysis: &serde_json::Value,
+    student_results: &[StudentResult],
+    refs: &HashMap<String, crate::db::Reference>,
+) -> std::collections::BTreeMap<String, SubmissionReference> {
+    let alpha = definition.alpha();
+    let repeated = definition.determination_results();
+    let averaged = definition.averaged_results();
+    let mut out = std::collections::BTreeMap::new();
+    for result in &definition.results {
+        let Some(reference) = refs.get(&result.id) else {
+            continue;
+        };
+        let ref_u = reference.u_expanded.map_or(0.0, |u| u / reference.k);
+        let target = if averaged.contains(&result.symbol) {
+            Some(format!("{}_medio", result.symbol))
+        } else if repeated.iter().any(|(s, _)| s == &result.symbol) {
+            None
+        } else {
+            Some(result.symbol.clone())
+        };
+        let part = definition.result_part(&result.symbol);
+        let part_section = part
+            .and_then(|part| {
+                analysis["parts"]
+                    .as_array()?
+                    .iter()
+                    .find(|p| p["part_id"] == part)
+            })
+            .map(|p| &p["analysis"]);
+        let section = match part {
+            Some(_) => part_section,
+            None => Some(analysis),
+        };
+        let found = target.as_deref().and_then(|target| {
+            section?["derived"]
+                .as_array()?
+                .iter()
+                .find(|d| d["symbol"] == target)
+        });
+        let row_for = |value: f64, u: f64, nu: f64, u_expanded: Option<f64>, has_uncertainty| {
+            let (deviation_pct, compatibility) = crate::uncertainty::reference_row(
+                value,
+                u,
+                nu,
+                reference.value,
+                ref_u,
+                &result.tails,
+                alpha,
+            );
+            ReferenceRow {
+                value,
+                u_expanded,
+                has_uncertainty,
+                deviation_pct,
+                compatibility,
+            }
+        };
+        let mut factor = section
+            .filter(|section| section["confidence"].is_null())
+            .and_then(|section| section["k"].as_f64())
+            .filter(|k| k.is_finite() && *k > 0.0)
+            .unwrap_or_else(|| {
+                let coverage = part
+                    .and_then(|part| definition.parts.iter().find(|p| p.id == part))
+                    .and_then(|p| p.expansion.as_ref())
+                    .and_then(crate::practices::Expansion::coverage)
+                    .unwrap_or_else(|| definition.coverage());
+                match coverage {
+                    crate::uncertainty::Coverage::K(k) => k,
+                    crate::uncertainty::Coverage::T(_) => f64::NAN,
+                }
+            });
+        let mut app_nu = f64::INFINITY;
+        let app = found.and_then(|d| {
+            let value = d["value"].as_f64()?;
+            let has_u = d["has_uncertainty"].as_bool().unwrap_or(true);
+            if has_u {
+                app_nu = match d.get("nu") {
+                    None => f64::NAN,
+                    Some(nu) => nu.as_f64().unwrap_or(f64::INFINITY),
+                };
+            }
+            let u = if has_u {
+                d["u"].as_f64().unwrap_or(f64::NAN)
+            } else {
+                0.0
+            };
+            let u_expanded = d["u_expanded"].as_f64().filter(|_| has_u);
+            if let Some(f) = u_expanded
+                .map(|e| e / u)
+                .filter(|f| f.is_finite() && *f > 0.0)
+            {
+                factor = f;
+            }
+            Some(row_for(value, u, app_nu, u_expanded, has_u))
+        });
+        let student = target.as_deref().and_then(|target| {
+            let s = student_results.iter().find(|s| s.symbol == target)?;
+            let u = match s.u_expanded {
+                Some(e) => e / factor,
+                None if result.has_uncertainty => f64::NAN,
+                None => 0.0,
+            };
+            Some(row_for(
+                s.value,
+                u,
+                app_nu,
+                s.u_expanded,
+                result.has_uncertainty,
+            ))
+        });
+        let level = match (&reference.group_id, reference.subgroup_number) {
+            (None, _) => "curso",
+            (Some(_), None) => "grupo",
+            (Some(_), Some(_)) => "subgrupo",
+        };
+        out.insert(
+            result.symbol.clone(),
+            SubmissionReference {
+                value: reference.value,
+                u_expanded: reference.u_expanded,
+                k: reference.k,
+                level,
+                has_uncertainty: result.has_uncertainty,
+                averaged: averaged.contains(&result.symbol),
+                app,
+                student,
+            },
+        );
+    }
+    out
+}
+
+async fn result_tolerances_for(
+    pool: &SqlitePool,
+    submission_id: &str,
+    column: &str,
+) -> anyhow::Result<HashMap<String, f64>> {
+    Ok(
+        sqlx::query_as::<_, (String, f64)>(sqlx::AssertSqlSafe(format!(
+            "SELECT json_extract(r.value, '$.symbol'), json_extract(r.value, '$.{column}') \
+         FROM submissions s JOIN practices p ON p.id = s.practice_id \
+         JOIN practice_versions v ON v.id = COALESCE(s.practice_version_id, p.current_version_id), \
+         json_each(v.definition_json, '$.results') r \
+         WHERE s.id = ?1 AND json_extract(r.value, '$.{column}') IS NOT NULL \
+         UNION ALL \
+         SELECT pr.symbol, pr.{column} FROM submissions s \
+         JOIN practices p ON p.id = s.practice_id \
+         JOIN practice_results pr ON pr.practice_id = s.practice_id \
+         WHERE s.id = ?1 AND pr.{column} IS NOT NULL \
+         AND COALESCE(s.practice_version_id, p.current_version_id) IS NULL"
+        )))
+        .bind(submission_id)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect(),
+    )
 }
 
 pub async fn measurements_for(
@@ -826,8 +1430,12 @@ pub async fn save_student_results(
     pool: &SqlitePool,
     submission_id: &str,
     results: &[StudentResultInput],
+    by_student: bool,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
+    if by_student {
+        ensure_submission_course_open(&mut tx, submission_id).await?;
+    }
     save_student_results_in(&mut tx, submission_id, results).await?;
     tx.commit().await?;
     Ok(())
@@ -868,6 +1476,7 @@ pub async fn save_student_results_in(
 
 pub async fn delete_submission(pool: &SqlitePool, id: &str) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
+    ensure_submission_course_open(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
         .execute(&mut *tx)
@@ -986,6 +1595,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn moving_a_report_requires_a_group_of_its_course() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let id = make_submission(&pool, dir.path(), &student.id).await;
+        let error = update_report_meta(&pool, &id, Some("no-existe"), None)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("grupo no encontrado"), "{error}");
+        sqlx::query("INSERT INTO courses (id, name, term, created_at) VALUES ('otro', 'Otro', '2026', '2026-01-01')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO lab_groups (id, course_id, name, subgroup_count, created_at) VALUES ('ajeno', 'otro', 'G', 4, '2026-01-01')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(update_report_meta(&pool, &id, Some("ajeno"), None)
+            .await
+            .is_err());
+        assert!(update_report_meta(&pool, &id, Some(GROUP), Some(2))
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test]
     async fn grade_component_position_increments() {
         let (pool, _dir) = seeded().await;
         let c1 = create_grade_component(
@@ -1078,6 +1713,51 @@ mod tests {
             .find(|s| s.student.id == student.id)
             .unwrap();
         assert!((summary.total_points - 4.0).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn an_archived_course_rejects_a_csv_submission_at_write_time() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let csv = "x,y\n1,2\n2,4\n3,6\n";
+        let err = create_submission(
+            &pool,
+            dir.path(),
+            NewSubmission {
+                submitted_by_user_id: student.id.clone(),
+                course_id: COURSE.into(),
+                group_id: GROUP.into(),
+                practice_id: "p1-estadistica".into(),
+                file_name: "medidas.csv".into(),
+                csv_content: csv.into(),
+                analysis: crate::analysis::analyze_csv(csv).unwrap(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "El curso está archivado: ya no se aceptan entregas."
+        );
+    }
+
+    #[tokio::test]
+    async fn an_archived_course_stays_in_the_student_gradebook() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let books = gradebook_for_user(&pool, &student).await.unwrap();
+        let book = books.into_iter().find(|b| b.course.id == COURSE).unwrap();
+        assert!(!book.course.active);
     }
 
     #[tokio::test]
@@ -1213,6 +1893,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn writes_recheck_the_course_inside_their_transaction() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let teacher = find_user(&pool, TEACHER).await;
+        let id = make_submission(&pool, dir.path(), &student.id).await;
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let archived = |result: anyhow::Result<()>| {
+            assert!(result.unwrap_err().to_string().contains("archivado"));
+        };
+
+        archived(save_student_results(&pool, &id, &[], true).await);
+        archived(delete_submission(&pool, &id).await.map(drop));
+        archived(
+            add_report_member(&pool, &id, &teacher.id, false)
+                .await
+                .map(drop),
+        );
+        archived(
+            remove_report_member(&pool, &id, &student.id)
+                .await
+                .map(drop),
+        );
+        archived(
+            update_report_meta(&pool, &id, None, Some(2))
+                .await
+                .map(drop),
+        );
+        save_student_results(&pool, &id, &[], false).await.unwrap();
+        assert!(submission_detail(&pool, &id).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
     async fn student_results_save_read_and_replace() {
         let (pool, dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
@@ -1240,6 +1956,7 @@ mod tests {
                     u_expanded: None,
                 },
             ],
+            true,
         )
         .await
         .unwrap();
@@ -1263,6 +1980,7 @@ mod tests {
                 value: 12.0,
                 u_expanded: Some(0.7),
             }],
+            true,
         )
         .await
         .unwrap();
@@ -1286,6 +2004,7 @@ mod tests {
                     u_expanded: Some(0.1),
                 },
             ],
+            true,
         )
         .await
         .unwrap();
@@ -1312,6 +2031,7 @@ mod tests {
                 value: 1.0,
                 u_expanded: None,
             }],
+            true,
         )
         .await
         .unwrap();
@@ -1323,5 +2043,436 @@ mod tests {
             .await
             .unwrap();
         assert!(student_results_for(&pool, &id).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn references_use_the_app_result_or_its_average() {
+        use crate::practices::{Determinations, PracticeDefinition};
+        let reference = |result_id: &str, group: Option<&str>, n: Option<i64>, value, u, k| {
+            crate::db::Reference {
+                id: result_id.into(),
+                result_id: result_id.into(),
+                group_id: group.map(Into::into),
+                subgroup_number: n,
+                value,
+                u_expanded: u,
+                k,
+            }
+        };
+        let refs: HashMap<String, crate::db::Reference> = [
+            reference("rg", Some("g"), Some(1), 10.0, Some(0.2), 2.0),
+            reference("rh", None, None, 4.0, None, 2.0),
+            reference("rz", Some("g"), None, 0.0, None, 2.0),
+        ]
+        .into_iter()
+        .map(|r| (r.result_id.clone(), r))
+        .collect();
+        let result =
+            |id: &str, symbol: &str, formula: &str, tails: &str| crate::db::PracticeResult {
+                id: id.into(),
+                symbol: symbol.into(),
+                formula: formula.into(),
+                has_uncertainty: true,
+                tails: tails.into(),
+                ..Default::default()
+            };
+        let t = crate::db::PracticeQuantity {
+            symbol: "T".into(),
+            per_determination: true,
+            ..Default::default()
+        };
+        let mut definition = PracticeDefinition {
+            quantities: vec![t],
+            results: vec![
+                result("rg", "g", "2*T", "dos"),
+                result("rh", "h", "3", "mayor"),
+                result("rz", "z", "1", "dos"),
+            ],
+            determinations: Some(Determinations {
+                count: 2,
+                label: "Medida".into(),
+                average: true,
+                display: Default::default(),
+            }),
+            ..Default::default()
+        };
+        let analysis = serde_json::json!({
+            "k": 2.0,
+            "derived": [
+                { "symbol": "g", "value": 1.0, "u": 1.0, "u_expanded": 2.0, "has_uncertainty": true, "nu": null },
+                { "symbol": "h", "value": 4.3, "u": 0.1, "u_expanded": 0.3, "has_uncertainty": true, "nu": null },
+                { "symbol": "g_medio", "value": 10.3, "u": 0.1, "u_expanded": 0.25, "has_uncertainty": true, "nu": null },
+                { "symbol": "z", "value": 0.5, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": false }
+            ]
+        });
+        let student = |symbol: &str, value, u| StudentResult {
+            symbol: symbol.into(),
+            value,
+            u_expanded: u,
+        };
+        let students = [
+            student("g", 1.0, None),
+            student("g_medio", 9.5, Some(0.5)),
+            student("z", 1.0, None),
+        ];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let g = &out["g"];
+        assert_eq!((g.level, g.value, g.k), ("subgrupo", 10.0, 2.0));
+        assert!(g.averaged && !out["h"].averaged && g.has_uncertainty);
+        let app = g.app.as_ref().unwrap();
+        assert_eq!((app.value, app.u_expanded), (10.3, Some(0.25)));
+        assert!((app.deviation_pct.unwrap() - 3.0).abs() < 1e-9);
+        let c = app.compatibility.as_ref().unwrap();
+        assert!((c.statistic - 0.3 / 0.02_f64.sqrt()).abs() < 1e-9 && !c.compatible);
+        let s = g.student.as_ref().unwrap();
+        assert!((s.deviation_pct.unwrap() + 5.0).abs() < 1e-9);
+        let u_student: f64 = 0.5 / 2.5;
+        let c = s.compatibility.as_ref().unwrap();
+        assert!((c.statistic + 0.5 / u_student.hypot(0.1)).abs() < 1e-9);
+
+        let h = &out["h"];
+        assert_eq!((h.level, h.u_expanded), ("curso", None));
+        assert!(h.student.is_none());
+        let c = h.app.as_ref().unwrap().compatibility.as_ref().unwrap();
+        assert!((c.statistic - 3.0).abs() < 1e-9 && c.tails == "mayor" && !c.compatible);
+
+        let z = &out["z"];
+        assert_eq!(z.level, "grupo");
+        let app = z.app.as_ref().unwrap();
+        assert!(app.deviation_pct.is_none() && app.compatibility.is_none());
+        assert_eq!((app.u_expanded, app.has_uncertainty), (None, false));
+        assert!(z.student.as_ref().unwrap().compatibility.is_none());
+
+        definition.determinations.as_mut().unwrap().average = false;
+        let out = references_for(&definition, &analysis, &students, &refs);
+        assert!(out["g"].app.is_none() && out["g"].student.is_none() && !out["g"].averaged);
+        assert_eq!(out["g"].value, 10.0);
+        assert!(out["h"].app.is_some());
+    }
+
+    #[test]
+    fn references_without_a_known_uncertainty_have_no_verdict() {
+        use crate::practices::{PracticeDefinition, PracticePart, PracticeSection};
+        let refs: HashMap<String, crate::db::Reference> = ["rw", "rh", "re", "rm"]
+            .into_iter()
+            .map(|id| {
+                let r = crate::db::Reference {
+                    id: id.into(),
+                    result_id: id.into(),
+                    group_id: None,
+                    subgroup_number: None,
+                    value: 4.0,
+                    u_expanded: Some(0.2),
+                    k: 2.0,
+                };
+                (id.to_string(), r)
+            })
+            .collect();
+        let result = |id: &str, symbol: &str, has_uncertainty| crate::db::PracticeResult {
+            id: id.into(),
+            symbol: symbol.into(),
+            formula: "1".into(),
+            has_uncertainty,
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![
+                result("rw", "w", true),
+                result("rh", "h", true),
+                result("re", "e", false),
+                result("rm", "m", true),
+            ],
+            parts: vec![PracticePart {
+                id: "p1".into(),
+                ..Default::default()
+            }],
+            sections: vec![PracticeSection {
+                part_id: Some("p1".into()),
+                results: vec!["m".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let analysis = serde_json::json!({
+            "k": 2.0,
+            "derived": [
+                { "symbol": "w", "value": 4.4, "u": null, "u_expanded": null, "has_uncertainty": true },
+                { "symbol": "h", "value": 4.3, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null },
+                { "symbol": "e", "value": 4.0, "u": 0.0, "u_expanded": 0.0, "has_uncertainty": false }
+            ],
+            "parts": [{ "part_id": "p1", "analysis": { "k": 3.0, "derived": [
+                { "symbol": "m", "value": null, "u": 0.1, "u_expanded": 0.5, "has_uncertainty": true, "nu": 3.0 }
+            ] } }]
+        });
+        let student = |symbol: &str, value, u| StudentResult {
+            symbol: symbol.into(),
+            value,
+            u_expanded: u,
+        };
+        let students = [
+            student("h", 4.3, None),
+            student("e", 4.3, None),
+            student("m", 4.3, Some(0.6)),
+        ];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let w = out["w"].app.as_ref().unwrap();
+        assert!((w.deviation_pct.unwrap() - 10.0).abs() < 1e-9 && w.compatibility.is_none());
+        let h = out["h"].student.as_ref().unwrap();
+        assert!((h.deviation_pct.unwrap() - 7.5).abs() < 1e-9 && h.compatibility.is_none());
+        assert!(out["h"].app.as_ref().unwrap().compatibility.is_some());
+        assert!(out["h"].app.as_ref().unwrap().has_uncertainty);
+        let e = out["e"].student.as_ref().unwrap().compatibility.as_ref();
+        assert!((e.unwrap().statistic - 3.0).abs() < 1e-9);
+        assert!(out["m"].app.is_none());
+        let m = out["m"].student.as_ref().unwrap().compatibility.as_ref();
+        assert!((m.unwrap().statistic - 0.3 / 0.2_f64.hypot(0.1)).abs() < 1e-9);
+        assert!(m.unwrap().nu.is_infinite());
+    }
+
+    #[test]
+    fn references_use_the_part_of_the_result_and_its_nu() {
+        use crate::practices::{PracticeDefinition, PracticePart, PracticeSection};
+        let refs: HashMap<String, crate::db::Reference> = ["rr"]
+            .into_iter()
+            .map(|id| {
+                let r = crate::db::Reference {
+                    id: id.into(),
+                    result_id: id.into(),
+                    group_id: None,
+                    subgroup_number: None,
+                    value: 4.0,
+                    u_expanded: None,
+                    k: 2.0,
+                };
+                (id.to_string(), r)
+            })
+            .collect();
+        let part = |id: &str| PracticePart {
+            id: id.into(),
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![crate::db::PracticeResult {
+                id: "rr".into(),
+                symbol: "r".into(),
+                formula: "1".into(),
+                has_uncertainty: true,
+                ..Default::default()
+            }],
+            parts: vec![part("p1"), part("p2")],
+            sections: vec![PracticeSection {
+                part_id: Some("p2".into()),
+                results: vec!["r".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let analysis = serde_json::json!({
+            "k": 2.0,
+            "derived": [],
+            "parts": [
+                { "part_id": "p1", "analysis": { "k": 2.0, "derived": [
+                    { "symbol": "r", "value": 9.0, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null }
+                ] } },
+                { "part_id": "p2", "analysis": { "k": 2.776, "derived": [
+                    { "symbol": "r", "value": 4.25, "u": 0.1, "u_expanded": 0.2776, "has_uncertainty": true, "nu": 4.0 }
+                ] } }
+            ]
+        });
+        let students = [StudentResult {
+            symbol: "r".into(),
+            value: 4.25,
+            u_expanded: Some(0.2776),
+        }];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let app = out["r"].app.as_ref().unwrap();
+        assert_eq!((app.value, app.u_expanded), (4.25, Some(0.2776)));
+        let app = app.compatibility.as_ref().unwrap();
+        let student = out["r"].student.as_ref().unwrap();
+        let student = student.compatibility.as_ref().unwrap();
+        assert!((app.statistic - 2.5).abs() < 1e-9 && app.compatible && app.nu == 4.0);
+        assert_eq!(student, app);
+    }
+
+    #[test]
+    fn student_references_without_an_app_factor_in_t_mode_have_no_verdict() {
+        use crate::practices::{Expansion, PracticeDefinition};
+        let refs: HashMap<String, crate::db::Reference> = [(
+            "rr".to_string(),
+            crate::db::Reference {
+                id: "rr".into(),
+                result_id: "rr".into(),
+                group_id: None,
+                subgroup_number: None,
+                value: 4.0,
+                u_expanded: Some(0.2),
+                k: 2.0,
+            },
+        )]
+        .into_iter()
+        .collect();
+        let mut definition = PracticeDefinition {
+            results: vec![crate::db::PracticeResult {
+                id: "rr".into(),
+                symbol: "r".into(),
+                formula: "1".into(),
+                has_uncertainty: true,
+                ..Default::default()
+            }],
+            expansion: Some(Expansion {
+                mode: "t".into(),
+                k: None,
+                confidence: Some(95.0),
+            }),
+            ..Default::default()
+        };
+        let students = [StudentResult {
+            symbol: "r".into(),
+            value: 4.4,
+            u_expanded: Some(0.2),
+        }];
+        let analysis = serde_json::json!({ "k": 2.0, "confidence": 95.0, "derived": [] });
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let student = out["r"].student.as_ref().unwrap();
+        assert!((student.deviation_pct.unwrap() - 10.0).abs() < 1e-9);
+        assert!(student.compatibility.is_none());
+        definition.expansion = None;
+        let analysis = serde_json::json!({ "k": 2.0, "derived": [] });
+        let out = references_for(&definition, &analysis, &students, &refs);
+        assert!(out["r"].student.as_ref().unwrap().compatibility.is_some());
+    }
+
+    #[test]
+    fn shared_references_use_only_the_shared_section() {
+        use crate::practices::{PracticeDefinition, PracticePart};
+        let refs: HashMap<String, crate::db::Reference> = ["rs", "rt"]
+            .into_iter()
+            .map(|id| {
+                let r = crate::db::Reference {
+                    id: id.into(),
+                    result_id: id.into(),
+                    group_id: None,
+                    subgroup_number: None,
+                    value: 4.0,
+                    u_expanded: None,
+                    k: 2.0,
+                };
+                (id.to_string(), r)
+            })
+            .collect();
+        let result = |id: &str, symbol: &str| crate::db::PracticeResult {
+            id: id.into(),
+            symbol: symbol.into(),
+            formula: "1".into(),
+            has_uncertainty: true,
+            ..Default::default()
+        };
+        let part = |id: &str| PracticePart {
+            id: id.into(),
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![result("rs", "s"), result("rt", "t")],
+            parts: vec![part("p1"), part("p2")],
+            ..Default::default()
+        };
+        assert_eq!(definition.result_part("s"), None);
+        let derived = |symbol: &str, value: f64, k: f64| serde_json::json!({ "symbol": symbol, "value": value, "u": 0.1, "u_expanded": 0.1 * k, "has_uncertainty": true, "nu": null });
+        let analysis = serde_json::json!({
+            "k": 2.5,
+            "derived": [derived("s", 4.2, 2.5)],
+            "parts": [
+                { "part_id": "p1", "analysis": { "k": 2.0, "derived": [derived("s", 9.0, 2.0), derived("t", 9.0, 2.0)] } },
+                { "part_id": "p2", "analysis": { "k": 3.0, "derived": [derived("s", 8.0, 3.0), derived("t", 8.0, 3.0)] } }
+            ]
+        });
+        let students = [StudentResult {
+            symbol: "t".into(),
+            value: 4.5,
+            u_expanded: Some(0.5),
+        }];
+        let out = references_for(&definition, &analysis, &students, &refs);
+        let s = out["s"].app.as_ref().unwrap();
+        assert_eq!((s.value, s.u_expanded), (4.2, Some(0.1 * 2.5)));
+        assert!(out["t"].app.is_none());
+        let t = out["t"].student.as_ref().unwrap().compatibility.as_ref();
+        assert!((t.unwrap().statistic - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_result_of_a_part_uses_only_its_part() {
+        use crate::practices::{Expansion, PracticeDefinition, PracticePart, PracticeSection};
+        let refs: HashMap<String, crate::db::Reference> = [(
+            "rr".to_string(),
+            crate::db::Reference {
+                id: "rr".into(),
+                result_id: "rr".into(),
+                group_id: None,
+                subgroup_number: None,
+                value: 4.0,
+                u_expanded: None,
+                k: 2.0,
+            },
+        )]
+        .into_iter()
+        .collect();
+        let part = |id: &str, k: f64| PracticePart {
+            id: id.into(),
+            expansion: Some(Expansion {
+                mode: "k".into(),
+                k: Some(k),
+                confidence: None,
+            }),
+            ..Default::default()
+        };
+        let definition = PracticeDefinition {
+            results: vec![crate::db::PracticeResult {
+                id: "rr".into(),
+                symbol: "r".into(),
+                formula: "1".into(),
+                has_uncertainty: true,
+                ..Default::default()
+            }],
+            parts: vec![part("p1", 2.0), part("p2", 4.0)],
+            sections: vec![PracticeSection {
+                part_id: Some("p2".into()),
+                results: vec!["r".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let r = serde_json::json!({ "symbol": "r", "value": 4.0, "u": 0.1, "u_expanded": 0.2, "has_uncertainty": true, "nu": null });
+        let students = [StudentResult {
+            symbol: "r".into(),
+            value: 4.5,
+            u_expanded: Some(0.6),
+        }];
+        let statistic = |analysis: serde_json::Value| {
+            let out = references_for(&definition, &analysis, &students, &refs);
+            assert!(out["r"].app.is_none());
+            out["r"]
+                .student
+                .as_ref()
+                .unwrap()
+                .compatibility
+                .as_ref()
+                .unwrap()
+                .statistic
+        };
+        let computed_elsewhere = statistic(serde_json::json!({
+            "k": 2.0,
+            "derived": [r],
+            "parts": [
+                { "part_id": "p1", "analysis": { "k": 2.0, "derived": [r] } },
+                { "part_id": "p2", "analysis": { "k": 3.0, "derived": [] } }
+            ]
+        }));
+        assert!((computed_elsewhere - 2.5).abs() < 1e-9);
+        let part_missing = statistic(serde_json::json!({
+            "k": 2.0,
+            "derived": [r],
+            "parts": [{ "part_id": "p1", "analysis": { "k": 2.0, "derived": [r] } }]
+        }));
+        assert!((part_missing - 0.5 / 0.15).abs() < 1e-9);
     }
 }
