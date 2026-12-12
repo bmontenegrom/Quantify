@@ -194,7 +194,7 @@ pub async fn update_part(
 }
 
 async fn belongs(
-    pool: &SqlitePool,
+    pool: impl sqlx::SqliteExecutor<'_>,
     table: &str,
     id: &str,
     practice_id: &str,
@@ -210,7 +210,7 @@ async fn belongs(
 }
 
 async fn part_belongs(
-    pool: &SqlitePool,
+    pool: impl sqlx::SqliteExecutor<'_>,
     practice_id: &str,
     part_id: Option<&str>,
 ) -> anyhow::Result<bool> {
@@ -266,7 +266,8 @@ pub async fn update_section(
     input: &SectionInput,
 ) -> anyhow::Result<Option<bool>> {
     let part_id = input.part_id.as_deref().filter(|p| !p.is_empty());
-    if !part_belongs(pool, practice_id, part_id).await? {
+    let mut tx = crate::db::begin_write(pool).await?;
+    if !part_belongs(&mut *tx, practice_id, part_id).await? {
         return Ok(None);
     }
     let changed = sqlx::query(
@@ -278,9 +279,11 @@ pub async fn update_section(
     .bind(input.title.trim())
     .bind(part_id)
     .bind(input.help_text.as_deref().map(str::trim))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
+    clear_stale_part_regression(&mut tx, practice_id).await?;
+    tx.commit().await?;
     Ok(Some(changed > 0))
 }
 
@@ -311,8 +314,9 @@ pub async fn set_member_section(
     member_id: &str,
     section_id: Option<&str>,
 ) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
     if let Some(section_id) = section_id {
-        if !belongs(pool, "practice_sections", section_id, practice_id).await? {
+        if !belongs(&mut *tx, "practice_sections", section_id, practice_id).await? {
             return Ok(false);
         }
     }
@@ -326,8 +330,34 @@ pub async fn set_member_section(
     .bind(practice_id)
     .bind(member_id)
     .bind(section_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
+    clear_stale_part_regression(&mut tx, practice_id).await?;
+    tx.commit().await?;
     Ok(changed > 0)
+}
+
+async fn clear_stale_part_regression(
+    conn: &mut sqlx::SqliteConnection,
+    practice_id: &str,
+) -> anyhow::Result<()> {
+    let Some(definition) = super::definition_in(conn, practice_id).await? else {
+        return Ok(());
+    };
+    for part in definition
+        .parts
+        .iter()
+        .filter(|p| p.regression.is_some() && definition.part_kind(p) != super::REGRESSION_KIND)
+    {
+        sqlx::query(
+            "UPDATE practice_parts SET config_json = json_remove(config_json, '$.regression') \
+             WHERE id = ?1 AND practice_id = ?2 AND json_valid(config_json)",
+        )
+        .bind(&part.id)
+        .bind(practice_id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
 }

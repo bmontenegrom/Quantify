@@ -1297,7 +1297,11 @@ async fn save_regression(
     body: serde_json::Value,
 ) -> Result<Json<Health>, AppError> {
     require_manager(state, headers).await?;
-    let body: RegressionBody = parse_body(body)?;
+    let body: RegressionBody = serde_json::from_value(body).map_err(|_| {
+        AppError::bad_request(
+            "Cuerpo inválido: se esperaba {\"regression\": {\"weighted\": true|false} | null}.",
+        )
+    })?;
     let mut tx = crate::db::begin_write(&state.pool).await?;
     let def = practices::definition_in(&mut tx, id)
         .await?
@@ -1318,7 +1322,11 @@ async fn save_regression(
             def.part_kind(part)
         }
     };
-    if body.regression.as_ref().is_some_and(|r| r.weighted) && kind != practices::REGRESSION_KIND {
+    let chosen = match part_id {
+        None => body.regression.as_ref().is_some_and(|r| r.weighted),
+        Some(_) => body.regression.is_some(),
+    };
+    if chosen && kind != practices::REGRESSION_KIND {
         return Err(AppError::bad_request(
             "El ajuste ponderado solo se puede elegir en una regresión lineal.",
         ));

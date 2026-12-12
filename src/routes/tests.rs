@@ -6440,7 +6440,12 @@ async fn a_manager_turns_the_weighted_regression_on_and_off() {
     ] {
         let (status, body) = app.post(uri, &teacher, invalid).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert!(body["error"].as_str().unwrap().contains("Cuerpo inválido"));
+        assert_eq!(
+            body["error"],
+            json!(
+                "Cuerpo inválido: se esperaba {\"regression\": {\"weighted\": true|false} | null}."
+            )
+        );
     }
     let (status, _) = app
         .post(
@@ -6465,11 +6470,20 @@ async fn a_manager_turns_the_weighted_regression_on_and_off() {
             body["error"],
             json!("El ajuste ponderado solo se puede elegir en una regresión lineal.")
         );
-        for common in [json!(null), json!({ "weighted": false })] {
+        let on_part = not_regression == part_uri;
+        for (common, ok) in [
+            (json!(null), true),
+            (json!({ "weighted": false }), !on_part),
+        ] {
             let (status, body) = app
                 .post(not_regression, &teacher, json!({ "regression": common }))
                 .await;
-            assert_eq!(status, StatusCode::OK, "{not_regression}: {body}");
+            let expected = if ok {
+                StatusCode::OK
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            assert_eq!(status, expected, "{not_regression}: {body}");
         }
     }
     let off = json!({ "regression": { "weighted": false } });

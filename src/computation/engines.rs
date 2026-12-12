@@ -1714,8 +1714,11 @@ struct LineTotals {
     nu_intercept: Option<f64>,
 }
 
-fn any_nan((a, b, c): (f64, f64, f64)) -> bool {
-    a.is_nan() || b.is_nan() || c.is_nan()
+fn undefined_nus((nu_slope, nu_mean_y, nu_intercept): (f64, f64, f64)) -> (bool, bool) {
+    (
+        nu_slope.is_nan(),
+        nu_mean_y.is_nan() || nu_intercept.is_nan(),
+    )
 }
 
 fn line_factors<'q>(
@@ -1764,9 +1767,9 @@ fn line_factors<'q>(
         };
         (u, nu)
     };
-    let undefined = |sensitivity: fn(&Load) -> f64| {
-        any_nan((nu_slope, nu_mean_y, nu_intercept))
-            || loads.iter().any(|l| l.nu.is_nan() && sensitivity(l) != 0.0)
+    let (slope_undefined, intercept_undefined) = undefined_nus((nu_slope, nu_mean_y, nu_intercept));
+    let undefined = |own: bool, sensitivity: fn(&Load) -> f64| {
+        own || loads.iter().any(|l| l.nu.is_nan() && sensitivity(l) != 0.0)
     };
     let totals = if loads.is_empty() {
         LineTotals {
@@ -1776,8 +1779,11 @@ fn line_factors<'q>(
             nu_intercept: None,
         }
     } else {
-        let (u_slope, nu_slope) = total(&slope_parts, undefined(|l| l.slope));
-        let (u_intercept, nu_intercept) = total(&intercept_parts, undefined(|l| l.intercept));
+        let (u_slope, nu_slope) = total(&slope_parts, undefined(slope_undefined, |l| l.slope));
+        let (u_intercept, nu_intercept) = total(
+            &intercept_parts,
+            undefined(intercept_undefined, |l| l.intercept),
+        );
         LineTotals {
             u_slope: Some(u_slope),
             u_intercept: Some(u_intercept),
@@ -2734,12 +2740,12 @@ pub fn compute_regresion_weighted(
         .collect();
     env.endpoint_mismatch_warnings(&per_point, &mut warnings);
     let (nu_slope, nu_intercept) = (fit_nu(fit.u_slope, nus.0), fit_nu(fit.u_intercept, nus.2));
-    let fit_undefined = any_nan(nus);
+    let (slope_undefined, intercept_undefined) = undefined_nus(nus);
     let u_slope_total_expanded = totals.u_slope.map(|u| {
         expanded(
             coverage,
             (u, totals.nu_slope.unwrap_or(f64::NAN)),
-            fit_undefined,
+            slope_undefined,
             "pendiente total",
             &mut warnings,
         )
@@ -2748,7 +2754,7 @@ pub fn compute_regresion_weighted(
         expanded(
             coverage,
             (u, totals.nu_intercept.unwrap_or(f64::NAN)),
-            fit_undefined,
+            intercept_undefined,
             "intercepto total",
             &mut warnings,
         )
@@ -3791,12 +3797,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fit_is_undefined_if_any_of_its_nus_is() {
-        let inf = f64::INFINITY;
-        assert!(!any_nan((inf, 3.0, inf)));
-        assert!(any_nan((inf, f64::NAN, inf)));
-        assert!(any_nan((f64::NAN, inf, inf)));
-        assert!(any_nan((inf, inf, f64::NAN)));
+    fn a_nan_nu_at_the_mean_x_leaves_the_slope_total_defined() {
+        let points = [(1.0, 1.0), (2.0, 2.0), (3.0, 3.0)];
+        let nus = analysis::weighted_fit_nus(&points, &[1.0, 1.0, 1.0], &[5.0, f64::NAN, 5.0]);
+        assert!(
+            !nus.0.is_nan() && nus.1.is_nan() && nus.2.is_nan(),
+            "{nus:?}"
+        );
+        let fit = analysis::linear_regression("x", "y", &points).unwrap();
+        let load = Load {
+            symbol: "c",
+            u: 0.1,
+            nu: f64::INFINITY,
+            slope: 1.0,
+            intercept: 1.0,
+        };
+        let (_, totals) = line_factors(&fit, nus, &[load]);
+        assert!(!totals.nu_slope.unwrap().is_nan(), "{:?}", totals.nu_slope);
+        assert!(totals.nu_intercept.unwrap().is_nan());
+    }
+
+    #[test]
+    fn each_total_is_undefined_only_by_its_own_nus() {
+        let (inf, nan) = (f64::INFINITY, f64::NAN);
+        assert_eq!(undefined_nus((inf, 3.0, inf)), (false, false));
+        assert_eq!(undefined_nus((inf, nan, inf)), (false, true));
+        assert_eq!(undefined_nus((inf, inf, nan)), (false, true));
+        assert_eq!(undefined_nus((nan, inf, inf)), (true, false));
+        assert_eq!(undefined_nus((nan, nan, nan)), (true, true));
     }
 
     #[test]
