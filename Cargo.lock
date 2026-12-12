@@ -1399,7 +1399,7 @@ dependencies = [
 
 [[package]]
 name = "quantify"
-version = "0.9.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "argon2",
