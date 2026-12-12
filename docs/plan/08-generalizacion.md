@@ -308,10 +308,11 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     `POST /practices/{id}/regression` y `POST /practices/{id}/parts/{pid}/regression` (cuerpo
     `{"regression": {"weighted": bool} | null}`; fuera de `regresion_lineal` responde 400 solo al
     elegir ponderado en la práctica o un valor no nulo en la parte, mientras que `null` y
-    `weighted: false` solo borran la clave). Cambiar explícitamente el tipo de análisis de la práctica
-    o de una parte fuera de regresión lineal borra su opción; si una parte deja de ser la de la serie
-    por otra edición (reordenar, mover secciones, cambiar o borrar otra parte) la conserva y se
-    ignora hasta que vuelva. Con partes, el editor avisa en la práctica cuando la parte de la serie
+    `weighted: false` solo borran la clave). La opción de cada nivel solo se borra con un cambio
+    explícito de su propio tipo fuera de regresión lineal (`set_analysis_kind` en la práctica sin
+    partes, el tipo de la parte en la parte); cualquier otra edición (reordenar, mover secciones,
+    cambiar o borrar otra parte, el tipo espejado de la práctica con partes) la conserva, y el
+    motor y el resumen del borrador la ignoran mientras ese nivel no sea regresión lineal. Con partes, el editor avisa en la práctica cuando la parte de la serie
     tiene su propio ajuste. El motor (ISO/TS 28037 §6) pesa cada punto con
     `wᵢ = 1/u(yᵢ)²`, con la u propia del eje y (x exacta; una magnitud medida en los dos ejes entra
     entera en u(y)); `u(b) = 1/√Σw(x−x̄_w)²` y `u(a)` salen solo de los pesos, ν por

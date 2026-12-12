@@ -1297,11 +1297,7 @@ async fn save_regression(
     body: serde_json::Value,
 ) -> Result<Json<Health>, AppError> {
     require_manager(state, headers).await?;
-    let body: RegressionBody = serde_json::from_value(body).map_err(|_| {
-        AppError::bad_request(
-            "Cuerpo inválido: se esperaba {\"regression\": {\"weighted\": true|false} | null}.",
-        )
-    })?;
+    let body: RegressionBody = parse_body(body)?;
     let mut tx = crate::db::begin_write(&state.pool).await?;
     let def = practices::definition_in(&mut tx, id)
         .await?
@@ -1337,39 +1333,22 @@ async fn save_regression(
     Ok(Json(Health { status: "ok" }))
 }
 
-type JsonBody = Result<Json<serde_json::Value>, axum::extract::rejection::JsonRejection>;
-
-fn json_body(body: JsonBody) -> Result<serde_json::Value, AppError> {
-    use axum::extract::rejection::JsonRejection;
-    body.map(|Json(v)| v).map_err(|e| {
-        AppError::bad_request(match e {
-            JsonRejection::MissingJsonContentType(_) => {
-                "Cuerpo inválido: falta el encabezado Content-Type: application/json."
-            }
-            JsonRejection::JsonSyntaxError(_) | JsonRejection::JsonDataError(_) => {
-                "Cuerpo inválido: no es un JSON bien formado."
-            }
-            _ => "Cuerpo inválido: no se pudo leer el cuerpo de la solicitud.",
-        })
-    })
-}
-
 pub(super) async fn set_practice_regression(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    body: JsonBody,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
-    save_regression(&state, &headers, &id, None, json_body(body)?).await
+    save_regression(&state, &headers, &id, None, body).await
 }
 
 pub(super) async fn set_part_regression(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path((id, pid)): Path<(String, String)>,
-    body: JsonBody,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Health>, AppError> {
-    save_regression(&state, &headers, &id, Some(&pid), json_body(body)?).await
+    save_regression(&state, &headers, &id, Some(&pid), body).await
 }
 
 #[derive(Debug, Deserialize)]

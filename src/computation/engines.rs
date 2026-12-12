@@ -1999,10 +1999,13 @@ fn chi_squared_warning(chi_squared: f64, dof: u32, alpha: f64) -> Option<String>
     (chi_squared > limit).then(|| {
         format!(
             "Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = {}, ν = {dof}).",
-            if chi_squared.is_finite() {
-                format!("{chi_squared:.3}").replace('.', ",")
-            } else {
+            if !chi_squared.is_finite() {
                 "∞".to_string()
+            } else if chi_squared >= 1e4 {
+                format!("{chi_squared:.3e}").replace('.', ",")
+            } else {
+                let digits = 3 - chi_squared.log10().floor().clamp(0.0, 3.0) as usize;
+                format!("{chi_squared:.digits$}").replace('.', ",")
             }
         )
     })
@@ -3850,6 +3853,14 @@ mod tests {
             chi_squared_warning(f64::INFINITY, 2, 5.0).as_deref(),
             Some("Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = ∞, ν = 2).")
         );
+        let shown = |chi: f64| {
+            let w = chi_squared_warning(chi, 2, 5.0).unwrap();
+            w[w.find("χ² = ").unwrap() + "χ² = ".len()..w.find(", ν").unwrap()].to_string()
+        };
+        assert_eq!(shown(12.34567), "12,35");
+        assert_eq!(shown(123.4567), "123,5");
+        assert_eq!(shown(6543.21), "6543");
+        assert_eq!(shown(1.234567e7), "1,235e7");
     }
 
     #[test]

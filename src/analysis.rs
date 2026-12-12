@@ -354,8 +354,7 @@ pub fn weighted_linear_regression(
     finite.then_some((fit, (points.len() > 2).then_some(chi_squared)))
 }
 
-/// Grados de libertad (Welch–Satterthwaite) de la pendiente, de ȳ_w y de la ordenada del ajuste ponderado,
-/// dados u(yᵢ) y su ν por punto.
+/// ν de Welch–Satterthwaite de la pendiente, de ȳ_w y de la ordenada del ajuste ponderado.
 ///
 /// ```
 /// let puntos = [(0.0, 1.0), (1.0, 3.0), (2.0, 5.0)];

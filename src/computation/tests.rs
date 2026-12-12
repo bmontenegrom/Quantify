@@ -9123,4 +9123,32 @@ async fn leaving_the_linear_regression_clears_the_weighted_fit() {
         .await
         .unwrap();
     assert!(definition().await.parts[0].regression.is_none());
+
+    crate::practices::set_regression(&pool, "p1-partes", None, Some(&weighted(true)))
+        .await
+        .unwrap();
+    for (changed, kinds, practice) in [
+        (1, ["estadistico", "curva"], "curva"),
+        (1, ["estadistico", "estadistico"], "estadistico"),
+        (
+            0,
+            [crate::practices::REGRESSION_KIND, "estadistico"],
+            crate::practices::REGRESSION_KIND,
+        ),
+    ] {
+        let mut def = definition().await;
+        for (part, kind) in def.parts.iter_mut().zip(kinds) {
+            part.analysis_kind = Some(kind.into());
+        }
+        def.analysis_kind = Some(practice.into());
+        crate::practices::save_part_kinds(&pool, &def, &def.parts[changed].id.clone())
+            .await
+            .unwrap();
+    }
+    let def = definition().await;
+    assert_eq!(def.regression, Some(weighted(true)));
+    assert_eq!(
+        def.part_view(&def.parts[0]).regression,
+        Some(weighted(true))
+    );
 }

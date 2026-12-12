@@ -68,7 +68,9 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   compartidas y los datos de cátedra por punto no entran en los pesos ni en χ²: se suman a la U
   total como en el ajuste común; las barras de error del gráfico sí las incluyen. Una magnitud
   medida en los dos ejes entra entera en u(y). Si algún punto no tiene u(y) utilizable (falta, es
-  0 o no es finita) se usa el ajuste común con un aviso. Salir de regresión lineal borra la opción.
+  0 o no es finita) se usa el ajuste común con un aviso. La opción solo se borra al
+  cambiar a mano el tipo de análisis de ese nivel (la práctica sin partes, o la parte) fuera de
+  regresión lineal; cualquier otra edición la conserva y se ignora mientras no haya regresión.
 - Expresión del resultado por curso: cifras significativas de U (1, 2 o automático: 2 si empieza
   con 1 o 2) y notación (automática, decimal o científica); el valor se redondea a los decimales
   de U.
