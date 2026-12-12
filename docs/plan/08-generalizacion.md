@@ -306,8 +306,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     **Hecho:** `regression: {weighted}` en el `config_json` de la práctica y de cada parte (la
     parte hereda la de la práctica salvo que tenga la suya; cambio estructural, versiona), con
     `POST /practices/{id}/regression` y `POST /practices/{id}/parts/{pid}/regression` (cuerpo
-    `{"regression": {"weighted": bool} | null}`, 400 fuera de `regresion_lineal`); salir de
-    regresión lineal borra la opción. El motor (ISO/TS 28037 §6) pesa cada punto con
+    `{"regression": {"weighted": bool} | null}`, 400 fuera de `regresion_lineal`); cambiar el tipo de
+    análisis fuera de regresión lineal borra la opción, pero si una parte deja de ser la de la serie
+    por otra edición (reordenar, mover secciones) la conserva y se ignora hasta que vuelva. El motor (ISO/TS 28037 §6) pesa cada punto con
     `wᵢ = 1/u(yᵢ)²`, con la u propia del eje y (x exacta; una magnitud medida en los dos ejes entra
     entera en u(y)); `u(b) = 1/√Σw(x−x̄_w)²` y `u(a)` salen solo de los pesos, ν por
     Welch–Satterthwaite sobre las contribuciones de cada u(yᵢ) (∞ si todas son tipo B, también con 2

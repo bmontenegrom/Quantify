@@ -6698,7 +6698,7 @@ async fn a_published_weighted_regression_stays_with_the_submissions_made_under_i
 }
 
 #[tokio::test]
-async fn a_part_that_stops_being_the_series_loses_its_weighted_fit() {
+async fn a_part_keeps_its_weighted_fit_until_its_kind_changes_explicitly() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
     app.course_with_student(&teacher).await;
@@ -6754,7 +6754,7 @@ async fn a_part_that_stops_being_the_series_loses_its_weighted_fit() {
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
-    assert!(regression_of_a().await.is_null());
+    assert_eq!(regression_of_a().await, json!({ "weighted": true }));
 
     let (status, section) = app
         .post(
@@ -6805,5 +6805,119 @@ async fn a_part_that_stops_being_the_series_loses_its_weighted_fit() {
     for part in [None, Some(b.as_str()), None, Some(a.as_str())] {
         section_in(part).await;
     }
+    assert_eq!(regression_of_a().await, json!({ "weighted": true }));
+
+    section_in(Some(b.as_str())).await;
+    assert_eq!(regression_of_a().await, json!({ "weighted": true }));
+    let (status, body) = app
+        .post(
+            &format!("/practices/fluidos-1/parts/{a}/analysis-kind"),
+            &teacher,
+            json!({ "analysis_kind": "estadistico" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert!(regression_of_a().await.is_null());
+}
+
+#[tokio::test]
+async fn a_new_draft_part_is_not_reported_as_a_regression_change() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let new_part = |title: &'static str| {
+        let (app, teacher) = (&app, &teacher);
+        async move {
+            let (status, part) = app
+                .post(
+                    "/practices/fluidos-1/parts",
+                    teacher,
+                    json!({ "title": title }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{part}");
+            part["id"].as_str().unwrap().to_string()
+        }
+    };
+    let a = new_part("A").await;
+    let (status, section) = app
+        .post(
+            "/practices/fluidos-1/sections",
+            &teacher,
+            json!({ "title": "Serie" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{section}");
+    let section = section["id"].as_str().unwrap().to_string();
+    let (_, def) = app
+        .get("/practices/fluidos-1/definition", Some(&teacher))
+        .await;
+    for q in def["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["per_point"] == true && q["is_given"] == false)
+    {
+        let (status, body) = app
+            .post(
+                &format!(
+                    "/practices/fluidos-1/quantities/{}/section",
+                    q["id"].as_str().unwrap()
+                ),
+                &teacher,
+                json!({ "section_id": section }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let section_in = |part: &str| {
+        let (app, teacher) = (&app, &teacher);
+        let (uri, part) = (
+            format!("/practices/fluidos-1/sections/{section}"),
+            part.to_string(),
+        );
+        async move {
+            let (status, body) = app
+                .post(&uri, teacher, json!({ "title": "Serie", "part_id": part }))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    };
+    section_in(&a).await;
+    let (status, body) = app
+        .post(
+            &format!("/practices/fluidos-1/parts/{a}/regression"),
+            &teacher,
+            json!({ "regression": { "weighted": true } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, draft) = app
+        .get("/practices/fluidos-1/draft-changes", Some(&teacher))
+        .await;
+    let (status, body) = app
+        .post(
+            "/practices/fluidos-1/versions",
+            &teacher,
+            json!({ "expected_fingerprint": draft["fingerprint"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let b = new_part("B").await;
+    section_in(&b).await;
+    let (_, draft) = app
+        .get("/practices/fluidos-1/draft-changes", Some(&teacher))
+        .await;
+    let changes = draft["changes"].as_array().unwrap();
+    assert!(
+        changes.iter().any(|c| c == "Se agrega la parte B"),
+        "{draft}"
+    );
+    assert!(
+        !changes
+            .iter()
+            .any(|c| c.as_str().unwrap().starts_with("Cambia la regresión")),
+        "{draft}"
+    );
 }

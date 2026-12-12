@@ -1909,6 +1909,7 @@ fn y_point_us(
         .map(|(it, tree)| (it.symbol.as_str(), tree))
         .collect();
     let on_y = dependencies(&axes.axis_trees[1], &formulas).1;
+    let measured_on_y = per_point.iter().any(|q| on_y.contains(&q.symbol.as_str()));
     let point_us = used_point_us(
         &per_point,
         |s| on_y.contains(&s),
@@ -1951,6 +1952,10 @@ fn y_point_us(
                     "en el punto {} la fórmula del eje y no es derivable",
                     i + 1
                 )))
+            } else if u == 0.0 && !measured_on_y {
+                Err(weighted_fallback(
+                    "la incertidumbre de y viene solo de datos de cátedra o magnitudes compartidas, que no entran en los pesos",
+                ))
             } else if u == 0.0 {
                 Err(weighted_fallback(&format!(
                     "en el punto {} la incertidumbre de y vale 0 (sin instrumento, réplicas iguales o la fórmula del eje y no cambia ahí)",

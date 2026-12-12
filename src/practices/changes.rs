@@ -187,6 +187,11 @@ fn regression_changes(published: &PracticeDefinition, draft: &PracticeDefinition
     regression_views(draft)
         .into_iter()
         .filter_map(|(part, weighted)| {
+            if part.is_some_and(|p| {
+                !published.parts.is_empty() && published.parts.iter().all(|q| q.id != p.id)
+            }) {
+                return None;
+            }
             let old = before
                 .iter()
                 .find(|(p, _)| p.map(|p| &p.id) == part.map(|p| &p.id))

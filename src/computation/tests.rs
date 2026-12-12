@@ -8451,7 +8451,7 @@ fn weighted_regression_with_y_from_a_given_quantity_only_falls_back_to_the_plain
         a,
         &[5.0, 6.0, 7.0, 8.0],
         "h",
-        "No se pudo hacer el ajuste ponderado: en el punto 1 la incertidumbre de y vale 0 (sin instrumento, réplicas iguales o la fórmula del eje y no cambia ahí). Se muestra el ajuste común.",
+        "No se pudo hacer el ajuste ponderado: la incertidumbre de y viene solo de datos de cátedra o magnitudes compartidas, que no entran en los pesos. Se muestra el ajuste común.",
     );
 }
 
@@ -8842,10 +8842,7 @@ fn changing_the_regression_is_a_structural_change() {
         ],
         ..Default::default()
     };
-    assert_eq!(
-        regression_line(compare(published, draft(None)).changes),
-        ["Cambia la regresión de la parte B (ponderada → común)"]
-    );
+    assert!(regression_line(compare(published, draft(None)).changes).is_empty());
     let published_common = crate::practices::PracticeDefinition {
         analysis_kind: Some(REGRESSION_KIND.into()),
         regression: Some(weighted(true)),
@@ -8854,10 +8851,7 @@ fn changing_the_regression_is_a_structural_change() {
     };
     let mut reverse = draft(Some(weighted(true)));
     reverse.parts[1].regression = Some(weighted(false));
-    assert_eq!(
-        regression_line(compare(published_common, reverse).changes),
-        ["Cambia la regresión de la parte B (común → ponderada)"]
-    );
+    assert!(regression_line(compare(published_common, reverse).changes).is_empty());
     let published = crate::practices::PracticeDefinition {
         analysis_kind: Some(REGRESSION_KIND.into()),
         parts: vec![part("A", Some(REGRESSION_KIND), Some(weighted(true)))],
