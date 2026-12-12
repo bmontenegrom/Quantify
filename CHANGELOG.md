@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.0.0](https://github.com/bmontenegrom/Quantify/compare/v0.9.1...v1.0.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **grupos:** de mesas a subgrupos ([#196](https://github.com/bmontenegrom/Quantify/issues/196))
+
+### Funcionalidades
+
+* **comparacion:** pruebas de compatibilidad ([#211](https://github.com/bmontenegrom/Quantify/issues/211)) ([73aa7b1](https://github.com/bmontenegrom/Quantify/commit/73aa7b117055ecdc9b2c61ada44bba885c0e8b90))
+* **comparacion:** valor de referencia por subgrupo ([#212](https://github.com/bmontenegrom/Quantify/issues/212)) ([fc86edf](https://github.com/bmontenegrom/Quantify/commit/fc86edf5fddeaa70057b328dfe6764018e3ea0ab))
+* **cursos:** archivar y reactivar curso ([#205](https://github.com/bmontenegrom/Quantify/issues/205)) ([032d883](https://github.com/bmontenegrom/Quantify/commit/032d883381a46549da27339c48dfdca226e26f28))
+* **cursos:** dar de baja a un alumno del curso ([#204](https://github.com/bmontenegrom/Quantify/issues/204)) ([41bc882](https://github.com/bmontenegrom/Quantify/commit/41bc882bef097c63dde1c240918decbb2b931358))
+* **cursos:** duplicar curso ([#206](https://github.com/bmontenegrom/Quantify/issues/206)) ([cf028b7](https://github.com/bmontenegrom/Quantify/commit/cf028b7856b63bbf6c809d95641d813c5ac0ab15))
+* **entregas:** mover informes de grupo o subgrupo ([#200](https://github.com/bmontenegrom/Quantify/issues/200)) ([88792c7](https://github.com/bmontenegrom/Quantify/commit/88792c748e5518965693f7fd918498f7708abae5))
+* **grupos:** asignación de estudiantes a subgrupos ([#199](https://github.com/bmontenegrom/Quantify/issues/199)) ([4ea9871](https://github.com/bmontenegrom/Quantify/commit/4ea98716d35e7c1df2c7021f8c7b751426128456))
+* **grupos:** nombre opcional del subgrupo ([#198](https://github.com/bmontenegrom/Quantify/issues/198)) ([bf8897d](https://github.com/bmontenegrom/Quantify/commit/bf8897d33aef0a34225d155fa0e4820c495f5bef))
+* **incertidumbres:** grados de libertad efectivos ([#209](https://github.com/bmontenegrom/Quantify/issues/209)) ([97cb27e](https://github.com/bmontenegrom/Quantify/commit/97cb27e6946f70857b198fa4444e0062f26c334f))
+* **incertidumbres:** k configurable por práctica ([#208](https://github.com/bmontenegrom/Quantify/issues/208)) ([c4b5b2f](https://github.com/bmontenegrom/Quantify/commit/c4b5b2f93111b0e6bde9306db06455665eccad51))
+* **incertidumbres:** t de Student ([#210](https://github.com/bmontenegrom/Quantify/issues/210)) ([51800ad](https://github.com/bmontenegrom/Quantify/commit/51800ad7f3945495e38a138fb53208cea22d89f6))
+* **institutos:** cursos agrupados por instituto o cátedra ([#201](https://github.com/bmontenegrom/Quantify/issues/201)) ([f165994](https://github.com/bmontenegrom/Quantify/commit/f1659948cee7636bd0b109a0f79f087a01084a73))
+* **regresion:** regresión ponderada ([#213](https://github.com/bmontenegrom/Quantify/issues/213)) ([81c42fd](https://github.com/bmontenegrom/Quantify/commit/81c42fd0ecd559d833e668ce4de10bba2fbc02c4))
+* **resultados:** expresión del resultado por curso ([#207](https://github.com/bmontenegrom/Quantify/issues/207)) ([fefb155](https://github.com/bmontenegrom/Quantify/commit/fefb155692ed16fd47938da020c6953b1d13dea6))
+* **usuarios:** importar inscriptos desde el ODS de bedelía ([#202](https://github.com/bmontenegrom/Quantify/issues/202)) ([b4c3a85](https://github.com/bmontenegrom/Quantify/commit/b4c3a855fa3bb6b39f780116924ae29583167428))
+* **usuarios:** personal docente por curso con administración por curso ([#195](https://github.com/bmontenegrom/Quantify/issues/195)) ([f1bf219](https://github.com/bmontenegrom/Quantify/commit/f1bf21928d44844acee6526fc63a805a9ee40f7b))
+
+
+### Correcciones
+
+* **practicas:** el estudiante solo ve prácticas de sus cursos ([#203](https://github.com/bmontenegrom/Quantify/issues/203)) ([70704c3](https://github.com/bmontenegrom/Quantify/commit/70704c31af7d975178c07e9affdf24cf3454f5a0))
+* U de la regresión y grupo por defecto ([#194](https://github.com/bmontenegrom/Quantify/issues/194)) ([b34ff2f](https://github.com/bmontenegrom/Quantify/commit/b34ff2f60946e8078b49a4d594335f4dde7cf2b8))
+
+
+### Refactors
+
+* **grupos:** de mesas a subgrupos ([#196](https://github.com/bmontenegrom/Quantify/issues/196)) ([89b6a90](https://github.com/bmontenegrom/Quantify/commit/89b6a9087f49ab43327b8ab20341279741130b6b))
+
 ## [0.9.1](https://github.com/bmontenegrom/Quantify/compare/v0.9.0...v0.9.1) (2026-12-01)
 
 
