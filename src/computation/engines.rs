@@ -1902,19 +1902,14 @@ fn y_point_us(
         .iter()
         .map(|(it, tree)| (it.symbol.as_str(), tree))
         .collect();
-    let on_x = dependencies(&axes.axis_trees[0], &formulas).1;
     let on_y = dependencies(&axes.axis_trees[1], &formulas).1;
-    let mut causes = Vec::new();
-    let mut point_us = used_point_us(
+    let point_us = used_point_us(
         &per_point,
         |s| on_y.contains(&s),
         by_quantity,
         scales,
-        &mut causes,
+        &mut ignored,
     );
-    for (_, us) in point_us.iter_mut().filter(|(s, _)| on_x.contains(s)) {
-        us.fill((0.0, 0.0, f64::INFINITY));
-    }
     let no_shared = Us::new();
     let run = RunCtx {
         means: Some(means),
@@ -1956,14 +1951,10 @@ fn y_point_us(
                     i + 1
                 )))
             } else {
-                Err(format!(
-                    "{}{}",
-                    weighted_fallback(&format!(
-                        "el punto {} no tiene incertidumbre de y",
-                        i + 1
-                    )),
-                    causes.iter().map(|c| format!(" {c}")).collect::<String>()
-                ))
+                Err(weighted_fallback(&format!(
+                    "el punto {} no tiene incertidumbre de y",
+                    i + 1
+                )))
             }
         })
         .collect::<Result<Vec<_>, String>>()?;

@@ -1338,7 +1338,10 @@ fn json_body(body: JsonBody) -> Result<serde_json::Value, AppError> {
             JsonRejection::MissingJsonContentType(_) => {
                 "Cuerpo inválido: falta el encabezado Content-Type: application/json."
             }
-            _ => "Cuerpo inválido: no es un JSON bien formado.",
+            JsonRejection::JsonSyntaxError(_) | JsonRejection::JsonDataError(_) => {
+                "Cuerpo inválido: no es un JSON bien formado."
+            }
+            _ => "Cuerpo inválido: no se pudo leer el cuerpo de la solicitud.",
         })
     })
 }

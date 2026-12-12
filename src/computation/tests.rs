@@ -8421,11 +8421,18 @@ fn weighted_regression_needs_u_of_y_in_every_point() {
         5.0,
     )
     .unwrap();
+    let cause = "\"py\" (py): la escala tiene un modelo de incertidumbre desconocido: raro; los resultados que la usan quedan sin incertidumbre.";
+    assert_eq!(
+        a.warnings.iter().filter(|w| w.contains(cause)).count(),
+        1,
+        "{:?}",
+        a.warnings
+    );
     assert_plain_fallback(
         a,
         &[2.0, 4.0, 6.0],
         "py",
-        "No se pudo hacer el ajuste ponderado: el punto 1 no tiene incertidumbre de y. Se muestra el ajuste común. \"py\" (py): la escala tiene un modelo de incertidumbre desconocido: raro; los resultados que la usan quedan sin incertidumbre.",
+        "No se pudo hacer el ajuste ponderado: el punto 1 no tiene incertidumbre de y. Se muestra el ajuste común.",
     );
 }
 
@@ -8970,18 +8977,20 @@ fn weighted_regression_weighs_only_with_u_of_py_and_keeps_the_given_quantity_as_
 }
 
 #[test]
-fn weighted_regression_treats_what_the_x_axis_uses_as_exact() {
-    let (h, v) = ([1.0, 2.0, 3.0, 4.0], [3.0, 4.5, 5.4, 6.1]);
+fn weighted_regression_takes_the_full_u_of_a_quantity_on_both_axes() {
+    let (i, v) = ([1.0, 2.0, 3.0, 4.0], [3.0, 4.5, 5.4, 6.1]);
     let a = weighted_with(
-        vec![instrumented("h", &h), instrumented("v", &v)],
+        vec![instrumented("I", &i), instrumented("V", &v)],
         &[],
-        "h",
-        "v*v/h",
+        "I",
+        "V/I",
     );
     let reg = a.regression.as_ref().unwrap();
     assert!(reg.weighted, "{:?}", a.warnings);
-    let points: Vec<(f64, f64)> = (0..4).map(|i| (h[i], v[i] * v[i] / h[i])).collect();
-    let u_y: Vec<f64> = (0..4).map(|i| 2.0 * v[i] / h[i] * u_a(v[i])).collect();
+    let points: Vec<(f64, f64)> = (0..4).map(|k| (i[k], v[k] / i[k])).collect();
+    let u_y: Vec<f64> = (0..4)
+        .map(|k| (u_a(v[k]) / i[k]).hypot(v[k] / (i[k] * i[k]) * u_a(i[k])))
+        .collect();
     let (fit, _) = crate::analysis::weighted_linear_regression("x", "y", &points, &u_y).unwrap();
     assert!(close(reg.slope, fit.slope, 1e-12));
     assert!(close(reg.u_slope, fit.u_slope, 1e-12));
@@ -9026,4 +9035,53 @@ fn weighted_regression_warns_when_a_weight_comes_from_a_kink() {
         "{:?}",
         a.warnings
     );
+}
+
+#[tokio::test]
+async fn leaving_the_linear_regression_clears_the_weighted_fit() {
+    let (pool, _dir) = setup().await;
+    crate::practices::set_regression(&pool, "fluidos-1", None, Some(&weighted(true)))
+        .await
+        .unwrap();
+    for kind in ["curva", crate::practices::REGRESSION_KIND] {
+        crate::practices::set_analysis_kind(&pool, "fluidos-1", kind)
+            .await
+            .unwrap();
+    }
+    let def = crate::practices::definition(&pool, "fluidos-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(def.regression.is_none());
+
+    p1_partes(&pool).await;
+    let definition = || async {
+        crate::practices::definition(&pool, "p1-partes")
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let with_kind = |mut def: crate::practices::PracticeDefinition, kind: &str| {
+        def.parts[0].analysis_kind = Some(kind.into());
+        def.analysis_kind = Some(kind.into());
+        def
+    };
+    let def = with_kind(definition().await, crate::practices::REGRESSION_KIND);
+    crate::practices::save_part_kinds(&pool, &def)
+        .await
+        .unwrap();
+    let part = def.parts[0].id.clone();
+    crate::practices::set_regression(&pool, "p1-partes", Some(&part), Some(&weighted(true)))
+        .await
+        .unwrap();
+    assert_eq!(definition().await.parts[0].regression, Some(weighted(true)));
+    let def = with_kind(definition().await, "estadistico");
+    crate::practices::save_part_kinds(&pool, &def)
+        .await
+        .unwrap();
+    let def = with_kind(definition().await, crate::practices::REGRESSION_KIND);
+    crate::practices::save_part_kinds(&pool, &def)
+        .await
+        .unwrap();
+    assert!(definition().await.parts[0].regression.is_none());
 }

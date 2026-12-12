@@ -892,11 +892,16 @@ pub async fn set_analysis_kind(
     practice_id: &str,
     kind: &str,
 ) -> anyhow::Result<bool> {
-    let result = sqlx::query("UPDATE practices SET analysis_kind = ?2 WHERE id = ?1")
-        .bind(practice_id)
-        .bind(kind)
-        .execute(pool)
-        .await?;
+    let result = sqlx::query(
+        "UPDATE practices SET analysis_kind = ?2, config_json = CASE WHEN ?2 <> ?3 \
+         AND json_valid(config_json) THEN json_remove(config_json, '$.regression') \
+         ELSE config_json END WHERE id = ?1",
+    )
+    .bind(practice_id)
+    .bind(kind)
+    .bind(super::REGRESSION_KIND)
+    .execute(pool)
+    .await?;
     Ok(result.rows_affected() > 0)
 }
 
