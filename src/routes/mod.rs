@@ -20,11 +20,13 @@ type SharedState = Arc<AppState>;
 
 mod auth;
 mod courses;
+mod files;
 mod instruments;
 mod practice_admin;
 mod submissions;
 use auth::*;
 use courses::*;
+use files::*;
 use instruments::*;
 use practice_admin::*;
 use submissions::*;
@@ -191,6 +193,19 @@ pub fn api_router(state: SharedState) -> Router {
         .route("/practices/{id}/draft-changes", get(practice_draft_changes))
         .route("/practices/{id}/analyze-preview", post(analyze_preview))
         .route("/practices/{id}/live-values", post(live_values))
+        .route(
+            "/practices/{id}/files",
+            post(upload_practice_file)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::files::MAX_FILE_SIZE + 64 * 1024,
+                ))
+                .get(list_practice_files),
+        )
+        .route(
+            "/practices/{id}/files/{fid}",
+            axum::routing::delete(delete_practice_file),
+        )
+        .route("/files/{id}", get(download_file))
         .merge(practice_edit_routes(state.clone()))
         .route(
             "/instruments",

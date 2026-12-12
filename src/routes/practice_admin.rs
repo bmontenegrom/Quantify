@@ -887,7 +887,10 @@ pub(super) async fn delete_practice(
 ) -> Result<Json<Health>, AppError> {
     require_manager(&state, &headers).await?;
     match practices::delete_practice(&state.pool, &id).await? {
-        practices::DeletePractice::Deleted => Ok(Json(Health { status: "ok" })),
+        practices::DeletePractice::Deleted => {
+            crate::files::delete_owned(&state.pool, &state.upload_dir, "practice", &id).await?;
+            Ok(Json(Health { status: "ok" }))
+        }
         practices::DeletePractice::NotFound => Err(AppError::not_found("practica no encontrada")),
         practices::DeletePractice::NotDraft => Err(AppError::bad_request(
             "Solo se puede eliminar un borrador; una practica publicada se archiva.",
@@ -998,7 +1001,7 @@ async fn published_definition(
         .ok_or_else(|| AppError::not_found("practica no encontrada"))
 }
 
-async fn ensure_student_can_see(
+pub(super) async fn ensure_student_can_see(
     state: &SharedState,
     user: &db::AuthUser,
     practice_id: &str,
