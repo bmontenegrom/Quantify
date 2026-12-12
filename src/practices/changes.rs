@@ -137,12 +137,67 @@ fn with_effective_k(definition: &PracticeDefinition) -> PracticeDefinition {
         (definition.alpha() != super::DEFAULT_ALPHA).then(|| super::Compatibility {
             alpha: definition.alpha(),
         });
+    let weighted = |r: &Option<super::RegressionConfig>| {
+        r.as_ref()
+            .is_some_and(|r| r.weighted)
+            .then_some(super::RegressionConfig { weighted: true })
+    };
+    let regression = super::REGRESSION_KIND;
+    normal.regression = weighted(&definition.regression).filter(|_| {
+        definition.parts.is_empty() && definition.analysis_kind.as_deref() == Some(regression)
+    });
     for (part, original) in normal.parts.iter_mut().zip(&definition.parts) {
         part.expansion = definition
             .part_has_content(original)
             .then(|| definition.part_view(original).coverage().into());
+        part.regression = weighted(&definition.part_view(original).regression)
+            .filter(|_| definition.part_kind(original) == regression);
     }
     normal
+}
+
+fn weighted(regression: &Option<super::RegressionConfig>) -> bool {
+    regression.as_ref().is_some_and(|r| r.weighted)
+}
+
+fn regression_views(def: &PracticeDefinition) -> Vec<(Option<&super::PracticePart>, bool)> {
+    if def.parts.is_empty() {
+        let regression = def.analysis_kind.as_deref() == Some(super::REGRESSION_KIND);
+        return regression
+            .then_some((None, weighted(&def.regression)))
+            .into_iter()
+            .collect();
+    }
+    def.parts
+        .iter()
+        .filter(|p| def.part_kind(p) == super::REGRESSION_KIND)
+        .map(|p| (Some(p), weighted(&def.part_view(p).regression)))
+        .collect()
+}
+
+fn regression_changes(published: &PracticeDefinition, draft: &PracticeDefinition) -> Vec<String> {
+    if published.analysis_kind != draft.analysis_kind {
+        return Vec::new();
+    }
+    let label = |weighted: bool| if weighted { "ponderada" } else { "común" };
+    let before = regression_views(published);
+    let unmatched = before
+        .first()
+        .map_or(weighted(&published.regression), |(_, w)| *w);
+    regression_views(draft)
+        .into_iter()
+        .filter_map(|(part, weighted)| {
+            let old = before
+                .iter()
+                .find(|(p, _)| p.map(|p| &p.id) == part.map(|p| &p.id))
+                .map_or(unmatched, |(_, w)| *w);
+            let change = format!("({} → {})", label(old), label(weighted));
+            (old != weighted).then(|| match part {
+                Some(p) => format!("Cambia la regresión de la parte {} {change}", p.title),
+                None => format!("Cambia la regresión {change}"),
+            })
+        })
+        .collect()
 }
 
 fn has_content(view: &PracticeDefinition) -> bool {
@@ -310,11 +365,13 @@ fn list_changes(
         changes.push("Cambian las determinaciones".to_string());
     }
     changes.extend(k_changes(original, [published, draft]));
+    changes.extend(regression_changes(original[0], original[1]));
     let without_k = |parts: &[super::PracticePart]| -> Vec<super::PracticePart> {
         parts
             .iter()
             .map(|p| super::PracticePart {
                 expansion: None,
+                regression: None,
                 ..p.clone()
             })
             .collect()

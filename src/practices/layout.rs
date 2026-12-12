@@ -27,6 +27,7 @@ pub async fn parts_for(
             PracticePart {
                 determinations: config.determinations,
                 expansion: config.expansion,
+                regression: config.regression,
                 ..row.part
             }
         })
@@ -106,15 +107,17 @@ pub async fn create_part(
         effective_kind: "estadistico".into(),
         determinations: None,
         expansion: None,
+        regression: None,
     })
 }
 
 pub async fn save_part_kinds(
     pool: &SqlitePool,
     definition: &super::PracticeDefinition,
+    changed_part: &str,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
-    write_kinds(&mut tx, definition).await?;
+    write_kinds(&mut tx, definition, Some(changed_part)).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -134,7 +137,7 @@ pub async fn delete_part_saving_kinds(
     if deleted == 0 {
         return Ok(false);
     }
-    write_kinds(&mut tx, after).await?;
+    write_kinds(&mut tx, after, None).await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -142,14 +145,19 @@ pub async fn delete_part_saving_kinds(
 async fn write_kinds(
     conn: &mut sqlx::SqliteConnection,
     definition: &super::PracticeDefinition,
+    changed_part: Option<&str>,
 ) -> anyhow::Result<()> {
+    let regression = |kind: &str| kind == super::REGRESSION_KIND;
     for part in &definition.parts {
         sqlx::query(
-            "UPDATE practice_parts SET analysis_kind = ?1 WHERE id = ?2 AND practice_id = ?3",
+            "UPDATE practice_parts SET analysis_kind = ?1, config_json = CASE WHEN NOT ?4 \
+             AND json_valid(config_json) THEN json_remove(config_json, '$.regression') \
+             ELSE config_json END WHERE id = ?2 AND practice_id = ?3",
         )
         .bind(&part.analysis_kind)
         .bind(&part.id)
         .bind(&definition.practice_id)
+        .bind(changed_part != Some(part.id.as_str()) || regression(definition.part_kind(part)))
         .execute(&mut *conn)
         .await?;
     }
@@ -181,7 +189,7 @@ pub async fn update_part(
 }
 
 async fn belongs(
-    pool: &SqlitePool,
+    pool: impl sqlx::SqliteExecutor<'_>,
     table: &str,
     id: &str,
     practice_id: &str,
@@ -197,7 +205,7 @@ async fn belongs(
 }
 
 async fn part_belongs(
-    pool: &SqlitePool,
+    pool: impl sqlx::SqliteExecutor<'_>,
     practice_id: &str,
     part_id: Option<&str>,
 ) -> anyhow::Result<bool> {

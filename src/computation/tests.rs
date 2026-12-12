@@ -236,6 +236,7 @@ fn check_student_result_symbols_accepts_finals_and_per_run() {
         determinations: None,
         expansion: None,
         compatibility: None,
+        regression: None,
     };
     let sr = |symbol: &str| db::StudentResultInput {
         symbol: symbol.into(),
@@ -8266,4 +8267,888 @@ async fn the_compatibility_ignores_the_u_of_what_has_no_uncertainty() {
         .await
         .unwrap();
     assert!(none.compatibility.is_empty(), "{:?}", none.compatibility);
+}
+
+fn weighted_reg(
+    ys: &[f64],
+    with_instrument: bool,
+    extra: Option<(PracticeQuantity, MeasurementInput)>,
+    y_formula: &str,
+) -> anyhow::Result<FormAnalysis> {
+    let xs: Vec<f64> = (1..=ys.len()).map(|i| i as f64).collect();
+    let mut quantities = vec![
+        quantity("px"),
+        PracticeQuantity {
+            unit: "A".into(),
+            ..quantity("py")
+        },
+    ];
+    let mut measurements = vec![
+        measurement("px", &xs),
+        MeasurementInput {
+            instrument_id: with_instrument.then(|| "i1".into()),
+            scale_id: with_instrument.then(|| "s1".into()),
+            ..measurement("py", ys)
+        },
+    ];
+    if let Some((q, m)) = extra {
+        quantities.push(q);
+        measurements.push(m);
+    }
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), fab_scale())].into();
+    compute_regresion_weighted(
+        &quantities,
+        &[],
+        &[],
+        &[],
+        &[],
+        &scales,
+        "px",
+        y_formula,
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+        true,
+        5.0,
+    )
+}
+
+fn weighted_u_y(ys: &[f64]) -> Vec<f64> {
+    ys.iter()
+        .map(|&y| type_b_in(&fab_scale(), "A", y).0)
+        .collect()
+}
+
+#[test]
+fn weighted_regression_uses_instrument_u_as_weights() {
+    let ys = [2.0, 40.0, 61.0, 79.0];
+    let a = weighted_reg(&ys, true, None, "py").unwrap();
+    let reg = a.regression.as_ref().unwrap();
+    let points: Vec<(f64, f64)> = ys
+        .iter()
+        .enumerate()
+        .map(|(i, &y)| (i as f64 + 1.0, y))
+        .collect();
+    let (fit, chi2) =
+        crate::analysis::weighted_linear_regression("x", "y", &points, &weighted_u_y(&ys)).unwrap();
+    assert!(close(reg.slope, fit.slope, 1e-12));
+    assert!(close(reg.u_slope, fit.u_slope, 1e-12));
+    assert!(reg.weighted);
+    assert_eq!(reg.chi_squared, chi2);
+    assert_eq!(reg.chi_squared_dof, Some(2));
+    assert!(reg.nu_slope.is_infinite());
+    let json = serde_json::to_value(reg).unwrap();
+    assert!(json["nu_slope"].is_null());
+    assert_eq!(json["weighted"], true);
+    assert_eq!(json["chi_squared_dof"], 2);
+}
+
+#[test]
+fn weighted_regression_with_two_points_has_no_chi_squared() {
+    let a = weighted_reg(&[2.0, 40.0], true, None, "py").unwrap();
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted && reg.chi_squared.is_none() && reg.chi_squared_dof.is_none());
+    assert!(
+        a.warnings.iter().all(|w| !w.contains("χ²")),
+        "{:?}",
+        a.warnings
+    );
+}
+
+#[test]
+fn weighted_regression_warns_when_points_scatter_beyond_their_u() {
+    let a = weighted_reg(&[10.0, 90.0, 20.0, 80.0, 5.0], true, None, "py").unwrap();
+    assert!(
+        a.warnings.iter().any(|w| w.starts_with(
+            "Los puntos se apartan de la recta más de lo que explican sus incertidumbres (χ² = "
+        ) && w.ends_with(", ν = 3).")),
+        "{:?}",
+        a.warnings
+    );
+}
+
+fn assert_plain_fallback(a: FormAnalysis, ys: &[f64], y_formula: &str, warning: &str) {
+    let reg = a.regression.as_ref().unwrap();
+    let points: Vec<(f64, f64)> = reg.points.clone();
+    let fit = crate::analysis::linear_regression("x", "y", &points).unwrap();
+    assert_eq!(points.len(), ys.len(), "{y_formula}");
+    assert!(!reg.weighted && reg.chi_squared.is_none() && reg.chi_squared_dof.is_none());
+    assert_eq!((reg.slope, reg.u_slope), (fit.slope, fit.u_slope));
+    assert!(a.warnings.iter().any(|w| w == warning), "{:?}", a.warnings);
+    let json = serde_json::to_value(reg).unwrap();
+    assert!(json.get("weighted").is_none());
+}
+
+#[test]
+fn weighted_regression_falls_back_to_the_plain_fit_on_zero_u_of_y() {
+    let ys = [2.0, 40.0, 61.0];
+    let a = weighted_reg(&ys, false, None, "py").unwrap();
+    assert_plain_fallback(
+        a,
+        &ys,
+        "py",
+        "No se pudo hacer el ajuste ponderado: en el punto 1 la incertidumbre de y vale 0 (sin instrumento, réplicas iguales o la fórmula del eje y no cambia ahí). Se muestra el ajuste común.",
+    );
+}
+
+#[test]
+fn weighted_regression_needs_u_of_y_in_every_point() {
+    let quantities = vec![quantity("px"), quantity("py")];
+    let measurements = vec![
+        measurement("px", &[1.0, 2.0, 3.0]),
+        MeasurementInput {
+            instrument_id: Some("i1".into()),
+            scale_id: Some("s1".into()),
+            ..measurement("py", &[2.0, 4.0, 6.0])
+        },
+    ];
+    let bad = InstrumentScale {
+        b_model: "raro".into(),
+        ..fab_scale()
+    };
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), bad)].into();
+    let a = compute_regresion_weighted(
+        &quantities,
+        &[],
+        &[],
+        &[],
+        &[],
+        &scales,
+        "px",
+        "py",
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+        true,
+        5.0,
+    )
+    .unwrap();
+    let cause = "\"py\" (py): la escala tiene un modelo de incertidumbre desconocido: raro; los resultados que la usan quedan sin incertidumbre.";
+    assert_eq!(
+        a.warnings.iter().filter(|w| w.contains(cause)).count(),
+        1,
+        "{:?}",
+        a.warnings
+    );
+    assert_plain_fallback(
+        a,
+        &[2.0, 4.0, 6.0],
+        "py",
+        "No se pudo hacer el ajuste ponderado: el punto 1 no tiene incertidumbre de y. Se muestra el ajuste común.",
+    );
+}
+
+#[test]
+fn weighted_regression_with_y_from_a_given_quantity_only_falls_back_to_the_plain_fit() {
+    let a = weighted_with(
+        vec![
+            (quantity("px"), measurement("px", &[1.0, 2.0, 3.0, 4.0])),
+            given_per_point("h", &[5.0, 6.0, 7.0, 8.0], Some(3.0)),
+        ],
+        &[],
+        "px",
+        "h",
+    );
+    assert_plain_fallback(
+        a,
+        &[5.0, 6.0, 7.0, 8.0],
+        "h",
+        "No se pudo hacer el ajuste ponderado: la incertidumbre de y viene solo de datos de cátedra o magnitudes compartidas, que no entran en los pesos. Se muestra el ajuste común.",
+    );
+}
+
+#[test]
+fn weighted_regression_keeps_a_per_point_given_quantity_of_the_x_axis_as_shared() {
+    let ys = [2.0, 40.0, 61.0, 79.0];
+    let a = compute_regresion_weighted(
+        &[
+            quantity("px"),
+            PracticeQuantity {
+                unit: "A".into(),
+                ..quantity("py")
+            },
+            PracticeQuantity {
+                is_given: true,
+                given_k: 2.0,
+                ..quantity("g")
+            },
+        ],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[("s1".to_string(), fab_scale())].into(),
+        "px*g",
+        "py",
+        &[
+            measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+            MeasurementInput {
+                instrument_id: Some("i1".into()),
+                scale_id: Some("s1".into()),
+                ..measurement("py", &ys)
+            },
+            MeasurementInput {
+                given_u: Some(0.2),
+                ..measurement("g", &[1.0, 1.0, 1.0, 1.0])
+            },
+        ],
+        crate::uncertainty::DEFAULT_K,
+        true,
+        5.0,
+    )
+    .unwrap();
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted, "{:?}", a.warnings);
+    assert_eq!(reg.shared, vec!["g".to_string()]);
+    let points: Vec<(f64, f64)> = reg.points.clone();
+    let (fit, _) =
+        crate::analysis::weighted_linear_regression("x", "y", &points, &weighted_u_y(&ys)).unwrap();
+    assert!(close(reg.u_slope, fit.u_slope, 1e-12));
+    assert!(reg.u_slope_total.unwrap() > reg.u_slope * 1.01);
+}
+
+#[test]
+fn weighted_regression_shared_quantity_moves_the_line_with_the_weighted_sensitivity() {
+    let mut c = quantity("c");
+    c.per_point = false;
+    let c_values = [2.0, 2.1, 1.9];
+    let ys = [2.0, 40.0, 61.0, 79.0];
+    let a = weighted_reg(
+        &ys,
+        true,
+        Some((c, measurement("c", &c_values))),
+        "py + c*px*px",
+    )
+    .unwrap();
+    let reg = a.regression.as_ref().unwrap();
+    assert_eq!(reg.shared, vec!["c".to_string()]);
+    let points: Vec<(f64, f64)> = reg.points.clone();
+    let d_points: Vec<(f64, f64)> = points.iter().map(|&(x, _)| (0.0, x * x)).collect();
+    let w: Vec<f64> = weighted_u_y(&ys).iter().map(|u| 1.0 / (u * u)).collect();
+    let (db, _) = crate::analysis::weighted_line_sensitivity(&points, &d_points, &w);
+    let (plain_db, _) = crate::analysis::line_sensitivity(&points, &d_points);
+    assert!((db - plain_db).abs() > 1e-6);
+    let u_c = crate::uncertainty::type_a(&c_values).2;
+    let expected = reg.u_slope.hypot(db * u_c);
+    assert!(close(reg.u_slope_total.unwrap(), expected, 1e-12));
+}
+
+#[test]
+fn weighted_regression_reports_x_all_equal_before_u_of_y() {
+    let e = compute_regresion_weighted(
+        &[quantity("px"), quantity("py")],
+        &[],
+        &[],
+        &[],
+        &[],
+        &HashMap::new(),
+        "0*px",
+        "py",
+        &[
+            measurement("px", &[1.0, 2.0, 3.0]),
+            measurement("py", &[1.0, 2.0, 3.0]),
+        ],
+        crate::uncertainty::DEFAULT_K,
+        true,
+        5.0,
+    )
+    .unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "no se pudo ajustar la recta (¿todos los x iguales?)"
+    );
+}
+
+#[test]
+fn weighted_regression_falls_back_on_a_non_derivable_y_formula() {
+    let ys = [2.0, 40.0, 61.0];
+    let y = "math::sqrt(py - 2)";
+    assert_plain_fallback(
+        weighted_reg(&ys, true, None, y).unwrap(),
+        &ys,
+        y,
+        "No se pudo hacer el ajuste ponderado: en el punto 1 la fórmula del eje y no es derivable. Se muestra el ajuste común.",
+    );
+}
+
+#[test]
+fn weighted_regression_falls_back_on_wildly_disparate_u_of_y() {
+    let ys = [1.0, 2.0, 1e3];
+    let y = "py^60 / 10^100";
+    assert_plain_fallback(
+        weighted_reg(&ys, true, None, y).unwrap(),
+        &ys,
+        y,
+        "No se pudo hacer el ajuste ponderado: las incertidumbres de y son demasiado dispares. Se muestra el ajuste común.",
+    );
+}
+
+#[test]
+fn the_chi_squared_warning_uses_the_significance_of_the_practice() {
+    let ys = [3.1, 37.3, 59.5, 79.7];
+    let points: Vec<(f64, f64)> = ys
+        .iter()
+        .enumerate()
+        .map(|(i, &y)| (i as f64 + 1.0, y))
+        .collect();
+    let chi2 = crate::analysis::weighted_linear_regression("x", "y", &points, &weighted_u_y(&ys))
+        .unwrap()
+        .1
+        .unwrap();
+    use statrs::distribution::{ChiSquared, ContinuousCDF};
+    let quantile = |p: f64| ChiSquared::new(2.0).unwrap().inverse_cdf(p);
+    let alpha = |a: f64| {
+        let reg = |alpha| {
+            let xs: Vec<f64> = (1..=ys.len()).map(|i| i as f64).collect();
+            compute_regresion_weighted(
+                &[
+                    quantity("px"),
+                    PracticeQuantity {
+                        unit: "A".into(),
+                        ..quantity("py")
+                    },
+                ],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[("s1".to_string(), fab_scale())].into(),
+                "px",
+                "py",
+                &[
+                    measurement("px", &xs),
+                    MeasurementInput {
+                        instrument_id: Some("i1".into()),
+                        scale_id: Some("s1".into()),
+                        ..measurement("py", &ys)
+                    },
+                ],
+                crate::uncertainty::DEFAULT_K,
+                true,
+                alpha,
+            )
+            .unwrap()
+        };
+        reg(a).warnings.iter().any(|w| w.contains("χ²"))
+    };
+    assert!(quantile(0.95) < chi2 && chi2 < quantile(0.99), "{chi2}");
+    assert!(alpha(5.0));
+    assert!(!alpha(1.0));
+}
+
+#[test]
+fn weighted_regression_takes_nu_from_type_a_points() {
+    let ys = [2.0, 4.1, 5.9, 8.0];
+    let replicas: Vec<Vec<f64>> = ys.iter().map(|&y| vec![y - 0.1, y, y + 0.1]).collect();
+    let a = compute_regresion_weighted(
+        &[quantity("px"), quantity("py")],
+        &[],
+        &[],
+        &[],
+        &[],
+        &HashMap::new(),
+        "px",
+        "py",
+        &[
+            measurement("px", &[1.0, 2.0, 3.0, 4.0]),
+            point_rep("q-py", replicas),
+        ],
+        crate::uncertainty::Coverage::T(95.0),
+        true,
+        5.0,
+    )
+    .unwrap();
+    let reg = a.regression.unwrap();
+    let c4 = 2.0 * (0.3f64.powi(4) + 0.1f64.powi(4));
+    let expected = 0.2f64.powi(2) / (c4 / 2.0);
+    assert!(close(reg.nu_slope, expected, 1e-9), "{}", reg.nu_slope);
+    assert!(close(reg.u_slope_expanded, 2.7764451 * reg.u_slope, 1e-6));
+}
+
+async fn fluidos_1_measurements(pool: &SqlitePool) -> Vec<MeasurementInput> {
+    let def = crate::practices::definition(pool, "fluidos-1")
+        .await
+        .unwrap()
+        .unwrap();
+    let id = |s: &str| {
+        def.quantities
+            .iter()
+            .find(|q| q.symbol == s)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let m = |s: &str, values: Vec<f64>, given_u, point_replicas| MeasurementInput {
+        quantity_id: id(s),
+        values,
+        given_u,
+        point_replicas,
+        ..Default::default()
+    };
+    vec![
+        m("h", vec![0.30, 0.20, 0.10], Some(1e-3), None),
+        m("V", vec![], None, Some(vec![vec![1e-4, 1.1e-4]; 3])),
+        m(
+            "t",
+            vec![],
+            None,
+            Some(vec![vec![10.0, 10.4], vec![15.0, 15.6], vec![30.0, 31.0]]),
+        ),
+        m("R", vec![5e-4], Some(1e-6), None),
+        m("L", vec![0.10], Some(1e-4), None),
+        m("g", vec![9.8], Some(0.01), None),
+        m("rho", vec![1000.0], None, None),
+        m("Temp", vec![20.0], None, None),
+    ]
+}
+
+fn weighted(on: bool) -> crate::practices::RegressionConfig {
+    crate::practices::RegressionConfig { weighted: on }
+}
+
+#[tokio::test]
+async fn the_weighted_regression_is_saved_per_practice_and_used_by_the_analysis() {
+    let (pool, _dir) = setup().await;
+    let measurements = fluidos_1_measurements(&pool).await;
+    let fit = |a: FormAnalysis| a.regression.expect("hay ajuste");
+    let plain = fit(analyze(&pool, "fluidos-1", &measurements).await.unwrap());
+    assert!(!plain.weighted);
+    crate::practices::set_regression(&pool, "fluidos-1", None, Some(&weighted(true)))
+        .await
+        .unwrap();
+    let w = fit(analyze(&pool, "fluidos-1", &measurements).await.unwrap());
+    assert!(w.weighted && w.chi_squared.is_some());
+    crate::practices::set_regression(&pool, "fluidos-1", None, None)
+        .await
+        .unwrap();
+    let back = fit(analyze(&pool, "fluidos-1", &measurements).await.unwrap());
+    assert!(!back.weighted);
+    assert_eq!((back.slope, back.u_slope), (plain.slope, plain.u_slope));
+}
+
+#[test]
+fn a_part_inherits_the_regression_of_the_practice_unless_it_has_its_own() {
+    let parsed = crate::practices::PracticeConfig::parse(r#"{"regression":{"weighted":true}}"#);
+    assert_eq!(parsed.regression, Some(weighted(true)));
+    assert!(
+        crate::practices::PracticeConfig::parse(r#"{"regression":{"weighted":1}}"#)
+            .regression
+            .is_none()
+    );
+    let part = |regression| crate::practices::PracticePart {
+        id: "a".into(),
+        regression,
+        ..Default::default()
+    };
+    let def = crate::practices::PracticeDefinition {
+        regression: Some(weighted(true)),
+        parts: vec![part(None)],
+        ..Default::default()
+    };
+    let view = |p: &crate::practices::PracticePart| def.part_view(p).regression;
+    assert_eq!(view(&part(None)), Some(weighted(true)));
+    assert_eq!(view(&part(Some(weighted(false)))), Some(weighted(false)));
+}
+
+#[test]
+fn changing_the_regression_is_a_structural_change() {
+    use crate::practices::{compare_definitions, DraftChangeKind, REGRESSION_KIND};
+    let part = |id: &str, kind: Option<&str>, regression| crate::practices::PracticePart {
+        id: id.into(),
+        title: id.into(),
+        analysis_kind: kind.map(str::to_string),
+        regression,
+        ..Default::default()
+    };
+    let def = |regression, a, b| crate::practices::PracticeDefinition {
+        analysis_kind: Some(REGRESSION_KIND.into()),
+        regression,
+        parts: vec![
+            part("A", Some(REGRESSION_KIND), a),
+            part("B", Some("estadistico"), b),
+        ],
+        ..Default::default()
+    };
+    let compare = |a, b| compare_definitions(&a, &b).unwrap();
+    let same = compare(
+        def(None, None, None),
+        def(None, Some(weighted(false)), None),
+    );
+    assert_eq!(same.kind, DraftChangeKind::None);
+    let not_regression = compare(def(None, None, None), def(None, None, Some(weighted(true))));
+    assert_eq!(not_regression.kind, DraftChangeKind::None);
+    let inherited = compare(def(None, None, None), def(Some(weighted(true)), None, None));
+    assert_eq!(inherited.kind, DraftChangeKind::Structural);
+    assert_eq!(
+        inherited.changes,
+        ["Cambia la regresión de la parte A (común → ponderada)"]
+    );
+    let own = compare(
+        def(Some(weighted(true)), None, None),
+        def(Some(weighted(true)), Some(weighted(false)), None),
+    );
+    assert_eq!(own.kind, DraftChangeKind::Structural);
+    let flat = |kind: &str, regression| crate::practices::PracticeDefinition {
+        analysis_kind: Some(kind.into()),
+        regression,
+        ..Default::default()
+    };
+    assert_eq!(
+        compare(
+            flat(REGRESSION_KIND, None),
+            flat(REGRESSION_KIND, Some(weighted(true)))
+        )
+        .changes,
+        ["Cambia la regresión (común → ponderada)"]
+    );
+    let statistic = compare(
+        flat("estadistico", None),
+        flat("estadistico", Some(weighted(true))),
+    );
+    assert_eq!(statistic.kind, DraftChangeKind::None);
+    let regression_line = |changes: Vec<String>| -> Vec<String> {
+        changes
+            .into_iter()
+            .filter(|c| c.starts_with("Cambia la regresión"))
+            .collect()
+    };
+    let adds_parts = compare(
+        flat(REGRESSION_KIND, Some(weighted(true))),
+        def(Some(weighted(true)), None, None),
+    );
+    assert!(regression_line(adds_parts.changes).is_empty());
+    let adds_weighted_part = compare(
+        flat(REGRESSION_KIND, None),
+        def(None, Some(weighted(true)), None),
+    );
+    assert_eq!(
+        regression_line(adds_weighted_part.changes),
+        ["Cambia la regresión de la parte A (común → ponderada)"]
+    );
+    let kind_changes = compare(
+        flat("estadistico", None),
+        flat(REGRESSION_KIND, Some(weighted(true))),
+    );
+    assert!(regression_line(kind_changes.changes).is_empty());
+    let published = crate::practices::PracticeDefinition {
+        analysis_kind: Some(REGRESSION_KIND.into()),
+        parts: vec![part("A", Some(REGRESSION_KIND), Some(weighted(true)))],
+        ..Default::default()
+    };
+    let draft = |regression| crate::practices::PracticeDefinition {
+        analysis_kind: Some(REGRESSION_KIND.into()),
+        regression,
+        parts: vec![
+            part("B", Some(REGRESSION_KIND), None),
+            part("A", Some("estadistico"), Some(weighted(true))),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        regression_line(compare(published, draft(None)).changes),
+        ["Cambia la regresión de la parte B (ponderada → común)"]
+    );
+    let published_common = crate::practices::PracticeDefinition {
+        analysis_kind: Some(REGRESSION_KIND.into()),
+        regression: Some(weighted(true)),
+        parts: vec![part("A", Some(REGRESSION_KIND), Some(weighted(false)))],
+        ..Default::default()
+    };
+    let mut reverse = draft(Some(weighted(true)));
+    reverse.parts[1].regression = Some(weighted(false));
+    assert_eq!(
+        regression_line(compare(published_common, reverse).changes),
+        ["Cambia la regresión de la parte B (común → ponderada)"]
+    );
+    let published = crate::practices::PracticeDefinition {
+        analysis_kind: Some(REGRESSION_KIND.into()),
+        parts: vec![part("A", Some(REGRESSION_KIND), Some(weighted(true)))],
+        ..Default::default()
+    };
+    assert_eq!(
+        regression_line(compare(published, flat(REGRESSION_KIND, None)).changes),
+        ["Cambia la regresión (ponderada → común)"]
+    );
+}
+
+#[tokio::test]
+async fn export_and_import_keep_the_regression_only_where_there_is_a_regression() {
+    let (pool, _dir) = setup().await;
+    p1_partes(&pool).await;
+    let export = |id: &'static str| {
+        let pool = pool.clone();
+        async move {
+            crate::practices::export_template(&pool, id, crate::practices::ExportSource::Borrador)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    let import = |mut template: crate::practices::PracticeTemplate| {
+        let pool = pool.clone();
+        async move {
+            template.name = format!("Copia {}", template.name);
+            let copy = crate::practices::import_template(&pool, &template, "u1")
+                .await
+                .unwrap();
+            crate::practices::definition(&pool, &copy.id)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    crate::practices::set_regression(&pool, "fluidos-1", None, Some(&weighted(true)))
+        .await
+        .unwrap();
+    let template = export("fluidos-1").await;
+    assert_eq!(template.regression, Some(weighted(true)));
+    assert_eq!(import(template).await.regression, Some(weighted(true)));
+    let mut template = export("fluidos-1").await;
+    template.parts = vec![crate::practices::TemplatePart {
+        title: "Serie".into(),
+        analysis_kind: Some(crate::practices::REGRESSION_KIND.into()),
+        regression: Some(weighted(false)),
+        ..Default::default()
+    }];
+    let def = import(template).await;
+    assert_eq!(def.regression, Some(weighted(true)));
+    assert_eq!(def.parts[0].regression, Some(weighted(false)));
+
+    let mut template = export("p1-partes").await;
+    template.regression = Some(weighted(true));
+    template.parts[0].regression = Some(weighted(true));
+    let def = import(template).await;
+    assert!(def.regression.is_none());
+    assert!(def.parts.iter().all(|p| p.regression.is_none()));
+}
+
+fn instrumented(symbol: &str, values: &[f64]) -> (PracticeQuantity, MeasurementInput) {
+    (
+        PracticeQuantity {
+            unit: "A".into(),
+            ..quantity(symbol)
+        },
+        MeasurementInput {
+            instrument_id: Some("i1".into()),
+            scale_id: Some("s1".into()),
+            ..measurement(symbol, values)
+        },
+    )
+}
+
+fn given_per_point(
+    symbol: &str,
+    values: &[f64],
+    u: Option<f64>,
+) -> (PracticeQuantity, MeasurementInput) {
+    (
+        PracticeQuantity {
+            is_given: true,
+            given_k: 2.0,
+            ..quantity(symbol)
+        },
+        MeasurementInput {
+            given_u: u,
+            ..measurement(symbol, values)
+        },
+    )
+}
+
+fn weighted_with(
+    inputs: Vec<(PracticeQuantity, MeasurementInput)>,
+    results: &[PracticeResult],
+    x: &str,
+    y: &str,
+) -> FormAnalysis {
+    let (quantities, measurements): (Vec<_>, Vec<_>) = inputs.into_iter().unzip();
+    compute_regresion_weighted(
+        &quantities,
+        &[],
+        results,
+        &[],
+        &[],
+        &[("s1".to_string(), fab_scale())].into(),
+        x,
+        y,
+        &measurements,
+        crate::uncertainty::DEFAULT_K,
+        true,
+        5.0,
+    )
+    .unwrap()
+}
+
+fn u_a(value: f64) -> f64 {
+    type_b_in(&fab_scale(), "A", value).0
+}
+
+#[test]
+fn weighted_regression_weighs_only_with_u_of_py_and_keeps_the_given_quantity_as_shared() {
+    let (px, py, g) = (
+        [1.0, 2.0, 3.0, 4.0],
+        [2.0, 4.1, 5.9, 8.2],
+        [2.0, 5.0, 7.0, 9.0],
+    );
+    let a = weighted_with(
+        vec![
+            (quantity("px"), measurement("px", &px)),
+            instrumented("py", &py),
+            given_per_point("g", &g, Some(0.4)),
+        ],
+        &[],
+        "px",
+        "py*g",
+    );
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted, "{:?}", a.warnings);
+    let points: Vec<(f64, f64)> = (0..4).map(|i| (px[i], py[i] * g[0])).collect();
+    assert_eq!(reg.points, points);
+    let u_y: Vec<f64> = (0..4).map(|i| g[0] * u_a(py[i])).collect();
+    let (fit, _) = crate::analysis::weighted_linear_regression("x", "y", &points, &u_y).unwrap();
+    assert!(
+        close(reg.slope, fit.slope, 1e-12),
+        "{} {}",
+        reg.slope,
+        fit.slope
+    );
+    assert!(close(reg.u_slope, fit.u_slope, 1e-12));
+    assert_eq!(reg.shared, vec!["g".to_string()]);
+    let expected = reg.u_slope.hypot(reg.slope / g[0] * 0.2);
+    assert!(close(reg.u_slope_total.unwrap(), expected, 1e-9));
+}
+
+#[test]
+fn weighted_regression_takes_the_full_u_of_a_quantity_on_both_axes() {
+    let (i, v) = ([1.0, 2.0, 3.0, 4.0], [3.0, 4.5, 5.4, 6.1]);
+    let a = weighted_with(
+        vec![instrumented("I", &i), instrumented("V", &v)],
+        &[],
+        "I",
+        "V/I",
+    );
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted, "{:?}", a.warnings);
+    let points: Vec<(f64, f64)> = (0..4).map(|k| (i[k], v[k] / i[k])).collect();
+    let u_y: Vec<f64> = (0..4)
+        .map(|k| (u_a(v[k]) / i[k]).hypot(v[k] / (i[k] * i[k]) * u_a(i[k])))
+        .collect();
+    let (fit, _) = crate::analysis::weighted_linear_regression("x", "y", &points, &u_y).unwrap();
+    assert!(close(reg.slope, fit.slope, 1e-12));
+    assert!(close(reg.u_slope, fit.u_slope, 1e-12));
+}
+
+#[test]
+fn a_result_with_a_given_quantity_keeps_its_correlation_with_the_slope() {
+    let py = [2.0, 4.1, 5.9, 8.2];
+    let a = weighted_with(
+        vec![
+            (quantity("px"), measurement("px", &[1.0, 2.0, 3.0, 4.0])),
+            instrumented("py", &py),
+            given_per_point("g", &[2.0, 2.0, 2.0, 2.0], Some(0.4)),
+        ],
+        &[result("R", "slope*g")],
+        "px",
+        "py*g",
+    );
+    let reg = a.regression.as_ref().unwrap();
+    assert!(reg.weighted && reg.shared == ["g"], "{:?}", a.warnings);
+    let r = a.derived.iter().find(|d| d.symbol == "R").unwrap();
+    let expected = (2.0 * reg.u_slope).hypot(2.0 * reg.slope * 0.2);
+    assert!(close(r.u, expected, 1e-9), "{} {expected}", r.u);
+}
+
+#[test]
+fn weighted_regression_warns_when_a_weight_comes_from_a_kink() {
+    let px = [1.0, 2.0, 3.0, 4.0];
+    let a = weighted_with(
+        vec![
+            (quantity("px"), measurement("px", &px)),
+            instrumented("py", &[2.0, 5.0, 9.0, 12.0]),
+        ],
+        &[],
+        "px",
+        "math::abs(py - 5)",
+    );
+    assert!(a.regression.as_ref().unwrap().weighted, "{:?}", a.warnings);
+    assert!(
+        a.warnings.iter().any(|w| w
+            == "El ajuste ponderado toma la incertidumbre de y en un quiebre de la fórmula del eje y (punto 2); el peso de ese punto es aproximado."),
+        "{:?}",
+        a.warnings
+    );
+}
+
+#[tokio::test]
+async fn leaving_the_linear_regression_clears_the_weighted_fit() {
+    let (pool, _dir) = setup().await;
+    crate::practices::set_regression(&pool, "fluidos-1", None, Some(&weighted(true)))
+        .await
+        .unwrap();
+    for kind in ["curva", crate::practices::REGRESSION_KIND] {
+        crate::practices::set_analysis_kind(&pool, "fluidos-1", kind)
+            .await
+            .unwrap();
+    }
+    let def = crate::practices::definition(&pool, "fluidos-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(def.regression.is_none());
+
+    p1_partes(&pool).await;
+    let definition = || async {
+        crate::practices::definition(&pool, "p1-partes")
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let with_kind = |mut def: crate::practices::PracticeDefinition, kind: &str| {
+        def.parts[0].analysis_kind = Some(kind.into());
+        def.analysis_kind = Some(kind.into());
+        def
+    };
+    let def = with_kind(definition().await, crate::practices::REGRESSION_KIND);
+    crate::practices::save_part_kinds(&pool, &def, &def.parts[0].id)
+        .await
+        .unwrap();
+    let part = def.parts[0].id.clone();
+    crate::practices::set_regression(&pool, "p1-partes", Some(&part), Some(&weighted(true)))
+        .await
+        .unwrap();
+    assert_eq!(definition().await.parts[0].regression, Some(weighted(true)));
+    let def = with_kind(definition().await, "estadistico");
+    crate::practices::save_part_kinds(&pool, &def, &def.parts[0].id)
+        .await
+        .unwrap();
+    let def = with_kind(definition().await, crate::practices::REGRESSION_KIND);
+    crate::practices::save_part_kinds(&pool, &def, &def.parts[0].id)
+        .await
+        .unwrap();
+    assert!(definition().await.parts[0].regression.is_none());
+
+    crate::practices::set_regression(&pool, "p1-partes", None, Some(&weighted(true)))
+        .await
+        .unwrap();
+    for (changed, kinds, practice) in [
+        (1, ["estadistico", "curva"], "curva"),
+        (1, ["estadistico", "estadistico"], "estadistico"),
+        (
+            0,
+            [crate::practices::REGRESSION_KIND, "estadistico"],
+            crate::practices::REGRESSION_KIND,
+        ),
+    ] {
+        let mut def = definition().await;
+        for (part, kind) in def.parts.iter_mut().zip(kinds) {
+            part.analysis_kind = Some(kind.into());
+        }
+        def.analysis_kind = Some(practice.into());
+        crate::practices::save_part_kinds(&pool, &def, &def.parts[changed].id.clone())
+            .await
+            .unwrap();
+    }
+    let def = definition().await;
+    assert_eq!(def.regression, Some(weighted(true)));
+    assert_eq!(
+        def.part_view(&def.parts[0]).regression,
+        Some(weighted(true))
+    );
 }

@@ -1284,6 +1284,75 @@ pub(super) async fn set_part_expansion(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct RegressionBody {
+    #[serde(deserialize_with = "nullable")]
+    regression: Option<practices::RegressionConfig>,
+}
+
+async fn save_regression(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+    part_id: Option<&str>,
+    body: serde_json::Value,
+) -> Result<Json<Health>, AppError> {
+    require_manager(state, headers).await?;
+    let body: RegressionBody = parse_body(body)?;
+    let mut tx = crate::db::begin_write(&state.pool).await?;
+    let def = practices::definition_in(&mut tx, id)
+        .await?
+        .ok_or_else(|| AppError::not_found("practica no encontrada"))?;
+    let mut after = def.clone();
+    let kind = match part_id {
+        None => {
+            after.regression = body.regression.clone();
+            def.analysis_kind.as_deref().unwrap_or_default()
+        }
+        Some(pid) => {
+            let part = after
+                .parts
+                .iter_mut()
+                .find(|p| p.id == pid)
+                .ok_or_else(|| AppError::not_found("parte no encontrada"))?;
+            part.regression = body.regression.clone();
+            def.part_kind(part)
+        }
+    };
+    let chosen = match part_id {
+        None => body.regression.as_ref().is_some_and(|r| r.weighted),
+        Some(_) => body.regression.is_some(),
+    };
+    if chosen && kind != practices::REGRESSION_KIND {
+        return Err(AppError::bad_request(
+            "El ajuste ponderado solo se puede elegir en una regresión lineal.",
+        ));
+    }
+    guard_change(&def, &after, "cambiar la regresión")?;
+    practices::set_regression(&mut *tx, id, part_id, body.regression.as_ref()).await?;
+    tx.commit().await?;
+    Ok(Json(Health { status: "ok" }))
+}
+
+pub(super) async fn set_practice_regression(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    save_regression(&state, &headers, &id, None, body).await
+}
+
+pub(super) async fn set_part_regression(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((id, pid)): Path<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Health>, AppError> {
+    save_regression(&state, &headers, &id, Some(&pid), body).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct CompatibilityBody {
     #[serde(deserialize_with = "nullable")]
     compatibility: Option<practices::Compatibility>,
@@ -3087,7 +3156,7 @@ pub(super) async fn set_part_kind(
     let after = with_part_kind(&before, &pid, kind)
         .ok_or_else(|| AppError::not_found("parte no encontrada"))?;
     guard_change(&before, &after, "cambiar el tipo de la parte")?;
-    practices::save_part_kinds(&state.pool, &after).await?;
+    practices::save_part_kinds(&state.pool, &after, &pid).await?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -3437,6 +3506,7 @@ mod tests {
             determinations: None,
             expansion: None,
             compatibility: None,
+            regression: None,
         };
         let input = |symbol: &str, formula: &str| IntermediateInput {
             display_symbol: None,
@@ -3531,6 +3601,7 @@ mod tests {
             determinations: None,
             expansion: None,
             compatibility: None,
+            regression: None,
         };
         let input = |symbol: &str, formula: &str| AggregateInput {
             display_symbol: None,
@@ -4026,6 +4097,7 @@ mod tests {
             determinations: None,
             expansion: None,
             compatibility: None,
+            regression: None,
         };
         let r = |unit: &str| ResultInput {
             display_symbol: None,
@@ -5589,7 +5661,9 @@ mod tests {
         let after = with_part_kind(&fluidos, &barrido, "regresion_lineal").unwrap();
         assert_eq!(after.series_part().unwrap().id, barrido);
         assert!(guard_change(&fluidos, &after, "x").is_ok());
-        practices::save_part_kinds(&pool, &after).await.unwrap();
+        practices::save_part_kinds(&pool, &after, &barrido)
+            .await
+            .unwrap();
         let saved = practices::definition(&pool, "fluidos-1")
             .await
             .unwrap()
@@ -5760,7 +5834,9 @@ mod tests {
             .unwrap()
             .unwrap();
         let chosen = with_part_kind(&cc, "p2-cc-serie", "estadistico").unwrap();
-        practices::save_part_kinds(&pool, &chosen).await.unwrap();
+        practices::save_part_kinds(&pool, &chosen, "p2-cc-serie")
+            .await
+            .unwrap();
         let draft = with_new_part(&chosen);
         let part = practices::create_part(
             &pool,

@@ -520,6 +520,7 @@ impl PracticeDefinition {
                 .clone()
                 .filter(super::Expansion::is_valid)
                 .or_else(|| self.expansion.clone()),
+            regression: part.regression.clone().or_else(|| self.regression.clone()),
             quantities: self
                 .quantities
                 .iter()

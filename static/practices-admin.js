@@ -422,6 +422,7 @@ export function renderPracticesPage() {
         : renderAnalysisKindForm(practice, def)}
       ${!def?.parts?.length && statistical ? determinationsFormHtml(def, null, def?.determinations) : ""}
       ${expansionFormHtml(def, null)}
+      ${kind === "regresion_lineal" ? regressionFitHtml(def, null) : ""}
       ${hasCompatibilityTest(def) || def?.compatibility != null ? compatibilityFormHtml(def) : ""}
     </section>
 
@@ -555,6 +556,9 @@ export function renderPracticesPage() {
   });
   practiceWorkspace.querySelectorAll("[data-layout-delete]").forEach((btn) => {
     btn.addEventListener("click", () => deleteLayoutItem(btn.dataset.layoutDelete, btn.dataset.id, practice.id));
+  });
+  practiceWorkspace.querySelectorAll("[data-regression-fit]").forEach((select) => {
+    select.addEventListener("change", () => saveRegressionFit(select, practice.id));
   });
   practiceWorkspace.querySelectorAll("[data-part-kind]").forEach((select) => {
     select.addEventListener("change", () => setPartKind(select.dataset.id, select.value, practice.id));
@@ -1317,6 +1321,41 @@ function expansionFormHtml(def, part) {
   `;
 }
 
+const fitText = (regression) => (regression?.weighted ? "Ponderado (1/u_y²)" : "Común");
+
+function regressionFitHtml(def, part) {
+  const own = part ? part.regression : def?.regression;
+  const value = own ? (own.weighted ? "ponderado" : "comun") : part ? "" : "comun";
+  const option = (v, label) => `<option value="${v}"${v === value ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  const partAttr = part ? ` data-part-id="${escapeHtml(part.id)}"` : "";
+  return `
+    <label class="detail-form">Ajuste
+      <select data-regression-fit${partAttr} title="Ponderado: cada punto pesa 1/u(y)², con la incertidumbre propia del eje y (ISO/TS 28037 §6)">
+        ${part ? option("", `Hereda de la práctica (${fitText(def?.regression)})`) : ""}
+        ${option("comun", "Común")}
+        ${option("ponderado", "Ponderado (1/u_y²)")}
+      </select>
+    </label>
+    ${part ? "" : (def?.parts ?? [])
+      .filter((p) => p.effective_kind === "regresion_lineal" && p.regression)
+      .map((p) => `<p class="submission-meta" data-regression-override>La parte ${escapeHtml(p.title)} tiene su propio ajuste y lo reemplaza.</p>`)
+      .join("")}
+  `;
+}
+
+async function saveRegressionFit(select, practiceId) {
+  const regression = select.value === "" ? null : { weighted: select.value === "ponderado" };
+  const part = select.dataset.partId;
+  const url = part
+    ? `/api/practices/${practiceId}/parts/${part}/regression`
+    : `/api/practices/${practiceId}/regression`;
+  const message = regression ? `Ajuste ${fitText(regression).toLowerCase()} guardado` : "La parte hereda el ajuste de la práctica";
+  await runPracticeAction(async () => {
+    await postJson(url, { regression });
+    await reloadDefinition(practiceId);
+  }, message);
+}
+
 const ALPHAS = [1, 5, 10];
 const TAILS = [["dos", "Dos colas"], ["mayor", "Medido mayor"], ["menor", "Medido menor"]];
 
@@ -1999,6 +2038,7 @@ function renderLayoutSection(practice, def) {
         </select>
         ${p.effective_kind === "estadistico" ? determinationsFormHtml(def, p, p.determinations) : ""}
         ${expansionFormHtml(def, p)}
+        ${p.effective_kind === "regresion_lineal" ? regressionFitHtml(def, p) : ""}
       </td>
       <td class="directory-actions">
         ${moveButtonsHtml("parts", p.id, i, parts.length)}

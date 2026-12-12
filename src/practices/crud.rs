@@ -71,6 +71,7 @@ pub async fn definition_in(
             determinations: config.determinations,
             expansion: config.expansion,
             compatibility: config.compatibility,
+            regression: config.regression,
         }
         .with_effective_kinds(),
     ))
@@ -891,11 +892,16 @@ pub async fn set_analysis_kind(
     practice_id: &str,
     kind: &str,
 ) -> anyhow::Result<bool> {
-    let result = sqlx::query("UPDATE practices SET analysis_kind = ?2 WHERE id = ?1")
-        .bind(practice_id)
-        .bind(kind)
-        .execute(pool)
-        .await?;
+    let result = sqlx::query(
+        "UPDATE practices SET analysis_kind = ?2, config_json = CASE WHEN ?2 <> ?3 \
+         AND json_valid(config_json) THEN json_remove(config_json, '$.regression') \
+         ELSE config_json END WHERE id = ?1",
+    )
+    .bind(practice_id)
+    .bind(kind)
+    .bind(super::REGRESSION_KIND)
+    .execute(pool)
+    .await?;
     Ok(result.rows_affected() > 0)
 }
 
@@ -920,6 +926,16 @@ pub async fn set_expansion(
     set_config(pool, practice_id, part_id, "expansion", expansion).await
 }
 
+pub async fn set_regression(
+    conn: impl sqlx::SqliteExecutor<'_>,
+    practice_id: &str,
+    part_id: Option<&str>,
+    regression: Option<&super::RegressionConfig>,
+) -> anyhow::Result<bool> {
+    let regression = regression.filter(|r| part_id.is_some() || r.weighted);
+    set_config(conn, practice_id, part_id, "regression", regression).await
+}
+
 pub async fn set_compatibility(
     pool: &SqlitePool,
     practice_id: &str,
@@ -932,7 +948,7 @@ pub async fn set_compatibility(
 }
 
 async fn set_config(
-    pool: &SqlitePool,
+    conn: impl sqlx::SqliteExecutor<'_>,
     practice_id: &str,
     part_id: Option<&str>,
     key: &str,
@@ -956,7 +972,7 @@ async fn set_config(
     .bind(id)
     .bind(key)
     .bind(value)
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(result.rows_affected() > 0)
 }

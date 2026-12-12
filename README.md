@@ -60,6 +60,17 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - Regresión lineal con pendiente, ordenada, sus incertidumbres y R²; interpolación inversa con la U
   de la recta; barras de error en el gráfico; las magnitudes compartidas de los ejes se suman a la U
   de la recta (el panel muestra la U del ajuste y la total).
+- Regresión ponderada (opcional, por práctica o por parte; «Ajuste» en el editor): pesos
+  `1/u(y)²` con la incertidumbre propia de cada punto en el eje y (ISO/TS 28037 §6); x se toma
+  exacta. u de pendiente y ordenada salen solo de los pesos, ν por Welch–Satterthwaite (∞ si todo
+  es tipo B, también con 2 puntos) y, con más de 2 puntos, χ² con n − 2 grados de libertad: si
+  supera el cuantil 1 − α (α de la práctica) aparece un aviso, U no cambia. Las magnitudes
+  compartidas y los datos de cátedra por punto no entran en los pesos ni en χ²: se suman a la U
+  total como en el ajuste común; las barras de error del gráfico sí las incluyen. Una magnitud
+  medida en los dos ejes entra entera en u(y). Si algún punto no tiene u(y) utilizable (falta, es
+  0 o no es finita) se usa el ajuste común con un aviso. La opción solo se borra al
+  cambiar a mano el tipo de análisis de ese nivel (la práctica sin partes, o la parte) fuera de
+  regresión lineal; cualquier otra edición la conserva y se ignora mientras no haya regresión.
 - Expresión del resultado por curso: cifras significativas de U (1, 2 o automático: 2 si empieza
   con 1 o 2) y notación (automática, decimal o científica); el valor se redondea a los decimales
   de U.
