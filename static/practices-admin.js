@@ -422,7 +422,7 @@ export function renderPracticesPage() {
         : renderAnalysisKindForm(practice, def)}
       ${!def?.parts?.length && statistical ? determinationsFormHtml(def, null, def?.determinations) : ""}
       ${expansionFormHtml(def, null)}
-      ${!def?.parts?.length && kind === "regresion_lineal" ? regressionFitHtml(def, null) : ""}
+      ${kind === "regresion_lineal" ? regressionFitHtml(def, null) : ""}
       ${hasCompatibilityTest(def) || def?.compatibility != null ? compatibilityFormHtml(def) : ""}
     </section>
 
