@@ -108,7 +108,9 @@ pub(super) async fn upload_practice_file(
     tokio::fs::write(&path, &bytes)
         .await
         .map_err(anyhow::Error::from)?;
-    files::insert(&state.pool, &file, &user.id).await?;
+    if !files::insert(&state.pool, &file, &user.id).await? {
+        return Err(AppError::not_found("practica no encontrada"));
+    }
     pending.0 = None;
     Ok(Json(file))
 }

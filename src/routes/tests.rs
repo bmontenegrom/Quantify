@@ -7178,3 +7178,27 @@ async fn deleting_a_practice_deletes_its_files() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+#[tokio::test]
+async fn a_file_row_needs_its_practice_to_exist() {
+    let app = TestApp::new().await;
+    let file = |owner: &str| crate::files::StoredFile {
+        id: uuid::Uuid::new_v4().to_string(),
+        owner_kind: "practice".into(),
+        owner_id: owner.into(),
+        original_name: "guia.pdf".into(),
+        ext: "pdf".into(),
+        size: 1,
+        created_at: chrono::Utc::now(),
+    };
+    let (admin,): (String,) = sqlx::query_as("SELECT id FROM users WHERE role = 'admin'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(!crate::files::insert(&app.pool, &file("no-existe"), &admin)
+        .await
+        .unwrap());
+    assert!(crate::files::insert(&app.pool, &file("p1-partes"), &admin)
+        .await
+        .unwrap());
+}

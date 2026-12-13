@@ -887,8 +887,10 @@ pub(super) async fn delete_practice(
 ) -> Result<Json<Health>, AppError> {
     require_manager(&state, &headers).await?;
     match practices::delete_practice(&state.pool, &id).await? {
-        practices::DeletePractice::Deleted => {
-            crate::files::delete_owned(&state.pool, &state.upload_dir, "practice", &id).await?;
+        practices::DeletePractice::Deleted(files) => {
+            for file in files {
+                crate::files::remove_from_disk(&state.upload_dir, &file).await;
+            }
             Ok(Json(Health { status: "ok" }))
         }
         practices::DeletePractice::NotFound => Err(AppError::not_found("practica no encontrada")),

@@ -100,10 +100,15 @@ pub async fn get(pool: &SqlitePool, id: &str) -> anyhow::Result<Option<StoredFil
     .await?)
 }
 
-pub async fn insert(pool: &SqlitePool, file: &StoredFile, uploaded_by: &str) -> anyhow::Result<()> {
-    sqlx::query(
+pub async fn insert(
+    pool: &SqlitePool,
+    file: &StoredFile,
+    uploaded_by: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query(
         "INSERT INTO files (id, owner_kind, owner_id, original_name, ext, size, uploaded_by, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 \
+         WHERE ?2 = 'practice' AND EXISTS (SELECT 1 FROM practices WHERE id = ?3)",
     )
     .bind(&file.id)
     .bind(&file.owner_kind)
@@ -114,43 +119,26 @@ pub async fn insert(pool: &SqlitePool, file: &StoredFile, uploaded_by: &str) -> 
     .bind(uploaded_by)
     .bind(file.created_at)
     .execute(pool)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 pub async fn delete(pool: &SqlitePool, upload_dir: &Path, id: &str) -> anyhow::Result<bool> {
-    let deleted = sqlx::query("DELETE FROM files WHERE id = ?1")
+    if let Err(err) = tokio::fs::remove_file(path(upload_dir, id)).await {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            return Err(err.into());
+        }
+    }
+    Ok(sqlx::query("DELETE FROM files WHERE id = ?1")
         .bind(id)
         .execute(pool)
         .await?
         .rows_affected()
-        > 0;
-    if deleted {
-        remove_from_disk(upload_dir, id).await;
-    }
-    Ok(deleted)
+        > 0)
 }
 
-pub async fn delete_owned(
-    pool: &SqlitePool,
-    upload_dir: &Path,
-    owner_kind: &str,
-    owner_id: &str,
-) -> anyhow::Result<()> {
-    let ids: Vec<String> = sqlx::query_scalar(
-        "DELETE FROM files WHERE owner_kind = ?1 AND owner_id = ?2 RETURNING id",
-    )
-    .bind(owner_kind)
-    .bind(owner_id)
-    .fetch_all(pool)
-    .await?;
-    for id in ids {
-        remove_from_disk(upload_dir, &id).await;
-    }
-    Ok(())
-}
-
-async fn remove_from_disk(upload_dir: &Path, id: &str) {
+pub async fn remove_from_disk(upload_dir: &Path, id: &str) {
     if let Err(err) = tokio::fs::remove_file(path(upload_dir, id)).await {
         if err.kind() != std::io::ErrorKind::NotFound {
             tracing::warn!(error = ?err, file = id, "no se pudo borrar el archivo");
