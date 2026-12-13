@@ -41,7 +41,7 @@ if [ -d "$upload_dir" ]; then
   tar -czf "$files_dest" -C "$upload_abs" . || status=$?
   if [ "$status" -eq 0 ]; then
     echo "Backup de archivos creado: $files_dest"
-  elif [ "$status" -eq 1 ]; then
+  elif [ "$status" -eq 1 ] && tar --version 2>/dev/null | grep -q GNU; then
     echo "Backup de archivos creado: $files_dest"
     echo "Aviso: algunos archivos cambiaron durante el archivado (tar salió con 1); $files_dest puede estar incompleto." >&2
   else

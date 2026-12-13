@@ -1180,9 +1180,10 @@ async function deletePracticeFile(practiceId, fileId) {
   try {
     await deleteJson(`/api/practices/${encodeURIComponent(practiceId)}/files/${encodeURIComponent(fileId)}`);
     showToast("Guía borrada", "success");
-    await renderPracticeFiles(practiceId, { refresh: true });
   } catch (error) {
     showError(error);
+  } finally {
+    await renderPracticeFiles(practiceId, { refresh: true });
   }
 }
 

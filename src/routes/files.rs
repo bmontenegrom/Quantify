@@ -111,7 +111,10 @@ pub(super) async fn download_file(
 ) -> Result<Response, AppError> {
     let user = current_user(&state, &headers).await?;
     let not_found = || AppError::not_found("archivo no encontrado");
-    let file = files::get(&state.pool, &id).await?.ok_or_else(not_found)?;
+    let file = files::get(&state.pool, &id)
+        .await?
+        .filter(|file| file.owner_kind == OWNER)
+        .ok_or_else(not_found)?;
     ensure_student_can_see(&state, &user, &file.owner_id, &STUDENT_STATUSES).await?;
     let bytes = tokio::fs::read(files::path(&state.upload_dir, &file.id))
         .await

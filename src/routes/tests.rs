@@ -7186,6 +7186,21 @@ async fn deleting_a_practice_deletes_its_files() {
 }
 
 #[tokio::test]
+async fn a_file_owned_by_something_else_is_not_downloadable() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let (_, file) = app.upload(&teacher, "p1-partes", "guia.pdf", b"x").await;
+    let id = file["id"].as_str().unwrap();
+    sqlx::query("UPDATE files SET owner_kind = 'submission' WHERE id = ?1")
+        .bind(id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(app.download(&teacher, id).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn a_file_row_needs_its_practice_to_exist() {
     let app = TestApp::new().await;
     let file = |owner: &str| crate::files::StoredFile {

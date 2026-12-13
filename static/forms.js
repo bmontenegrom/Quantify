@@ -212,15 +212,13 @@ let latestFilesRequest = 0;
 
 async function renderPracticeFiles(practiceId) {
   if (!practiceFilesBox) return;
-  if (practiceId && practiceFilesBox.dataset.practiceId === practiceId) return;
   const request = ++latestFilesRequest;
-  practiceFilesBox.classList.add("hidden");
-  practiceFilesBox.innerHTML = "";
-  if (!practiceId) {
+  if (practiceFilesBox.dataset.practiceId !== practiceId) {
+    practiceFilesBox.classList.add("hidden");
+    practiceFilesBox.innerHTML = "";
     delete practiceFilesBox.dataset.practiceId;
-    return;
   }
-  practiceFilesBox.dataset.practiceId = practiceId;
+  if (!practiceId) return;
   let files = null;
   try {
     const response = await send(`/api/practices/${encodeURIComponent(practiceId)}/files`);
@@ -230,16 +228,20 @@ async function renderPracticeFiles(practiceId) {
     files = null;
   }
   if (request !== latestFilesRequest) return;
+  practiceFilesBox.dataset.practiceId = practiceId;
   const title = `<h4 class="measurement-section-title">Guías de la práctica</h4>`;
   if (files === null) {
-    delete practiceFilesBox.dataset.practiceId;
     practiceFilesBox.innerHTML = `${title}<p class="submission-meta">No se pudieron cargar las guías. <button type="button" class="link-button" data-files-retry>Reintentar</button></p>`;
     practiceFilesBox.querySelector("[data-files-retry]").addEventListener("click", () => renderPracticeFiles(practiceId));
     practiceFilesBox.classList.remove("hidden");
     return;
   }
   const list = practiceFilesHtml(files);
-  if (!list) return;
+  if (!list) {
+    practiceFilesBox.classList.add("hidden");
+    practiceFilesBox.innerHTML = "";
+    return;
+  }
   practiceFilesBox.innerHTML = `${title}${list}`;
   wireFileDownloads(practiceFilesBox, showError);
   practiceFilesBox.classList.remove("hidden");

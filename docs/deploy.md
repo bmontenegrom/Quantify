@@ -58,11 +58,14 @@ binario `sqlite3` en el PATH de la máquina de backup. Con el mismo timestamp gu
 subidos (todo `UPLOAD_DIR`, por defecto `data/uploads`: los CSV de las entregas y las guías de las
 prácticas en `files/`) en
 `data/backups/quantify-<timestamp>-files.tar.gz` (`.zip` en Windows), después de respaldar la
-base. `UPLOAD_DIR` no debe contener la carpeta de backups ni ser ella: en ese caso el script avisa y no
-archiva los archivos subidos. Si falla el archivado de los archivos, el script solo avisa y el backup de la base queda
-igual. Para restaurar, con el server
-detenido, reemplazá la base por el `.db` y extraé el archivo comprimido en `UPLOAD_DIR`.
-Desde la raíz del repo (las rutas por defecto son relativas a ella):
+base. `UPLOAD_DIR` no debe contener la carpeta de backups ni ser ella: en ese caso el script avisa y
+no archiva los archivos subidos. Si falla el archivado de los archivos, el script solo avisa y el
+backup de la base queda igual. Los scripts resuelven `UPLOAD_DIR` y `DATABASE_URL` desde la raíz del
+repo: si el server no corre desde ahí, definí `UPLOAD_DIR` con una ruta absoluta (y la misma en el
+server y en el backup).
+
+Para restaurar, con el server detenido, reemplazá la base por el `.db` y extraé el archivo
+comprimido en `UPLOAD_DIR`. Desde la raíz del repo (las rutas por defecto son relativas a ella):
 
 ```bash
 mkdir -p "${UPLOAD_DIR:-data/uploads}"
@@ -75,7 +78,10 @@ New-Item -ItemType Directory -Force -Path $uploads | Out-Null
 Expand-Archive data/backups/quantify-<timestamp>-files.zip -DestinationPath $uploads -Force
 ```
 
-En Windows, si no hay `.zip` de ese timestamp, la carpeta estaba vacía. Para un deploy LAN, programalo diario con
+El `.zip` de Windows se restaura con `Expand-Archive` en Windows: `Compress-Archive` de PowerShell
+5.1 guarda las rutas con barra invertida y otras herramientas pueden no recrear las subcarpetas. Si
+no hay `.zip` de ese timestamp, la carpeta estaba vacía, falló el archivado (ver el aviso del script)
+o `UPLOAD_DIR` contiene la carpeta de backups. Para un deploy LAN, programalo diario con
 cron (`0 3 * * * bash /ruta/a/quantify/scripts/backup-db.sh`) o una tarea del Task Scheduler
 equivalente.
 
