@@ -1114,6 +1114,7 @@ let lastFiles = null;
 let filesRequest = 0;
 
 async function renderPracticeFiles(practiceId) {
+  if (state.activePracticeId !== practiceId) return;
   const request = ++filesRequest;
   const paint = (files) => {
     const box = practiceWorkspace.querySelector("#practice-files");
