@@ -56,9 +56,10 @@ seguro con el server corriendo y con `-wal` pendiente) para copiar la base a
 `data/backups/quantify-<timestamp>.db`. Respeta `DATABASE_URL` si está definida. Requiere el
 binario `sqlite3` en el PATH de la máquina de backup. Con el mismo timestamp guarda los archivos
 subidos (todo `UPLOAD_DIR`, por defecto `data/uploads`: los CSV de las entregas y las guías de las
-prácticas en `files/`, sin la carpeta de backups si cayera adentro) en
+prácticas en `files/`) en
 `data/backups/quantify-<timestamp>-files.tar.gz` (`.zip` en Windows), después de respaldar la
-base. Si falla el archivado de los archivos, el script solo avisa y el backup de la base queda
+base. `UPLOAD_DIR` no debe contener la carpeta de backups ni ser ella: en ese caso el script avisa y no
+archiva los archivos subidos. Si falla el archivado de los archivos, el script solo avisa y el backup de la base queda
 igual. Para restaurar, con el server
 detenido, reemplazá la base por el `.db` y extraé el archivo comprimido en `UPLOAD_DIR`.
 Desde la raíz del repo (las rutas por defecto son relativas a ella):

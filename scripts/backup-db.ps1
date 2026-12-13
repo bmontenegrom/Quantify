@@ -27,8 +27,11 @@ $uploadDir = if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }
 try {
     if (Test-Path $uploadDir) {
         $backupFull = (Resolve-Path $backupDir).Path.TrimEnd('\') + '\'
-        $items = Get-ChildItem -Force $uploadDir | Where-Object { -not $backupFull.StartsWith($_.FullName.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }
-        if ($items) {
+        $uploadFull = (Resolve-Path $uploadDir).Path.TrimEnd('\') + '\'
+        $items = Get-ChildItem -Force $uploadDir
+        if ($backupFull.StartsWith($uploadFull, [StringComparison]::OrdinalIgnoreCase)) {
+            Write-Warning "UPLOAD_DIR contiene la carpeta de backups: no se archivan los uploads"
+        } elseif ($items) {
             $filesDest = Join-Path (Resolve-Path $backupDir) "quantify-$timestamp-files.zip"
             Compress-Archive -LiteralPath $items.FullName -DestinationPath $filesDest -Force
             Write-Host "Backup de archivos creado: $filesDest"
