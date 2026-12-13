@@ -123,9 +123,9 @@ export async function loadSubmissionForm() {
   const request = ++latestFormRequest;
   delete measurementFields.dataset.practiceId;
   delete measurementFields.dataset.groupId;
-  renderPracticeFiles(null, request);
   const previewing = Boolean(state.draftPreviewPracticeId);
   if (canReview(state.user) && !previewing) {
+    renderPracticeFiles(null);
     if (practicaSubtitle) practicaSubtitle.textContent = DEFAULT_SUBTITLE;
     return;
   }
@@ -153,11 +153,12 @@ export async function loadSubmissionForm() {
   }
   renderPartTabs(practiceId);
   if (!practiceId || (!courseId && !previewing)) {
+    renderPracticeFiles(null);
     state.practiceForm = null;
     measurementFields.innerHTML = "";
     return;
   }
-  renderPracticeFiles(practiceId, request);
+  renderPracticeFiles(practiceId);
 
   if (!state.editingSubmissionId && !previewing) {
     const blocked = await checkExistingReport(practiceId, request);
@@ -207,11 +208,16 @@ export async function loadSubmissionForm() {
   }
 }
 
-async function renderPracticeFiles(practiceId, request) {
+async function renderPracticeFiles(practiceId) {
   if (!practiceFilesBox) return;
+  if (practiceId && practiceFilesBox.dataset.practiceId === practiceId) return;
   practiceFilesBox.classList.add("hidden");
   practiceFilesBox.innerHTML = "";
-  if (!practiceId) return;
+  if (!practiceId) {
+    delete practiceFilesBox.dataset.practiceId;
+    return;
+  }
+  practiceFilesBox.dataset.practiceId = practiceId;
   let files = null;
   try {
     const response = await send(`/api/practices/${encodeURIComponent(practiceId)}/files`);
@@ -220,11 +226,12 @@ async function renderPracticeFiles(practiceId, request) {
   } catch {
     files = null;
   }
-  if (request !== latestFormRequest) return;
+  if (practiceFilesBox.dataset.practiceId !== practiceId) return;
   const title = `<h4 class="measurement-section-title">Guías de la práctica</h4>`;
   if (files === null) {
+    delete practiceFilesBox.dataset.practiceId;
     practiceFilesBox.innerHTML = `${title}<p class="submission-meta">No se pudieron cargar las guías. <button type="button" class="link-button" data-files-retry>Reintentar</button></p>`;
-    practiceFilesBox.querySelector("[data-files-retry]").addEventListener("click", () => renderPracticeFiles(practiceId, request));
+    practiceFilesBox.querySelector("[data-files-retry]").addEventListener("click", () => renderPracticeFiles(practiceId));
     practiceFilesBox.classList.remove("hidden");
     return;
   }

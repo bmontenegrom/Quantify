@@ -675,7 +675,7 @@ function guideFor(practiceId, def) {
 
 function fieldChanged(el) {
   if (el.type === "hidden" || el.disabled) return false;
-  if (el.type === "file") return el.files.length > 0;
+  if (el.type === "file") return el.files.length > 0 && !uploading.has(practiceWorkspace.dataset.practiceId);
   if (el.tagName === "SELECT") {
     const options = [...el.options];
     const marked = options.findLastIndex((o) => o.defaultSelected);
@@ -1155,6 +1155,10 @@ async function uploadPracticeFile(event, practiceId) {
   event.preventDefault();
   if (uploading.has(practiceId)) return;
   const form = event.currentTarget;
+  if ((form.elements.file.files[0]?.size ?? 0) > 10 * 1024 * 1024) {
+    showError(new Error("el archivo supera los 10 MB"));
+    return;
+  }
   uploading.add(practiceId);
   uploadButton(practiceId)?.setAttribute("disabled", "");
   try {

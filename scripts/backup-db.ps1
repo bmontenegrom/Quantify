@@ -20,13 +20,17 @@ New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $dest = (Join-Path (Resolve-Path $backupDir) "quantify-$timestamp.db") -replace '\\', '/'
 
-$uploadDir = if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }
-$filesDir = Join-Path $uploadDir 'files'
-if ((Test-Path $filesDir) -and (Get-ChildItem $filesDir | Select-Object -First 1)) {
-    $filesDest = Join-Path (Resolve-Path $backupDir) "quantify-$timestamp-files.zip"
-    Compress-Archive -Path (Join-Path $filesDir '*') -DestinationPath $filesDest -Force
-    Write-Host "Backup de archivos creado: $filesDest"
-}
-
 sqlite3 $dbPath ".backup '$dest'"
 Write-Host "Backup creado: $dest"
+
+$uploadDir = if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }
+$filesDir = Join-Path $uploadDir 'files'
+try {
+    if ((Test-Path $filesDir) -and (Get-ChildItem $filesDir | Select-Object -First 1)) {
+        $filesDest = Join-Path (Resolve-Path $backupDir) "quantify-$timestamp-files.zip"
+        Compress-Archive -Path (Join-Path $filesDir '*') -DestinationPath $filesDest -Force
+        Write-Host "Backup de archivos creado: $filesDest"
+    }
+} catch {
+    Write-Warning "No se pudieron archivar los archivos subidos ($($_.Exception.Message)); el backup de la base quedó en $dest."
+}

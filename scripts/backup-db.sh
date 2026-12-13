@@ -23,13 +23,17 @@ mkdir -p "$backup_dir"
 timestamp="$(date +%Y%m%d-%H%M%S)"
 dest="$backup_dir/quantify-$timestamp.db"
 
-files_dir="${UPLOAD_DIR:-data/uploads}/files"
-if [ -d "$files_dir" ]; then
-  files_dest="$backup_dir/quantify-$timestamp-files.tar.gz"
-  tar -czf "$files_dest" -C "$files_dir" . || [ $? -eq 1 ]
-  echo "Backup de archivos creado: $files_dest"
-fi
-
 sqlite3 "$db_path" ".backup '$dest'"
 echo "Backup creado: $dest"
 
+files_dir="${UPLOAD_DIR:-data/uploads}/files"
+if [ -d "$files_dir" ]; then
+  files_dest="$backup_dir/quantify-$timestamp-files.tar.gz"
+  status=0
+  tar -czf "$files_dest" -C "$files_dir" . || status=$?
+  if [ "$status" -le 1 ]; then
+    echo "Backup de archivos creado: $files_dest"
+  else
+    echo "Aviso: no se pudieron archivar los archivos subidos (tar salió con $status); el backup de la base quedó en $dest." >&2
+  fi
+fi
