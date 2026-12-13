@@ -47,15 +47,15 @@ pub fn allowed_extension(name: &str) -> Option<String> {
 /// Valor de `Content-Disposition` con un nombre ASCII seguro y `filename*` en UTF-8.
 ///
 /// ```
-/// let value = quantify::files::content_disposition("Guía \"1\"\r\n.pdf");
-/// assert_eq!(value, "attachment; filename=\"Gu_a _1___.pdf\"; filename*=UTF-8''Gu%C3%ADa%20%221%22%0D%0A.pdf");
+/// let value = quantify::files::content_disposition("Guía \"1\"\r\n%.pdf");
+/// assert_eq!(value, "attachment; filename=\"Gu_a _1____.pdf\"; filename*=UTF-8''Gu%C3%ADa%20%221%22%0D%0A%25.pdf");
 /// ```
 pub fn content_disposition(name: &str) -> String {
     let ascii: String = name
         .chars()
         .map(|c| match c {
             ' ' => ' ',
-            '"' | '\\' => '_',
+            '"' | '\\' | '%' => '_',
             c if c.is_ascii_graphic() => c,
             _ => '_',
         })
@@ -70,6 +70,12 @@ pub fn content_disposition(name: &str) -> String {
             })
             .collect();
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+}
+
+pub(crate) async fn detached<T: Send + 'static>(
+    task: impl std::future::Future<Output = T> + Send + 'static,
+) -> anyhow::Result<T> {
+    Ok(tokio::spawn(task).await?)
 }
 
 pub(crate) fn path(upload_dir: &Path, id: &str) -> PathBuf {

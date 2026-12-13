@@ -7241,3 +7241,30 @@ async fn duplicating_a_practice_copies_its_files() {
     let (_, original) = app.get("/practices/p1-partes/files", Some(&teacher)).await;
     assert_eq!(original.as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn a_failed_file_copy_still_returns_the_duplicate() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    app.upload(&teacher, "p1-partes", "guia.pdf", b"guia").await;
+    sqlx::query(
+        "CREATE TRIGGER no_files BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'sin espacio'); END",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (status, copy) = app
+        .post("/practices/p1-partes/duplicate", &teacher, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let (status, listed) = app
+        .get(
+            &format!("/practices/{}/files", copy["id"].as_str().unwrap()),
+            Some(&teacher),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed, json!([]));
+    assert_eq!(app.stored_count(), 1);
+}

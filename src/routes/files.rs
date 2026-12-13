@@ -84,12 +84,11 @@ pub(super) async fn upload_practice_file(
     };
     let pool = state.pool.clone();
     let dir = state.upload_dir.clone();
-    let (file, stored) = tokio::spawn(async move {
+    let (file, stored) = files::detached(async move {
         let stored = files::store(&pool, &dir, &file, &bytes, &user.id).await;
         (file, stored)
     })
-    .await
-    .map_err(anyhow::Error::from)?;
+    .await?;
     if !stored? {
         return Err(AppError::not_found("practica no encontrada"));
     }
@@ -131,7 +130,8 @@ pub(super) async fn delete_practice_file(
     require_practice_editor(&state, &headers, &id).await?;
     match files::get(&state.pool, &file_id).await? {
         Some(file) if file.owner_kind == OWNER && file.owner_id == id => {
-            files::delete(&state.pool, &state.upload_dir, &file_id).await?;
+            let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
+            files::detached(async move { files::delete(&pool, &dir, &file_id).await }).await??;
             Ok(Json(Health { status: "ok" }))
         }
         _ => Err(AppError::not_found("archivo no encontrado")),

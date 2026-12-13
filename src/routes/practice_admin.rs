@@ -203,7 +203,19 @@ pub(super) async fn duplicate_practice(
     let copy = practices::duplicate_practice(&state.pool, &id, &name, &user.id)
         .await?
         .ok_or_else(|| AppError::not_found("practica no encontrada"))?;
-    crate::files::copy_owned(&state.pool, &state.upload_dir, &id, &copy.id, &user.id).await?;
+    let (pool, dir, copy_id) = (
+        state.pool.clone(),
+        state.upload_dir.clone(),
+        copy.id.clone(),
+    );
+    let copied = crate::files::detached(async move {
+        crate::files::copy_owned(&pool, &dir, &id, &copy_id, &user.id).await
+    })
+    .await
+    .and_then(|copied| copied);
+    if let Err(err) = copied {
+        tracing::warn!(error = ?err, practice = copy.id, "no se pudieron copiar las guías");
+    }
     Ok(Json(copy))
 }
 
@@ -886,14 +898,20 @@ pub(super) async fn delete_practice(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Health>, AppError> {
-    require_practice_editor(&state, &headers, &id).await?;
-    match practices::delete_practice(&state.pool, &id).await? {
-        practices::DeletePractice::Deleted(files) => {
+    require_manager(&state, &headers).await?;
+    let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
+    let deleted = crate::files::detached(async move {
+        let deleted = practices::delete_practice(&pool, &id).await?;
+        if let practices::DeletePractice::Deleted(files) = &deleted {
             for file in files {
-                crate::files::remove_from_disk(&state.upload_dir, &file).await;
+                crate::files::remove_from_disk(&dir, file).await;
             }
-            Ok(Json(Health { status: "ok" }))
         }
+        anyhow::Ok(deleted)
+    })
+    .await??;
+    match deleted {
+        practices::DeletePractice::Deleted(_) => Ok(Json(Health { status: "ok" })),
         practices::DeletePractice::NotFound => Err(AppError::not_found("practica no encontrada")),
         practices::DeletePractice::NotDraft => Err(AppError::bad_request(
             "Solo se puede eliminar un borrador; una practica publicada se archiva.",
