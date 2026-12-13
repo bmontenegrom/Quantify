@@ -4,6 +4,7 @@ pub mod courses;
 pub mod db;
 pub mod dimensions;
 pub mod error;
+pub mod files;
 pub mod instruments;
 pub mod magnitudes;
 pub mod practices;

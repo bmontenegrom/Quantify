@@ -54,7 +54,35 @@ Las PCs cliente acceden a `http://<ip-del-server>:8080`.
 `scripts/backup-db.sh` (o `.ps1` en Windows) usa `sqlite3 <db> ".backup"` (backup online de SQLite,
 seguro con el server corriendo y con `-wal` pendiente) para copiar la base a
 `data/backups/quantify-<timestamp>.db`. Respeta `DATABASE_URL` si está definida. Requiere el
-binario `sqlite3` en el PATH de la máquina de backup. Para un deploy LAN, programalo diario con
+binario `sqlite3` en el PATH de la máquina de backup. Con el mismo timestamp guarda los archivos
+subidos (todo `UPLOAD_DIR`, por defecto `data/uploads`: los CSV de las entregas y las guías de las
+prácticas en `files/`) en
+`data/backups/quantify-<timestamp>-files.tar.gz` (`.zip` en Windows), después de respaldar la
+base. `UPLOAD_DIR` no debe contener la carpeta de backups ni ser ella: en ese caso el script avisa y
+no archiva los archivos subidos. Si falla el archivado de los archivos, el script solo avisa y el
+backup de la base queda igual. Los scripts resuelven `UPLOAD_DIR` y `DATABASE_URL` desde la raíz del
+repo: si el server no corre desde ahí, definí `UPLOAD_DIR` con una ruta absoluta (y la misma en el
+server y en el backup). La base y los archivos se respaldan en dos momentos: si se borra una guía o
+un CSV justo en el medio, el backup restaurado puede listar un archivo que no está (su descarga da 404).
+
+Para restaurar, con el server detenido, reemplazá la base por el `.db` y extraé el archivo
+comprimido en `UPLOAD_DIR`. Desde la raíz del repo (las rutas por defecto son relativas a ella):
+
+```bash
+mkdir -p "${UPLOAD_DIR:-data/uploads}"
+tar -xzf data/backups/quantify-<timestamp>-files.tar.gz -C "${UPLOAD_DIR:-data/uploads}"
+```
+
+```powershell
+$uploads = if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }
+New-Item -ItemType Directory -Force -Path $uploads | Out-Null
+Expand-Archive data/backups/quantify-<timestamp>-files.zip -DestinationPath $uploads -Force
+```
+
+El `.zip` de Windows se restaura con `Expand-Archive` en Windows: `Compress-Archive` de PowerShell
+5.1 guarda las rutas con barra invertida y otras herramientas pueden no recrear las subcarpetas. Si
+no hay `.zip` de ese timestamp, la carpeta estaba vacía, falló el archivado (ver el aviso del script)
+o `UPLOAD_DIR` contiene la carpeta de backups. Para un deploy LAN, programalo diario con
 cron (`0 3 * * * bash /ruta/a/quantify/scripts/backup-db.sh`) o una tarea del Task Scheduler
 equivalente.
 
@@ -68,6 +96,17 @@ export APP_SECRET_KEY="$(openssl rand -hex 32)"
 export APP_SECURE_COOKIES="true"        # la cookie solo viaja por HTTPS
 export APP_TRUST_PROXY="true"           # la IP del cliente sale de X-Forwarded-For
 ./quantify
+```
+
+En nginx, subí el límite del cuerpo del pedido para que entren las guías de las prácticas, que
+pueden pesar hasta 10 MB:
+
+```nginx
+location / {
+    client_max_body_size 11m;
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
 ```
 
 ## Capas de seguridad activas

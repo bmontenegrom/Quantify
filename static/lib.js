@@ -861,7 +861,10 @@ export function validateMeasurements(measurements, analysisKind, metaMap = {}) {
 }
 
 export function downloadJson(data, filename) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), filename);
+}
+
+export function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -878,4 +881,25 @@ export async function readJsonFile(file) {
   } catch {
     throw new Error("El archivo no es un JSON válido.");
   }
+}
+
+export const FILE_ACCEPT = ".pdf,.png,.jpg,.jpeg,.gif,.doc,.docx,.odt,.xls,.xlsx,.ods,.csv,.txt";
+
+export function fileSizeText(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const round = (value) => Math.round(value * 10) / 10;
+  const kb = round(bytes / 1024);
+  const [value, unit] = kb < 1024 ? [kb, "KB"] : [round(bytes / (1024 * 1024)), "MB"];
+  return `${value.toLocaleString("es-UY", { maximumFractionDigits: 1, useGrouping: false })} ${unit}`;
+}
+
+export function practiceFilesHtml(files, { canDelete = false } = {}) {
+  if (!files.length) return "";
+  const items = files.map((f) => `
+    <li>
+      <a href="/api/files/${encodeURIComponent(f.id)}" download="${escapeHtml(f.original_name)}" data-file-download="${escapeHtml(f.id)}">${escapeHtml(f.original_name)}</a>
+      <span class="submission-meta">${fileSizeText(f.size)}</span>
+      ${canDelete ? `<button type="button" class="link-button" data-file-delete="${escapeHtml(f.id)}">Borrar</button>` : ""}
+    </li>`);
+  return `<ul class="practice-files">${items.join("")}</ul>`;
 }

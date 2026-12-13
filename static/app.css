@@ -2222,3 +2222,32 @@ button.back-link {
   gap: 10px;
   margin-top: 12px;
 }
+
+.practice-files {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.practice-files li {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.practice-files a {
+  overflow-wrap: anywhere;
+}
+
+.practice-file-form {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.practice-files-box {
+  margin-bottom: 16px;
+}

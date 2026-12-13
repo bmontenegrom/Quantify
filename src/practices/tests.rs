@@ -1751,7 +1751,7 @@ async fn practice_lifecycle_create_duplicate_status_and_delete() {
     );
     assert_eq!(
         delete_practice(&pool, &copy.id).await.unwrap(),
-        DeletePractice::Deleted
+        DeletePractice::Deleted(Vec::new())
     );
     let (left,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM practice_quantities WHERE practice_id = ?1")

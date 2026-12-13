@@ -335,6 +335,19 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     original_name, ext, size, uploaded_by, created_at)`, guardado en disco, validación de extensión
     y tamaño (`DefaultBodyLimit` solo en esa ruta), descarga con permisos. El docente adjunta guías;
     el alumno las ve en el formulario.
+    **Hecho:** tabla `files` genérica (`owner_kind = 'practice'`), archivo en `UPLOAD_DIR/files/{id}`
+    sin extensión ni nombre del cliente. `GET /practices/{id}/files` (el personal que ve la práctica
+    y los alumnos de los cursos donde está habilitada, con la regla de #203), `POST
+    /practices/{id}/files` multipart, campo `file` (quien edita la práctica; pdf, png, jpg, jpeg,
+    gif, doc, docx, odt, xls, xlsx, ods, csv o txt sin distinguir mayúsculas → 400, más de 10 MB →
+    413), `GET /files/{id}` (`application/octet-stream`, `attachment` con nombre ASCII y
+    `filename*` UTF-8, `nosniff`, `no-store`; sin permiso, la misma respuesta que la práctica) y
+    `DELETE /practices/{id}/files/{fid}` (borra fila y archivo). Las guías no versionan ni viajan
+    en plantillas ni al duplicar un curso; duplicar la práctica las copia y borrarla las borra. En
+    el front, el editor tiene el panel «Guías» (lista con tamaño, descarga y borrar con
+    confirmación, subida con `accept`; los rechazos del servidor salen en el toast) y el formulario
+    del alumno muestra arriba «Guías de la práctica» con un enlace por guía (nada si no hay).
+    Smoke `tests/e2e/smoke-archivos-practica.mjs`.
 17. **`feat(archivos): adjuntos de la entrega`**: los integrantes adjuntan hasta que se revisa; el
     docente los ve en la revisión.
 
