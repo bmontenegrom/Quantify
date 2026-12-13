@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { practiceCatalog, practiceWorkspace, practiceStatus } from "./dom.js";
-import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
+import { fetchJson, postJson, postForm, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
 import { constantPickerHtml, ensureConstants, applyConstant } from "./constants.js";
 import {
@@ -27,6 +27,8 @@ import {
   readJsonFile,
   determinationsFor,
   hasCompatibilityTest,
+  FILE_ACCEPT,
+  practiceFilesHtml,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -426,6 +428,16 @@ export function renderPracticesPage() {
       ${hasCompatibilityTest(def) || def?.compatibility != null ? compatibilityFormHtml(def) : ""}
     </section>
 
+    <section class="panel workspace-panel" data-guide-step="datos">
+      <h3 class="admin-section-title">Guías</h3>
+      <p class="submission-meta">Archivos para descargar desde el formulario de la práctica (pdf, imágenes, documentos, planillas, csv o txt; hasta 10 MB). No crean versión.</p>
+      <div id="practice-files"><p class="submission-meta">Cargando guías…</p></div>
+      <form id="practice-file-form" class="practice-file-form">
+        <input type="file" name="file" accept="${FILE_ACCEPT}" required aria-label="Archivo de la guía" />
+        <button type="submit">Subir</button>
+      </form>
+    </section>
+
     ${renderLayoutSection(practice, def)}
     ${adminSection({
       step: "magnitudes",
@@ -483,6 +495,8 @@ export function renderPracticesPage() {
     await openDraftPreview(practiceId);
   });
   renderProblems(practice.id).catch(showError);
+  renderPracticeFiles(practice.id);
+  practiceWorkspace.querySelector("#practice-file-form")?.addEventListener("submit", (event) => uploadPracticeFile(event, practice.id));
   if (def?.current_version) renderDraftChanges(practice.id).catch(showError);
   practiceWorkspace.querySelectorAll("[data-practice-export]").forEach((btn) => {
     btn.addEventListener("click", () => exportPractice(practice.id, btn.dataset.practiceExport));
@@ -660,7 +674,7 @@ function guideFor(practiceId, def) {
 }
 
 function fieldChanged(el) {
-  if (el.type === "hidden" || el.disabled) return false;
+  if (el.type === "hidden" || el.type === "file" || el.disabled) return false;
   if (el.tagName === "SELECT") {
     const options = [...el.options];
     const marked = options.findLastIndex((o) => o.defaultSelected);
@@ -1094,6 +1108,57 @@ function goToProblem({ kind, id }) {
   const el = practiceWorkspace.querySelector(target) ?? practiceWorkspace.querySelector(parts);
   if (el?.tagName === "DETAILS" && el.matches(`[data-add-panel="${kind}"]`)) el.open = true;
   (el?.closest("section") ?? el)?.scrollIntoView({ block: "start" });
+}
+
+let lastFiles = null;
+
+async function renderPracticeFiles(practiceId) {
+  const paint = (files) => {
+    const box = practiceWorkspace.querySelector("#practice-files");
+    if (!box || practiceWorkspace.dataset.practiceId !== practiceId) return;
+    box.innerHTML = practiceFilesHtml(files, { canDelete: true }) || `<p class="submission-meta">Todavía no hay guías.</p>`;
+    box.querySelectorAll("[data-file-delete]").forEach((btn) => {
+      btn.addEventListener("click", () => deletePracticeFile(practiceId, btn.dataset.fileDelete));
+    });
+  };
+  if (lastFiles?.practiceId === practiceId) paint(lastFiles.files);
+  try {
+    const files = await fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/files`);
+    lastFiles = { practiceId, files };
+    paint(files);
+  } catch (error) {
+    const box = practiceWorkspace.querySelector("#practice-files");
+    if (box && practiceWorkspace.dataset.practiceId === practiceId) box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function uploadPracticeFile(event, practiceId) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const file = await postForm(`/api/practices/${encodeURIComponent(practiceId)}/files`, new FormData(form));
+    form.reset();
+    showToast(`Guía subida: ${file.original_name}`, "success");
+    await renderPracticeFiles(practiceId);
+  } catch (error) {
+    showError(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function deletePracticeFile(practiceId, fileId) {
+  const name = lastFiles?.files.find((f) => f.id === fileId)?.original_name ?? "esta guía";
+  if (!window.confirm(`¿Borrar ${name}? Esta accion no se puede deshacer.`)) return;
+  try {
+    await deleteJson(`/api/practices/${encodeURIComponent(practiceId)}/files/${encodeURIComponent(fileId)}`);
+    showToast("Guía borrada", "success");
+    await renderPracticeFiles(practiceId);
+  } catch (error) {
+    showError(error);
+  }
 }
 
 async function renderProblems(practiceId) {

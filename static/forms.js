@@ -2,7 +2,7 @@ import { state, courseResultFormat } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import {
   courseSelect, groupSelect, practiceSelect, subgroupSelect,
-  measurementFields, latestResult, submitStatus, submitButton,
+  measurementFields, practiceFilesBox, latestResult, submitStatus, submitButton,
   practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
 } from "./dom.js";
 import { fetchJson, postJson, deleteJson } from "./api.js";
@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses,
+  openCourses, practiceFilesHtml,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -123,6 +123,7 @@ export async function loadSubmissionForm() {
   const request = ++latestFormRequest;
   delete measurementFields.dataset.practiceId;
   delete measurementFields.dataset.groupId;
+  renderPracticeFiles(null, request);
   const previewing = Boolean(state.draftPreviewPracticeId);
   if (canReview(state.user) && !previewing) {
     if (practicaSubtitle) practicaSubtitle.textContent = DEFAULT_SUBTITLE;
@@ -156,6 +157,7 @@ export async function loadSubmissionForm() {
     measurementFields.innerHTML = "";
     return;
   }
+  renderPracticeFiles(practiceId, request);
 
   if (!state.editingSubmissionId && !previewing) {
     const blocked = await checkExistingReport(practiceId, request);
@@ -203,6 +205,18 @@ export async function loadSubmissionForm() {
     state.practiceForm = null;
     measurementFields.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
   }
+}
+
+async function renderPracticeFiles(practiceId, request) {
+  if (!practiceFilesBox) return;
+  practiceFilesBox.classList.add("hidden");
+  practiceFilesBox.innerHTML = "";
+  if (!practiceId) return;
+  const files = await fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/files`).catch(() => []);
+  const list = practiceFilesHtml(files);
+  if (request !== latestFormRequest || !list) return;
+  practiceFilesBox.innerHTML = `<h4 class="measurement-section-title">Guías de la práctica</h4>${list}`;
+  practiceFilesBox.classList.remove("hidden");
 }
 
 async function checkExistingReport(practiceId, request) {

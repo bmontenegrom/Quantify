@@ -879,3 +879,22 @@ export async function readJsonFile(file) {
     throw new Error("El archivo no es un JSON válido.");
   }
 }
+
+export const FILE_ACCEPT = ".pdf,.png,.jpg,.jpeg,.gif,.doc,.docx,.odt,.xls,.xlsx,.ods,.csv,.txt";
+
+export function fileSizeText(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const [value, unit] = bytes < 1024 * 1024 ? [bytes / 1024, "KB"] : [bytes / (1024 * 1024), "MB"];
+  return `${value.toLocaleString("es-UY", { maximumFractionDigits: 1, useGrouping: false })} ${unit}`;
+}
+
+export function practiceFilesHtml(files, { canDelete = false } = {}) {
+  if (!files.length) return "";
+  const items = files.map((f) => `
+    <li>
+      <a href="/api/files/${encodeURIComponent(f.id)}" download="${escapeHtml(f.original_name)}" data-file-download="${escapeHtml(f.id)}">${escapeHtml(f.original_name)}</a>
+      <span class="submission-meta">${fileSizeText(f.size)}</span>
+      ${canDelete ? `<button type="button" class="link-button" data-file-delete="${escapeHtml(f.id)}">Borrar</button>` : ""}
+    </li>`);
+  return `<ul class="practice-files">${items.join("")}</ul>`;
+}
