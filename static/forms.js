@@ -5,7 +5,7 @@ import {
   measurementFields, practiceFilesBox, latestResult, submitStatus, submitButton,
   practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
 } from "./dom.js";
-import { fetchJson, postJson, deleteJson } from "./api.js";
+import { fetchJson, postJson, deleteJson, send, readJson } from "./api.js";
 import { showToast, showError } from "./toast.js";
 import {
   uLabel, definitionExpansion,
@@ -212,10 +212,25 @@ async function renderPracticeFiles(practiceId, request) {
   practiceFilesBox.classList.add("hidden");
   practiceFilesBox.innerHTML = "";
   if (!practiceId) return;
-  const files = await fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/files`).catch(() => []);
+  let files = null;
+  try {
+    const response = await send(`/api/practices/${encodeURIComponent(practiceId)}/files`);
+    if (response.ok) files = await readJson(response);
+    else if (response.status === 403 || response.status === 404) files = [];
+  } catch {
+    files = null;
+  }
+  if (request !== latestFormRequest) return;
+  const title = `<h4 class="measurement-section-title">Guías de la práctica</h4>`;
+  if (files === null) {
+    practiceFilesBox.innerHTML = `${title}<p class="submission-meta">No se pudieron cargar las guías. <button type="button" class="link-button" data-files-retry>Reintentar</button></p>`;
+    practiceFilesBox.querySelector("[data-files-retry]").addEventListener("click", () => renderPracticeFiles(practiceId, request));
+    practiceFilesBox.classList.remove("hidden");
+    return;
+  }
   const list = practiceFilesHtml(files);
-  if (request !== latestFormRequest || !list) return;
-  practiceFilesBox.innerHTML = `<h4 class="measurement-section-title">Guías de la práctica</h4>${list}`;
+  if (!list) return;
+  practiceFilesBox.innerHTML = `${title}${list}`;
   practiceFilesBox.classList.remove("hidden");
 }
 

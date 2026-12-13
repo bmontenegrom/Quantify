@@ -1111,8 +1111,10 @@ function goToProblem({ kind, id }) {
 }
 
 let lastFiles = null;
+let filesRequest = 0;
 
 async function renderPracticeFiles(practiceId) {
+  const request = ++filesRequest;
   const paint = (files) => {
     const box = practiceWorkspace.querySelector("#practice-files");
     if (!box || practiceWorkspace.dataset.practiceId !== practiceId) return;
@@ -1124,9 +1126,11 @@ async function renderPracticeFiles(practiceId) {
   if (lastFiles?.practiceId === practiceId) paint(lastFiles.files);
   try {
     const files = await fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/files`);
+    if (request !== filesRequest) return;
     lastFiles = { practiceId, files };
     paint(files);
   } catch (error) {
+    if (request !== filesRequest) return;
     const box = practiceWorkspace.querySelector("#practice-files");
     if (box && practiceWorkspace.dataset.practiceId === practiceId) box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
   }
