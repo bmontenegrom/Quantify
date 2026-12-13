@@ -31,8 +31,11 @@ if [ -d "$files_dir" ]; then
   files_dest="$backup_dir/quantify-$timestamp-files.tar.gz"
   status=0
   tar -czf "$files_dest" -C "$files_dir" . || status=$?
-  if [ "$status" -le 1 ]; then
+  if [ "$status" -eq 0 ]; then
     echo "Backup de archivos creado: $files_dest"
+  elif [ "$status" -eq 1 ]; then
+    echo "Backup de archivos creado: $files_dest"
+    echo "Aviso: algunos archivos cambiaron durante el archivado (tar salió con 1); $files_dest puede estar incompleto." >&2
   else
     echo "Aviso: no se pudieron archivar los archivos subidos (tar salió con $status); el backup de la base quedó en $dest." >&2
   fi

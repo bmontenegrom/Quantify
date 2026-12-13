@@ -208,9 +208,12 @@ export async function loadSubmissionForm() {
   }
 }
 
+let latestFilesRequest = 0;
+
 async function renderPracticeFiles(practiceId) {
   if (!practiceFilesBox) return;
   if (practiceId && practiceFilesBox.dataset.practiceId === practiceId) return;
+  const request = ++latestFilesRequest;
   practiceFilesBox.classList.add("hidden");
   practiceFilesBox.innerHTML = "";
   if (!practiceId) {
@@ -226,7 +229,7 @@ async function renderPracticeFiles(practiceId) {
   } catch {
     files = null;
   }
-  if (practiceFilesBox.dataset.practiceId !== practiceId) return;
+  if (request !== latestFilesRequest) return;
   const title = `<h4 class="measurement-section-title">Guías de la práctica</h4>`;
   if (files === null) {
     delete practiceFilesBox.dataset.practiceId;
