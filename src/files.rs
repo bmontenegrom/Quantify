@@ -124,18 +124,63 @@ pub async fn insert(
         > 0)
 }
 
-pub async fn delete(pool: &SqlitePool, upload_dir: &Path, id: &str) -> anyhow::Result<bool> {
-    if let Err(err) = tokio::fs::remove_file(path(upload_dir, id)).await {
-        if err.kind() != std::io::ErrorKind::NotFound {
-            return Err(err.into());
+pub async fn store(
+    pool: &SqlitePool,
+    upload_dir: &Path,
+    file: &StoredFile,
+    bytes: &[u8],
+    uploaded_by: &str,
+) -> anyhow::Result<bool> {
+    let target = path(upload_dir, &file.id);
+    let written = async {
+        tokio::fs::create_dir_all(upload_dir.join("files")).await?;
+        tokio::fs::write(&target, bytes).await?;
+        insert(pool, file, uploaded_by).await
+    }
+    .await;
+    if !matches!(written, Ok(true)) {
+        remove_from_disk(upload_dir, &file.id).await;
+    }
+    written
+}
+
+pub async fn copy_owned(
+    pool: &SqlitePool,
+    upload_dir: &Path,
+    from: &str,
+    to: &str,
+    uploaded_by: &str,
+) -> anyhow::Result<()> {
+    for source in list(pool, "practice", from).await? {
+        let copy = StoredFile {
+            id: uuid::Uuid::new_v4().to_string(),
+            owner_id: to.into(),
+            created_at: Utc::now(),
+            ..source
+        };
+        match tokio::fs::read(path(upload_dir, &source.id)).await {
+            Ok(bytes) => {
+                store(pool, upload_dir, &copy, &bytes, uploaded_by).await?;
+            }
+            Err(err) => {
+                tracing::warn!(error = ?err, file = source.id, "no se pudo copiar el archivo");
+            }
         }
     }
-    Ok(sqlx::query("DELETE FROM files WHERE id = ?1")
+    Ok(())
+}
+
+pub async fn delete(pool: &SqlitePool, upload_dir: &Path, id: &str) -> anyhow::Result<bool> {
+    let deleted = sqlx::query("DELETE FROM files WHERE id = ?1")
         .bind(id)
         .execute(pool)
         .await?
         .rows_affected()
-        > 0)
+        > 0;
+    if deleted {
+        remove_from_disk(upload_dir, id).await;
+    }
+    Ok(deleted)
 }
 
 pub async fn remove_from_disk(upload_dir: &Path, id: &str) {

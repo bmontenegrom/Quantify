@@ -3536,6 +3536,10 @@ async fn an_institute_manager_runs_its_courses_staff_and_practices() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = app
+        .delete(&format!("/practices/{practice}"), &other_session)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = app
         .get(
             &format!("/practices/{practice}/problems"),
             Some(&other_session),
@@ -7030,6 +7034,7 @@ async fn a_manager_uploads_lists_downloads_and_deletes_practice_files() {
     assert_eq!(body, b"%PDF-1.4 guia");
     assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
     assert_eq!(
         headers[header::CONTENT_DISPOSITION],
         "attachment; filename=\"Gu_a.PDF\"; filename*=UTF-8''Gu%C3%ADa.PDF"
@@ -7049,7 +7054,8 @@ async fn practice_files_reject_bad_extensions_and_large_uploads() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
     app.course_with_student(&teacher).await;
-    for name in ["virus.exe", "sin-extension", "../.pdf"] {
+    let long = format!("{}.pdf", "a".repeat(252));
+    for name in ["virus.exe", "sin-extension", "../.pdf", long.as_str()] {
         let (status, body) = app.upload(&teacher, "p1-partes", name, b"x").await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
     }
@@ -7201,4 +7207,37 @@ async fn a_file_row_needs_its_practice_to_exist() {
     assert!(crate::files::insert(&app.pool, &file("p1-partes"), &admin)
         .await
         .unwrap());
+}
+
+#[tokio::test]
+async fn duplicating_a_practice_copies_its_files() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let (_, kept) = app.upload(&teacher, "p1-partes", "guia.pdf", b"guia").await;
+    let (_, lost) = app.upload(&teacher, "p1-partes", "perdida.pdf", b"x").await;
+    std::fs::remove_file(app.stored(lost["id"].as_str().unwrap())).unwrap();
+    let (status, copy) = app
+        .post(
+            "/practices/p1-partes/duplicate",
+            &teacher,
+            json!({ "name": "Copia con guía" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let copy = copy["id"].as_str().unwrap();
+    let (status, listed) = app
+        .get(&format!("/practices/{copy}/files"), Some(&teacher))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let listed = listed.as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["original_name"], "guia.pdf");
+    let copied = listed[0]["id"].as_str().unwrap();
+    assert_ne!(copied, kept["id"].as_str().unwrap());
+    let (status, _, body) = app.download(&teacher, copied).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"guia");
+    let (_, original) = app.get("/practices/p1-partes/files", Some(&teacher)).await;
+    assert_eq!(original.as_array().unwrap().len(), 2);
 }

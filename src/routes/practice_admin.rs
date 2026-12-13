@@ -200,10 +200,11 @@ pub(super) async fn duplicate_practice(
         .name
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| format!("Copia de {}", source.name));
-    practices::duplicate_practice(&state.pool, &id, &name, &user.id)
+    let copy = practices::duplicate_practice(&state.pool, &id, &name, &user.id)
         .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found("practica no encontrada"))
+        .ok_or_else(|| AppError::not_found("practica no encontrada"))?;
+    crate::files::copy_owned(&state.pool, &state.upload_dir, &id, &copy.id, &user.id).await?;
+    Ok(Json(copy))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -885,7 +886,7 @@ pub(super) async fn delete_practice(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Health>, AppError> {
-    require_manager(&state, &headers).await?;
+    require_practice_editor(&state, &headers, &id).await?;
     match practices::delete_practice(&state.pool, &id).await? {
         practices::DeletePractice::Deleted(files) => {
             for file in files {

@@ -5,7 +5,6 @@ use super::{
 use crate::{
     error::AppError,
     files::{self, StoredFile},
-    practices,
 };
 use axum::{
     extract::{Multipart, Path, State},
@@ -13,17 +12,9 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use std::path::PathBuf;
 
 const OWNER: &str = "practice";
 const STUDENT_STATUSES: [&str; 2] = ["publicada", "archivada"];
-
-async fn require_practice(state: &SharedState, practice_id: &str) -> Result<(), AppError> {
-    practices::practice(&state.pool, practice_id)
-        .await?
-        .map(|_| ())
-        .ok_or_else(|| AppError::not_found("practica no encontrada"))
-}
 
 pub(super) async fn list_practice_files(
     State(state): State<SharedState>,
@@ -32,18 +23,7 @@ pub(super) async fn list_practice_files(
 ) -> Result<Json<Vec<StoredFile>>, AppError> {
     let user = current_user(&state, &headers).await?;
     ensure_student_can_see(&state, &user, &id, &STUDENT_STATUSES).await?;
-    require_practice(&state, &id).await?;
     Ok(Json(files::list(&state.pool, OWNER, &id).await?))
-}
-
-struct PendingFile(Option<PathBuf>);
-
-impl Drop for PendingFile {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
 }
 
 fn multipart_error(err: axum::extract::multipart::MultipartError) -> AppError {
@@ -65,13 +45,17 @@ pub(super) async fn upload_practice_file(
     mut multipart: Multipart,
 ) -> Result<Json<StoredFile>, AppError> {
     let user = require_practice_editor(&state, &headers, &id).await?;
-    require_practice(&state, &id).await?;
     let mut upload = None;
     while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
         if field.name() != Some("file") {
             continue;
         }
         let name = files::base_name(field.file_name().unwrap_or_default()).to_string();
+        if name.chars().count() > 255 {
+            return Err(AppError::bad_request(
+                "el nombre del archivo supera los 255 caracteres",
+            ));
+        }
         let ext = files::allowed_extension(&name).ok_or_else(|| {
             AppError::bad_request(
                 "tipo de archivo no permitido (pdf, imágenes, documentos, planillas, csv o txt)",
@@ -98,20 +82,17 @@ pub(super) async fn upload_practice_file(
         size: bytes.len() as i64,
         created_at: chrono::Utc::now(),
     };
-    let path = files::path(&state.upload_dir, &file.id);
-    let mut pending = PendingFile(Some(path.clone()));
-    if let Some(dir) = path.parent() {
-        tokio::fs::create_dir_all(dir)
-            .await
-            .map_err(anyhow::Error::from)?;
-    }
-    tokio::fs::write(&path, &bytes)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if !files::insert(&state.pool, &file, &user.id).await? {
+    let pool = state.pool.clone();
+    let dir = state.upload_dir.clone();
+    let (file, stored) = tokio::spawn(async move {
+        let stored = files::store(&pool, &dir, &file, &bytes, &user.id).await;
+        (file, stored)
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    if !stored? {
         return Err(AppError::not_found("practica no encontrada"));
     }
-    pending.0 = None;
     Ok(Json(file))
 }
 
@@ -135,6 +116,7 @@ pub(super) async fn download_file(
                 files::content_disposition(&file.original_name),
             ),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
         ],
         bytes,
     )
