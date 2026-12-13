@@ -62,7 +62,8 @@ base. `UPLOAD_DIR` no debe contener la carpeta de backups ni ser ella: en ese ca
 no archiva los archivos subidos. Si falla el archivado de los archivos, el script solo avisa y el
 backup de la base queda igual. Los scripts resuelven `UPLOAD_DIR` y `DATABASE_URL` desde la raíz del
 repo: si el server no corre desde ahí, definí `UPLOAD_DIR` con una ruta absoluta (y la misma en el
-server y en el backup).
+server y en el backup). La base y los archivos se respaldan en dos momentos: si se borra una guía o
+un CSV justo en el medio, el backup restaurado puede listar un archivo que no está (su descarga da 404).
 
 Para restaurar, con el server detenido, reemplazá la base por el `.db` y extraé el archivo
 comprimido en `UPLOAD_DIR`. Desde la raíz del repo (las rutas por defecto son relativas a ella):

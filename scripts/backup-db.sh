@@ -38,6 +38,9 @@ if [ -d "$upload_dir" ]; then
       exit 0
       ;;
   esac
+  if [ -z "$(ls -A "$upload_abs")" ]; then
+    exit 0
+  fi
   files_dest="$backup_dir/quantify-$timestamp-files.tar.gz"
   status=0
   tar -czf "$files_dest" -C "$upload_abs" . || status=$?
