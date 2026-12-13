@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { practiceCatalog, practiceWorkspace, practiceStatus } from "./dom.js";
-import { fetchJson, postJson, postForm, deleteJson, errorText } from "./api.js";
+import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
 import { constantPickerHtml, ensureConstants, applyConstant } from "./constants.js";
 import {
@@ -1122,6 +1122,7 @@ function paintPracticeFiles(practiceId, files) {
   box.querySelectorAll("[data-file-delete]").forEach((btn) => {
     btn.addEventListener("click", () => deletePracticeFile(practiceId, btn.dataset.fileDelete));
   });
+  wireFileDownloads(box, showError);
 }
 
 async function renderPracticeFiles(practiceId, { refresh = false } = {}) {

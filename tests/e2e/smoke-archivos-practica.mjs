@@ -36,12 +36,18 @@ await withE2E({ port: process.env.E2E_PORT ?? "8216", dbName: "quantify-archivos
   await sPage.click('#practice-nav-children .nav-child:has-text("Tratamiento estad")');
   await sPage.waitForSelector(LINK);
   const href = await sPage.getAttribute(LINK, "href");
-  const downloaded = await sPage.evaluate(async (url) => (await fetch(url)).text(), href);
+  const [download] = await Promise.all([sPage.waitForEvent("download"), sPage.click(LINK)]);
+  assert(download.suggestedFilename() === NAME, `el nombre descargado debía ser ${NAME} (vi ${download.suggestedFilename()})`);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  const downloaded = Buffer.concat(chunks).toString();
   assert(downloaded === CONTENT, `el contenido descargado no coincide: ${JSON.stringify(downloaded)}`);
 
   step("docente: borra la guía y el alumno ya no la ve");
   await page.click("#practice-files [data-file-delete]");
   await page.waitForSelector("#practice-files:has-text('Todavía no hay guías')");
+  await sPage.click(LINK);
+  await sPage.waitForSelector('.toast[data-kind="error"]:has-text("archivo no encontrado")');
   await sPage.reload();
   await sPage.waitForSelector("#app-shell:not(.hidden)");
   await sPage.click('#practice-nav-children .nav-child:has-text("Tratamiento estad")');

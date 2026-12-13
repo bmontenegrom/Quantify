@@ -1340,6 +1340,8 @@ test("fileSizeText usa B, KB y MB con coma decimal", () => {
   assert.equal(fileSizeText(1536), "1,5 KB");
   assert.equal(fileSizeText(10 * 1024), "10 KB");
   assert.equal(fileSizeText(2.25 * 1024 * 1024), "2,3 MB");
+  assert.equal(fileSizeText(1048575), "1 MB");
+  assert.equal(fileSizeText(1048524), "1023,9 KB");
 });
 
 test("practiceFilesHtml lista guías con descarga y, si corresponde, borrar", () => {

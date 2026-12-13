@@ -5,7 +5,7 @@ import {
   measurementFields, practiceFilesBox, latestResult, submitStatus, submitButton,
   practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
 } from "./dom.js";
-import { fetchJson, postJson, deleteJson, send, readJson } from "./api.js";
+import { fetchJson, postJson, deleteJson, send, readJson, wireFileDownloads } from "./api.js";
 import { showToast, showError } from "./toast.js";
 import {
   uLabel, definitionExpansion,
@@ -231,6 +231,7 @@ async function renderPracticeFiles(practiceId, request) {
   const list = practiceFilesHtml(files);
   if (!list) return;
   practiceFilesBox.innerHTML = `${title}${list}`;
+  wireFileDownloads(practiceFilesBox, showError);
   practiceFilesBox.classList.remove("hidden");
 }
 
