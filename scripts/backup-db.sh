@@ -28,8 +28,10 @@ echo "Backup creado: $dest"
 
 upload_dir="${UPLOAD_DIR:-data/uploads}"
 if [ -d "$upload_dir" ]; then
-  upload_abs="$(cd "$upload_dir" && pwd -P)"
-  backup_abs="$(cd "$backup_dir" && pwd -P)"
+  if ! upload_abs="$(cd "$upload_dir" && pwd -P)" || ! backup_abs="$(cd "$backup_dir" && pwd -P)"; then
+    echo "Aviso: no se pudo resolver UPLOAD_DIR o la carpeta de backups; no se archivan los uploads. El backup de la base quedó en $dest." >&2
+    exit 0
+  fi
   case "$backup_abs/" in
     "$upload_abs"/*)
       echo "Aviso: UPLOAD_DIR contiene la carpeta de backups: no se archivan los uploads" >&2
@@ -39,12 +41,18 @@ if [ -d "$upload_dir" ]; then
   files_dest="$backup_dir/quantify-$timestamp-files.tar.gz"
   status=0
   tar -czf "$files_dest" -C "$upload_abs" . || status=$?
+  tar_version="$(tar --version 2>/dev/null || true)"
+  case "$tar_version" in
+    *GNU*) gnu_tar=1 ;;
+    *) gnu_tar=0 ;;
+  esac
   if [ "$status" -eq 0 ]; then
     echo "Backup de archivos creado: $files_dest"
-  elif [ "$status" -eq 1 ] && tar --version 2>/dev/null | grep -q GNU; then
+  elif [ "$status" -eq 1 ] && [ "$gnu_tar" -eq 1 ]; then
     echo "Backup de archivos creado: $files_dest"
     echo "Aviso: algunos archivos cambiaron durante el archivado (tar salió con 1); $files_dest puede estar incompleto." >&2
   else
+    rm -f "$files_dest"
     echo "Aviso: no se pudieron archivar los archivos subidos (tar salió con $status); el backup de la base quedó en $dest." >&2
   fi
 fi

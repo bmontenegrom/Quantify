@@ -143,12 +143,15 @@ pub(super) async fn delete_practice_file(
     Path((id, file_id)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
     require_practice_editor(&state, &headers, &id).await?;
+    let not_found = || AppError::not_found("archivo no encontrado");
     match files::get(&state.pool, &file_id).await? {
         Some(file) if file.owner_kind == OWNER && file.owner_id == id => {
             let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
-            files::detached(async move { files::delete(&pool, &dir, &file_id).await }).await??;
+            if !files::detached(async move { files::delete(&pool, &dir, &file_id).await }).await?? {
+                return Err(not_found());
+            }
             Ok(Json(Health { status: "ok" }))
         }
-        _ => Err(AppError::not_found("archivo no encontrado")),
+        _ => Err(not_found()),
     }
 }

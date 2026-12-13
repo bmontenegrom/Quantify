@@ -24,6 +24,7 @@ sqlite3 $dbPath ".backup '$dest'"
 Write-Host "Backup creado: $dest"
 
 $uploadDir = if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }
+$filesDest = $null
 try {
     if (Test-Path $uploadDir) {
         $backupFull = (Resolve-Path $backupDir).Path.TrimEnd('\') + '\'
@@ -38,5 +39,6 @@ try {
         }
     }
 } catch {
+    if ($filesDest) { Remove-Item -LiteralPath $filesDest -Force -ErrorAction SilentlyContinue }
     Write-Warning "No se pudieron archivar los archivos subidos ($($_.Exception.Message)); el backup de la base quedó en $dest."
 }
