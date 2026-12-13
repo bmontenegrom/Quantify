@@ -55,22 +55,23 @@ Las PCs cliente acceden a `http://<ip-del-server>:8080`.
 seguro con el server corriendo y con `-wal` pendiente) para copiar la base a
 `data/backups/quantify-<timestamp>.db`. Respeta `DATABASE_URL` si está definida. Requiere el
 binario `sqlite3` en el PATH de la máquina de backup. Con el mismo timestamp guarda los archivos
-subidos (las guías de las prácticas, en `UPLOAD_DIR/files`, por defecto `data/uploads/files`) en
+subidos (todo `UPLOAD_DIR`, por defecto `data/uploads`: los CSV de las entregas y las guías de las
+prácticas en `files/`, sin la carpeta de backups si cayera adentro) en
 `data/backups/quantify-<timestamp>-files.tar.gz` (`.zip` en Windows), después de respaldar la
 base. Si falla el archivado de los archivos, el script solo avisa y el backup de la base queda
 igual. Para restaurar, con el server
-detenido, reemplazá la base por el `.db` y extraé el archivo comprimido en `UPLOAD_DIR/files`.
+detenido, reemplazá la base por el `.db` y extraé el archivo comprimido en `UPLOAD_DIR`.
 Desde la raíz del repo (las rutas por defecto son relativas a ella):
 
 ```bash
-mkdir -p "${UPLOAD_DIR:-data/uploads}/files"
-tar -xzf data/backups/quantify-<timestamp>-files.tar.gz -C "${UPLOAD_DIR:-data/uploads}/files"
+mkdir -p "${UPLOAD_DIR:-data/uploads}"
+tar -xzf data/backups/quantify-<timestamp>-files.tar.gz -C "${UPLOAD_DIR:-data/uploads}"
 ```
 
 ```powershell
-$files = Join-Path $(if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }) 'files'
-New-Item -ItemType Directory -Force -Path $files | Out-Null
-Expand-Archive data/backups/quantify-<timestamp>-files.zip -DestinationPath $files -Force
+$uploads = if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }
+New-Item -ItemType Directory -Force -Path $uploads | Out-Null
+Expand-Archive data/backups/quantify-<timestamp>-files.zip -DestinationPath $uploads -Force
 ```
 
 En Windows, si no hay `.zip` de ese timestamp, la carpeta estaba vacía. Para un deploy LAN, programalo diario con

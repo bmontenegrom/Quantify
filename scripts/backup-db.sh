@@ -26,11 +26,17 @@ dest="$backup_dir/quantify-$timestamp.db"
 sqlite3 "$db_path" ".backup '$dest'"
 echo "Backup creado: $dest"
 
-files_dir="${UPLOAD_DIR:-data/uploads}/files"
-if [ -d "$files_dir" ]; then
+upload_dir="${UPLOAD_DIR:-data/uploads}"
+if [ -d "$upload_dir" ]; then
+  upload_abs="$(cd "$upload_dir" && pwd -P)"
+  backup_abs="$(cd "$backup_dir" && pwd -P)"
+  exclude=()
+  case "$backup_abs/" in
+    "$upload_abs"/*) exclude=(--exclude="./${backup_abs#"$upload_abs"/}") ;;
+  esac
   files_dest="$backup_dir/quantify-$timestamp-files.tar.gz"
   status=0
-  tar -czf "$files_dest" -C "$files_dir" . || status=$?
+  tar -czf "$files_dest" ${exclude[@]+"${exclude[@]}"} -C "$upload_abs" . || status=$?
   if [ "$status" -eq 0 ]; then
     echo "Backup de archivos creado: $files_dest"
   elif [ "$status" -eq 1 ]; then
