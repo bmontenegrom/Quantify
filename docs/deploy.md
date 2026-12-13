@@ -57,8 +57,21 @@ seguro con el server corriendo y con `-wal` pendiente) para copiar la base a
 binario `sqlite3` en el PATH de la máquina de backup. Con el mismo timestamp guarda los archivos
 subidos (las guías de las prácticas, en `UPLOAD_DIR/files`, por defecto `data/uploads/files`) en
 `data/backups/quantify-<timestamp>-files.tar.gz` (`.zip` en Windows). Para restaurar, con el server
-detenido, reemplazá la base por el `.db` y extraé el archivo comprimido en `UPLOAD_DIR/files`
-(`tar -xzf quantify-<timestamp>-files.tar.gz -C "$UPLOAD_DIR/files"` o `Expand-Archive`). Para un deploy LAN, programalo diario con
+detenido, reemplazá la base por el `.db` y extraé el archivo comprimido en `UPLOAD_DIR/files`.
+Desde la raíz del repo (las rutas por defecto son relativas a ella):
+
+```bash
+mkdir -p "${UPLOAD_DIR:-data/uploads}/files"
+tar -xzf data/backups/quantify-<timestamp>-files.tar.gz -C "${UPLOAD_DIR:-data/uploads}/files"
+```
+
+```powershell
+$files = Join-Path $(if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }) 'files'
+New-Item -ItemType Directory -Force -Path $files | Out-Null
+Expand-Archive data/backups/quantify-<timestamp>-files.zip -DestinationPath $files -Force
+```
+
+En Windows, si no hay `.zip` de ese timestamp, la carpeta estaba vacía. Para un deploy LAN, programalo diario con
 cron (`0 3 * * * bash /ruta/a/quantify/scripts/backup-db.sh`) o una tarea del Task Scheduler
 equivalente.
 

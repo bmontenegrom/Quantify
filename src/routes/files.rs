@@ -115,7 +115,10 @@ pub(super) async fn download_file(
     ensure_student_can_see(&state, &user, &file.owner_id, &STUDENT_STATUSES).await?;
     let bytes = tokio::fs::read(files::path(&state.upload_dir, &file.id))
         .await
-        .map_err(|_| not_found())?;
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => not_found(),
+            _ => AppError::from(anyhow::Error::from(err)),
+        })?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_string()),

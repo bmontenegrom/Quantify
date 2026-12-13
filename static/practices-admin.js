@@ -434,7 +434,7 @@ export function renderPracticesPage() {
       <div id="practice-files"><p class="submission-meta">Cargando guías…</p></div>
       <form id="practice-file-form" class="practice-file-form">
         <input type="file" name="file" accept="${FILE_ACCEPT}" required aria-label="Archivo de la guía" />
-        <button type="submit">Subir</button>
+        <button type="submit"${uploading.has(practice.id) ? " disabled" : ""}>Subir</button>
       </form>
     </section>
 
@@ -640,7 +640,7 @@ function typedFields(skip) {
   return [...practiceWorkspace.querySelectorAll("form")]
     .filter((form) => !skip.has(formKey(form)))
     .flatMap((form) => formFields(form)
-      .filter((el) => el.name && fieldChanged(el))
+      .filter((el) => el.name && el.type !== "file" && fieldChanged(el))
       .map((el) => ({ form: formKey(form), name: el.name, value: el.value, checked: el.checked })));
 }
 
@@ -674,7 +674,8 @@ function guideFor(practiceId, def) {
 }
 
 function fieldChanged(el) {
-  if (el.type === "hidden" || el.type === "file" || el.disabled) return false;
+  if (el.type === "hidden" || el.disabled) return false;
+  if (el.type === "file") return el.files.length > 0;
   if (el.tagName === "SELECT") {
     const options = [...el.options];
     const marked = options.findLastIndex((o) => o.defaultSelected);
@@ -1112,55 +1113,69 @@ function goToProblem({ kind, id }) {
 
 let lastFiles = null;
 let filesRequest = 0;
+const uploading = new Set();
 
-async function renderPracticeFiles(practiceId) {
+function paintPracticeFiles(practiceId, files) {
+  const box = practiceWorkspace.querySelector("#practice-files");
+  if (!box || practiceWorkspace.dataset.practiceId !== practiceId) return;
+  box.innerHTML = practiceFilesHtml(files, { canDelete: true }) || `<p class="submission-meta">Todavía no hay guías.</p>`;
+  box.querySelectorAll("[data-file-delete]").forEach((btn) => {
+    btn.addEventListener("click", () => deletePracticeFile(practiceId, btn.dataset.fileDelete));
+  });
+}
+
+async function renderPracticeFiles(practiceId, { refresh = false } = {}) {
   if (state.activePracticeId !== practiceId) return;
+  if (!refresh && lastFiles?.practiceId === practiceId) {
+    if (lastFiles.files) paintPracticeFiles(practiceId, lastFiles.files);
+    return;
+  }
   const request = ++filesRequest;
-  const paint = (files) => {
-    const box = practiceWorkspace.querySelector("#practice-files");
-    if (!box || practiceWorkspace.dataset.practiceId !== practiceId) return;
-    box.innerHTML = practiceFilesHtml(files, { canDelete: true }) || `<p class="submission-meta">Todavía no hay guías.</p>`;
-    box.querySelectorAll("[data-file-delete]").forEach((btn) => {
-      btn.addEventListener("click", () => deletePracticeFile(practiceId, btn.dataset.fileDelete));
-    });
-  };
-  if (lastFiles?.practiceId === practiceId) paint(lastFiles.files);
+  lastFiles = { practiceId, files: lastFiles?.practiceId === practiceId ? lastFiles.files : null };
   try {
     const files = await fetchJson(`/api/practices/${encodeURIComponent(practiceId)}/files`);
     if (request !== filesRequest) return;
     lastFiles = { practiceId, files };
-    paint(files);
+    paintPracticeFiles(practiceId, files);
   } catch (error) {
     if (request !== filesRequest) return;
+    lastFiles = null;
     const box = practiceWorkspace.querySelector("#practice-files");
     if (box && practiceWorkspace.dataset.practiceId === practiceId) box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
   }
 }
 
+function uploadButton(practiceId) {
+  if (practiceWorkspace.dataset.practiceId !== practiceId) return null;
+  return practiceWorkspace.querySelector('#practice-file-form button[type="submit"]');
+}
+
 async function uploadPracticeFile(event, practiceId) {
   event.preventDefault();
+  if (uploading.has(practiceId)) return;
   const form = event.currentTarget;
-  const button = form.querySelector('button[type="submit"]');
-  button.disabled = true;
+  uploading.add(practiceId);
+  uploadButton(practiceId)?.setAttribute("disabled", "");
   try {
     const file = await postForm(`/api/practices/${encodeURIComponent(practiceId)}/files`, new FormData(form));
     form.reset();
     showToast(`Guía subida: ${file.original_name}`, "success");
-    await renderPracticeFiles(practiceId);
+    await renderPracticeFiles(practiceId, { refresh: true });
   } catch (error) {
     showError(error);
   } finally {
-    button.disabled = false;
+    uploading.delete(practiceId);
+    uploadButton(practiceId)?.removeAttribute("disabled");
   }
 }
 
 async function deletePracticeFile(practiceId, fileId) {
-  const name = lastFiles?.files.find((f) => f.id === fileId)?.original_name ?? "esta guía";
+  const name = lastFiles?.files?.find((f) => f.id === fileId)?.original_name ?? "esta guía";
   if (!window.confirm(`¿Borrar ${name}? Esta accion no se puede deshacer.`)) return;
   try {
     await deleteJson(`/api/practices/${encodeURIComponent(practiceId)}/files/${encodeURIComponent(fileId)}`);
     showToast("Guía borrada", "success");
-    await renderPracticeFiles(practiceId);
+    await renderPracticeFiles(practiceId, { refresh: true });
   } catch (error) {
     showError(error);
   }
@@ -1820,6 +1835,7 @@ function renderResultsList(def, practiceId) {
 export async function openPracticeWorkspace(practiceId, { guided = false } = {}) {
   if (!canLeaveBoard(null)) return false;
   state.activePracticeId = practiceId;
+  lastFiles = null;
   state.practiceGuide = guided ? { practiceId, step: "datos" } : null;
   state.practiceGuideLastStep = null;
   state.practiceActionStatus = "";

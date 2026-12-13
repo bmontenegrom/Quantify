@@ -25,7 +25,7 @@ Write-Host "Backup creado: $dest"
 
 $uploadDir = if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }
 $filesDir = Join-Path $uploadDir 'files'
-if (Test-Path $filesDir) {
+if ((Test-Path $filesDir) -and (Get-ChildItem $filesDir | Select-Object -First 1)) {
     $filesDest = Join-Path (Resolve-Path $backupDir) "quantify-$timestamp-files.zip"
     Compress-Archive -Path (Join-Path $filesDir '*') -DestinationPath $filesDest -Force
     Write-Host "Backup de archivos creado: $filesDest"
