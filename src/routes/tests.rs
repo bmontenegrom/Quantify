@@ -7268,3 +7268,50 @@ async fn a_failed_file_copy_still_returns_the_duplicate() {
     assert_eq!(listed, json!([]));
     assert_eq!(app.stored_count(), 1);
 }
+
+#[tokio::test]
+async fn a_failed_copy_does_not_stop_the_other_files() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    app.upload(&teacher, "p1-partes", "a-mala.pdf", b"mala")
+        .await;
+    app.upload(&teacher, "p1-partes", "b-buena.pdf", b"buena")
+        .await;
+    sqlx::query(
+        "CREATE TRIGGER no_mala BEFORE INSERT ON files WHEN NEW.original_name = 'a-mala.pdf' \
+         BEGIN SELECT RAISE(ABORT, 'sin espacio'); END",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (status, copy) = app
+        .post("/practices/p1-partes/duplicate", &teacher, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let (_, listed) = app
+        .get(
+            &format!("/practices/{}/files", copy["id"].as_str().unwrap()),
+            Some(&teacher),
+        )
+        .await;
+    let listed = listed.as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["original_name"], "b-buena.pdf");
+    assert_eq!(app.stored_count(), 3);
+}
+
+#[tokio::test]
+async fn practice_files_need_a_file_name_and_an_existing_practice() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    for name in ["", "dir/"] {
+        let (status, body) = app.upload(&teacher, "p1-partes", name, b"x").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "falta el archivo");
+    }
+    let (status, _) = app.get("/practices/no-existe/files", Some(&admin)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

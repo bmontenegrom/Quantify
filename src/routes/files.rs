@@ -23,6 +23,12 @@ pub(super) async fn list_practice_files(
 ) -> Result<Json<Vec<StoredFile>>, AppError> {
     let user = current_user(&state, &headers).await?;
     ensure_student_can_see(&state, &user, &id, &STUDENT_STATUSES).await?;
+    if crate::practices::practice(&state.pool, &id)
+        .await?
+        .is_none()
+    {
+        return Err(AppError::not_found("practica no encontrada"));
+    }
     Ok(Json(files::list(&state.pool, OWNER, &id).await?))
 }
 
@@ -51,6 +57,9 @@ pub(super) async fn upload_practice_file(
             continue;
         }
         let name = files::base_name(field.file_name().unwrap_or_default()).to_string();
+        if name.is_empty() {
+            return Err(AppError::bad_request("falta el archivo"));
+        }
         if name.chars().count() > 255 {
             return Err(AppError::bad_request(
                 "el nombre del archivo supera los 255 caracteres",

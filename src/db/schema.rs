@@ -827,7 +827,7 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         r#"
         CREATE TABLE IF NOT EXISTS files (
             id TEXT PRIMARY KEY,
-            owner_kind TEXT NOT NULL CHECK(owner_kind IN ('practice')),
+            owner_kind TEXT NOT NULL,
             owner_id TEXT NOT NULL,
             original_name TEXT NOT NULL,
             ext TEXT NOT NULL,

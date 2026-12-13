@@ -54,7 +54,11 @@ Las PCs cliente acceden a `http://<ip-del-server>:8080`.
 `scripts/backup-db.sh` (o `.ps1` en Windows) usa `sqlite3 <db> ".backup"` (backup online de SQLite,
 seguro con el server corriendo y con `-wal` pendiente) para copiar la base a
 `data/backups/quantify-<timestamp>.db`. Respeta `DATABASE_URL` si está definida. Requiere el
-binario `sqlite3` en el PATH de la máquina de backup. Para un deploy LAN, programalo diario con
+binario `sqlite3` en el PATH de la máquina de backup. Con el mismo timestamp guarda los archivos
+subidos (las guías de las prácticas, en `UPLOAD_DIR/files`, por defecto `data/uploads/files`) en
+`data/backups/quantify-<timestamp>-files.tar.gz` (`.zip` en Windows). Para restaurar, con el server
+detenido, reemplazá la base por el `.db` y extraé el archivo comprimido en `UPLOAD_DIR/files`
+(`tar -xzf quantify-<timestamp>-files.tar.gz -C "$UPLOAD_DIR/files"` o `Expand-Archive`). Para un deploy LAN, programalo diario con
 cron (`0 3 * * * bash /ruta/a/quantify/scripts/backup-db.sh`) o una tarea del Task Scheduler
 equivalente.
 
@@ -68,6 +72,17 @@ export APP_SECRET_KEY="$(openssl rand -hex 32)"
 export APP_SECURE_COOKIES="true"        # la cookie solo viaja por HTTPS
 export APP_TRUST_PROXY="true"           # la IP del cliente sale de X-Forwarded-For
 ./quantify
+```
+
+En nginx, subí el límite del cuerpo del pedido para que entren las guías de las prácticas, que
+pueden pesar hasta 10 MB:
+
+```nginx
+location / {
+    client_max_body_size 11m;
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
 ```
 
 ## Capas de seguridad activas

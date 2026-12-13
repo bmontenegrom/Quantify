@@ -25,3 +25,10 @@ dest="$backup_dir/quantify-$timestamp.db"
 
 sqlite3 "$db_path" ".backup '$dest'"
 echo "Backup creado: $dest"
+
+files_dir="${UPLOAD_DIR:-data/uploads}/files"
+if [ -d "$files_dir" ]; then
+  files_dest="$backup_dir/quantify-$timestamp-files.tar.gz"
+  tar -czf "$files_dest" -C "$files_dir" .
+  echo "Backup de archivos creado: $files_dest"
+fi

@@ -22,3 +22,11 @@ $dest = (Join-Path (Resolve-Path $backupDir) "quantify-$timestamp.db") -replace 
 
 sqlite3 $dbPath ".backup '$dest'"
 Write-Host "Backup creado: $dest"
+
+$uploadDir = if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }
+$filesDir = Join-Path $uploadDir 'files'
+if (Test-Path $filesDir) {
+    $filesDest = Join-Path (Resolve-Path $backupDir) "quantify-$timestamp-files.zip"
+    Compress-Archive -Path (Join-Path $filesDir '*') -DestinationPath $filesDest -Force
+    Write-Host "Backup de archivos creado: $filesDest"
+}

@@ -166,7 +166,9 @@ pub async fn copy_owned(
         };
         match tokio::fs::read(path(upload_dir, &source.id)).await {
             Ok(bytes) => {
-                store(pool, upload_dir, &copy, &bytes, uploaded_by).await?;
+                if let Err(err) = store(pool, upload_dir, &copy, &bytes, uploaded_by).await {
+                    tracing::warn!(error = ?err, file = source.id, "no se pudo copiar el archivo");
+                }
             }
             Err(err) => {
                 tracing::warn!(error = ?err, file = source.id, "no se pudo copiar el archivo");
