@@ -8,6 +8,13 @@ use uuid::Uuid;
 use crate::analysis::AnalysisResult;
 use crate::users::AuthUser;
 
+macro_rules! submission_course_join {
+    () => {
+        " LEFT JOIN lab_groups g ON g.id = s.group_id \
+          LEFT JOIN courses c ON c.id = COALESCE(s.course_id, g.course_id) "
+    };
+}
+
 mod gradebook;
 pub use gradebook::*;
 
@@ -556,7 +563,7 @@ pub async fn pending_invitations_for(
         invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
     }
-    let rows = sqlx::query_as::<_, Row>(
+    let rows = sqlx::query_as::<_, Row>(concat!(
         r#"
         SELECT
             s.id AS submission_id,
@@ -571,13 +578,15 @@ pub async fn pending_invitations_for(
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         JOIN practices p ON p.id = s.practice_id
-        LEFT JOIN courses c ON c.id = s.course_id
+        "#,
+        submission_course_join!(),
+        r#"
         JOIN report_members rm_owner ON rm_owner.submission_id = s.id AND rm_owner.role = 'owner'
         JOIN users owner_u ON owner_u.id = rm_owner.user_id
         WHERE rm.user_id = ?1 AND rm.status = 'pending' AND COALESCE(c.active, 1) = 1
         ORDER BY rm.invited_at DESC
-        "#,
-    )
+        "#
+    ))
     .bind(user_id)
     .fetch_all(pool)
     .await?;
@@ -619,17 +628,17 @@ pub async fn accept_report_invitation(
         course_active: bool,
     }
     let mut tx = crate::db::begin_write(pool).await?;
-    let row: Option<Row> = sqlx::query_as(
+    let row: Option<Row> = sqlx::query_as(concat!(
         r#"
         SELECT rm.status, rm.invited_at,
                COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
                COALESCE(c.active, 1) AS course_active
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
-        LEFT JOIN courses c ON c.id = s.course_id
-        WHERE rm.submission_id = ?1 AND rm.user_id = ?2
         "#,
-    )
+        submission_course_join!(),
+        "WHERE rm.submission_id = ?1 AND rm.user_id = ?2"
+    ))
     .bind(submission_id)
     .bind(user_id)
     .fetch_optional(&mut *tx)
@@ -836,16 +845,15 @@ async fn attach_allowed(
     user_id: &str,
     adding: bool,
 ) -> anyhow::Result<Result<(), AttachRefusal>> {
-    let row: Option<(String, bool, bool, i64, bool)> = sqlx::query_as(
+    let row: Option<(String, bool, bool, i64, bool)> = sqlx::query_as(concat!(
         "SELECT s.status, COALESCE(s.results_visible_to_student, 0), COALESCE(c.active, 1), \
          (SELECT COUNT(*) FROM files f WHERE f.owner_kind = 'submission' AND f.owner_id = s.id), \
          EXISTS (SELECT 1 FROM report_members rm WHERE rm.submission_id = s.id \
                  AND rm.user_id = ?2 AND rm.status = 'accepted') \
-         FROM submissions s \
-         LEFT JOIN lab_groups g ON g.id = s.group_id \
-         LEFT JOIN courses c ON c.id = COALESCE(s.course_id, g.course_id) \
-         WHERE s.id = ?1",
-    )
+         FROM submissions s",
+        submission_course_join!(),
+        "WHERE s.id = ?1"
+    ))
     .bind(submission_id)
     .bind(user_id)
     .fetch_optional(&mut *conn)
@@ -1234,7 +1242,7 @@ pub async fn submission_detail(
     pool: &SqlitePool,
     id: &str,
 ) -> anyhow::Result<Option<SubmissionDetail>> {
-    let row = sqlx::query_as::<_, SubmissionRecord>(
+    let row = sqlx::query_as::<_, SubmissionRecord>(concat!(
         r#"
         SELECT
             s.id,
@@ -1266,11 +1274,10 @@ pub async fn submission_detail(
             COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = c.id AND cp.practice_id = s.practice_id AND cp.enabled = TRUE), 0) AS show_reference
         FROM submissions s
         JOIN practices p ON p.id = s.practice_id
-        LEFT JOIN lab_groups g ON g.id = s.group_id
-        LEFT JOIN courses c ON c.id = COALESCE(s.course_id, g.course_id)
-        WHERE s.id = ?1
         "#,
-    )
+        submission_course_join!(),
+        "WHERE s.id = ?1"
+    ))
     .bind(id)
     .fetch_optional(pool)
     .await?;
@@ -2102,6 +2109,42 @@ mod tests {
             .unwrap();
         assert_eq!(deleted, Err(AttachRefusal::NotMember));
         assert!(crate::files::path(dir.path(), &file.id).exists());
+    }
+
+    #[tokio::test]
+    async fn invitations_of_a_legacy_submission_follow_its_group_course() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let invitee = find_user(&pool, TEACHER).await;
+        let id = make_submission(&pool, dir.path(), &student.id).await;
+        sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+             VALUES (?1, ?2, 'member', 'pending', ?3)",
+        )
+        .bind(&id)
+        .bind(&invitee.id)
+        .bind(Utc::now())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let pending = pending_invitations_for(&pool, &invitee.id).await.unwrap();
+        assert_eq!(pending.len(), 1);
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let pending = pending_invitations_for(&pool, &invitee.id).await.unwrap();
+        assert!(pending.is_empty());
+        let accepted = accept_report_invitation(&pool, &id, &invitee.id)
+            .await
+            .unwrap();
+        assert!(matches!(accepted, AcceptOutcome::CourseArchived));
     }
 
     #[tokio::test]

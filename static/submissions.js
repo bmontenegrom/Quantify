@@ -432,9 +432,17 @@ export async function saveReview(event, id, definition = null) {
 
 const uploadingAttachments = new Set();
 
-function refreshSubmissionFiles(id) {
+async function refreshSubmissionFiles(id, { recheck = false } = {}) {
+  let canAttach = null;
+  if (recheck) {
+    try {
+      canAttach = Boolean((await fetchJson(`/api/submissions/${encodeURIComponent(id)}`)).can_attach);
+    } catch {
+      canAttach = false;
+    }
+  }
   const boxes = [...document.querySelectorAll(".submission-files-box")].filter((b) => b.dataset.submissionId === id);
-  return Promise.all(boxes.map((b) => renderSubmissionFiles(b, { id, can_attach: b.dataset.canAttach === "true" })));
+  return Promise.all(boxes.map((b) => renderSubmissionFiles(b, { id, can_attach: canAttach ?? b.dataset.canAttach === "true" })));
 }
 
 export async function renderSubmissionFiles(box, submission) {
@@ -460,15 +468,18 @@ export async function renderSubmissionFiles(box, submission) {
   box.innerHTML = html;
   box.classList.toggle("hidden", !html);
   wireFileDownloads(box, showError);
-  const refresh = () => refreshSubmissionFiles(id);
+  let failed = false;
+  const refresh = () => refreshSubmissionFiles(id, { recheck: failed });
   box.querySelectorAll("[data-file-delete]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const name = files.find((f) => f.id === btn.dataset.fileDelete)?.original_name ?? "este adjunto";
       if (!window.confirm(`¿Borrar ${name}? Esta acción no se puede deshacer.`)) return;
+      btn.disabled = true;
       try {
         await deleteJson(`${url}/${encodeURIComponent(btn.dataset.fileDelete)}`);
         showToast("Adjunto borrado", "success");
       } catch (error) {
+        failed = true;
         showError(error);
       }
       await refresh();
@@ -488,6 +499,7 @@ export async function renderSubmissionFiles(box, submission) {
       const file = await postForm(url, new FormData(form));
       showToast(`Adjunto subido: ${file.original_name}`, "success");
     } catch (error) {
+      failed = true;
       showError(error);
     } finally {
       uploadingAttachments.delete(id);

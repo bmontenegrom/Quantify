@@ -105,6 +105,15 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
     tPage.click('.review-form button[type="submit"]'),
   ]);
 
+  step("alumno: con el panel abierto intenta subir tras la revisión; sale el rechazo y desaparecen los controles");
+  await sPage.locator('.toast[data-kind="error"]').evaluateAll((els) => els.forEach((el) => el.remove()));
+  await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: "tarde.txt", mimeType: "text/plain", buffer: Buffer.from("z") });
+  await sPage.click(`${BOX} button[type="submit"]`);
+  await sPage.waitForSelector('.toast[data-kind="error"]');
+  await sPage.waitForSelector(`${BOX} form`, { state: "detached" });
+  assert((await sPage.locator(`${BOX} [data-file-delete]`).count()) === 0, "tras el rechazo no debía quedar Borrar");
+  assert((await sPage.locator(`${BOX} a:has-text("${NAME}")`).count()) === 1, "el adjunto debía seguir listado para descargar");
+
   step("alumno: ya no ve subir ni borrar, pero sigue descargando");
   await sPage.reload();
   await sPage.waitForSelector("#app-shell:not(.hidden)");
