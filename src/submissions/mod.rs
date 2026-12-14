@@ -797,12 +797,15 @@ pub const MAX_SUBMISSION_FILES: i64 = 10;
 #[derive(Debug, PartialEq)]
 pub enum AttachRefusal {
     NotFound,
+    NotMember,
     Refused(String),
 }
 
 /// Por qué no se pueden modificar los adjuntos de una entrega, o `None` si se puede.
 /// A propósito no mira el plazo de edición (`editable_until`): se adjunta mientras
 /// la entrega esté pendiente, sin resultados publicados y con el curso activo.
+/// Tampoco mira el tope de adjuntos: la ventana vale igual para borrar, que con
+/// [`MAX_SUBMISSION_FILES`] adjuntos tiene que seguir permitido.
 ///
 /// ```
 /// use quantify::submissions::attach_refusal;
@@ -827,25 +830,32 @@ pub fn attach_refusal(
     }
 }
 
-async fn attach_allowed(
+pub async fn attach_allowed(
     conn: &mut SqliteConnection,
     submission_id: &str,
+    user_id: &str,
     adding: bool,
 ) -> anyhow::Result<Result<(), AttachRefusal>> {
-    let row: Option<(String, bool, bool, i64)> = sqlx::query_as(
+    let row: Option<(String, bool, bool, i64, bool)> = sqlx::query_as(
         "SELECT s.status, COALESCE(s.results_visible_to_student, 0), COALESCE(c.active, 1), \
-         (SELECT COUNT(*) FROM files f WHERE f.owner_kind = 'submission' AND f.owner_id = s.id) \
+         (SELECT COUNT(*) FROM files f WHERE f.owner_kind = 'submission' AND f.owner_id = s.id), \
+         EXISTS (SELECT 1 FROM report_members rm WHERE rm.submission_id = s.id \
+                 AND rm.user_id = ?2 AND rm.status = 'accepted') \
          FROM submissions s \
          LEFT JOIN lab_groups g ON g.id = s.group_id \
          LEFT JOIN courses c ON c.id = COALESCE(s.course_id, g.course_id) \
          WHERE s.id = ?1",
     )
     .bind(submission_id)
+    .bind(user_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((status, published, active, count)) = row else {
+    let Some((status, published, active, count, member)) = row else {
         return Ok(Err(AttachRefusal::NotFound));
     };
+    if !member {
+        return Ok(Err(AttachRefusal::NotMember));
+    }
     if let Some(refusal) = attach_refusal(&status, published, active) {
         return Ok(Err(AttachRefusal::Refused(refusal.into())));
     }
@@ -878,7 +888,7 @@ async fn insert_submission_file(
     uploaded_by: &str,
 ) -> anyhow::Result<Result<(), AttachRefusal>> {
     let mut tx = crate::db::begin_write(pool).await?;
-    if let Err(refusal) = attach_allowed(&mut tx, &file.owner_id, true).await? {
+    if let Err(refusal) = attach_allowed(&mut tx, &file.owner_id, uploaded_by, true).await? {
         return Ok(Err(refusal));
     }
     let inserted = crate::files::insert(&mut *tx, file, uploaded_by).await?;
@@ -892,9 +902,10 @@ pub async fn delete_submission_file(
     upload_dir: &Path,
     submission_id: &str,
     file_id: &str,
+    user_id: &str,
 ) -> anyhow::Result<Result<bool, AttachRefusal>> {
     let mut tx = crate::db::begin_write(pool).await?;
-    if let Err(refusal) = attach_allowed(&mut tx, submission_id, false).await? {
+    if let Err(refusal) = attach_allowed(&mut tx, submission_id, user_id, false).await? {
         return Ok(Err(refusal));
     }
     let deleted = sqlx::query(
@@ -2053,10 +2064,41 @@ mod tests {
             .unwrap();
         assert_eq!(stored, Err(AttachRefusal::NotFound));
         assert!(!crate::files::path(dir.path(), &file.id).exists());
-        let deleted = delete_submission_file(&pool, dir.path(), "no-existe", &file.id)
+        let deleted = delete_submission_file(&pool, dir.path(), "no-existe", &file.id, &student.id)
             .await
             .unwrap();
         assert_eq!(deleted, Err(AttachRefusal::NotFound));
+    }
+
+    #[tokio::test]
+    async fn only_accepted_members_attach_inside_the_transaction() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let teacher = find_user(&pool, TEACHER).await;
+        let id = make_submission(&pool, dir.path(), &student.id).await;
+        let file = crate::files::StoredFile {
+            id: Uuid::new_v4().to_string(),
+            owner_kind: "submission".into(),
+            owner_id: id.clone(),
+            original_name: "informe.pdf".into(),
+            ext: "pdf".into(),
+            size: 1,
+            created_at: Utc::now(),
+        };
+        let stored = store_submission_file(&pool, dir.path(), &file, b"x", &teacher.id)
+            .await
+            .unwrap();
+        assert_eq!(stored, Err(AttachRefusal::NotMember));
+        assert!(!crate::files::path(dir.path(), &file.id).exists());
+        store_submission_file(&pool, dir.path(), &file, b"x", &student.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let deleted = delete_submission_file(&pool, dir.path(), &id, &file.id, &teacher.id)
+            .await
+            .unwrap();
+        assert_eq!(deleted, Err(AttachRefusal::NotMember));
+        assert!(crate::files::path(dir.path(), &file.id).exists());
     }
 
     #[tokio::test]

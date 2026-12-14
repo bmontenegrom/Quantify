@@ -1,5 +1,5 @@
 use super::{
-    can_access_submission, current_user, ensure_submission_access,
+    can_access_submission, current_user, ensure_submission_access, found,
     practice_admin::ensure_student_can_see, require_practice_editor, Health, SharedState,
 };
 use crate::{
@@ -16,6 +16,7 @@ use axum::{
 
 const OWNER: &str = "practice";
 const SUBMISSION: &str = "submission";
+const NOT_MEMBER: &str = "Solo los integrantes de la entrega pueden modificar sus adjuntos.";
 const STUDENT_STATUSES: [&str; 2] = ["publicada", "archivada"];
 
 pub(super) async fn list_practice_files(
@@ -123,12 +124,17 @@ pub(super) async fn list_submission_files(
 ) -> Result<Json<Vec<StoredFile>>, AppError> {
     let user = current_user(&state, &headers).await?;
     ensure_submission_access(&state, &user, &id).await?;
+    found(
+        db::submission_course_row(&state.pool, &id).await?,
+        "entrega no encontrada",
+    )?;
     Ok(Json(files::list(&state.pool, SUBMISSION, &id).await?))
 }
 
 fn attach_error(refusal: db::AttachRefusal) -> AppError {
     match refusal {
         db::AttachRefusal::NotFound => AppError::not_found("entrega no encontrada"),
+        db::AttachRefusal::NotMember => AppError::forbidden(NOT_MEMBER),
         db::AttachRefusal::Refused(message) => AppError::bad_request(message),
     }
 }
@@ -141,9 +147,7 @@ async fn require_submission_member(
     let user = current_user(state, headers).await?;
     ensure_submission_access(state, &user, id).await?;
     if !db::is_accepted_member(&state.pool, id, &user.id).await? {
-        return Err(AppError::forbidden(
-            "Solo los integrantes de la entrega pueden modificar sus adjuntos.",
-        ));
+        return Err(AppError::forbidden(NOT_MEMBER));
     }
     Ok(user)
 }
@@ -155,6 +159,11 @@ pub(super) async fn upload_submission_file(
     multipart: Multipart,
 ) -> Result<Json<StoredFile>, AppError> {
     let user = require_submission_member(&state, &headers, &id).await?;
+    let mut conn = state.pool.acquire().await?;
+    db::attach_allowed(&mut conn, &id, &user.id, true)
+        .await?
+        .map_err(attach_error)?;
+    drop(conn);
     let (file, bytes) = new_file(SUBMISSION, id, multipart).await?;
     let pool = state.pool.clone();
     let dir = state.upload_dir.clone();
@@ -172,14 +181,13 @@ pub(super) async fn delete_submission_file(
     headers: HeaderMap,
     Path((id, file_id)): Path<(String, String)>,
 ) -> Result<Json<Health>, AppError> {
-    require_submission_member(&state, &headers, &id).await?;
+    let user = require_submission_member(&state, &headers, &id).await?;
     let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
-    let deleted =
-        files::detached(
-            async move { db::delete_submission_file(&pool, &dir, &id, &file_id).await },
-        )
-        .await??
-        .map_err(attach_error)?;
+    let deleted = files::detached(async move {
+        db::delete_submission_file(&pool, &dir, &id, &file_id, &user.id).await
+    })
+    .await??
+    .map_err(attach_error)?;
     if !deleted {
         return Err(AppError::not_found("archivo no encontrado"));
     }
@@ -196,7 +204,10 @@ pub(super) async fn download_file(
     let file = files::get(&state.pool, &id).await?.ok_or_else(not_found)?;
     match file.owner_kind.as_str() {
         OWNER => ensure_student_can_see(&state, &user, &file.owner_id, &STUDENT_STATUSES).await?,
-        SUBMISSION if can_access_submission(&state, &user, &file.owner_id).await? => {}
+        SUBMISSION
+            if can_access_submission(&state, &user, &file.owner_id)
+                .await
+                .unwrap_or(false) => {}
         _ => return Err(not_found()),
     }
     let bytes = tokio::fs::read(files::path(&state.upload_dir, &file.id))
