@@ -63,6 +63,8 @@ const STATES = [
   ["--ink", "--warn-soft"],
   ["--ink", "--danger-soft"],
   ["--ink", "--info-soft"],
+  ["--accent-strong", "--warn-soft"],
+  ["--accent-strong", "--danger-soft"],
 ];
 const PAIRS = [
   ...TEXT.flatMap((fg) => [[fg, "--bg", 4.5], [fg, "--panel", 4.5], [fg, "--panel-raised", 4.5]]),
@@ -97,15 +99,51 @@ test("los dos temas definen los mismos tokens de color nuevos", () => {
   }
 });
 
-const NAMED_COLORS = /\b(white|black|red|green|blue|gray|grey|silver|orange|yellow|purple|pink|brown|navy|teal|cyan|magenta|lime|olive|maroon|aqua|fuchsia|indigo|violet|gold|crimson|coral|salmon|tomato)\b/i;
+const NAMED_COLORS = `
+  aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
+  blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk
+  crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta
+  darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue
+  darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey
+  dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray
+  green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush
+  lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray
+  lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
+  lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine
+  mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen
+  mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy
+  oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise
+  palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red
+  rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue
+  slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise
+  violet wheat white whitesmoke yellow yellowgreen
+`.trim().split(/\s+/);
+const COLOR_FUNCTION = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i;
+const NAMED_COLOR = new RegExp(String.raw`(?<![\w-])(${NAMED_COLORS.join("|")})(?![\w-])`, "i");
+
+function colorLiterals(source) {
+  const found = [];
+  for (const [decl, , value] of source.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)(?=[;}])/gi)) {
+    const bare = value.replace(/--[\w-]+/g, "");
+    if (COLOR_FUNCTION.test(bare) || NAMED_COLOR.test(bare)) found.push(decl.trim());
+  }
+  return found;
+}
+
+test("el detector de literales encuentra colores con y sin punto y coma", () => {
+  assert.deepEqual(colorLiterals(".a { color: rebeccapurple}"), ["color: rebeccapurple"]);
+  assert.deepEqual(colorLiterals(".a{color:red }"), ["color:red"]);
+  assert.deepEqual(colorLiterals(".a { border: 1px solid #fff; }"), ["border: 1px solid #fff"]);
+  assert.deepEqual(colorLiterals(".a { background: color(srgb 1 0 0) }"), ["background: color(srgb 1 0 0)"]);
+  assert.deepEqual(colorLiterals(".a { box-shadow: 0 0 2px oklch(0.5 0.1 200); }"), ["box-shadow: 0 0 2px oklch(0.5 0.1 200)"]);
+  assert.deepEqual(colorLiterals(".a:hover { color: transparent; border-color: currentColor; fill: inherit }"), []);
+  assert.deepEqual(colorLiterals(".a { white-space: nowrap; color: var(--red-tone); background: color-mix(in srgb, var(--x) 9%, transparent) }"), []);
+  assert.deepEqual(colorLiterals("@media (max-width: 900px) { .tan:hover { color: initial } }"), []);
+});
 
 test("no hay literales de color fuera de los bloques de tokens", () => {
   const rest = css.slice(0, lightBlock.start) + css.slice(lightBlock.end, darkBlock.start) + css.slice(darkBlock.end);
-  const found = [];
-  for (const [decl, , value] of rest.matchAll(/([a-z-]+)\s*:\s*([^;{}]+);/g)) {
-    if (/#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i.test(value) || NAMED_COLORS.test(value)) found.push(decl.trim());
-  }
-  assert.deepEqual(found, []);
+  assert.deepEqual(colorLiterals(rest), []);
 });
 
 test("toda var() usada está definida", () => {

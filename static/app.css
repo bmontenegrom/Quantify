@@ -1760,7 +1760,7 @@ button.back-link {
 
 .verdict-pass { background: var(--success-soft); color: var(--success); font-weight: 600; }
 .verdict-fail { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
-.verdict-none { color: var(--muted); }
+.verdict-none { background: var(--bg); color: var(--muted); }
 
 .student-results-form input {
   width: 100%;
@@ -1913,7 +1913,14 @@ button.back-link {
 
 .practice-problems {
   border-color: var(--warn);
-  background: var(--panel);
+  background: var(--warn-soft);
+  color: var(--ink);
+}
+
+#submission-load-error {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--ink);
 }
 
 .practice-problems ul {
@@ -2091,7 +2098,7 @@ button.back-link {
 
 .toast-close {
   background: transparent;
-  color: var(--muted);
+  color: var(--ink);
   font-size: 1rem;
   min-height: auto;
   padding: 0 0 0 8px;
@@ -2099,7 +2106,6 @@ button.back-link {
 
 .toast-close:hover {
   filter: none;
-  color: var(--ink);
 }
 
 .skeleton {
