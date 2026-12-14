@@ -7321,6 +7321,53 @@ async fn submission_members_attach_and_staff_only_read() {
 }
 
 #[tokio::test]
+async fn staff_responses_never_offer_to_attach() {
+    let app = TestApp::new().await;
+    let (teacher, _, id) = app.submission_with_files().await;
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &teacher,
+            json!({ "status": "pendiente" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_attach"], false);
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/report"),
+            &teacher,
+            json!({ "subgroup_number": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_attach"], false);
+}
+
+#[tokio::test]
+async fn a_submission_without_course_follows_its_group_course() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    sqlx::query("UPDATE submissions SET course_id = NULL")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(detail["can_attach"], true);
+    sqlx::query("UPDATE courses SET active = 0")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(detail["can_attach"], false);
+    assert_eq!(detail["course_active"], false);
+    let (status, body) = app
+        .upload_to(&student, &format!("/submissions/{id}/files"), "a.pdf", b"x")
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
 async fn strangers_and_pending_invitees_cannot_touch_submission_files() {
     let app = TestApp::new().await;
     let (teacher, student, id) = app.submission_with_files().await;

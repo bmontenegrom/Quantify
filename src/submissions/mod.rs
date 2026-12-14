@@ -1234,7 +1234,8 @@ pub async fn submission_detail(
             COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = s.course_id AND cp.practice_id = s.practice_id AND cp.enabled = TRUE), 0) AS show_reference
         FROM submissions s
         JOIN practices p ON p.id = s.practice_id
-        LEFT JOIN courses c ON c.id = s.course_id
+        LEFT JOIN lab_groups g ON g.id = s.group_id
+        LEFT JOIN courses c ON c.id = COALESCE(s.course_id, g.course_id)
         WHERE s.id = ?1
         "#,
     )
