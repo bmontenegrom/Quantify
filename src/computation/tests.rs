@@ -1490,7 +1490,7 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
         .unwrap()
         .is_some());
 
-    db::delete_submission(&pool, _dir.path(), &created.id, Some(0))
+    db::delete_submission(&pool, _dir.path(), &created.id, Some(vec![]))
         .await
         .unwrap();
 

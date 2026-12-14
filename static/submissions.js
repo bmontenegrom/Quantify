@@ -449,7 +449,7 @@ async function refreshSubmissionFiles(id, { recheck = false } = {}) {
     try {
       canAttach = Boolean((await fetchJson(`/api/submissions/${encodeURIComponent(id)}`)).can_attach);
     } catch {
-      canAttach = null;
+      canAttach = false;
     }
   }
   return Promise.all(boxes().map((b) => renderSubmissionFiles(b, { id, can_attach: canAttach ?? b.dataset.canAttach === "true" })));
@@ -465,6 +465,7 @@ export async function renderSubmissionFiles(box, submission) {
   box.dataset.canAttach = String(Boolean(submission.can_attach));
   setFilesBusy(box, true);
   let files;
+  let canAttach = Boolean(submission.can_attach);
   try {
     files = await fetchJson(url);
   } catch (error) {
@@ -472,6 +473,7 @@ export async function renderSubmissionFiles(box, submission) {
     if (box.dataset.loaded) {
       showError(new Error(`No se pudieron cargar los adjuntos: ${error.message}`));
       files = lastSubmissionFiles.get(id);
+      canAttach = false;
     } else {
       box.innerHTML = `<h4 class="measurement-section-title">Adjuntos</h4><p class="submission-meta">No se pudieron cargar los adjuntos: ${escapeHtml(error.message)}</p>`;
       box.classList.remove("hidden");
@@ -485,7 +487,6 @@ export async function renderSubmissionFiles(box, submission) {
   lastSubmissionFiles.set(id, files);
   box.removeAttribute("aria-busy");
   box.dataset.loaded = "true";
-  const canAttach = Boolean(submission.can_attach);
   const html = submissionFilesHtml(files, { canAttach, uploading: uploadingAttachments.has(id) });
   box.innerHTML = html;
   box.classList.toggle("hidden", !html);
@@ -520,6 +521,7 @@ export async function renderSubmissionFiles(box, submission) {
     form.querySelector('button[type="submit"]').disabled = true;
     try {
       const file = await postForm(url, new FormData(form));
+      lastSubmissionFiles.set(id, [...(lastSubmissionFiles.get(id) ?? files), file]);
       showToast(`Adjunto subido: ${file.original_name}`, "success");
     } catch (error) {
       failed = true;

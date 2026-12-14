@@ -57,7 +57,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
         }
       }
     } else {
-      body += `<p class="submission-meta">El docente todavia no habilito los resultados de esta entrega.</p>`;
+      body += `<p class="submission-meta">El docente todavía no habilitó los resultados de esta entrega.</p>`;
     }
     body += referenceMarkup(submission.references);
     body += measurementMetaMarkup(submission, definition);
@@ -100,7 +100,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     ${submissionHeader(submission)}
     ${teacherCommentMarkup(submission)}
     ${studentCommentMarkup(submission)}
-    ${analysis ? csvAnalysisMarkup(analysis) : `<p class="submission-meta">El docente todavia no habilito los resultados de esta entrega.</p>`}
+    ${analysis ? csvAnalysisMarkup(analysis) : `<p class="submission-meta">El docente todavía no habilitó los resultados de esta entrega.</p>`}
     ${referenceMarkup(submission.references)}
     <section class="panel submission-files-box hidden"></section>
     ${includeReview ? renderReviewForm(submission) : ""}

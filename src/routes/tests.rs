@@ -7643,7 +7643,7 @@ async fn csv_submissions_cannot_be_edited_or_cancelled() {
 }
 
 #[tokio::test]
-async fn cancelling_with_a_stale_attachment_count_is_a_conflict() {
+async fn cancelling_with_other_attachments_than_the_ones_shown_is_a_conflict() {
     let app = TestApp::new().await;
     let (_, student, id) = app.submission_with_files().await;
     let (_, file) = app
@@ -7656,15 +7656,21 @@ async fn cancelling_with_a_stale_attachment_count_is_a_conflict() {
         .await;
     let fid = file["id"].as_str().unwrap().to_string();
     let uri = format!("/submissions/{id}");
-    let (status, body) = app.delete(&format!("{uri}?attachments=0"), &student).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(
-        body["error"],
-        "Cambiaron los adjuntos de la entrega; volvé a intentarlo."
-    );
+    for stale in ["", "otro-id", &format!("{fid},otro-id")] {
+        let (status, body) = app
+            .delete(&format!("{uri}?attachments={stale}"), &student)
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{stale}: {body}");
+        assert_eq!(
+            body["error"],
+            "Cambiaron los adjuntos de la entrega; volvé a intentarlo."
+        );
+    }
     assert!(app.stored(&fid).exists());
     assert_eq!(app.get(&uri, Some(&student)).await.0, StatusCode::OK);
-    let (status, body) = app.delete(&format!("{uri}?attachments=1"), &student).await;
+    let (status, body) = app
+        .delete(&format!("{uri}?attachments={fid}"), &student)
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!app.stored(&fid).exists());
 }

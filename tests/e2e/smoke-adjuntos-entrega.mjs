@@ -75,7 +75,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
   assert(warning.includes("Se borran también el adjunto de la entrega (incluidos los que subieron otros integrantes)"), `aviso inesperado: ${warning}`);
   await sPage.waitForSelector(`${BOX} a:has-text("${NAME}")`);
 
-  step("alumno: si falla recargar la lista, el panel conserva lista y formulario y avisa en el toast");
+  step("alumno: si falla recargar la lista, el panel conserva la lista sin subir ni borrar y avisa en el toast");
   const listUrl = `**/api/submissions/${submissionId}/files`;
   await sPage.route(listUrl, (route) => (route.request().method() === "GET"
     ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "falla simulada" }) })
@@ -86,7 +86,10 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
   await sPage.waitForSelector(`${BOX}:not([aria-busy])`);
   await sPage.unroute(listUrl);
   assert((await sPage.locator(`${BOX} a:has-text("${NAME}")`).count()) === 1, "la lista anterior debía seguir visible");
-  assert(!(await sPage.isDisabled(`${BOX} input[name="file"]`)), "el formulario debía seguir usable tras el fallo");
+  assert((await sPage.locator(`${BOX} form, ${BOX} [data-file-delete]`).count()) === 0, "tras el fallo no debían quedar subir ni borrar");
+  await sPage.click("#submission-workspace-back");
+  await sPage.click(`.submission-item[data-id="${submissionId}"]`);
+  await sPage.waitForSelector(`${BOX} input[name="file"]`);
 
   step("alumno: sale y vuelve a la entrega con una subida en curso; al terminar se refresca el panel visible");
   let release;
@@ -175,6 +178,6 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
   await sPage.waitForSelector("#app-shell:not(.hidden)");
   await sPage.click('.tab.student-only[data-view="submissions"]');
   await sPage.click(`.submission-item[data-id="${rejected.id}"]`);
-  await sPage.waitForSelector('#submission-detail-body:has-text("todavia no habilito")');
+  await sPage.waitForSelector('#submission-detail-body:has-text("todavía no habilitó")');
   assert((await sPage.locator(`${BOX} form`).count()) === 0, "la entrega CSV no debía mostrar el formulario de subida");
 });

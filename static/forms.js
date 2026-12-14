@@ -1166,13 +1166,14 @@ export async function cancelSubmission(submission, banner) {
     if (status) status.textContent = error.message;
     showError(error);
   };
-  let attachments;
+  let shown;
   try {
-    attachments = (await fetchJson(`/api/submissions/${encodeURIComponent(submission.id)}/files`)).length;
+    shown = (await fetchJson(`/api/submissions/${encodeURIComponent(submission.id)}/files`)).map((f) => f.id);
   } catch (error) {
     fail(error);
     return;
   }
+  const attachments = shown.length;
   const filesWarning = attachments
     ? ` Se borran también ${attachments === 1 ? "el adjunto" : `los ${attachments} adjuntos`} de la entrega ` +
       "(incluidos los que subieron otros integrantes) y no se pueden recuperar."
@@ -1184,7 +1185,7 @@ export async function cancelSubmission(submission, banner) {
   if (!confirmed) return;
 
   try {
-    await deleteJson(`/api/submissions/${submission.id}?attachments=${attachments}`);
+    await deleteJson(`/api/submissions/${submission.id}?attachments=${encodeURIComponent(shown.join(","))}`);
   } catch (error) {
     fail(error);
     return;

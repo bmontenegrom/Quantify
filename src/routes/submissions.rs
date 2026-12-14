@@ -256,7 +256,7 @@ pub(super) fn submission_write_error(err: anyhow::Error) -> AppError {
 
 #[derive(serde::Deserialize)]
 pub(super) struct CancelQuery {
-    attachments: Option<i64>,
+    attachments: Option<String>,
 }
 
 pub(super) async fn cancel_submission(
@@ -279,7 +279,13 @@ pub(super) async fn cancel_submission(
     .await?;
     let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
     crate::files::detached(async move {
-        db::delete_submission(&pool, &dir, &id, query.attachments).await
+        let expected = query.attachments.map(|ids| {
+            ids.split(',')
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect()
+        });
+        db::delete_submission(&pool, &dir, &id, expected).await
     })
     .await?
     .map_err(submission_write_error)?;

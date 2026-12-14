@@ -847,14 +847,6 @@ async fn attach_allowed(
     Ok(Ok(()))
 }
 
-pub async fn submission_attach_check(
-    pool: &SqlitePool,
-    submission_id: &str,
-    user_id: &str,
-) -> anyhow::Result<Result<(), AttachRefusal>> {
-    attach_allowed(&mut *pool.acquire().await?, submission_id, user_id, true).await
-}
-
 pub async fn store_submission_file(
     pool: &SqlitePool,
     upload_dir: &Path,
@@ -1722,7 +1714,7 @@ pub async fn delete_submission(
     pool: &SqlitePool,
     upload_dir: &Path,
     id: &str,
-    expected_files: Option<i64>,
+    expected_files: Option<Vec<String>>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     ensure_editable(&mut tx, id, "cancelar").await?;
@@ -1738,14 +1730,18 @@ pub async fn delete_submission(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    let files: Vec<String> = sqlx::query_scalar(
+    let mut files: Vec<String> = sqlx::query_scalar(
         "DELETE FROM files WHERE owner_kind = 'submission' AND owner_id = ?1 RETURNING id",
     )
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
-    if expected_files.is_some_and(|n| n != files.len() as i64) {
-        return Err(SubmissionConflict::FilesChanged.into());
+    if let Some(mut expected) = expected_files {
+        expected.sort();
+        files.sort();
+        if expected != files {
+            return Err(SubmissionConflict::FilesChanged.into());
+        }
     }
     sqlx::query("DELETE FROM submissions WHERE id = ?1")
         .bind(id)
