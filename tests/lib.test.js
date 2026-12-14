@@ -62,6 +62,9 @@ import {
   formatSymbolHtml,
   formulaScope,
   formulaHelpHtml,
+  fileSizeText,
+  practiceFilesHtml,
+  submissionFilesHtml,
 } from "../static/lib.js";
 
 function academicFixture() {
@@ -1330,4 +1333,45 @@ test("los números de una referencia rechazan lo inválido y lo no finito", () =
   assert.equal(referenceNumber(input(""), "U"), null);
   assert.throws(() => referenceNumber(input("", true), "U"), /U: no es un número válido/);
   assert.throws(() => referenceNumber(input("1e999"), "Valor"), /Valor: no es un número válido/);
+});
+
+test("fileSizeText usa B, KB y MB con coma decimal", () => {
+  assert.equal(fileSizeText(0), "0 B");
+  assert.equal(fileSizeText(1023), "1023 B");
+  assert.equal(fileSizeText(1536), "1,5 KB");
+  assert.equal(fileSizeText(10 * 1024), "10 KB");
+  assert.equal(fileSizeText(2.25 * 1024 * 1024), "2,3 MB");
+  assert.equal(fileSizeText(1048575), "1 MB");
+  assert.equal(fileSizeText(1048524), "1023,9 KB");
+});
+
+test("practiceFilesHtml lista guías con descarga y, si corresponde, borrar", () => {
+  assert.equal(practiceFilesHtml([]), "");
+  const files = [{ id: "a b", original_name: "<guía>.pdf", size: 2048 }];
+  const html = practiceFilesHtml(files);
+  assert.match(html, /href="\/api\/files\/a%20b"/);
+  assert.match(html, /&lt;guía&gt;\.pdf/);
+  assert.match(html, /2 KB/);
+  assert.doesNotMatch(html, /data-file-delete/);
+  assert.match(practiceFilesHtml(files, { canDelete: true }), /data-file-delete="a b"/);
+});
+
+test("submissionFilesHtml: subir y borrar solo con can_attach, nada vacío sin él", () => {
+  const files = [{ id: "f1", original_name: "informe.pdf", size: 2048 }];
+  assert.equal(submissionFilesHtml([]), "");
+  const readOnly = submissionFilesHtml(files);
+  assert.match(readOnly, /informe\.pdf/);
+  assert.doesNotMatch(readOnly, /data-file-delete|<form|de 10/);
+  const empty = submissionFilesHtml([], { canAttach: true });
+  assert.match(empty, /0 de 10/);
+  assert.match(empty, /Todavía no hay adjuntos/);
+  assert.match(empty, /<input type="file" name="file" accept="\.pdf,/);
+  const editable = submissionFilesHtml(files, { canAttach: true });
+  assert.match(editable, /1 de 10/);
+  assert.match(editable, /data-file-delete="f1"/);
+  assert.match(submissionFilesHtml(files, { canAttach: true, uploading: true }), /<button type="submit" disabled>/);
+  const full = submissionFilesHtml(Array.from({ length: 10 }, (_, i) => ({ ...files[0], id: `f${i}` })), { canAttach: true });
+  assert.match(full, /10 de 10/);
+  assert.doesNotMatch(full, /<form/);
+  assert.match(full, /borrá alguno/);
 });

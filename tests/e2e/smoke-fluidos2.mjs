@@ -107,7 +107,7 @@ await withE2E({ port: PORT, dbName: "quantify-smoke.db" }, async ({ login }) => 
   step("estudiante: el cálculo automático sigue oculto (gating del server)");
   const latest = (await sPage.locator("#latest-result").textContent()) ?? "";
   assert(
-    latest.includes("El docente todavia no habilito"),
+    latest.includes("El docente todavía no habilitó"),
     "la entrega recién creada no debía mostrar el análisis al estudiante (gating)",
   );
 

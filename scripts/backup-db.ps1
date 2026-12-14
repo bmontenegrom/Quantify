@@ -18,7 +18,27 @@ if (-not (Get-Command sqlite3 -ErrorAction SilentlyContinue)) {
 $backupDir = "data/backups"
 New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$dest = (Join-Path (Resolve-Path $backupDir) "quantify-$timestamp.db") -replace '\\', '/'
+$dest = (Join-Path (Resolve-Path -LiteralPath $backupDir).Path "quantify-$timestamp.db") -replace '\\', '/'
 
 sqlite3 $dbPath ".backup '$dest'"
 Write-Host "Backup creado: $dest"
+
+$uploadDir = if ($env:UPLOAD_DIR) { $env:UPLOAD_DIR } else { 'data/uploads' }
+$filesDest = $null
+try {
+    if (Test-Path -LiteralPath $uploadDir) {
+        $backupFull = (Resolve-Path -LiteralPath $backupDir).Path.TrimEnd('\') + '\'
+        $uploadFull = (Resolve-Path -LiteralPath $uploadDir).Path.TrimEnd('\') + '\'
+        $items = Get-ChildItem -Force -LiteralPath $uploadDir
+        if ($backupFull.StartsWith($uploadFull, [StringComparison]::OrdinalIgnoreCase)) {
+            Write-Warning "UPLOAD_DIR contiene la carpeta de backups: no se archivan los uploads"
+        } elseif ($items) {
+            $filesDest = Join-Path (Resolve-Path -LiteralPath $backupDir).Path "quantify-$timestamp-files.zip"
+            Compress-Archive -LiteralPath $items.FullName -DestinationPath $filesDest -Force
+            Write-Host "Backup de archivos creado: $filesDest"
+        }
+    }
+} catch {
+    if ($filesDest) { Remove-Item -LiteralPath $filesDest -Force -ErrorAction SilentlyContinue }
+    Write-Warning "No se pudieron archivar los archivos subidos ($($_.Exception.Message)); el backup de la base quedó en $dest."
+}

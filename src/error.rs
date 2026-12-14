@@ -27,6 +27,16 @@ impl AppError {
         &self.message
     }
 
+    /// Código HTTP del error.
+    ///
+    /// ```
+    /// let err = quantify::error::AppError::not_found("no está");
+    /// assert_eq!(err.status(), axum::http::StatusCode::NOT_FOUND);
+    /// ```
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
     /// Crea un error 400 Bad Request con el mensaje dado.
     ///
     /// ```

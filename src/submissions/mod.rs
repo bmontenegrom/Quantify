@@ -8,6 +8,13 @@ use uuid::Uuid;
 use crate::analysis::AnalysisResult;
 use crate::users::AuthUser;
 
+macro_rules! submission_course_join {
+    () => {
+        " LEFT JOIN lab_groups g ON g.id = s.group_id \
+          LEFT JOIN courses c ON c.id = COALESCE(s.course_id, g.course_id) "
+    };
+}
+
 mod gradebook;
 pub use gradebook::*;
 
@@ -117,6 +124,7 @@ pub struct SubmissionDetail {
     pub measurement_meta: Option<serde_json::Value>,
     pub editable_until: Option<DateTime<Utc>>,
     pub can_edit: bool,
+    pub can_attach: bool,
     pub course_active: bool,
     pub u_sig_figs: String,
     pub notation: String,
@@ -555,7 +563,7 @@ pub async fn pending_invitations_for(
         invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
     }
-    let rows = sqlx::query_as::<_, Row>(
+    let rows = sqlx::query_as::<_, Row>(concat!(
         r#"
         SELECT
             s.id AS submission_id,
@@ -570,13 +578,15 @@ pub async fn pending_invitations_for(
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         JOIN practices p ON p.id = s.practice_id
-        LEFT JOIN courses c ON c.id = s.course_id
+        "#,
+        submission_course_join!(),
+        r#"
         JOIN report_members rm_owner ON rm_owner.submission_id = s.id AND rm_owner.role = 'owner'
         JOIN users owner_u ON owner_u.id = rm_owner.user_id
         WHERE rm.user_id = ?1 AND rm.status = 'pending' AND COALESCE(c.active, 1) = 1
         ORDER BY rm.invited_at DESC
-        "#,
-    )
+        "#
+    ))
     .bind(user_id)
     .fetch_all(pool)
     .await?;
@@ -618,17 +628,17 @@ pub async fn accept_report_invitation(
         course_active: bool,
     }
     let mut tx = crate::db::begin_write(pool).await?;
-    let row: Option<Row> = sqlx::query_as(
+    let row: Option<Row> = sqlx::query_as(concat!(
         r#"
         SELECT rm.status, rm.invited_at,
                COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
                COALESCE(c.active, 1) AS course_active
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
-        LEFT JOIN courses c ON c.id = s.course_id
-        WHERE rm.submission_id = ?1 AND rm.user_id = ?2
         "#,
-    )
+        submission_course_join!(),
+        "WHERE rm.submission_id = ?1 AND rm.user_id = ?2"
+    ))
     .bind(submission_id)
     .bind(user_id)
     .fetch_optional(&mut *tx)
@@ -789,6 +799,109 @@ pub(crate) async fn ensure_submission_course_open(
         anyhow::bail!("El curso fue archivado: ya no podés modificar esta entrega.");
     }
     Ok(())
+}
+
+pub const MAX_SUBMISSION_FILES: i64 = 10;
+
+#[derive(Debug, PartialEq)]
+pub enum AttachRefusal {
+    NotFound,
+    NotMember,
+    Refused(String),
+}
+
+async fn attach_allowed(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+    adding: bool,
+) -> anyhow::Result<Result<(), AttachRefusal>> {
+    let row: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM files f WHERE f.owner_kind = 'submission' AND f.owner_id = s.id), \
+         EXISTS (SELECT 1 FROM report_members rm WHERE rm.submission_id = s.id \
+                 AND rm.user_id = ?2 AND rm.status = 'accepted') \
+         FROM submissions s WHERE s.id = ?1",
+    )
+    .bind(submission_id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((count, member)) = row else {
+        return Ok(Err(AttachRefusal::NotFound));
+    };
+    if !member {
+        return Ok(Err(AttachRefusal::NotMember));
+    }
+    match edit_refusal_in(conn, submission_id).await? {
+        None => return Ok(Err(AttachRefusal::NotFound)),
+        Some(Some(refusal)) => {
+            return Ok(Err(AttachRefusal::Refused(refusal.message("modificar"))))
+        }
+        Some(None) => {}
+    }
+    if adding && count >= MAX_SUBMISSION_FILES {
+        return Ok(Err(AttachRefusal::Refused(format!(
+            "La entrega ya tiene {MAX_SUBMISSION_FILES} adjuntos: borrá alguno para subir otro."
+        ))));
+    }
+    Ok(Ok(()))
+}
+
+pub async fn store_submission_file(
+    pool: &SqlitePool,
+    upload_dir: &Path,
+    file: &crate::files::StoredFile,
+    bytes: &[u8],
+    uploaded_by: &str,
+) -> anyhow::Result<Result<(), AttachRefusal>> {
+    crate::files::write(upload_dir, &file.id, bytes).await?;
+    let stored = insert_submission_file(pool, file, uploaded_by).await;
+    if !matches!(stored, Ok(Ok(()))) {
+        crate::files::remove_from_disk(upload_dir, &file.id).await;
+    }
+    stored
+}
+
+async fn insert_submission_file(
+    pool: &SqlitePool,
+    file: &crate::files::StoredFile,
+    uploaded_by: &str,
+) -> anyhow::Result<Result<(), AttachRefusal>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    if let Err(refusal) = attach_allowed(&mut tx, &file.owner_id, uploaded_by, true).await? {
+        return Ok(Err(refusal));
+    }
+    let inserted = crate::files::insert(&mut *tx, file, uploaded_by).await?;
+    anyhow::ensure!(inserted, "la entrega del adjunto no existe");
+    tx.commit().await?;
+    Ok(Ok(()))
+}
+
+pub async fn delete_submission_file(
+    pool: &SqlitePool,
+    upload_dir: &Path,
+    submission_id: &str,
+    file_id: &str,
+    user_id: &str,
+) -> anyhow::Result<Result<bool, AttachRefusal>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    if let Err(refusal) = attach_allowed(&mut tx, submission_id, user_id, false).await? {
+        return Ok(Err(refusal));
+    }
+    let deleted = sqlx::query(
+        "DELETE FROM files WHERE id = ?1 AND owner_kind = 'submission' AND owner_id = ?2",
+    )
+    .bind(file_id)
+    .bind(submission_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    tx.commit().await?;
+    if deleted {
+        crate::files::remove_from_disk(upload_dir, file_id).await;
+    }
+    Ok(Ok(deleted))
 }
 
 pub async fn add_report_member(
@@ -1098,7 +1211,7 @@ pub async fn submission_detail(
     pool: &SqlitePool,
     id: &str,
 ) -> anyhow::Result<Option<SubmissionDetail>> {
-    let row = sqlx::query_as::<_, SubmissionRecord>(
+    let row = sqlx::query_as::<_, SubmissionRecord>(concat!(
         r#"
         SELECT
             s.id,
@@ -1118,7 +1231,7 @@ pub async fn submission_detail(
             s.submitted_at,
             s.reviewed_at,
             s.measurement_meta_json,
-            s.course_id,
+            c.id AS course_id,
             s.group_id,
             COALESCE(c.submission_edit_hours, 4.0) AS submission_edit_hours,
             COALESCE(c.active, 1) AS course_active,
@@ -1127,13 +1240,13 @@ pub async fn submission_detail(
             s.subgroup_number,
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             s.student_comment,
-            COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = s.course_id AND cp.practice_id = s.practice_id AND cp.enabled = TRUE), 0) AS show_reference
+            COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = c.id AND cp.practice_id = s.practice_id AND cp.enabled = TRUE), 0) AS show_reference
         FROM submissions s
         JOIN practices p ON p.id = s.practice_id
-        LEFT JOIN courses c ON c.id = s.course_id
-        WHERE s.id = ?1
         "#,
-    )
+        submission_course_join!(),
+        "WHERE s.id = ?1"
+    ))
     .bind(id)
     .fetch_optional(pool)
     .await?;
@@ -1151,13 +1264,16 @@ pub async fn submission_detail(
     let members = report_members_for(pool, &row.id).await?;
     let result_tolerances = result_tolerances_for(pool, &row.id, "tolerance").await?;
     let result_tolerances_u = result_tolerances_for(pool, &row.id, "tolerance_u").await?;
-    let editable_until = row.submitted_at
-        + chrono::Duration::milliseconds((row.submission_edit_hours * 3_600_000.0) as i64);
-    let can_edit = row.entry_mode == "form"
-        && row.status == "pendiente"
-        && !row.results_visible_to_student
-        && row.course_active
-        && Utc::now() < editable_until;
+    let editable_until = editable_until(row.submitted_at, row.submission_edit_hours);
+    let can_edit = edit_refusal(
+        &row.entry_mode,
+        &row.status,
+        row.results_visible_to_student,
+        row.course_active,
+        editable_until,
+        Utc::now(),
+    )
+    .is_none();
     let display_symbols = crate::practices::submission_display_symbols(pool, &row.id).await?;
     let comparisons = crate::practices::submission_comparisons(pool, &row.id).await?;
     let references = submission_references(pool, &row, &analysis, &student_results).await?;
@@ -1187,6 +1303,7 @@ pub async fn submission_detail(
         measurement_meta,
         editable_until: Some(editable_until),
         can_edit,
+        can_attach: can_edit,
         course_active: row.course_active,
         u_sig_figs: row.u_sig_figs,
         notation: row.notation,
@@ -1474,9 +1591,133 @@ pub async fn save_student_results_in(
     Ok(())
 }
 
-pub async fn delete_submission(pool: &SqlitePool, id: &str) -> anyhow::Result<bool> {
+#[derive(Debug, PartialEq)]
+pub enum EditRefusal {
+    CourseArchived,
+    NotForm,
+    Expired,
+    Reviewed,
+}
+
+impl EditRefusal {
+    /// El aviso para el alumno, con el verbo de la acción rechazada.
+    ///
+    /// ```
+    /// use quantify::submissions::EditRefusal;
+    /// assert_eq!(EditRefusal::Reviewed.message("cancelar"), "No podés cancelar una entrega que ya fue corregida.");
+    /// ```
+    pub fn message(&self, verb: &str) -> String {
+        match self {
+            EditRefusal::CourseArchived => {
+                format!("El curso fue archivado: ya no podés {verb} esta entrega.")
+            }
+            EditRefusal::NotForm => format!("Las entregas por CSV no se pueden {verb}."),
+            EditRefusal::Expired => {
+                format!("El plazo de edición venció: ya no podés {verb} esta entrega.")
+            }
+            EditRefusal::Reviewed => format!("No podés {verb} una entrega que ya fue corregida."),
+        }
+    }
+}
+
+pub(crate) fn editable_until(submitted_at: DateTime<Utc>, edit_hours: f64) -> DateTime<Utc> {
+    submitted_at + chrono::Duration::milliseconds((edit_hours * 3_600_000.0) as i64)
+}
+
+/// Por qué una entrega ya no se puede editar ni cancelar, o `None` si se puede.
+///
+/// ```
+/// use quantify::submissions::{edit_refusal, EditRefusal};
+/// let now = chrono::Utc::now();
+/// let later = now + chrono::Duration::hours(1);
+/// assert_eq!(edit_refusal("form", "pendiente", false, true, later, now), None);
+/// assert_eq!(edit_refusal("form", "pendiente", false, false, later, now), Some(EditRefusal::CourseArchived));
+/// assert_eq!(edit_refusal("form", "pendiente", false, true, now, now), Some(EditRefusal::Expired));
+/// assert_eq!(edit_refusal("form", "aprobada", false, true, later, now), Some(EditRefusal::Reviewed));
+/// assert_eq!(edit_refusal("csv", "pendiente", false, true, later, now), Some(EditRefusal::NotForm));
+/// ```
+pub fn edit_refusal(
+    entry_mode: &str,
+    status: &str,
+    results_visible_to_student: bool,
+    course_active: bool,
+    editable_until: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Option<EditRefusal> {
+    if !course_active {
+        Some(EditRefusal::CourseArchived)
+    } else if entry_mode != "form" {
+        Some(EditRefusal::NotForm)
+    } else if now >= editable_until {
+        Some(EditRefusal::Expired)
+    } else if status != "pendiente" || results_visible_to_student {
+        Some(EditRefusal::Reviewed)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum SubmissionConflict {
+    Gone,
+    FilesChanged,
+}
+
+impl std::fmt::Display for SubmissionConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SubmissionConflict::Gone => "entrega no encontrada",
+            SubmissionConflict::FilesChanged => {
+                "Cambiaron los adjuntos de la entrega; volvé a intentarlo."
+            }
+        })
+    }
+}
+
+impl std::error::Error for SubmissionConflict {}
+
+async fn edit_refusal_in(
+    conn: &mut SqliteConnection,
+    id: &str,
+) -> anyhow::Result<Option<Option<EditRefusal>>> {
+    let row: Option<(String, String, bool, bool, DateTime<Utc>, f64)> = sqlx::query_as(concat!(
+        "SELECT COALESCE(s.entry_mode, 'csv'), s.status, \
+         COALESCE(s.results_visible_to_student, 0), COALESCE(c.active, 1), s.submitted_at, \
+         COALESCE(c.submission_edit_hours, 4.0) FROM submissions s",
+        submission_course_join!(),
+        "WHERE s.id = ?1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(
+        row.map(|(mode, status, published, active, submitted_at, hours)| {
+            let until = editable_until(submitted_at, hours);
+            edit_refusal(&mode, &status, published, active, until, Utc::now())
+        }),
+    )
+}
+
+pub(crate) async fn ensure_editable(
+    conn: &mut SqliteConnection,
+    id: &str,
+    verb: &str,
+) -> anyhow::Result<()> {
+    match edit_refusal_in(conn, id).await? {
+        None => Err(SubmissionConflict::Gone.into()),
+        Some(Some(refusal)) => anyhow::bail!(refusal.message(verb)),
+        Some(None) => Ok(()),
+    }
+}
+
+pub async fn delete_submission(
+    pool: &SqlitePool,
+    upload_dir: &Path,
+    id: &str,
+    expected_files: Option<Vec<String>>,
+) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
-    ensure_submission_course_open(&mut tx, id).await?;
+    ensure_editable(&mut tx, id, "cancelar").await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
         .execute(&mut *tx)
@@ -1489,12 +1730,28 @@ pub async fn delete_submission(pool: &SqlitePool, id: &str) -> anyhow::Result<bo
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    let result = sqlx::query("DELETE FROM submissions WHERE id = ?1")
+    let mut files: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM files WHERE owner_kind = 'submission' AND owner_id = ?1 RETURNING id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if let Some(mut expected) = expected_files {
+        expected.sort();
+        files.sort();
+        if expected != files {
+            return Err(SubmissionConflict::FilesChanged.into());
+        }
+    }
+    sqlx::query("DELETE FROM submissions WHERE id = ?1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(result.rows_affected() > 0)
+    for file in files {
+        crate::files::remove_from_disk(upload_dir, &file).await;
+    }
+    Ok(())
 }
 
 pub async fn update_review(
@@ -1893,6 +2150,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn attaching_to_a_missing_submission_is_not_found_and_leaves_no_file() {
+        let (pool, dir) = seeded().await;
+        let file = crate::files::StoredFile {
+            id: Uuid::new_v4().to_string(),
+            owner_kind: "submission".into(),
+            owner_id: "no-existe".into(),
+            original_name: "informe.pdf".into(),
+            ext: "pdf".into(),
+            size: 1,
+            created_at: Utc::now(),
+        };
+        let student = find_user(&pool, STUDENT).await;
+        let stored = store_submission_file(&pool, dir.path(), &file, b"x", &student.id)
+            .await
+            .unwrap();
+        assert_eq!(stored, Err(AttachRefusal::NotFound));
+        assert!(!crate::files::path(dir.path(), &file.id).exists());
+        let deleted = delete_submission_file(&pool, dir.path(), "no-existe", &file.id, &student.id)
+            .await
+            .unwrap();
+        assert_eq!(deleted, Err(AttachRefusal::NotFound));
+    }
+
+    #[tokio::test]
+    async fn only_accepted_members_attach_inside_the_transaction() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let teacher = find_user(&pool, TEACHER).await;
+        let id = make_submission(&pool, dir.path(), &student.id).await;
+        sqlx::query("UPDATE submissions SET entry_mode = 'form'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let file = crate::files::StoredFile {
+            id: Uuid::new_v4().to_string(),
+            owner_kind: "submission".into(),
+            owner_id: id.clone(),
+            original_name: "informe.pdf".into(),
+            ext: "pdf".into(),
+            size: 1,
+            created_at: Utc::now(),
+        };
+        let stored = store_submission_file(&pool, dir.path(), &file, b"x", &teacher.id)
+            .await
+            .unwrap();
+        assert_eq!(stored, Err(AttachRefusal::NotMember));
+        assert!(!crate::files::path(dir.path(), &file.id).exists());
+        store_submission_file(&pool, dir.path(), &file, b"x", &student.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let deleted = delete_submission_file(&pool, dir.path(), &id, &file.id, &teacher.id)
+            .await
+            .unwrap();
+        assert_eq!(deleted, Err(AttachRefusal::NotMember));
+        assert!(crate::files::path(dir.path(), &file.id).exists());
+    }
+
+    #[tokio::test]
+    async fn invitations_of_a_legacy_submission_follow_its_group_course() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let invitee = find_user(&pool, TEACHER).await;
+        let id = make_submission(&pool, dir.path(), &student.id).await;
+        sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+             VALUES (?1, ?2, 'member', 'pending', ?3)",
+        )
+        .bind(&id)
+        .bind(&invitee.id)
+        .bind(Utc::now())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let pending = pending_invitations_for(&pool, &invitee.id).await.unwrap();
+        assert_eq!(pending.len(), 1);
+        sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+            .bind(COURSE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let pending = pending_invitations_for(&pool, &invitee.id).await.unwrap();
+        assert!(pending.is_empty());
+        let accepted = accept_report_invitation(&pool, &id, &invitee.id)
+            .await
+            .unwrap();
+        assert!(matches!(accepted, AcceptOutcome::CourseArchived));
+    }
+
+    #[tokio::test]
     async fn writes_recheck_the_course_inside_their_transaction() {
         let (pool, dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
@@ -1908,7 +2260,7 @@ mod tests {
         };
 
         archived(save_student_results(&pool, &id, &[], true).await);
-        archived(delete_submission(&pool, &id).await.map(drop));
+        archived(delete_submission(&pool, dir.path(), &id, None).await);
         archived(
             add_report_member(&pool, &id, &teacher.id, false)
                 .await

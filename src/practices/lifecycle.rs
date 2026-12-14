@@ -271,7 +271,7 @@ pub async fn set_practice_status(
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeletePractice {
-    Deleted,
+    Deleted(Vec<String>),
     NotFound,
     NotDraft,
     HasSubmissions,
@@ -295,16 +295,24 @@ pub async fn delete_practice(
     if submissions > 0 {
         return Ok(DeletePractice::HasSubmissions);
     }
+    let mut tx = crate::db::begin_write(pool).await?;
     let deleted = sqlx::query(
         "DELETE FROM practices WHERE id = ?1 AND status = 'borrador' \
          AND NOT EXISTS (SELECT 1 FROM submissions WHERE practice_id = ?1)",
     )
     .bind(practice_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
     if deleted == 0 {
         return Ok(DeletePractice::NotDraft);
     }
-    Ok(DeletePractice::Deleted)
+    let files = sqlx::query_scalar(
+        "DELETE FROM files WHERE owner_kind = 'practice' AND owner_id = ?1 RETURNING id",
+    )
+    .bind(practice_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(DeletePractice::Deleted(files))
 }
