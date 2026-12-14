@@ -1164,6 +1164,7 @@ export async function cancelSubmission(submission, banner) {
   const fail = (error) => {
     const status = banner?.querySelector(".edit-banner-status");
     if (status) status.textContent = error.message;
+    showError(error);
   };
   let attachments;
   try {
@@ -1183,7 +1184,7 @@ export async function cancelSubmission(submission, banner) {
   if (!confirmed) return;
 
   try {
-    await deleteJson(`/api/submissions/${submission.id}`);
+    await deleteJson(`/api/submissions/${submission.id}?attachments=${attachments}`);
   } catch (error) {
     fail(error);
     return;

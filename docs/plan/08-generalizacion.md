@@ -353,10 +353,11 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     **Hecho:** misma tabla `files` con `owner_kind = 'submission'`. `GET /submissions/{id}/files`
     (integrantes y personal que ve la entrega), `POST /submissions/{id}/files` multipart, campo
     `file`, y `DELETE /submissions/{id}/files/{fid}` (solo integrantes aceptados, cualquiera borra
-    cualquier adjunto). Se sube y se borra mientras la entrega esté pendiente, sin resultados
-    publicados y con el curso activo (`can_attach` en el detalle; vale igual para formulario y CSV);
-    la regla y el tope de 10 adjuntos se chequean dentro de la transacción de escritura, con 400 en
-    español. `GET /files/{id}` sirve los adjuntos con el permiso de ver la entrega; cancelar o
+    cualquier adjunto). Se sube y se borra con la misma regla que editar la entrega (`edit_refusal`:
+    formulario, pendiente, sin resultados publicados, dentro del plazo y con el curso activo;
+    `can_attach` en el detalle); la regla y el tope de 10 adjuntos se chequean antes de leer la
+    subida y otra vez dentro de la transacción de escritura, con 400 en español. Cancelar manda la
+    cantidad de adjuntos que mostró el aviso y responde 409 si cambió. `GET /files/{id}` sirve los adjuntos con el permiso de ver la entrega; cancelar o
     borrar la entrega borra sus adjuntos del disco. En el front, el detalle de la entrega muestra
     el panel «Adjuntos» (lista con tamaño y descarga; para el alumno con `can_attach`, «n de 10»,
     subida con `accept` y borrar con confirmación; los rechazos salen en el toast) y la revisión

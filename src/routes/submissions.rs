@@ -226,7 +226,7 @@ pub(super) async fn edit_form_submission(
     .await?;
     db::ensure_editable(&mut *state.pool.acquire().await?, &id, "modificar")
         .await
-        .map_err(AppError::from_domain_or_db)?;
+        .map_err(submission_write_error)?;
 
     let student_comment = input
         .student_comment
@@ -242,14 +242,28 @@ pub(super) async fn edit_form_submission(
         student_comment,
     )
     .await
-    .map_err(AppError::from_domain_or_db)?;
+    .map_err(submission_write_error)?;
     Ok(Json(gate_analysis(updated, &user)))
+}
+
+pub(super) fn submission_write_error(err: anyhow::Error) -> AppError {
+    match err.downcast_ref::<db::SubmissionConflict>() {
+        Some(db::SubmissionConflict::Gone) => AppError::not_found(err.to_string()),
+        Some(db::SubmissionConflict::FilesChanged) => AppError::conflict(err.to_string()),
+        None => AppError::from_domain_or_db(err),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct CancelQuery {
+    attachments: Option<i64>,
 }
 
 pub(super) async fn cancel_submission(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<CancelQuery>,
 ) -> Result<Json<Health>, AppError> {
     let user = current_user(&state, &headers).await?;
     db::submission_course_row(&state.pool, &id)
@@ -264,9 +278,11 @@ pub(super) async fn cancel_submission(
     )
     .await?;
     let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
-    crate::files::detached(async move { db::delete_submission(&pool, &dir, &id).await })
-        .await?
-        .map_err(AppError::from_domain_or_db)?;
+    crate::files::detached(async move {
+        db::delete_submission(&pool, &dir, &id, query.attachments).await
+    })
+    .await?
+    .map_err(submission_write_error)?;
     Ok(Json(Health { status: "ok" }))
 }
 

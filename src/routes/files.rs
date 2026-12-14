@@ -155,6 +155,9 @@ pub(super) async fn upload_submission_file(
     multipart: Multipart,
 ) -> Result<Json<StoredFile>, AppError> {
     let user = require_submission_member(&state, &headers, &id).await?;
+    db::submission_attach_check(&state.pool, &id, &user.id)
+        .await?
+        .map_err(attach_error)?;
     let (file, bytes) = new_file(SUBMISSION, id, multipart).await?;
     let pool = state.pool.clone();
     let dir = state.upload_dir.clone();

@@ -153,9 +153,9 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
   const [again] = await Promise.all([sPage.waitForEvent("download"), sPage.click(`${BOX} a:has-text("${NAME}")`)]);
   assert(again.suggestedFilename() === NAME, "el alumno debía poder descargar su adjunto después de la revisión");
 
-  step("alumno: una entrega CSV sin resultados publicados también acepta adjuntos");
+  step("alumno: una entrega CSV no acepta adjuntos, igual que no se edita");
   await cancelDemoSubmission(sPage, "p1-estadistica");
-  const csvId = await sPage.evaluate(async () => {
+  const rejected = await sPage.evaluate(async () => {
     const me = await (await fetch("/api/auth/me")).json();
     const form = new FormData();
     form.append("course_id", "fisica-experimental-i-2026");
@@ -164,15 +164,17 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
     form.append("csv_text", "x,y\n1,2\n2,4\n3,6\n");
     const r = await fetch("/api/submissions", { method: "POST", headers: { "x-csrf-token": me.csrf_token }, body: form });
     if (!r.ok) throw new Error(`no se pudo crear la entrega CSV: ${await r.text()}`);
-    return (await r.json()).id;
+    const { id } = await r.json();
+    const upload = new FormData();
+    upload.append("file", new Blob(["x"]), "informe.pdf");
+    const u = await fetch(`/api/submissions/${id}/files`, { method: "POST", headers: { "x-csrf-token": me.csrf_token }, body: upload });
+    return { id, status: u.status, error: (await u.json()).error };
   });
+  assert(rejected.status === 400 && rejected.error === "Las entregas por CSV no se pueden modificar.", `respuesta inesperada: ${JSON.stringify(rejected)}`);
   await sPage.reload();
   await sPage.waitForSelector("#app-shell:not(.hidden)");
   await sPage.click('.tab.student-only[data-view="submissions"]');
-  await sPage.click(`.submission-item[data-id="${csvId}"]`);
+  await sPage.click(`.submission-item[data-id="${rejected.id}"]`);
   await sPage.waitForSelector('#submission-detail-body:has-text("todavia no habilito")');
-  await sPage.waitForSelector(`${BOX}:has-text("0 de 10")`);
-  await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: NAME, mimeType: "application/pdf", buffer: Buffer.from(CONTENT) });
-  await sPage.click(`${BOX} button[type="submit"]`);
-  await sPage.waitForSelector(`${BOX} a:has-text("${NAME}")`);
+  assert((await sPage.locator(`${BOX} form`).count()) === 0, "la entrega CSV no debía mostrar el formulario de subida");
 });

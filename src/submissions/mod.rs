@@ -810,58 +810,34 @@ pub enum AttachRefusal {
     Refused(String),
 }
 
-/// Por qué no se pueden tocar los adjuntos (sin mirar plazo de edición ni tope), o `None`.
-///
-/// ```
-/// use quantify::submissions::attach_refusal;
-/// assert_eq!(attach_refusal("pendiente", false, true), None);
-/// assert!(attach_refusal("revisada", false, true).is_some());
-/// assert!(attach_refusal("pendiente", true, true).is_some());
-/// assert!(attach_refusal("pendiente", false, false).unwrap().contains("archivado"));
-/// ```
-pub fn attach_refusal(
-    status: &str,
-    results_visible_to_student: bool,
-    course_active: bool,
-) -> Option<&'static str> {
-    if !course_active {
-        Some("El curso fue archivado: ya no podés modificar los adjuntos de esta entrega.")
-    } else if results_visible_to_student {
-        Some("Los resultados ya se publicaron: ya no podés modificar los adjuntos de esta entrega.")
-    } else if status != "pendiente" {
-        Some("La entrega ya fue revisada: ya no podés modificar sus adjuntos.")
-    } else {
-        None
-    }
-}
-
 async fn attach_allowed(
     conn: &mut SqliteConnection,
     submission_id: &str,
     user_id: &str,
     adding: bool,
 ) -> anyhow::Result<Result<(), AttachRefusal>> {
-    let row: Option<(String, bool, bool, i64, bool)> = sqlx::query_as(concat!(
-        "SELECT s.status, COALESCE(s.results_visible_to_student, 0), COALESCE(c.active, 1), \
-         (SELECT COUNT(*) FROM files f WHERE f.owner_kind = 'submission' AND f.owner_id = s.id), \
+    let row: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM files f WHERE f.owner_kind = 'submission' AND f.owner_id = s.id), \
          EXISTS (SELECT 1 FROM report_members rm WHERE rm.submission_id = s.id \
                  AND rm.user_id = ?2 AND rm.status = 'accepted') \
-         FROM submissions s",
-        submission_course_join!(),
-        "WHERE s.id = ?1"
-    ))
+         FROM submissions s WHERE s.id = ?1",
+    )
     .bind(submission_id)
     .bind(user_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((status, published, active, count, member)) = row else {
+    let Some((count, member)) = row else {
         return Ok(Err(AttachRefusal::NotFound));
     };
     if !member {
         return Ok(Err(AttachRefusal::NotMember));
     }
-    if let Some(refusal) = attach_refusal(&status, published, active) {
-        return Ok(Err(AttachRefusal::Refused(refusal.into())));
+    match edit_refusal_in(conn, submission_id).await? {
+        None => return Ok(Err(AttachRefusal::NotFound)),
+        Some(Some(refusal)) => {
+            return Ok(Err(AttachRefusal::Refused(refusal.message("modificar"))))
+        }
+        Some(None) => {}
     }
     if adding && count >= MAX_SUBMISSION_FILES {
         return Ok(Err(AttachRefusal::Refused(format!(
@@ -869,6 +845,14 @@ async fn attach_allowed(
         ))));
     }
     Ok(Ok(()))
+}
+
+pub async fn submission_attach_check(
+    pool: &SqlitePool,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<Result<(), AttachRefusal>> {
+    attach_allowed(&mut *pool.acquire().await?, submission_id, user_id, true).await
 }
 
 pub async fn store_submission_file(
@@ -901,7 +885,6 @@ async fn insert_submission_file(
     Ok(Ok(()))
 }
 
-/// Cualquier integrante aceptado borra cualquier adjunto mientras [`attach_refusal`] lo permita.
 pub async fn delete_submission_file(
     pool: &SqlitePool,
     upload_dir: &Path,
@@ -1290,12 +1273,6 @@ pub async fn submission_detail(
     let result_tolerances = result_tolerances_for(pool, &row.id, "tolerance").await?;
     let result_tolerances_u = result_tolerances_for(pool, &row.id, "tolerance_u").await?;
     let editable_until = editable_until(row.submitted_at, row.submission_edit_hours);
-    let can_attach = attach_refusal(
-        &row.status,
-        row.results_visible_to_student,
-        row.course_active,
-    )
-    .is_none();
     let can_edit = edit_refusal(
         &row.entry_mode,
         &row.status,
@@ -1334,7 +1311,7 @@ pub async fn submission_detail(
         measurement_meta,
         editable_until: Some(editable_until),
         can_edit,
-        can_attach,
+        can_attach: can_edit,
         course_active: row.course_active,
         u_sig_figs: row.u_sig_figs,
         notation: row.notation,
@@ -1642,7 +1619,7 @@ impl EditRefusal {
             EditRefusal::CourseArchived => {
                 format!("El curso fue archivado: ya no podés {verb} esta entrega.")
             }
-            EditRefusal::NotForm => "Las entregas por CSV no se pueden modificar.".into(),
+            EditRefusal::NotForm => format!("Las entregas por CSV no se pueden {verb}."),
             EditRefusal::Expired => {
                 format!("El plazo de edición venció: ya no podés {verb} esta entrega.")
             }
@@ -1688,11 +1665,29 @@ pub fn edit_refusal(
     }
 }
 
-pub(crate) async fn ensure_editable(
+#[derive(Debug, PartialEq)]
+pub enum SubmissionConflict {
+    Gone,
+    FilesChanged,
+}
+
+impl std::fmt::Display for SubmissionConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SubmissionConflict::Gone => "entrega no encontrada",
+            SubmissionConflict::FilesChanged => {
+                "Cambiaron los adjuntos de la entrega; volvé a intentarlo."
+            }
+        })
+    }
+}
+
+impl std::error::Error for SubmissionConflict {}
+
+async fn edit_refusal_in(
     conn: &mut SqliteConnection,
     id: &str,
-    verb: &str,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Option<Option<EditRefusal>>> {
     let row: Option<(String, String, bool, bool, DateTime<Utc>, f64)> = sqlx::query_as(concat!(
         "SELECT COALESCE(s.entry_mode, 'csv'), s.status, \
          COALESCE(s.results_visible_to_student, 0), COALESCE(c.active, 1), s.submitted_at, \
@@ -1703,25 +1698,34 @@ pub(crate) async fn ensure_editable(
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((mode, status, published, active, submitted_at, hours)) = row else {
-        return Ok(false);
-    };
-    let until = editable_until(submitted_at, hours);
-    if let Some(refusal) = edit_refusal(&mode, &status, published, active, until, Utc::now()) {
-        anyhow::bail!(refusal.message(verb));
+    Ok(
+        row.map(|(mode, status, published, active, submitted_at, hours)| {
+            let until = editable_until(submitted_at, hours);
+            edit_refusal(&mode, &status, published, active, until, Utc::now())
+        }),
+    )
+}
+
+pub(crate) async fn ensure_editable(
+    conn: &mut SqliteConnection,
+    id: &str,
+    verb: &str,
+) -> anyhow::Result<()> {
+    match edit_refusal_in(conn, id).await? {
+        None => Err(SubmissionConflict::Gone.into()),
+        Some(Some(refusal)) => anyhow::bail!(refusal.message(verb)),
+        Some(None) => Ok(()),
     }
-    Ok(true)
 }
 
 pub async fn delete_submission(
     pool: &SqlitePool,
     upload_dir: &Path,
     id: &str,
-) -> anyhow::Result<bool> {
+    expected_files: Option<i64>,
+) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
-    if !ensure_editable(&mut tx, id, "cancelar").await? {
-        return Ok(false);
-    }
+    ensure_editable(&mut tx, id, "cancelar").await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
         .execute(&mut *tx)
@@ -1740,7 +1744,10 @@ pub async fn delete_submission(
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
-    let result = sqlx::query("DELETE FROM submissions WHERE id = ?1")
+    if expected_files.is_some_and(|n| n != files.len() as i64) {
+        return Err(SubmissionConflict::FilesChanged.into());
+    }
+    sqlx::query("DELETE FROM submissions WHERE id = ?1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -1748,7 +1755,7 @@ pub async fn delete_submission(
     for file in files {
         crate::files::remove_from_disk(upload_dir, &file).await;
     }
-    Ok(result.rows_affected() > 0)
+    Ok(())
 }
 
 pub async fn update_review(
@@ -2176,6 +2183,10 @@ mod tests {
         let student = find_user(&pool, STUDENT).await;
         let teacher = find_user(&pool, TEACHER).await;
         let id = make_submission(&pool, dir.path(), &student.id).await;
+        sqlx::query("UPDATE submissions SET entry_mode = 'form'")
+            .execute(&pool)
+            .await
+            .unwrap();
         let file = crate::files::StoredFile {
             id: Uuid::new_v4().to_string(),
             owner_kind: "submission".into(),
@@ -2253,7 +2264,7 @@ mod tests {
         };
 
         archived(save_student_results(&pool, &id, &[], true).await);
-        archived(delete_submission(&pool, dir.path(), &id).await.map(drop));
+        archived(delete_submission(&pool, dir.path(), &id, None).await);
         archived(
             add_report_member(&pool, &id, &teacher.id, false)
                 .await

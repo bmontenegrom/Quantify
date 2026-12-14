@@ -431,7 +431,7 @@ export async function saveReview(event, id, definition = null) {
 }
 
 const uploadingAttachments = new Set();
-const lastSubmissionFiles = new WeakMap();
+const lastSubmissionFiles = new Map();
 
 function setFilesBusy(box, busy) {
   box.toggleAttribute("aria-busy", busy);
@@ -471,7 +471,7 @@ export async function renderSubmissionFiles(box, submission) {
     if (box.dataset.filesRequest !== request || !box.isConnected) return;
     if (box.dataset.loaded) {
       showError(new Error(`No se pudieron cargar los adjuntos: ${error.message}`));
-      files = submission.can_attach ? null : lastSubmissionFiles.get(box);
+      files = lastSubmissionFiles.get(id);
     } else {
       box.innerHTML = `<h4 class="measurement-section-title">Adjuntos</h4><p class="submission-meta">No se pudieron cargar los adjuntos: ${escapeHtml(error.message)}</p>`;
       box.classList.remove("hidden");
@@ -482,7 +482,7 @@ export async function renderSubmissionFiles(box, submission) {
     }
   }
   if (box.dataset.filesRequest !== request || !box.isConnected) return;
-  lastSubmissionFiles.set(box, files);
+  lastSubmissionFiles.set(id, files);
   box.removeAttribute("aria-busy");
   box.dataset.loaded = "true";
   const canAttach = Boolean(submission.can_attach);
@@ -499,6 +499,7 @@ export async function renderSubmissionFiles(box, submission) {
       btn.disabled = true;
       try {
         await deleteJson(`${url}/${encodeURIComponent(btn.dataset.fileDelete)}`);
+        lastSubmissionFiles.set(id, (lastSubmissionFiles.get(id) ?? files).filter((f) => f.id !== btn.dataset.fileDelete));
         showToast("Adjunto borrado", "success");
       } catch (error) {
         failed = true;

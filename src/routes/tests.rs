@@ -7426,16 +7426,34 @@ async fn reviewed_published_or_archived_submissions_keep_their_files_read_only()
         let pool = app.pool.clone();
         async move { sqlx::query(sql).execute(&pool).await.unwrap() }
     };
-    let reset = "UPDATE submissions SET status = 'pendiente', results_visible_to_student = 0";
+    let (submitted_at,): (String,) = sqlx::query_as("SELECT submitted_at FROM submissions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
     for (change, expected) in [
-        ("UPDATE submissions SET status = 'revisada'", "revisada"),
+        (
+            "UPDATE submissions SET status = 'observada'",
+            "ya fue corregida",
+        ),
         (
             "UPDATE submissions SET results_visible_to_student = 1",
-            "publicaron",
+            "ya fue corregida",
         ),
         ("UPDATE courses SET active = 0", "archivado"),
+        (
+            "UPDATE submissions SET entry_mode = 'csv'",
+            "Las entregas por CSV no se pueden modificar.",
+        ),
+        (
+            "UPDATE submissions SET submitted_at = '2000-01-01T00:00:00Z'",
+            "El plazo de edición venció",
+        ),
     ] {
-        set(reset).await;
+        sqlx::query("UPDATE submissions SET status = 'pendiente', results_visible_to_student = 0, entry_mode = 'form', submitted_at = ?1")
+        .bind(&submitted_at)
+        .execute(&app.pool)
+        .await
+        .unwrap();
         set(change).await;
         let (status, body) = app.upload_to(&student, &uri, "otro.pdf", b"y").await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{change}: {body}");
@@ -7456,16 +7474,10 @@ async fn reviewed_published_or_archived_submissions_keep_their_files_read_only()
 }
 
 #[tokio::test]
-async fn csv_submissions_attach_too_and_the_eleventh_file_is_rejected() {
+async fn the_eleventh_file_is_rejected() {
     let app = TestApp::new().await;
     let (_, student, id) = app.submission_with_files().await;
-    sqlx::query("UPDATE submissions SET entry_mode = 'csv', submitted_at = ?1")
-        .bind(chrono::Utc::now() - chrono::Duration::days(30))
-        .execute(&app.pool)
-        .await
-        .unwrap();
     let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
-    assert_eq!(detail["can_edit"], false);
     assert_eq!(detail["can_attach"], true);
     let uri = format!("/submissions/{id}/files");
     for n in 0..crate::submissions::MAX_SUBMISSION_FILES {
@@ -7561,7 +7573,7 @@ async fn a_submission_reviewed_before_the_delete_keeps_its_row_and_files() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let err = db::delete_submission(&app.pool, app._dir.path(), &id)
+    let err = db::delete_submission(&app.pool, app._dir.path(), &id, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -7615,10 +7627,7 @@ async fn csv_submissions_cannot_be_edited_or_cancelled() {
         .unwrap();
     let (status, body) = app.delete(&format!("/submissions/{id}"), &student).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body["error"],
-        "Las entregas por CSV no se pueden modificar."
-    );
+    assert_eq!(body["error"], "Las entregas por CSV no se pueden cancelar.");
     let (status, body) = app
         .post(
             &format!("/submissions/{id}/edit"),
@@ -7630,6 +7639,52 @@ async fn csv_submissions_cannot_be_edited_or_cancelled() {
     assert_eq!(
         body["error"],
         "Las entregas por CSV no se pueden modificar."
+    );
+}
+
+#[tokio::test]
+async fn cancelling_with_a_stale_attachment_count_is_a_conflict() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let (_, file) = app
+        .upload_to(
+            &student,
+            &format!("/submissions/{id}/files"),
+            "informe.pdf",
+            b"x",
+        )
+        .await;
+    let fid = file["id"].as_str().unwrap().to_string();
+    let uri = format!("/submissions/{id}");
+    let (status, body) = app.delete(&format!("{uri}?attachments=0"), &student).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "Cambiaron los adjuntos de la entrega; volvé a intentarlo."
+    );
+    assert!(app.stored(&fid).exists());
+    assert_eq!(app.get(&uri, Some(&student)).await.0, StatusCode::OK);
+    let (status, body) = app.delete(&format!("{uri}?attachments=1"), &student).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!app.stored(&fid).exists());
+}
+
+#[tokio::test]
+async fn editing_a_submission_that_vanished_is_not_found() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let (_, before) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    let input: Vec<crate::computation::MeasurementInput> =
+        serde_json::from_value(measurements_input(&before["measurements"])).unwrap();
+    db::delete_submission(&app.pool, app._dir.path(), &id, None)
+        .await
+        .unwrap();
+    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        submissions::submission_write_error(err).status(),
+        StatusCode::NOT_FOUND
     );
 }
 
