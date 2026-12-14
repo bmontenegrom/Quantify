@@ -119,12 +119,16 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
     tPage.click('.review-form button[type="submit"]'),
   ]);
 
-  step("alumno: con el panel abierto intenta subir tras la revisión; sale el rechazo y desaparecen los controles");
+  step("alumno: con el panel abierto intenta subir tras la revisión; aunque falle recargar la lista, desaparecen los controles");
   await sPage.locator('.toast[data-kind="error"]').evaluateAll((els) => els.forEach((el) => el.remove()));
+  await sPage.route(listUrl, (route) => (route.request().method() === "GET"
+    ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "falla simulada" }) })
+    : route.continue()));
   await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: "tarde.txt", mimeType: "text/plain", buffer: Buffer.from("z") });
   await sPage.click(`${BOX} button[type="submit"]`);
-  await sPage.waitForSelector('.toast[data-kind="error"]');
+  await sPage.waitForSelector('.toast[data-kind="error"]:has-text("No se pudieron cargar los adjuntos")');
   await sPage.waitForSelector(`${BOX} form`, { state: "detached" });
+  await sPage.unroute(listUrl);
   assert((await sPage.locator(`${BOX} [data-file-delete]`).count()) === 0, "tras el rechazo no debía quedar Borrar");
   assert((await sPage.locator(`${BOX} a:has-text("${NAME}")`).count()) === 1, "el adjunto debía seguir listado para descargar");
 
