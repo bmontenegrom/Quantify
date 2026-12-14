@@ -206,6 +206,18 @@ pub fn api_router(state: SharedState) -> Router {
             axum::routing::delete(delete_practice_file),
         )
         .route("/files/{id}", get(download_file))
+        .route(
+            "/submissions/{id}/files",
+            post(upload_submission_file)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::files::MAX_FILE_SIZE + 64 * 1024,
+                ))
+                .get(list_submission_files),
+        )
+        .route(
+            "/submissions/{id}/files/{fid}",
+            axum::routing::delete(delete_submission_file),
+        )
         .merge(practice_edit_routes(state.clone()))
         .route(
             "/instruments",
@@ -456,7 +468,22 @@ async fn ensure_submission_member(
     submission_id: &str,
     forbidden: &str,
 ) -> Result<(), AppError> {
-    let allowed = if user.role == crate::users::Role::Admin {
+    if can_access_submission(state, user, submission_id).await? {
+        return Ok(());
+    }
+    Err(AppError::forbidden(forbidden))
+}
+
+async fn can_access_submission(
+    state: &SharedState,
+    user: &db::AuthUser,
+    submission_id: &str,
+) -> Result<bool, AppError> {
+    Ok(if user.role == crate::users::Role::Admin {
+        found(
+            db::submission_course_row(&state.pool, submission_id).await?,
+            "entrega no encontrada",
+        )?;
         true
     } else if user.role.is_staff() {
         let course = found(
@@ -466,11 +493,7 @@ async fn ensure_submission_member(
         db::is_course_staff(&state.pool, user, &course).await?
     } else {
         db::is_accepted_member(&state.pool, submission_id, &user.id).await?
-    };
-    if allowed {
-        return Ok(());
-    }
-    Err(AppError::forbidden(forbidden))
+    })
 }
 
 async fn session_user(
@@ -696,18 +719,18 @@ async fn require_submission_staff(
     state: &SharedState,
     headers: &HeaderMap,
     submission_id: &str,
-) -> Result<Option<String>, AppError> {
+) -> Result<(db::AuthUser, Option<String>), AppError> {
     let user = require_staff(state, headers).await?;
     let course = found(
         db::submission_course_row(&state.pool, submission_id).await?,
         "entrega no encontrada",
     )?;
     if user.role == crate::users::Role::Admin {
-        return Ok(course);
+        return Ok((user, course));
     }
     let course = found(course, "entrega no encontrada")?;
     if db::is_course_staff(&state.pool, &user, &course).await? {
-        Ok(Some(course))
+        Ok((user, Some(course)))
     } else {
         Err(AppError::forbidden("no sos docente de este curso"))
     }

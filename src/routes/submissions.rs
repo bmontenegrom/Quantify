@@ -65,7 +65,9 @@ fn gate_analysis(
         submission.result_tolerances.clear();
         submission.result_tolerances_u.clear();
     }
-    if !user.role.is_staff() {
+    if user.role.is_staff() {
+        submission.can_attach = false;
+    } else {
         if !(submission.show_reference && submission.results_visible_to_student) {
             submission.references.clear();
         }
@@ -211,7 +213,7 @@ pub(super) async fn edit_form_submission(
     Json(input): Json<EditFormBody>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
     let user = current_user(&state, &headers).await?;
-    let detail = db::submission_detail(&state.pool, &id)
+    db::submission_course_row(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
 
@@ -222,20 +224,9 @@ pub(super) async fn edit_form_submission(
         "Solo podés editar entregas de las que sos miembro.",
     )
     .await?;
-    if !detail.can_edit {
-        let expired = detail
-            .editable_until
-            .map(|until| chrono::Utc::now() >= until)
-            .unwrap_or(true);
-        let message = if !detail.course_active {
-            "El curso fue archivado: ya no podés modificar esta entrega."
-        } else if expired {
-            "El plazo de edición venció: ya no podés modificar esta entrega."
-        } else {
-            "No podés editar una entrega que ya fue corregida."
-        };
-        return Err(AppError::bad_request(message));
-    }
+    db::ensure_editable(&mut *state.pool.acquire().await?, &id, "modificar")
+        .await
+        .map_err(submission_write_error)?;
 
     let student_comment = input
         .student_comment
@@ -251,17 +242,31 @@ pub(super) async fn edit_form_submission(
         student_comment,
     )
     .await
-    .map_err(AppError::from_domain_or_db)?;
+    .map_err(submission_write_error)?;
     Ok(Json(gate_analysis(updated, &user)))
+}
+
+pub(super) fn submission_write_error(err: anyhow::Error) -> AppError {
+    match err.downcast_ref::<db::SubmissionConflict>() {
+        Some(db::SubmissionConflict::Gone) => AppError::not_found(err.to_string()),
+        Some(db::SubmissionConflict::FilesChanged) => AppError::conflict(err.to_string()),
+        None => AppError::from_domain_or_db(err),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct CancelQuery {
+    attachments: Option<String>,
 }
 
 pub(super) async fn cancel_submission(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<CancelQuery>,
 ) -> Result<Json<Health>, AppError> {
     let user = current_user(&state, &headers).await?;
-    let detail = db::submission_detail(&state.pool, &id)
+    db::submission_course_row(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
 
@@ -272,24 +277,18 @@ pub(super) async fn cancel_submission(
         "Solo podés cancelar entregas de las que sos miembro.",
     )
     .await?;
-    if !detail.can_edit {
-        let expired = detail
-            .editable_until
-            .map(|until| chrono::Utc::now() >= until)
-            .unwrap_or(true);
-        let message = if !detail.course_active {
-            "El curso fue archivado: ya no podés cancelar esta entrega."
-        } else if expired {
-            "El plazo de edición venció: ya no podés cancelar esta entrega."
-        } else {
-            "No podés cancelar una entrega que ya fue corregida."
-        };
-        return Err(AppError::bad_request(message));
-    }
-
-    db::delete_submission(&state.pool, &id)
-        .await
-        .map_err(AppError::from_domain_or_db)?;
+    let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
+    crate::files::detached(async move {
+        let expected = query.attachments.map(|ids| {
+            ids.split(',')
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect()
+        });
+        db::delete_submission(&pool, &dir, &id, expected).await
+    })
+    .await?
+    .map_err(submission_write_error)?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -299,7 +298,7 @@ pub(super) async fn review_submission(
     Path(id): Path<String>,
     Json(review): Json<ReviewSubmission>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    require_submission_staff(&state, &headers, &id).await?;
+    let (user, _) = require_submission_staff(&state, &headers, &id).await?;
     if !matches!(
         review.status.as_str(),
         "pendiente" | "observada" | "aprobada"
@@ -312,7 +311,7 @@ pub(super) async fn review_submission(
     let updated = db::update_review(&state.pool, &id, review)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    Ok(Json(updated))
+    Ok(Json(gate_analysis(updated, &user)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -544,7 +543,7 @@ pub(super) async fn update_report_meta(
     Path(id): Path<String>,
     Json(body): Json<UpdateReportMeta>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    let course = require_submission_staff(&state, &headers, &id).await?;
+    let (user, course) = require_submission_staff(&state, &headers, &id).await?;
     ensure_course_open(&state, &id).await?;
     if let (Some(group_id), Some(course)) = (body.group_id.as_deref(), course) {
         if db::course_of_group(&state.pool, group_id).await?.as_deref() != Some(&course) {
@@ -562,7 +561,7 @@ pub(super) async fn update_report_meta(
     .await
     .map_err(AppError::from_domain_or_db)?
     .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    Ok(Json(updated))
+    Ok(Json(gate_analysis(updated, &user)))
 }
 
 #[cfg(test)]

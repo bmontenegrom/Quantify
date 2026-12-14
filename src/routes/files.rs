@@ -1,8 +1,9 @@
 use super::{
-    current_user, practice_admin::ensure_student_can_see, require_practice_editor, Health,
-    SharedState,
+    can_access_submission, current_user, ensure_submission_access,
+    practice_admin::ensure_student_can_see, require_practice_editor, Health, SharedState,
 };
 use crate::{
+    db,
     error::AppError,
     files::{self, StoredFile},
 };
@@ -14,6 +15,8 @@ use axum::{
 };
 
 const OWNER: &str = "practice";
+const SUBMISSION: &str = "submission";
+const NOT_MEMBER: &str = "Solo los integrantes de la entrega pueden modificar sus adjuntos.";
 const STUDENT_STATUSES: [&str; 2] = ["publicada", "archivada"];
 
 pub(super) async fn list_practice_files(
@@ -44,14 +47,7 @@ fn too_large() -> AppError {
     AppError::payload_too_large("el archivo supera los 10 MB")
 }
 
-pub(super) async fn upload_practice_file(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    mut multipart: Multipart,
-) -> Result<Json<StoredFile>, AppError> {
-    let user = require_practice_editor(&state, &headers, &id).await?;
-    let mut upload = None;
+async fn read_upload(mut multipart: Multipart) -> Result<(String, String, Vec<u8>), AppError> {
     while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
         if field.name() != Some("file") {
             continue;
@@ -77,20 +73,37 @@ pub(super) async fn upload_practice_file(
             }
             bytes.extend_from_slice(&chunk);
         }
-        upload = Some((name, ext, bytes));
-        break;
+        return Ok((name, ext, bytes));
     }
-    let (original_name, ext, bytes) =
-        upload.ok_or_else(|| AppError::bad_request("falta el archivo"))?;
+    Err(AppError::bad_request("falta el archivo"))
+}
+
+async fn new_file(
+    owner_kind: &str,
+    owner_id: String,
+    multipart: Multipart,
+) -> Result<(StoredFile, Vec<u8>), AppError> {
+    let (original_name, ext, bytes) = read_upload(multipart).await?;
     let file = StoredFile {
         id: uuid::Uuid::new_v4().to_string(),
-        owner_kind: OWNER.into(),
-        owner_id: id,
+        owner_kind: owner_kind.into(),
+        owner_id,
         original_name,
         ext,
         size: bytes.len() as i64,
         created_at: chrono::Utc::now(),
     };
+    Ok((file, bytes))
+}
+
+pub(super) async fn upload_practice_file(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    multipart: Multipart,
+) -> Result<Json<StoredFile>, AppError> {
+    let user = require_practice_editor(&state, &headers, &id).await?;
+    let (file, bytes) = new_file(OWNER, id, multipart).await?;
     let pool = state.pool.clone();
     let dir = state.upload_dir.clone();
     let (file, stored) = files::detached(async move {
@@ -104,6 +117,74 @@ pub(super) async fn upload_practice_file(
     Ok(Json(file))
 }
 
+pub(super) async fn list_submission_files(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<StoredFile>>, AppError> {
+    let user = current_user(&state, &headers).await?;
+    ensure_submission_access(&state, &user, &id).await?;
+    Ok(Json(files::list(&state.pool, SUBMISSION, &id).await?))
+}
+
+fn attach_error(refusal: db::AttachRefusal) -> AppError {
+    match refusal {
+        db::AttachRefusal::NotFound => AppError::not_found("entrega no encontrada"),
+        db::AttachRefusal::NotMember => AppError::forbidden(NOT_MEMBER),
+        db::AttachRefusal::Refused(message) => AppError::bad_request(message),
+    }
+}
+
+async fn require_submission_member(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<db::AuthUser, AppError> {
+    let user = current_user(state, headers).await?;
+    if user.role.is_staff() {
+        return Err(AppError::forbidden(NOT_MEMBER));
+    }
+    ensure_submission_access(state, &user, id).await?;
+    Ok(user)
+}
+
+pub(super) async fn upload_submission_file(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    multipart: Multipart,
+) -> Result<Json<StoredFile>, AppError> {
+    let user = require_submission_member(&state, &headers, &id).await?;
+    let (file, bytes) = new_file(SUBMISSION, id, multipart).await?;
+    let pool = state.pool.clone();
+    let dir = state.upload_dir.clone();
+    let (file, stored) = files::detached(async move {
+        let stored = db::store_submission_file(&pool, &dir, &file, &bytes, &user.id).await;
+        (file, stored)
+    })
+    .await?;
+    stored?.map_err(attach_error)?;
+    Ok(Json(file))
+}
+
+pub(super) async fn delete_submission_file(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((id, file_id)): Path<(String, String)>,
+) -> Result<Json<Health>, AppError> {
+    let user = require_submission_member(&state, &headers, &id).await?;
+    let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
+    let deleted = files::detached(async move {
+        db::delete_submission_file(&pool, &dir, &id, &file_id, &user.id).await
+    })
+    .await??
+    .map_err(attach_error)?;
+    if !deleted {
+        return Err(AppError::not_found("archivo no encontrado"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
 pub(super) async fn download_file(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -111,11 +192,17 @@ pub(super) async fn download_file(
 ) -> Result<Response, AppError> {
     let user = current_user(&state, &headers).await?;
     let not_found = || AppError::not_found("archivo no encontrado");
-    let file = files::get(&state.pool, &id)
-        .await?
-        .filter(|file| file.owner_kind == OWNER)
-        .ok_or_else(not_found)?;
-    ensure_student_can_see(&state, &user, &file.owner_id, &STUDENT_STATUSES).await?;
+    let file = files::get(&state.pool, &id).await?.ok_or_else(not_found)?;
+    match file.owner_kind.as_str() {
+        OWNER => ensure_student_can_see(&state, &user, &file.owner_id, &STUDENT_STATUSES).await?,
+        SUBMISSION => match can_access_submission(&state, &user, &file.owner_id).await {
+            Ok(true) => {}
+            Ok(false) => return Err(not_found()),
+            Err(err) if err.status() == StatusCode::NOT_FOUND => return Err(not_found()),
+            Err(err) => return Err(err),
+        },
+        _ => return Err(not_found()),
+    }
     let bytes = tokio::fs::read(files::path(&state.upload_dir, &file.id))
         .await
         .map_err(|err| match err.kind() {

@@ -575,7 +575,7 @@ pub async fn update_form_submission(
 ) -> anyhow::Result<db::SubmissionDetail> {
     let definition = crate::practices::submission_definition(pool, submission_id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("entrega no encontrada"))?;
+        .ok_or(db::SubmissionConflict::Gone)?;
     if let Some(results) = student_results {
         validate_student_results(&definition, results)?;
     }
@@ -607,7 +607,7 @@ async fn rewrite_submission(
     student_comment: Option<&str>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
-    db::ensure_submission_course_open(&mut tx, submission_id).await?;
+    db::ensure_editable(&mut tx, submission_id, "modificar").await?;
     sqlx::query(
         "UPDATE submissions SET analysis_json = ?2, measurement_meta_json = ?3, \
          student_comment = ?4 WHERE id = ?1",

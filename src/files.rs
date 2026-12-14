@@ -107,14 +107,15 @@ pub async fn get(pool: &SqlitePool, id: &str) -> anyhow::Result<Option<StoredFil
 }
 
 pub async fn insert(
-    pool: &SqlitePool,
+    conn: impl sqlx::SqliteExecutor<'_>,
     file: &StoredFile,
     uploaded_by: &str,
 ) -> anyhow::Result<bool> {
     Ok(sqlx::query(
         "INSERT INTO files (id, owner_kind, owner_id, original_name, ext, size, uploaded_by, created_at) \
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 \
-         WHERE ?2 = 'practice' AND EXISTS (SELECT 1 FROM practices WHERE id = ?3)",
+         WHERE (?2 = 'practice' AND EXISTS (SELECT 1 FROM practices WHERE id = ?3)) \
+            OR (?2 = 'submission' AND EXISTS (SELECT 1 FROM submissions WHERE id = ?3))",
     )
     .bind(&file.id)
     .bind(&file.owner_kind)
@@ -124,30 +125,34 @@ pub async fn insert(
     .bind(file.size)
     .bind(uploaded_by)
     .bind(file.created_at)
-    .execute(pool)
+    .execute(conn)
     .await?
     .rows_affected()
         > 0)
 }
 
 pub async fn store(
-    pool: &SqlitePool,
+    conn: impl sqlx::SqliteExecutor<'_>,
     upload_dir: &Path,
     file: &StoredFile,
     bytes: &[u8],
     uploaded_by: &str,
 ) -> anyhow::Result<bool> {
-    let target = path(upload_dir, &file.id);
-    let written = async {
-        tokio::fs::create_dir_all(upload_dir.join("files")).await?;
-        tokio::fs::write(&target, bytes).await?;
-        insert(pool, file, uploaded_by).await
-    }
-    .await;
-    if !matches!(written, Ok(true)) {
+    write(upload_dir, &file.id, bytes).await?;
+    let inserted = insert(conn, file, uploaded_by).await;
+    if !matches!(inserted, Ok(true)) {
         remove_from_disk(upload_dir, &file.id).await;
     }
-    written
+    inserted
+}
+
+pub async fn write(upload_dir: &Path, id: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    tokio::fs::create_dir_all(upload_dir.join("files")).await?;
+    let written = tokio::fs::write(path(upload_dir, id), bytes).await;
+    if written.is_err() {
+        remove_from_disk(upload_dir, id).await;
+    }
+    Ok(written?)
 }
 
 pub async fn copy_owned(
