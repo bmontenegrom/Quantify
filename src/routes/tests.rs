@@ -7550,6 +7550,39 @@ async fn concurrent_uploads_never_pass_the_limit() {
 }
 
 #[tokio::test]
+async fn a_submission_reviewed_before_the_delete_keeps_its_row_and_files() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let uri = format!("/submissions/{id}/files");
+    let (_, file) = app.upload_to(&student, &uri, "informe.pdf", b"x").await;
+    let fid = file["id"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE submissions SET status = 'aprobada' WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let err = db::delete_submission(&app.pool, app._dir.path(), &id)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No podés cancelar una entrega que ya fue corregida."
+    );
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions WHERE id = ?1")
+        .bind(&id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    assert!(app.stored(&fid).exists());
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM files")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
 async fn cancelling_a_submission_deletes_its_files() {
     let app = TestApp::new().await;
     let (_, student, id) = app.submission_with_files().await;

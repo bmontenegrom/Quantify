@@ -263,7 +263,7 @@ pub(super) async fn cancel_submission(
     Path(id): Path<String>,
 ) -> Result<Json<Health>, AppError> {
     let user = current_user(&state, &headers).await?;
-    let detail = db::submission_detail(&state.pool, &id)
+    db::submission_course_row(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
 
@@ -274,21 +274,6 @@ pub(super) async fn cancel_submission(
         "Solo podés cancelar entregas de las que sos miembro.",
     )
     .await?;
-    if !detail.can_edit {
-        let expired = detail
-            .editable_until
-            .map(|until| chrono::Utc::now() >= until)
-            .unwrap_or(true);
-        let message = if !detail.course_active {
-            "El curso fue archivado: ya no podés cancelar esta entrega."
-        } else if expired {
-            "El plazo de edición venció: ya no podés cancelar esta entrega."
-        } else {
-            "No podés cancelar una entrega que ya fue corregida."
-        };
-        return Err(AppError::bad_request(message));
-    }
-
     let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
     crate::files::detached(async move { db::delete_submission(&pool, &dir, &id).await })
         .await?

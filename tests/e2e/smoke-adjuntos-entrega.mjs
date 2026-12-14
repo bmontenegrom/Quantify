@@ -64,6 +64,19 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
   await sPage.waitForSelector(`${BOX}:has-text("1 de 10")`);
   assert((await sPage.locator(`${BOX} a:has-text("extra.txt")`).count()) === 0, "el adjunto borrado no debía seguir en la lista");
 
+  step("alumno: si falla recargar la lista, el panel conserva lista y formulario y avisa en el toast");
+  const listUrl = `**/api/submissions/${submissionId}/files`;
+  await sPage.route(listUrl, (route) => (route.request().method() === "GET"
+    ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "falla simulada" }) })
+    : route.continue()));
+  await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: "otro.exe", mimeType: "application/octet-stream", buffer: Buffer.from("MZ") });
+  await sPage.click(`${BOX} button[type="submit"]`);
+  await sPage.waitForSelector('.toast[data-kind="error"]:has-text("No se pudieron cargar los adjuntos")');
+  await sPage.waitForSelector(`${BOX}:not([aria-busy])`);
+  await sPage.unroute(listUrl);
+  assert((await sPage.locator(`${BOX} a:has-text("${NAME}")`).count()) === 1, "la lista anterior debía seguir visible");
+  assert(!(await sPage.isDisabled(`${BOX} input[name="file"]`)), "el formulario debía seguir usable tras el fallo");
+
   step("alumno: sale y vuelve a la entrega con una subida en curso; al terminar se refresca el panel visible");
   let release;
   const gate = new Promise((resolve) => { release = resolve; });

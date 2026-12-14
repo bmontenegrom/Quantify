@@ -432,9 +432,17 @@ export async function saveReview(event, id, definition = null) {
 
 const uploadingAttachments = new Set();
 
+function setFilesBusy(box, busy) {
+  box.toggleAttribute("aria-busy", busy);
+  box.querySelectorAll("input, button").forEach((el) => { el.disabled = busy; });
+  if (!busy && uploadingAttachments.has(box.dataset.submissionId)) {
+    box.querySelector('.submission-file-form button[type="submit"]')?.setAttribute("disabled", "");
+  }
+}
+
 async function refreshSubmissionFiles(id, { recheck = false } = {}) {
   const boxes = () => [...document.querySelectorAll(".submission-files-box")].filter((b) => b.dataset.submissionId === id);
-  boxes().forEach((b) => b.setAttribute("aria-busy", "true"));
+  boxes().forEach((b) => setFilesBusy(b, true));
   let canAttach = null;
   if (recheck) {
     try {
@@ -454,19 +462,24 @@ export async function renderSubmissionFiles(box, submission) {
   box.dataset.filesRequest = request;
   box.dataset.submissionId = id;
   box.dataset.canAttach = String(Boolean(submission.can_attach));
-  box.setAttribute("aria-busy", "true");
+  setFilesBusy(box, true);
   let files;
   try {
     files = await fetchJson(url);
   } catch (error) {
     if (box.dataset.filesRequest !== request || !box.isConnected) return;
-    box.innerHTML = `<h4 class="measurement-section-title">Adjuntos</h4><p class="submission-meta">No se pudieron cargar los adjuntos: ${escapeHtml(error.message)}</p>`;
-    box.classList.remove("hidden");
-    box.removeAttribute("aria-busy");
+    if (box.dataset.loaded) {
+      showError(new Error(`No se pudieron cargar los adjuntos: ${error.message}`));
+    } else {
+      box.innerHTML = `<h4 class="measurement-section-title">Adjuntos</h4><p class="submission-meta">No se pudieron cargar los adjuntos: ${escapeHtml(error.message)}</p>`;
+      box.classList.remove("hidden");
+    }
+    setFilesBusy(box, false);
     return;
   }
   if (box.dataset.filesRequest !== request || !box.isConnected) return;
   box.removeAttribute("aria-busy");
+  box.dataset.loaded = "true";
   const canAttach = Boolean(submission.can_attach);
   const html = submissionFilesHtml(files, { canAttach, uploading: uploadingAttachments.has(id) });
   box.innerHTML = html;

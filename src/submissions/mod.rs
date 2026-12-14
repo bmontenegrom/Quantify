@@ -1295,19 +1295,22 @@ pub async fn submission_detail(
     let members = report_members_for(pool, &row.id).await?;
     let result_tolerances = result_tolerances_for(pool, &row.id, "tolerance").await?;
     let result_tolerances_u = result_tolerances_for(pool, &row.id, "tolerance_u").await?;
-    let editable_until = row.submitted_at
-        + chrono::Duration::milliseconds((row.submission_edit_hours * 3_600_000.0) as i64);
+    let editable_until = editable_until(row.submitted_at, row.submission_edit_hours);
     let can_attach = attach_refusal(
         &row.status,
         row.results_visible_to_student,
         row.course_active,
     )
     .is_none();
-    let can_edit = row.entry_mode == "form"
-        && row.status == "pendiente"
-        && !row.results_visible_to_student
-        && row.course_active
-        && Utc::now() < editable_until;
+    let can_edit = edit_refusal(
+        &row.entry_mode,
+        &row.status,
+        row.results_visible_to_student,
+        row.course_active,
+        editable_until,
+        Utc::now(),
+    )
+    .is_none();
     let display_symbols = crate::practices::submission_display_symbols(pool, &row.id).await?;
     let comparisons = crate::practices::submission_comparisons(pool, &row.id).await?;
     let references = submission_references(pool, &row, &analysis, &student_results).await?;
@@ -1625,13 +1628,80 @@ pub async fn save_student_results_in(
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+pub enum EditRefusal {
+    CourseArchived,
+    Expired,
+    Reviewed,
+}
+
+pub(crate) fn editable_until(submitted_at: DateTime<Utc>, edit_hours: f64) -> DateTime<Utc> {
+    submitted_at + chrono::Duration::milliseconds((edit_hours * 3_600_000.0) as i64)
+}
+
+/// Por qué una entrega ya no se puede editar ni cancelar, o `None` si se puede.
+///
+/// ```
+/// use quantify::submissions::{edit_refusal, EditRefusal};
+/// let now = chrono::Utc::now();
+/// let later = now + chrono::Duration::hours(1);
+/// assert_eq!(edit_refusal("form", "pendiente", false, true, later, now), None);
+/// assert_eq!(edit_refusal("form", "pendiente", false, false, later, now), Some(EditRefusal::CourseArchived));
+/// assert_eq!(edit_refusal("form", "pendiente", false, true, now, now), Some(EditRefusal::Expired));
+/// assert_eq!(edit_refusal("form", "aprobada", false, true, later, now), Some(EditRefusal::Reviewed));
+/// assert_eq!(edit_refusal("csv", "pendiente", false, true, later, now), Some(EditRefusal::Reviewed));
+/// ```
+pub fn edit_refusal(
+    entry_mode: &str,
+    status: &str,
+    results_visible_to_student: bool,
+    course_active: bool,
+    editable_until: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Option<EditRefusal> {
+    if !course_active {
+        Some(EditRefusal::CourseArchived)
+    } else if now >= editable_until {
+        Some(EditRefusal::Expired)
+    } else if entry_mode != "form" || status != "pendiente" || results_visible_to_student {
+        Some(EditRefusal::Reviewed)
+    } else {
+        None
+    }
+}
+
 pub async fn delete_submission(
     pool: &SqlitePool,
     upload_dir: &Path,
     id: &str,
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
-    ensure_submission_course_open(&mut tx, id).await?;
+    let row: Option<(String, String, bool, bool, DateTime<Utc>, f64)> = sqlx::query_as(concat!(
+        "SELECT COALESCE(s.entry_mode, 'csv'), s.status, \
+         COALESCE(s.results_visible_to_student, 0), COALESCE(c.active, 1), s.submitted_at, \
+         COALESCE(c.submission_edit_hours, 4.0) FROM submissions s",
+        submission_course_join!(),
+        "WHERE s.id = ?1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((mode, status, published, active, submitted_at, hours)) = row else {
+        return Ok(false);
+    };
+    let until = editable_until(submitted_at, hours);
+    match edit_refusal(&mode, &status, published, active, until, Utc::now()) {
+        None => {}
+        Some(EditRefusal::CourseArchived) => {
+            anyhow::bail!("El curso fue archivado: ya no podés cancelar esta entrega.")
+        }
+        Some(EditRefusal::Expired) => {
+            anyhow::bail!("El plazo de edición venció: ya no podés cancelar esta entrega.")
+        }
+        Some(EditRefusal::Reviewed) => {
+            anyhow::bail!("No podés cancelar una entrega que ya fue corregida.")
+        }
+    }
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
         .execute(&mut *tx)
