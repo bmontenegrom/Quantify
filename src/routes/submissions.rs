@@ -65,7 +65,9 @@ fn gate_analysis(
         submission.result_tolerances.clear();
         submission.result_tolerances_u.clear();
     }
-    if !user.role.is_staff() {
+    if user.role.is_staff() {
+        submission.can_attach = false;
+    } else {
         if !(submission.show_reference && submission.results_visible_to_student) {
             submission.references.clear();
         }
@@ -287,8 +289,9 @@ pub(super) async fn cancel_submission(
         return Err(AppError::bad_request(message));
     }
 
-    db::delete_submission(&state.pool, &id)
-        .await
+    let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
+    crate::files::detached(async move { db::delete_submission(&pool, &dir, &id).await })
+        .await?
         .map_err(AppError::from_domain_or_db)?;
     Ok(Json(Health { status: "ok" }))
 }

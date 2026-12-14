@@ -1490,7 +1490,9 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
         .unwrap()
         .is_some());
 
-    let existed = db::delete_submission(&pool, &created.id).await.unwrap();
+    let existed = db::delete_submission(&pool, _dir.path(), &created.id)
+        .await
+        .unwrap();
     assert!(existed);
 
     assert!(db::submission_detail(&pool, &created.id)
@@ -1503,7 +1505,9 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
         .unwrap()
         .is_none());
 
-    assert!(!db::delete_submission(&pool, &created.id).await.unwrap());
+    assert!(!db::delete_submission(&pool, _dir.path(), &created.id)
+        .await
+        .unwrap());
 
     let recreated = create_form_submission(&pool, &user, mk()).await.unwrap();
     assert_ne!(recreated.id, created.id);

@@ -117,6 +117,7 @@ pub struct SubmissionDetail {
     pub measurement_meta: Option<serde_json::Value>,
     pub editable_until: Option<DateTime<Utc>>,
     pub can_edit: bool,
+    pub can_attach: bool,
     pub course_active: bool,
     pub u_sig_figs: String,
     pub notation: String,
@@ -791,6 +792,109 @@ pub(crate) async fn ensure_submission_course_open(
     Ok(())
 }
 
+pub const MAX_SUBMISSION_FILES: i64 = 10;
+
+/// Por qué no se pueden modificar los adjuntos de una entrega, o `None` si se puede.
+///
+/// ```
+/// use quantify::submissions::attach_refusal;
+/// assert_eq!(attach_refusal("pendiente", false, true), None);
+/// assert!(attach_refusal("revisada", false, true).is_some());
+/// assert!(attach_refusal("pendiente", true, true).is_some());
+/// assert!(attach_refusal("pendiente", false, false).unwrap().contains("archivado"));
+/// ```
+pub fn attach_refusal(
+    status: &str,
+    results_visible_to_student: bool,
+    course_active: bool,
+) -> Option<&'static str> {
+    if !course_active {
+        Some("El curso fue archivado: ya no podés modificar los adjuntos de esta entrega.")
+    } else if results_visible_to_student {
+        Some("Los resultados ya se publicaron: ya no podés modificar los adjuntos de esta entrega.")
+    } else if status != "pendiente" {
+        Some("La entrega ya fue revisada: ya no podés modificar sus adjuntos.")
+    } else {
+        None
+    }
+}
+
+async fn attach_refusal_in(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+    adding: bool,
+) -> anyhow::Result<Option<&'static str>> {
+    let row: Option<(String, bool, bool, i64)> = sqlx::query_as(
+        "SELECT s.status, COALESCE(s.results_visible_to_student, 0), COALESCE(c.active, 1), \
+         (SELECT COUNT(*) FROM files f WHERE f.owner_kind = 'submission' AND f.owner_id = s.id) \
+         FROM submissions s \
+         LEFT JOIN lab_groups g ON g.id = s.group_id \
+         LEFT JOIN courses c ON c.id = COALESCE(s.course_id, g.course_id) \
+         WHERE s.id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((status, published, active, count)) = row else {
+        return Ok(Some("entrega no encontrada"));
+    };
+    if let Some(refusal) = attach_refusal(&status, published, active) {
+        return Ok(Some(refusal));
+    }
+    if adding && count >= MAX_SUBMISSION_FILES {
+        return Ok(Some(
+            "La entrega ya tiene 10 adjuntos: borrá alguno para subir otro.",
+        ));
+    }
+    Ok(None)
+}
+
+pub async fn store_submission_file(
+    pool: &SqlitePool,
+    upload_dir: &Path,
+    file: &crate::files::StoredFile,
+    bytes: &[u8],
+    uploaded_by: &str,
+) -> anyhow::Result<Result<(), &'static str>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    if let Some(refusal) = attach_refusal_in(&mut tx, &file.owner_id, true).await? {
+        return Ok(Err(refusal));
+    }
+    let stored = crate::files::store(&mut *tx, upload_dir, file, bytes, uploaded_by).await?;
+    anyhow::ensure!(stored, "la entrega del adjunto no existe");
+    if let Err(err) = tx.commit().await {
+        crate::files::remove_from_disk(upload_dir, &file.id).await;
+        return Err(err.into());
+    }
+    Ok(Ok(()))
+}
+
+pub async fn delete_submission_file(
+    pool: &SqlitePool,
+    upload_dir: &Path,
+    submission_id: &str,
+    file_id: &str,
+) -> anyhow::Result<Result<bool, &'static str>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    if let Some(refusal) = attach_refusal_in(&mut tx, submission_id, false).await? {
+        return Ok(Err(refusal));
+    }
+    let deleted = sqlx::query(
+        "DELETE FROM files WHERE id = ?1 AND owner_kind = 'submission' AND owner_id = ?2",
+    )
+    .bind(file_id)
+    .bind(submission_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    tx.commit().await?;
+    if deleted {
+        crate::files::remove_from_disk(upload_dir, file_id).await;
+    }
+    Ok(Ok(deleted))
+}
+
 pub async fn add_report_member(
     pool: &SqlitePool,
     submission_id: &str,
@@ -1153,6 +1257,12 @@ pub async fn submission_detail(
     let result_tolerances_u = result_tolerances_for(pool, &row.id, "tolerance_u").await?;
     let editable_until = row.submitted_at
         + chrono::Duration::milliseconds((row.submission_edit_hours * 3_600_000.0) as i64);
+    let can_attach = attach_refusal(
+        &row.status,
+        row.results_visible_to_student,
+        row.course_active,
+    )
+    .is_none();
     let can_edit = row.entry_mode == "form"
         && row.status == "pendiente"
         && !row.results_visible_to_student
@@ -1187,6 +1297,7 @@ pub async fn submission_detail(
         measurement_meta,
         editable_until: Some(editable_until),
         can_edit,
+        can_attach,
         course_active: row.course_active,
         u_sig_figs: row.u_sig_figs,
         notation: row.notation,
@@ -1474,7 +1585,11 @@ pub async fn save_student_results_in(
     Ok(())
 }
 
-pub async fn delete_submission(pool: &SqlitePool, id: &str) -> anyhow::Result<bool> {
+pub async fn delete_submission(
+    pool: &SqlitePool,
+    upload_dir: &Path,
+    id: &str,
+) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     ensure_submission_course_open(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
@@ -1489,11 +1604,20 @@ pub async fn delete_submission(pool: &SqlitePool, id: &str) -> anyhow::Result<bo
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    let files: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM files WHERE owner_kind = 'submission' AND owner_id = ?1 RETURNING id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
     let result = sqlx::query("DELETE FROM submissions WHERE id = ?1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    for file in files {
+        crate::files::remove_from_disk(upload_dir, &file).await;
+    }
     Ok(result.rows_affected() > 0)
 }
 
@@ -1908,7 +2032,7 @@ mod tests {
         };
 
         archived(save_student_results(&pool, &id, &[], true).await);
-        archived(delete_submission(&pool, &id).await.map(drop));
+        archived(delete_submission(&pool, dir.path(), &id).await.map(drop));
         archived(
             add_report_member(&pool, &id, &teacher.id, false)
                 .await
