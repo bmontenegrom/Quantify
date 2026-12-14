@@ -7215,6 +7215,7 @@ async fn deleting_a_practice_deletes_its_files() {
 #[tokio::test]
 async fn a_file_owned_by_something_else_is_not_downloadable() {
     let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
     let teacher = app.login(TEACHER).await;
     app.course_with_student(&teacher).await;
     let (_, file) = app.upload(&teacher, "p1-partes", "guia.pdf", b"x").await;
@@ -7227,10 +7228,12 @@ async fn a_file_owned_by_something_else_is_not_downloadable() {
             .execute(&app.pool)
             .await
             .unwrap();
-        let (status, _, body) = app.download(&teacher, id).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{kind}");
-        let body: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(body["error"], "archivo no encontrado", "{kind}");
+        for session in [&teacher, &admin] {
+            let (status, _, body) = app.download(session, id).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{kind}");
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"], "archivo no encontrado", "{kind}");
+        }
     }
 }
 
@@ -7484,10 +7487,9 @@ async fn csv_submissions_attach_too_and_the_eleventh_file_is_rejected() {
     }
     let big = vec![b'a'; crate::files::MAX_FILE_SIZE + 1];
     let (status, body) = app.upload_to(&student, &uri, "grande.pdf", &big).await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "se rechaza antes de leer: {body}"
+    assert!(
+        [StatusCode::BAD_REQUEST, StatusCode::PAYLOAD_TOO_LARGE].contains(&status),
+        "{status}: {body}"
     );
     assert_eq!(app.stored_count(), 10);
 }

@@ -1,5 +1,5 @@
 use super::{
-    can_access_submission, current_user, ensure_submission_access, found,
+    can_access_submission, current_user, ensure_submission_access,
     practice_admin::ensure_student_can_see, require_practice_editor, Health, SharedState,
 };
 use crate::{
@@ -124,10 +124,6 @@ pub(super) async fn list_submission_files(
 ) -> Result<Json<Vec<StoredFile>>, AppError> {
     let user = current_user(&state, &headers).await?;
     ensure_submission_access(&state, &user, &id).await?;
-    found(
-        db::submission_course_row(&state.pool, &id).await?,
-        "entrega no encontrada",
-    )?;
     Ok(Json(files::list(&state.pool, SUBMISSION, &id).await?))
 }
 
@@ -145,10 +141,10 @@ async fn require_submission_member(
     id: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = current_user(state, headers).await?;
-    ensure_submission_access(state, &user, id).await?;
-    if !db::is_accepted_member(&state.pool, id, &user.id).await? {
+    if user.role.is_staff() {
         return Err(AppError::forbidden(NOT_MEMBER));
     }
+    ensure_submission_access(state, &user, id).await?;
     Ok(user)
 }
 
@@ -159,11 +155,6 @@ pub(super) async fn upload_submission_file(
     multipart: Multipart,
 ) -> Result<Json<StoredFile>, AppError> {
     let user = require_submission_member(&state, &headers, &id).await?;
-    let mut conn = state.pool.acquire().await?;
-    db::attach_allowed(&mut conn, &id, &user.id, true)
-        .await?
-        .map_err(attach_error)?;
-    drop(conn);
     let (file, bytes) = new_file(SUBMISSION, id, multipart).await?;
     let pool = state.pool.clone();
     let dir = state.upload_dir.clone();
@@ -204,10 +195,12 @@ pub(super) async fn download_file(
     let file = files::get(&state.pool, &id).await?.ok_or_else(not_found)?;
     match file.owner_kind.as_str() {
         OWNER => ensure_student_can_see(&state, &user, &file.owner_id, &STUDENT_STATUSES).await?,
-        SUBMISSION
-            if can_access_submission(&state, &user, &file.owner_id)
-                .await
-                .unwrap_or(false) => {}
+        SUBMISSION => match can_access_submission(&state, &user, &file.owner_id).await {
+            Ok(true) => {}
+            Ok(false) => return Err(not_found()),
+            Err(err) if err.status() == StatusCode::NOT_FOUND => return Err(not_found()),
+            Err(err) => return Err(err),
+        },
         _ => return Err(not_found()),
     }
     let bytes = tokio::fs::read(files::path(&state.upload_dir, &file.id))

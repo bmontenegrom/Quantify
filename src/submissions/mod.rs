@@ -830,7 +830,7 @@ pub fn attach_refusal(
     }
 }
 
-pub async fn attach_allowed(
+async fn attach_allowed(
     conn: &mut SqliteConnection,
     submission_id: &str,
     user_id: &str,
@@ -897,6 +897,9 @@ async fn insert_submission_file(
     Ok(Ok(()))
 }
 
+/// Cualquier integrante aceptado borra cualquier adjunto de la entrega mientras
+/// la ventana de [`attach_refusal`] esté abierta, no solo los que subió él; el
+/// personal del curso nunca borra.
 pub async fn delete_submission_file(
     pool: &SqlitePool,
     upload_dir: &Path,

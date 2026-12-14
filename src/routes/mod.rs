@@ -480,6 +480,10 @@ async fn can_access_submission(
     submission_id: &str,
 ) -> Result<bool, AppError> {
     Ok(if user.role == crate::users::Role::Admin {
+        found(
+            db::submission_course_row(&state.pool, submission_id).await?,
+            "entrega no encontrada",
+        )?;
         true
     } else if user.role.is_staff() {
         let course = found(
