@@ -63,6 +63,27 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
   await sPage.waitForSelector(`${BOX}:has-text("1 de 10")`);
   assert((await sPage.locator(`${BOX} a:has-text("extra.txt")`).count()) === 0, "el adjunto borrado no debía seguir en la lista");
 
+  step("alumno: sale y vuelve a la entrega con una subida en curso; al terminar se refresca el panel visible");
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const filesUrl = `**/api/submissions/${submissionId}/files`;
+  await sPage.route(filesUrl, async (route) => {
+    if (route.request().method() === "POST") await gate;
+    await route.continue();
+  });
+  await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: "lento.txt", mimeType: "text/plain", buffer: Buffer.from("y") });
+  const uploaded = sPage.waitForResponse((r) => r.url().endsWith(`/api/submissions/${submissionId}/files`) && r.request().method() === "POST");
+  await sPage.click(`${BOX} button[type="submit"]`);
+  await sPage.click("#submission-workspace-back");
+  await sPage.click(`.submission-item[data-id="${submissionId}"]`);
+  await sPage.waitForSelector(`${BOX}:has-text("1 de 10")`);
+  assert(await sPage.isDisabled(`${BOX} button[type="submit"]`), "con la subida en curso, Subir debía estar deshabilitado");
+  release();
+  await uploaded;
+  await sPage.waitForSelector(`${BOX} a:has-text("lento.txt")`);
+  await sPage.waitForSelector(`${BOX} button[type="submit"]:not([disabled])`);
+  await sPage.unroute(filesUrl);
+
   step("docente: ve el adjunto en la revisión, solo para descargar, y lo descarga");
   const { page: tPage } = await login(TEACHER, "docente");
   await tPage.click('.tab.teacher-only[data-view="submissions"]');
@@ -93,4 +114,27 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
   assert((await sPage.locator(`${BOX} form, ${BOX} [data-file-delete]`).count()) === 0, "con la entrega revisada no debía verse subir ni borrar");
   const [again] = await Promise.all([sPage.waitForEvent("download"), sPage.click(`${BOX} a:has-text("${NAME}")`)]);
   assert(again.suggestedFilename() === NAME, "el alumno debía poder descargar su adjunto después de la revisión");
+
+  step("alumno: una entrega CSV sin resultados publicados también acepta adjuntos");
+  await cancelDemoSubmission(sPage, "p1-estadistica");
+  const csvId = await sPage.evaluate(async () => {
+    const me = await (await fetch("/api/auth/me")).json();
+    const form = new FormData();
+    form.append("course_id", "fisica-experimental-i-2026");
+    form.append("group_id", "fisica-exp-i-grupo-1");
+    form.append("practice_id", "p1-estadistica");
+    form.append("csv_text", "x,y\n1,2\n2,4\n3,6\n");
+    const r = await fetch("/api/submissions", { method: "POST", headers: { "x-csrf-token": me.csrf_token }, body: form });
+    if (!r.ok) throw new Error(`no se pudo crear la entrega CSV: ${await r.text()}`);
+    return (await r.json()).id;
+  });
+  await sPage.reload();
+  await sPage.waitForSelector("#app-shell:not(.hidden)");
+  await sPage.click('.tab.student-only[data-view="submissions"]');
+  await sPage.click(`.submission-item[data-id="${csvId}"]`);
+  await sPage.waitForSelector('#submission-detail-body:has-text("todavia no habilito")');
+  await sPage.waitForSelector(`${BOX}:has-text("0 de 10")`);
+  await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: NAME, mimeType: "application/pdf", buffer: Buffer.from(CONTENT) });
+  await sPage.click(`${BOX} button[type="submit"]`);
+  await sPage.waitForSelector(`${BOX} a:has-text("${NAME}")`);
 });

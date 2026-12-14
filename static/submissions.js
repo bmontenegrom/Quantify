@@ -432,12 +432,19 @@ export async function saveReview(event, id, definition = null) {
 
 const uploadingAttachments = new Set();
 
+function refreshSubmissionFiles(id) {
+  const boxes = [...document.querySelectorAll(".submission-files-box")].filter((b) => b.dataset.submissionId === id);
+  return Promise.all(boxes.map((b) => renderSubmissionFiles(b, { id, can_attach: b.dataset.canAttach === "true" })));
+}
+
 export async function renderSubmissionFiles(box, submission) {
   if (!box) return;
   const id = submission.id;
   const url = `/api/submissions/${encodeURIComponent(id)}/files`;
   const request = String(Number(box.dataset.filesRequest ?? 0) + 1);
   box.dataset.filesRequest = request;
+  box.dataset.submissionId = id;
+  box.dataset.canAttach = String(Boolean(submission.can_attach));
   let files;
   try {
     files = await fetchJson(url);
@@ -453,7 +460,7 @@ export async function renderSubmissionFiles(box, submission) {
   box.innerHTML = html;
   box.classList.toggle("hidden", !html);
   wireFileDownloads(box, showError);
-  const refresh = () => renderSubmissionFiles(box, submission);
+  const refresh = () => refreshSubmissionFiles(id);
   box.querySelectorAll("[data-file-delete]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const name = files.find((f) => f.id === btn.dataset.fileDelete)?.original_name ?? "este adjunto";

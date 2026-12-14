@@ -97,12 +97,24 @@ export function renderAnalysis(target, submission, includeReview = false, defini
   }
 
   const analysis = submission.analysis;
-  const regression = analysis.regression;
   target.innerHTML = `
     ${submissionHeader(submission)}
     ${teacherCommentMarkup(submission)}
     ${studentCommentMarkup(submission)}
+    ${analysis ? csvAnalysisMarkup(analysis) : `<p class="submission-meta">El docente todavia no habilito los resultados de esta entrega.</p>`}
+    ${referenceMarkup(submission.references)}
+    <section class="panel submission-files-box hidden"></section>
+    ${includeReview ? renderReviewForm(submission) : ""}
+  `;
+  renderSubmissionFiles(target.querySelector(".submission-files-box"), submission);
 
+  const reviewForm = target.querySelector(".review-form");
+  if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id));
+}
+
+function csvAnalysisMarkup(analysis) {
+  const regression = analysis.regression;
+  return `
     <div class="metrics">
       <div class="metric">
         <div class="metric-label">Filas</div>
@@ -121,14 +133,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     ${renderStats(analysis.numeric_columns)}
     ${regression ? renderRegression(regression) : ""}
     ${renderWarnings(analysis.warnings)}
-    ${referenceMarkup(submission.references)}
-    <section class="panel submission-files-box hidden"></section>
-    ${includeReview ? renderReviewForm(submission) : ""}
   `;
-  renderSubmissionFiles(target.querySelector(".submission-files-box"), submission);
-
-  const reviewForm = target.querySelector(".review-form");
-  if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id));
 }
 
 function renderStats(columns) {
