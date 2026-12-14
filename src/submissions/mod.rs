@@ -810,11 +810,7 @@ pub enum AttachRefusal {
     Refused(String),
 }
 
-/// Por qué no se pueden modificar los adjuntos de una entrega, o `None` si se puede.
-/// A propósito no mira el plazo de edición (`editable_until`): se adjunta mientras
-/// la entrega esté pendiente, sin resultados publicados y con el curso activo.
-/// Tampoco mira el tope de adjuntos: la ventana vale igual para borrar, que con
-/// [`MAX_SUBMISSION_FILES`] adjuntos tiene que seguir permitido.
+/// Por qué no se pueden tocar los adjuntos (sin mirar plazo de edición ni tope), o `None`.
 ///
 /// ```
 /// use quantify::submissions::attach_refusal;
@@ -905,9 +901,7 @@ async fn insert_submission_file(
     Ok(Ok(()))
 }
 
-/// Cualquier integrante aceptado borra cualquier adjunto de la entrega mientras
-/// la ventana de [`attach_refusal`] esté abierta, no solo los que subió él; el
-/// personal del curso nunca borra.
+/// Cualquier integrante aceptado borra cualquier adjunto mientras [`attach_refusal`] lo permita.
 pub async fn delete_submission_file(
     pool: &SqlitePool,
     upload_dir: &Path,
@@ -1631,8 +1625,30 @@ pub async fn save_student_results_in(
 #[derive(Debug, PartialEq)]
 pub enum EditRefusal {
     CourseArchived,
+    NotForm,
     Expired,
     Reviewed,
+}
+
+impl EditRefusal {
+    /// El aviso para el alumno, con el verbo de la acción rechazada.
+    ///
+    /// ```
+    /// use quantify::submissions::EditRefusal;
+    /// assert_eq!(EditRefusal::Reviewed.message("cancelar"), "No podés cancelar una entrega que ya fue corregida.");
+    /// ```
+    pub fn message(&self, verb: &str) -> String {
+        match self {
+            EditRefusal::CourseArchived => {
+                format!("El curso fue archivado: ya no podés {verb} esta entrega.")
+            }
+            EditRefusal::NotForm => "Las entregas por CSV no se pueden modificar.".into(),
+            EditRefusal::Expired => {
+                format!("El plazo de edición venció: ya no podés {verb} esta entrega.")
+            }
+            EditRefusal::Reviewed => format!("No podés {verb} una entrega que ya fue corregida."),
+        }
+    }
 }
 
 pub(crate) fn editable_until(submitted_at: DateTime<Utc>, edit_hours: f64) -> DateTime<Utc> {
@@ -1649,7 +1665,7 @@ pub(crate) fn editable_until(submitted_at: DateTime<Utc>, edit_hours: f64) -> Da
 /// assert_eq!(edit_refusal("form", "pendiente", false, false, later, now), Some(EditRefusal::CourseArchived));
 /// assert_eq!(edit_refusal("form", "pendiente", false, true, now, now), Some(EditRefusal::Expired));
 /// assert_eq!(edit_refusal("form", "aprobada", false, true, later, now), Some(EditRefusal::Reviewed));
-/// assert_eq!(edit_refusal("csv", "pendiente", false, true, later, now), Some(EditRefusal::Reviewed));
+/// assert_eq!(edit_refusal("csv", "pendiente", false, true, later, now), Some(EditRefusal::NotForm));
 /// ```
 pub fn edit_refusal(
     entry_mode: &str,
@@ -1661,21 +1677,22 @@ pub fn edit_refusal(
 ) -> Option<EditRefusal> {
     if !course_active {
         Some(EditRefusal::CourseArchived)
+    } else if entry_mode != "form" {
+        Some(EditRefusal::NotForm)
     } else if now >= editable_until {
         Some(EditRefusal::Expired)
-    } else if entry_mode != "form" || status != "pendiente" || results_visible_to_student {
+    } else if status != "pendiente" || results_visible_to_student {
         Some(EditRefusal::Reviewed)
     } else {
         None
     }
 }
 
-pub async fn delete_submission(
-    pool: &SqlitePool,
-    upload_dir: &Path,
+pub(crate) async fn ensure_editable(
+    conn: &mut SqliteConnection,
     id: &str,
+    verb: &str,
 ) -> anyhow::Result<bool> {
-    let mut tx = crate::db::begin_write(pool).await?;
     let row: Option<(String, String, bool, bool, DateTime<Utc>, f64)> = sqlx::query_as(concat!(
         "SELECT COALESCE(s.entry_mode, 'csv'), s.status, \
          COALESCE(s.results_visible_to_student, 0), COALESCE(c.active, 1), s.submitted_at, \
@@ -1684,23 +1701,26 @@ pub async fn delete_submission(
         "WHERE s.id = ?1"
     ))
     .bind(id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *conn)
     .await?;
     let Some((mode, status, published, active, submitted_at, hours)) = row else {
         return Ok(false);
     };
     let until = editable_until(submitted_at, hours);
-    match edit_refusal(&mode, &status, published, active, until, Utc::now()) {
-        None => {}
-        Some(EditRefusal::CourseArchived) => {
-            anyhow::bail!("El curso fue archivado: ya no podés cancelar esta entrega.")
-        }
-        Some(EditRefusal::Expired) => {
-            anyhow::bail!("El plazo de edición venció: ya no podés cancelar esta entrega.")
-        }
-        Some(EditRefusal::Reviewed) => {
-            anyhow::bail!("No podés cancelar una entrega que ya fue corregida.")
-        }
+    if let Some(refusal) = edit_refusal(&mode, &status, published, active, until, Utc::now()) {
+        anyhow::bail!(refusal.message(verb));
+    }
+    Ok(true)
+}
+
+pub async fn delete_submission(
+    pool: &SqlitePool,
+    upload_dir: &Path,
+    id: &str,
+) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    if !ensure_editable(&mut tx, id, "cancelar").await? {
+        return Ok(false);
     }
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)

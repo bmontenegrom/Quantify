@@ -213,7 +213,7 @@ pub(super) async fn edit_form_submission(
     Json(input): Json<EditFormBody>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
     let user = current_user(&state, &headers).await?;
-    let detail = db::submission_detail(&state.pool, &id)
+    db::submission_course_row(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
 
@@ -224,20 +224,9 @@ pub(super) async fn edit_form_submission(
         "Solo podés editar entregas de las que sos miembro.",
     )
     .await?;
-    if !detail.can_edit {
-        let expired = detail
-            .editable_until
-            .map(|until| chrono::Utc::now() >= until)
-            .unwrap_or(true);
-        let message = if !detail.course_active {
-            "El curso fue archivado: ya no podés modificar esta entrega."
-        } else if expired {
-            "El plazo de edición venció: ya no podés modificar esta entrega."
-        } else {
-            "No podés editar una entrega que ya fue corregida."
-        };
-        return Err(AppError::bad_request(message));
-    }
+    db::ensure_editable(&mut *state.pool.acquire().await?, &id, "modificar")
+        .await
+        .map_err(AppError::from_domain_or_db)?;
 
     let student_comment = input
         .student_comment

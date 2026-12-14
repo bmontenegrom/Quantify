@@ -8,7 +8,8 @@ const BOX = "#submission-detail-body .submission-files-box";
 await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos-entrega.db" }, async ({ login }) => {
   step("alumno: entrega P3");
   const { page: sPage } = await login(STUDENT, "estudiante");
-  sPage.on("dialog", (dialog) => dialog.accept());
+  const acceptDialog = (dialog) => dialog.accept();
+  sPage.on("dialog", acceptDialog);
   await cancelDemoSubmission(sPage, PRACTICE);
   await sPage.click('#practice-nav-children .nav-child:has-text("Relajacion Exponencial")');
   await sPage.waitForSelector(".series-table", { state: "attached" });
@@ -63,6 +64,16 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
   await sPage.click(`${BOX} li:has-text("extra.txt") [data-file-delete]`);
   await sPage.waitForSelector(`${BOX}:has-text("1 de 10")`);
   assert((await sPage.locator(`${BOX} a:has-text("extra.txt")`).count()) === 0, "el adjunto borrado no debía seguir en la lista");
+
+  step("alumno: al cancelar la entrega el aviso dice que se borran sus adjuntos; lo descarta");
+  sPage.off("dialog", acceptDialog);
+  const [warning] = await Promise.all([
+    sPage.waitForEvent("dialog").then(async (dialog) => { const text = dialog.message(); await dialog.dismiss(); return text; }),
+    sPage.click("#submission-detail-body .cancel-submission-btn"),
+  ]);
+  sPage.on("dialog", acceptDialog);
+  assert(warning.includes("Se borran también el adjunto de la entrega (incluidos los que subieron otros integrantes)"), `aviso inesperado: ${warning}`);
+  await sPage.waitForSelector(`${BOX} a:has-text("${NAME}")`);
 
   step("alumno: si falla recargar la lista, el panel conserva lista y formulario y avisa en el toast");
   const listUrl = `**/api/submissions/${submissionId}/files`;

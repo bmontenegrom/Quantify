@@ -79,11 +79,10 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       );
     target
       .querySelector(".cancel-submission-btn")
-      ?.addEventListener("click", (event) =>
-        import("./forms.js").then(({ cancelSubmission }) =>
-          cancelSubmission(submission, event.currentTarget.closest(".edit-banner"))
-        )
-      );
+      ?.addEventListener("click", (event) => {
+        const banner = event.currentTarget.closest(".edit-banner");
+        import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner));
+      });
     const reviewForm = target.querySelector(".review-form");
     if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id, definition));
     const studentForm = target.querySelector(".student-results-form");

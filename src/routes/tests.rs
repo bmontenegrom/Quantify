@@ -7583,6 +7583,57 @@ async fn a_submission_reviewed_before_the_delete_keeps_its_row_and_files() {
 }
 
 #[tokio::test]
+async fn a_submission_reviewed_before_the_edit_keeps_its_measurements() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let (_, before) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    let input: Vec<crate::computation::MeasurementInput> =
+        serde_json::from_value(measurements_input(&before["measurements"])).unwrap();
+    sqlx::query("UPDATE submissions SET status = 'aprobada' WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No podés modificar una entrega que ya fue corregida."
+    );
+    let (_, after) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(after["measurements"], before["measurements"]);
+}
+
+#[tokio::test]
+async fn csv_submissions_cannot_be_edited_or_cancelled() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    sqlx::query("UPDATE submissions SET entry_mode = 'csv'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app.delete(&format!("/submissions/{id}"), &student).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "Las entregas por CSV no se pueden modificar."
+    );
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": [] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "Las entregas por CSV no se pueden modificar."
+    );
+}
+
+#[tokio::test]
 async fn cancelling_a_submission_deletes_its_files() {
     let app = TestApp::new().await;
     let (_, student, id) = app.submission_with_files().await;

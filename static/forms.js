@@ -1161,17 +1161,31 @@ export function exitEditMode() {
 }
 
 export async function cancelSubmission(submission, banner) {
+  const fail = (error) => {
+    const status = banner?.querySelector(".edit-banner-status");
+    if (status) status.textContent = error.message;
+  };
+  let attachments;
+  try {
+    attachments = (await fetchJson(`/api/submissions/${encodeURIComponent(submission.id)}/files`)).length;
+  } catch (error) {
+    fail(error);
+    return;
+  }
+  const filesWarning = attachments
+    ? ` Se borran también ${attachments === 1 ? "el adjunto" : `los ${attachments} adjuntos`} de la entrega ` +
+      "(incluidos los que subieron otros integrantes) y no se pueden recuperar."
+    : "";
   const confirmed = window.confirm(
     "¿Cancelar esta entrega? Se va a borrar del servidor; tus valores quedan cargados en el " +
-      "formulario para que sigas editando. Esta acción no se puede deshacer.",
+      `formulario para que sigas editando.${filesWarning} Esta acción no se puede deshacer.`,
   );
   if (!confirmed) return;
 
   try {
     await deleteJson(`/api/submissions/${submission.id}`);
   } catch (error) {
-    const status = banner?.querySelector(".edit-banner-status");
-    if (status) status.textContent = error.message;
+    fail(error);
     return;
   }
 
