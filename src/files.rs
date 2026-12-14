@@ -138,17 +138,21 @@ pub async fn store(
     bytes: &[u8],
     uploaded_by: &str,
 ) -> anyhow::Result<bool> {
-    let target = path(upload_dir, &file.id);
-    let written = async {
-        tokio::fs::create_dir_all(upload_dir.join("files")).await?;
-        tokio::fs::write(&target, bytes).await?;
-        insert(conn, file, uploaded_by).await
-    }
-    .await;
-    if !matches!(written, Ok(true)) {
+    write(upload_dir, &file.id, bytes).await?;
+    let inserted = insert(conn, file, uploaded_by).await;
+    if !matches!(inserted, Ok(true)) {
         remove_from_disk(upload_dir, &file.id).await;
     }
-    written
+    inserted
+}
+
+pub async fn write(upload_dir: &Path, id: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    tokio::fs::create_dir_all(upload_dir.join("files")).await?;
+    let written = tokio::fs::write(path(upload_dir, id), bytes).await;
+    if written.is_err() {
+        remove_from_disk(upload_dir, id).await;
+    }
+    Ok(written?)
 }
 
 pub async fn copy_owned(

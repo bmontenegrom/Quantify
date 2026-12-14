@@ -6406,6 +6406,17 @@ async fn the_submission_compares_with_its_most_specific_reference() {
         let (_, detail) = app.get(&detail_url, Some(&teacher)).await;
         assert!(has_references(&detail));
     }
+    sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, detail) = app.get(&detail_url, Some(&student)).await;
+    assert_eq!(detail["show_reference"], true, "{detail}");
+    assert!(has_references(&detail), "{detail}");
+    assert_eq!(detail["course_id"], course.as_str());
+    let (_, detail) = app.get(&detail_url, Some(&teacher)).await;
+    assert!(has_references(&detail), "{detail}");
     sqlx::query("UPDATE course_practices SET enabled = FALSE WHERE course_id = ?1")
         .bind(&course)
         .execute(&app.pool)
@@ -7439,6 +7450,7 @@ async fn reviewed_published_or_archived_submissions_keep_their_files_read_only()
         set("UPDATE courses SET active = 1").await;
     }
     assert!(app.stored(&fid).exists());
+    assert_eq!(app.stored_count(), 1);
 }
 
 #[tokio::test]

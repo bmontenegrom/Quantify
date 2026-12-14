@@ -126,6 +126,13 @@ pub(super) async fn list_submission_files(
     Ok(Json(files::list(&state.pool, SUBMISSION, &id).await?))
 }
 
+fn attach_error(refusal: db::AttachRefusal) -> AppError {
+    match refusal {
+        db::AttachRefusal::NotFound => AppError::not_found("entrega no encontrada"),
+        db::AttachRefusal::Refused(message) => AppError::bad_request(message),
+    }
+}
+
 async fn require_submission_member(
     state: &SharedState,
     headers: &HeaderMap,
@@ -156,7 +163,7 @@ pub(super) async fn upload_submission_file(
         (file, stored)
     })
     .await?;
-    stored?.map_err(AppError::bad_request)?;
+    stored?.map_err(attach_error)?;
     Ok(Json(file))
 }
 
@@ -172,7 +179,7 @@ pub(super) async fn delete_submission_file(
             async move { db::delete_submission_file(&pool, &dir, &id, &file_id).await },
         )
         .await??
-        .map_err(AppError::bad_request)?;
+        .map_err(attach_error)?;
     if !deleted {
         return Err(AppError::not_found("archivo no encontrado"));
     }

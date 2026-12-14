@@ -302,7 +302,7 @@ pub(super) async fn review_submission(
     Path(id): Path<String>,
     Json(review): Json<ReviewSubmission>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    require_submission_staff(&state, &headers, &id).await?;
+    let (user, _) = require_submission_staff(&state, &headers, &id).await?;
     if !matches!(
         review.status.as_str(),
         "pendiente" | "observada" | "aprobada"
@@ -315,10 +315,7 @@ pub(super) async fn review_submission(
     let updated = db::update_review(&state.pool, &id, review)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    Ok(Json(gate_analysis(
-        updated,
-        &current_user(&state, &headers).await?,
-    )))
+    Ok(Json(gate_analysis(updated, &user)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -550,7 +547,7 @@ pub(super) async fn update_report_meta(
     Path(id): Path<String>,
     Json(body): Json<UpdateReportMeta>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
-    let course = require_submission_staff(&state, &headers, &id).await?;
+    let (user, course) = require_submission_staff(&state, &headers, &id).await?;
     ensure_course_open(&state, &id).await?;
     if let (Some(group_id), Some(course)) = (body.group_id.as_deref(), course) {
         if db::course_of_group(&state.pool, group_id).await?.as_deref() != Some(&course) {
@@ -568,10 +565,7 @@ pub(super) async fn update_report_meta(
     .await
     .map_err(AppError::from_domain_or_db)?
     .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    Ok(Json(gate_analysis(
-        updated,
-        &current_user(&state, &headers).await?,
-    )))
+    Ok(Json(gate_analysis(updated, &user)))
 }
 
 #[cfg(test)]

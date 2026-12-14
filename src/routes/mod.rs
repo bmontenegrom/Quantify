@@ -715,18 +715,18 @@ async fn require_submission_staff(
     state: &SharedState,
     headers: &HeaderMap,
     submission_id: &str,
-) -> Result<Option<String>, AppError> {
+) -> Result<(db::AuthUser, Option<String>), AppError> {
     let user = require_staff(state, headers).await?;
     let course = found(
         db::submission_course_row(&state.pool, submission_id).await?,
         "entrega no encontrada",
     )?;
     if user.role == crate::users::Role::Admin {
-        return Ok(course);
+        return Ok((user, course));
     }
     let course = found(course, "entrega no encontrada")?;
     if db::is_course_staff(&state.pool, &user, &course).await? {
-        Ok(Some(course))
+        Ok((user, Some(course)))
     } else {
         Err(AppError::forbidden("no sos docente de este curso"))
     }

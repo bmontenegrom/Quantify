@@ -794,7 +794,15 @@ pub(crate) async fn ensure_submission_course_open(
 
 pub const MAX_SUBMISSION_FILES: i64 = 10;
 
+#[derive(Debug, PartialEq)]
+pub enum AttachRefusal {
+    NotFound,
+    Refused(String),
+}
+
 /// Por qué no se pueden modificar los adjuntos de una entrega, o `None` si se puede.
+/// A propósito no mira el plazo de edición (`editable_until`): se adjunta mientras
+/// la entrega esté pendiente, sin resultados publicados y con el curso activo.
 ///
 /// ```
 /// use quantify::submissions::attach_refusal;
@@ -819,11 +827,11 @@ pub fn attach_refusal(
     }
 }
 
-async fn attach_refusal_in(
+async fn attach_allowed(
     conn: &mut SqliteConnection,
     submission_id: &str,
     adding: bool,
-) -> anyhow::Result<Option<&'static str>> {
+) -> anyhow::Result<Result<(), AttachRefusal>> {
     let row: Option<(String, bool, bool, i64)> = sqlx::query_as(
         "SELECT s.status, COALESCE(s.results_visible_to_student, 0), COALESCE(c.active, 1), \
          (SELECT COUNT(*) FROM files f WHERE f.owner_kind = 'submission' AND f.owner_id = s.id) \
@@ -836,17 +844,17 @@ async fn attach_refusal_in(
     .fetch_optional(&mut *conn)
     .await?;
     let Some((status, published, active, count)) = row else {
-        return Ok(Some("entrega no encontrada"));
+        return Ok(Err(AttachRefusal::NotFound));
     };
     if let Some(refusal) = attach_refusal(&status, published, active) {
-        return Ok(Some(refusal));
+        return Ok(Err(AttachRefusal::Refused(refusal.into())));
     }
     if adding && count >= MAX_SUBMISSION_FILES {
-        return Ok(Some(
-            "La entrega ya tiene 10 adjuntos: borrá alguno para subir otro.",
-        ));
+        return Ok(Err(AttachRefusal::Refused(format!(
+            "La entrega ya tiene {MAX_SUBMISSION_FILES} adjuntos: borrá alguno para subir otro."
+        ))));
     }
-    Ok(None)
+    Ok(Ok(()))
 }
 
 pub async fn store_submission_file(
@@ -855,17 +863,27 @@ pub async fn store_submission_file(
     file: &crate::files::StoredFile,
     bytes: &[u8],
     uploaded_by: &str,
-) -> anyhow::Result<Result<(), &'static str>> {
+) -> anyhow::Result<Result<(), AttachRefusal>> {
+    crate::files::write(upload_dir, &file.id, bytes).await?;
+    let stored = insert_submission_file(pool, file, uploaded_by).await;
+    if !matches!(stored, Ok(Ok(()))) {
+        crate::files::remove_from_disk(upload_dir, &file.id).await;
+    }
+    stored
+}
+
+async fn insert_submission_file(
+    pool: &SqlitePool,
+    file: &crate::files::StoredFile,
+    uploaded_by: &str,
+) -> anyhow::Result<Result<(), AttachRefusal>> {
     let mut tx = crate::db::begin_write(pool).await?;
-    if let Some(refusal) = attach_refusal_in(&mut tx, &file.owner_id, true).await? {
+    if let Err(refusal) = attach_allowed(&mut tx, &file.owner_id, true).await? {
         return Ok(Err(refusal));
     }
-    let stored = crate::files::store(&mut *tx, upload_dir, file, bytes, uploaded_by).await?;
-    anyhow::ensure!(stored, "la entrega del adjunto no existe");
-    if let Err(err) = tx.commit().await {
-        crate::files::remove_from_disk(upload_dir, &file.id).await;
-        return Err(err.into());
-    }
+    let inserted = crate::files::insert(&mut *tx, file, uploaded_by).await?;
+    anyhow::ensure!(inserted, "la entrega del adjunto no existe");
+    tx.commit().await?;
     Ok(Ok(()))
 }
 
@@ -874,9 +892,9 @@ pub async fn delete_submission_file(
     upload_dir: &Path,
     submission_id: &str,
     file_id: &str,
-) -> anyhow::Result<Result<bool, &'static str>> {
+) -> anyhow::Result<Result<bool, AttachRefusal>> {
     let mut tx = crate::db::begin_write(pool).await?;
-    if let Some(refusal) = attach_refusal_in(&mut tx, submission_id, false).await? {
+    if let Err(refusal) = attach_allowed(&mut tx, submission_id, false).await? {
         return Ok(Err(refusal));
     }
     let deleted = sqlx::query(
@@ -1222,7 +1240,7 @@ pub async fn submission_detail(
             s.submitted_at,
             s.reviewed_at,
             s.measurement_meta_json,
-            s.course_id,
+            c.id AS course_id,
             s.group_id,
             COALESCE(c.submission_edit_hours, 4.0) AS submission_edit_hours,
             COALESCE(c.active, 1) AS course_active,
@@ -1231,7 +1249,7 @@ pub async fn submission_detail(
             s.subgroup_number,
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             s.student_comment,
-            COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = s.course_id AND cp.practice_id = s.practice_id AND cp.enabled = TRUE), 0) AS show_reference
+            COALESCE((SELECT cp.show_reference FROM course_practices cp WHERE cp.course_id = c.id AND cp.practice_id = s.practice_id AND cp.enabled = TRUE), 0) AS show_reference
         FROM submissions s
         JOIN practices p ON p.id = s.practice_id
         LEFT JOIN lab_groups g ON g.id = s.group_id
@@ -2015,6 +2033,30 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(again.results_visible_to_student);
+    }
+
+    #[tokio::test]
+    async fn attaching_to_a_missing_submission_is_not_found_and_leaves_no_file() {
+        let (pool, dir) = seeded().await;
+        let file = crate::files::StoredFile {
+            id: Uuid::new_v4().to_string(),
+            owner_kind: "submission".into(),
+            owner_id: "no-existe".into(),
+            original_name: "informe.pdf".into(),
+            ext: "pdf".into(),
+            size: 1,
+            created_at: Utc::now(),
+        };
+        let student = find_user(&pool, STUDENT).await;
+        let stored = store_submission_file(&pool, dir.path(), &file, b"x", &student.id)
+            .await
+            .unwrap();
+        assert_eq!(stored, Err(AttachRefusal::NotFound));
+        assert!(!crate::files::path(dir.path(), &file.id).exists());
+        let deleted = delete_submission_file(&pool, dir.path(), "no-existe", &file.id)
+            .await
+            .unwrap();
+        assert_eq!(deleted, Err(AttachRefusal::NotFound));
     }
 
     #[tokio::test]
