@@ -372,22 +372,25 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     | Token | Claro | Oscuro | Uso |
     |---|---|---|---|
     | `--info` | `#1d4ed8` | `#93c5fd` | tinta informativa |
-    | `--info-soft` | `#e4edfd` | `#172a46` | superficie informativa (`.status-chip`) |
+    | `--info-soft` | `#e4edfd` | `#172a46` | superficie informativa (`.status-chip`, toast info) |
     | `--accent-2` | `#4f46e5` | `#818cf8` | acento secundario (índigo) |
     | `--accent-2-strong` | `#3730a3` | `#c7d2fe` | tinta del acento secundario (`.chip`) |
     | `--accent-2-soft` | `#eaeafd` | `#262a52` | superficie del acento secundario (`.chip`) |
     | `--success-soft` | `#edf8f0` | `#14301f` | `.status.aprobada`, toast de éxito, `.verdict-pass` |
-    | `--warn-soft` | `#fbf1dc` | `#362a0e` | `.status.pendiente`, `.warnings` |
-    | `--danger-soft` | `#fdeceb` | `#3b1d20` | `.status.observada`, toast de error, `.verdict-fail` |
+    | `--warn-soft` | `#fbf1dc` | `#362a0e` | `.status.pendiente`, `.warnings`, problemas de la práctica |
+    | `--danger-soft` | `#fdeceb` | `#3b1d20` | `.status.observada`, toast de error, `.verdict-fail`, error de carga |
     | `--accent-glow` | `rgba(15, 118, 110, 0.10)` | `rgba(45, 212, 191, 0.12)` | brillo del fondo |
 
     Cada tinta de estado contrasta con su superficie sin tinta `--on-*` aparte. `--line-strong`
-    pasa a `#7f8ea1` / `#71839a` (3:1 sobre `--panel`) y la usan también los bordes de `input`,
-    `select` y `textarea`. Fuera los fallbacks fijos de `var()`, `--border` → `--line`,
+    pasa a `#7f8ea1` / `#71839a` (3:1 sobre `--panel`): oscurece a propósito el borde de botones,
+    pestañas y toasts, que ya la usaban, porque los componentes de UI piden 3:1; la usan también
+    los bordes de `input`, `select` y `textarea`. `--muted` claro pasa a `#5f6b7e` para llegar a
+    4,5:1 sobre la fila resaltada de las tablas (`--accent-soft`). Fuera los fallbacks fijos de `var()`, `--border` → `--line`,
     `--text-muted` → `--muted`, y la sombra del menú lateral usa `--shadow-md`. `--replicas` es
     un custom property de layout y queda. `tests/palette.test.js` parsea los dos temas (el oscuro
-    hereda del claro), exige 4,5:1 para texto sobre `--bg`, `--panel`, `--panel-raised` y cada
-    superficie `*-soft`, 3:1 para bordes y acentos gráficos, y que no haya literales de color
+    hereda del claro y debe redefinir todo token salvo `--primary`, `--radius` y `--radius-sm`),
+    exige 4,5:1 para texto sobre `--bg`, `--panel`, `--panel-raised`, las filas de tabla (par y
+    resaltada) y cada superficie `*-soft`, 3:1 para bordes y acentos gráficos, y que no haya literales de color
     fuera de los tokens ni `var()` sin definir.
 19. **`feat(frontend): tablas con búsqueda, orden y paginación`**: un helper en `lib.js` que
     reciben usuarios, estudiantes, entregas, grupos, instrumentos y prácticas.

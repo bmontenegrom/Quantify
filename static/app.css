@@ -5,7 +5,7 @@
   --panel: #ffffff;
   --panel-raised: #ffffff;
   --ink: #17202a;
-  --muted: #647084;
+  --muted: #5f6b7e;
   --line: #d8e0ea;
   --line-strong: #7f8ea1;
   --accent: #0f766e;
@@ -1474,11 +1474,12 @@ button.back-link {
 .warnings {
   background: var(--warn-soft);
   border-left: 4px solid var(--warn);
+  border-radius: var(--radius-sm);
   color: var(--warn-strong);
   display: grid;
   gap: 4px;
   margin-top: 14px;
-  padding-left: 12px;
+  padding: 8px 12px;
 }
 
 .review-form {
@@ -1760,7 +1761,7 @@ button.back-link {
 
 .verdict-pass { background: var(--success-soft); color: var(--success); font-weight: 600; }
 .verdict-fail { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
-.verdict-none { background: var(--bg); color: var(--muted); }
+.verdict-none { color: var(--muted); }
 
 .student-results-form input {
   width: 100%;
@@ -1915,6 +1916,12 @@ button.back-link {
   border-color: var(--warn);
   background: var(--warn-soft);
   color: var(--ink);
+}
+
+.practice-warnings {
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
 }
 
 #submission-load-error {
@@ -2086,6 +2093,11 @@ button.back-link {
   transform: translateY(0);
 }
 
+.toast[data-kind="info"] {
+  background: var(--info-soft);
+  border-left-color: var(--info);
+}
+
 .toast[data-kind="success"] {
   background: var(--success-soft);
   border-left-color: var(--success);
@@ -2098,6 +2110,7 @@ button.back-link {
 
 .toast-close {
   background: transparent;
+  border: 0;
   color: var(--ink);
   font-size: 1rem;
   min-height: auto;
@@ -2105,6 +2118,7 @@ button.back-link {
 }
 
 .toast-close:hover {
+  background: var(--bg-soft);
   filter: none;
 }
 

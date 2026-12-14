@@ -7,6 +7,7 @@ const css = readFileSync(new URL("../static/app.css", import.meta.url), "utf8");
 const LIGHT_SELECTOR = ":root {";
 const DARK_SELECTOR = ':root[data-theme="dark"] {';
 const LAYOUT_PROPERTIES = new Set(["--replicas"]);
+const SHARED_TOKENS = new Set(["--primary", "--radius", "--radius-sm"]);
 
 function block(selector) {
   const start = css.indexOf(selector);
@@ -46,6 +47,14 @@ function luminance(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+function color(theme, spec) {
+  if (typeof spec === "string") return resolve(theme, spec);
+  const [over, percent, under] = spec;
+  const [a, b] = [rgb(resolve(theme, over)), rgb(resolve(theme, under))];
+  const hex = a.map((c, i) => Math.round((c * percent + b[i] * (100 - percent)) * 2.55).toString(16).padStart(2, "0"));
+  return `#${hex.join("")}`;
+}
+
 function contrast(a, b) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
@@ -66,7 +75,14 @@ const STATES = [
   ["--accent-strong", "--warn-soft"],
   ["--accent-strong", "--danger-soft"],
 ];
+const STRIPED_ROW = ["--bg-soft", 55, "--panel"];
+const ROWS = ["--ink", "--muted", "--accent-strong"].flatMap((fg) => [
+  [fg, STRIPED_ROW, 4.5],
+  [fg, "--accent-soft", 4.5],
+]);
 const PAIRS = [
+  ...ROWS,
+  ["--ink", "--bg-soft", 4.5],
   ...TEXT.flatMap((fg) => [[fg, "--bg", 4.5], [fg, "--panel", 4.5], [fg, "--panel-raised", 4.5]]),
   ...STATES.map(([fg, bg]) => [fg, bg, 4.5]),
   ["--on-accent", "--accent", 4.5],
@@ -83,20 +99,20 @@ test("contraste AA de la paleta en claro y oscuro", () => {
   const failures = [];
   for (const [themeName, theme] of Object.entries(themes)) {
     for (const [fg, bg, min] of PAIRS) {
-      const ratio = contrast(resolve(theme, fg), resolve(theme, bg));
-      if (process.env.PALETTE_REPORT) console.log(`${themeName}\t${fg} / ${bg}\t${ratio.toFixed(2)}\t(${min})`);
-      if (ratio < min) failures.push(`${themeName}: ${fg} sobre ${bg} = ${ratio.toFixed(2)} < ${min}`);
+      const ratio = contrast(color(theme, fg), color(theme, bg));
+      const name = typeof bg === "string" ? bg : bg.join(" ");
+      if (process.env.PALETTE_REPORT) console.log(`${themeName}\t${fg} / ${name}\t${ratio.toFixed(2)}\t(${min})`);
+      if (ratio < min) failures.push(`${themeName}: ${fg} sobre ${name} = ${ratio.toFixed(2)} < ${min}`);
     }
   }
   assert.deepEqual(failures, []);
 });
 
-test("los dos temas definen los mismos tokens de color nuevos", () => {
+test("el tema oscuro redefine todo token del claro salvo los compartidos", () => {
   const dark = tokens(darkBlock.body);
-  for (const name of ["--info", "--info-soft", "--accent-2", "--accent-2-strong", "--accent-2-soft", "--success-soft", "--warn-soft", "--danger-soft"]) {
-    assert.ok(light[name], `claro: falta ${name}`);
-    assert.ok(dark[name], `oscuro: falta ${name}`);
-  }
+  const missing = Object.keys(light).filter((name) => !SHARED_TOKENS.has(name) && !(name in dark));
+  const extra = Object.keys(dark).filter((name) => !(name in light));
+  assert.deepEqual({ missing, extra }, { missing: [], extra: [] });
 });
 
 const NAMED_COLORS = `
