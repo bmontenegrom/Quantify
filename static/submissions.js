@@ -433,16 +433,17 @@ export async function saveReview(event, id, definition = null) {
 const uploadingAttachments = new Set();
 
 async function refreshSubmissionFiles(id, { recheck = false } = {}) {
+  const boxes = () => [...document.querySelectorAll(".submission-files-box")].filter((b) => b.dataset.submissionId === id);
+  boxes().forEach((b) => b.setAttribute("aria-busy", "true"));
   let canAttach = null;
   if (recheck) {
     try {
       canAttach = Boolean((await fetchJson(`/api/submissions/${encodeURIComponent(id)}`)).can_attach);
     } catch {
-      canAttach = false;
+      canAttach = null;
     }
   }
-  const boxes = [...document.querySelectorAll(".submission-files-box")].filter((b) => b.dataset.submissionId === id);
-  return Promise.all(boxes.map((b) => renderSubmissionFiles(b, { id, can_attach: canAttach ?? b.dataset.canAttach === "true" })));
+  return Promise.all(boxes().map((b) => renderSubmissionFiles(b, { id, can_attach: canAttach ?? b.dataset.canAttach === "true" })));
 }
 
 export async function renderSubmissionFiles(box, submission) {
@@ -453,6 +454,7 @@ export async function renderSubmissionFiles(box, submission) {
   box.dataset.filesRequest = request;
   box.dataset.submissionId = id;
   box.dataset.canAttach = String(Boolean(submission.can_attach));
+  box.setAttribute("aria-busy", "true");
   let files;
   try {
     files = await fetchJson(url);
@@ -460,9 +462,11 @@ export async function renderSubmissionFiles(box, submission) {
     if (box.dataset.filesRequest !== request || !box.isConnected) return;
     box.innerHTML = `<h4 class="measurement-section-title">Adjuntos</h4><p class="submission-meta">No se pudieron cargar los adjuntos: ${escapeHtml(error.message)}</p>`;
     box.classList.remove("hidden");
+    box.removeAttribute("aria-busy");
     return;
   }
   if (box.dataset.filesRequest !== request || !box.isConnected) return;
+  box.removeAttribute("aria-busy");
   const canAttach = Boolean(submission.can_attach);
   const html = submissionFilesHtml(files, { canAttach, uploading: uploadingAttachments.has(id) });
   box.innerHTML = html;

@@ -54,6 +54,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos
   await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: "script.exe", mimeType: "application/octet-stream", buffer: Buffer.from("MZ") });
   await sPage.click(`${BOX} button[type="submit"]`);
   await sPage.waitForSelector('.toast[data-kind="error"]:has-text("tipo de archivo no permitido")');
+  await sPage.waitForSelector(`${BOX}:not([aria-busy])`);
 
   step("alumno: sube otro adjunto y lo borra");
   await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: "extra.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
