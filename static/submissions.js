@@ -4,9 +4,9 @@ import {
   submissionList, submissionWorkspace, submissionsTitle,
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
-import { fetchJson, postJson, errorText } from "./api.js";
-import { escapeHtml, canReview, formatDate, groupBy, subgroupLabel } from "./lib.js";
-import { showToast } from "./toast.js";
+import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
+import { escapeHtml, canReview, formatDate, groupBy, subgroupLabel, submissionFilesHtml } from "./lib.js";
+import { showToast, showError } from "./toast.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
 const filterSubgroupEl = () => document.querySelector("#submission-filter-subgroup");
@@ -428,6 +428,65 @@ export async function saveReview(event, id, definition = null) {
     renderAnalysis(detailBody, updated, true, definition);
   }
   await loadSubmissions();
+}
+
+const uploadingAttachments = new Set();
+
+export async function renderSubmissionFiles(box, submission) {
+  if (!box) return;
+  const id = submission.id;
+  const url = `/api/submissions/${encodeURIComponent(id)}/files`;
+  const request = String(Number(box.dataset.filesRequest ?? 0) + 1);
+  box.dataset.filesRequest = request;
+  let files;
+  try {
+    files = await fetchJson(url);
+  } catch (error) {
+    if (box.dataset.filesRequest !== request || !box.isConnected) return;
+    box.innerHTML = `<h4 class="measurement-section-title">Adjuntos</h4><p class="submission-meta">No se pudieron cargar los adjuntos: ${escapeHtml(error.message)}</p>`;
+    box.classList.remove("hidden");
+    return;
+  }
+  if (box.dataset.filesRequest !== request || !box.isConnected) return;
+  const canAttach = Boolean(submission.can_attach);
+  const html = submissionFilesHtml(files, { canAttach, uploading: uploadingAttachments.has(id) });
+  box.innerHTML = html;
+  box.classList.toggle("hidden", !html);
+  wireFileDownloads(box, showError);
+  const refresh = () => renderSubmissionFiles(box, submission);
+  box.querySelectorAll("[data-file-delete]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const name = files.find((f) => f.id === btn.dataset.fileDelete)?.original_name ?? "este adjunto";
+      if (!window.confirm(`¿Borrar ${name}? Esta acción no se puede deshacer.`)) return;
+      try {
+        await deleteJson(`${url}/${encodeURIComponent(btn.dataset.fileDelete)}`);
+        showToast("Adjunto borrado", "success");
+      } catch (error) {
+        showError(error);
+      }
+      await refresh();
+    });
+  });
+  box.querySelector(".submission-file-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (uploadingAttachments.has(id)) return;
+    const form = event.currentTarget;
+    if ((form.elements.file.files[0]?.size ?? 0) > 10 * 1024 * 1024) {
+      showError(new Error("el archivo supera los 10 MB"));
+      return;
+    }
+    uploadingAttachments.add(id);
+    form.querySelector('button[type="submit"]').disabled = true;
+    try {
+      const file = await postForm(url, new FormData(form));
+      showToast(`Adjunto subido: ${file.original_name}`, "success");
+    } catch (error) {
+      showError(error);
+    } finally {
+      uploadingAttachments.delete(id);
+    }
+    await refresh();
+  });
 }
 
 document.querySelector("#refresh-submissions")?.addEventListener("click", loadSubmissions);

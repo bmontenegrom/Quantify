@@ -903,3 +903,19 @@ export function practiceFilesHtml(files, { canDelete = false } = {}) {
     </li>`);
   return `<ul class="practice-files">${items.join("")}</ul>`;
 }
+
+export const MAX_SUBMISSION_FILES = 10;
+
+export function submissionFilesHtml(files, { canAttach = false, uploading = false } = {}) {
+  if (!canAttach && !files.length) return "";
+  const full = files.length >= MAX_SUBMISSION_FILES;
+  const count = canAttach ? ` <span class="submission-meta">${files.length} de ${MAX_SUBMISSION_FILES}</span>` : "";
+  const list = practiceFilesHtml(files, { canDelete: canAttach }) || `<p class="submission-meta">Todavía no hay adjuntos.</p>`;
+  const form = !canAttach ? "" : full
+    ? `<p class="submission-meta">La entrega ya tiene ${MAX_SUBMISSION_FILES} adjuntos: borrá alguno para subir otro.</p>`
+    : `<form class="practice-file-form submission-file-form">
+        <input type="file" name="file" accept="${FILE_ACCEPT}" required aria-label="Archivo adjunto" />
+        <button type="submit"${uploading ? " disabled" : ""}>Subir</button>
+      </form>`;
+  return `<h4 class="measurement-section-title">Adjuntos${count}</h4>${list}${form}`;
+}

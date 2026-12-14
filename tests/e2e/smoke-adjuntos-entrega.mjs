@@ -1,0 +1,96 @@
+import { STUDENT, TEACHER, assert, cancelDemoSubmission, step, withE2E } from "./lib.mjs";
+
+const PRACTICE = "p3-relajacion";
+const NAME = "informe-p3.pdf";
+const CONTENT = "%PDF-1.4\n% informe de prueba\n%%EOF\n";
+const BOX = "#submission-detail-body .submission-files-box";
+
+await withE2E({ port: process.env.E2E_PORT ?? "8217", dbName: "quantify-adjuntos-entrega.db" }, async ({ login }) => {
+  step("alumno: entrega P3");
+  const { page: sPage } = await login(STUDENT, "estudiante");
+  sPage.on("dialog", (dialog) => dialog.accept());
+  await cancelDemoSubmission(sPage, PRACTICE);
+  await sPage.click('#practice-nav-children .nav-child:has-text("Relajacion Exponencial")');
+  await sPage.waitForSelector(".series-table", { state: "attached" });
+  await sPage.selectOption("#subgroup-select", "1");
+  const idBySym = await sPage.evaluate(async (id) => {
+    const def = await (await fetch(`/api/practices/${id}/definition`)).json();
+    return Object.fromEntries(def.quantities.map((q) => [q.symbol, q.id]));
+  }, PRACTICE);
+  const tabs = sPage.locator("#practice-part-tabs .part-tab");
+  await tabs.nth(1).waitFor();
+  await tabs.nth(0).click();
+  for (const [sym, val] of Object.entries({ R: 9980, C: 4.71e-5, T_oc: 0.5, tmedio: 0.33 })) {
+    await sPage.locator(`.measurement-row[data-quantity-id="${idBySym[sym]}"] .measure-value`).first().fill(String(val));
+  }
+  const rint = sPage.locator(`.measurement-row--given[data-quantity-id="${idBySym.Rint}"]`);
+  await rint.locator(".measure-given-value").fill("50");
+  await rint.locator(".measure-given-u").fill("1");
+  await tabs.nth(1).click();
+  const rows = sPage.locator(".series-table tbody .series-row");
+  const points = [{ f: 50, a: 4, b: 1.21 }, { f: 100, a: 4, b: 2.113 }, { f: 200, a: 4, b: 3.136 }];
+  for (let i = 0; i < points.length; i++) {
+    for (const [sym, val] of Object.entries(points[i])) {
+      await rows.nth(i).locator(`.series-value[data-quantity-id="${idBySym[sym]}"]`).fill(String(val));
+    }
+  }
+  const [response] = await Promise.all([
+    sPage.waitForResponse((r) => r.url().endsWith("/api/submissions/form") && r.request().method() === "POST"),
+    sPage.click("#submit-button"),
+  ]);
+  const { id: submissionId } = await response.json();
+  await sPage.waitForSelector('#submit-status:has-text("Entrega guardada")', { timeout: 15_000 });
+
+  step("alumno: abre la entrega y adjunta un PDF chico");
+  await sPage.click('.tab.student-only[data-view="submissions"]');
+  await sPage.click(`.submission-item[data-id="${submissionId}"]`);
+  await sPage.waitForSelector(`${BOX}:has-text("0 de 10")`);
+  await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: NAME, mimeType: "application/pdf", buffer: Buffer.from(CONTENT) });
+  await sPage.click(`${BOX} button[type="submit"]`);
+  await sPage.waitForSelector(`${BOX} a:has-text("${NAME}")`);
+  await sPage.waitForSelector(`${BOX}:has-text("1 de 10")`);
+
+  step("alumno: un archivo no permitido muestra el mensaje del servidor");
+  await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: "script.exe", mimeType: "application/octet-stream", buffer: Buffer.from("MZ") });
+  await sPage.click(`${BOX} button[type="submit"]`);
+  await sPage.waitForSelector('.toast[data-kind="error"]:has-text("tipo de archivo no permitido")');
+
+  step("alumno: sube otro adjunto y lo borra");
+  await sPage.setInputFiles(`${BOX} input[name="file"]`, { name: "extra.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await sPage.click(`${BOX} button[type="submit"]`);
+  await sPage.waitForSelector(`${BOX}:has-text("2 de 10")`);
+  await sPage.click(`${BOX} li:has-text("extra.txt") [data-file-delete]`);
+  await sPage.waitForSelector(`${BOX}:has-text("1 de 10")`);
+  assert((await sPage.locator(`${BOX} a:has-text("extra.txt")`).count()) === 0, "el adjunto borrado no debía seguir en la lista");
+
+  step("docente: ve el adjunto en la revisión, solo para descargar, y lo descarga");
+  const { page: tPage } = await login(TEACHER, "docente");
+  await tPage.click('.tab.teacher-only[data-view="submissions"]');
+  await tPage.click(`.submission-item[data-id="${submissionId}"]`);
+  await tPage.waitForSelector(".review-form");
+  const link = `${BOX} a:has-text("${NAME}")`;
+  await tPage.waitForSelector(link);
+  assert((await tPage.locator(`${BOX} form, ${BOX} [data-file-delete]`).count()) === 0, "el docente no debía ver subir ni borrar");
+  const [download] = await Promise.all([tPage.waitForEvent("download"), tPage.click(link)]);
+  assert(download.suggestedFilename() === NAME, `el nombre descargado debía ser ${NAME} (vi ${download.suggestedFilename()})`);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  assert(Buffer.concat(chunks).toString() === CONTENT, "el contenido descargado no coincide");
+
+  step("docente: revisa la entrega");
+  await tPage.selectOption('.review-form [name="status"]', "aprobada");
+  await Promise.all([
+    tPage.waitForResponse((r) => /\/review$/.test(r.url()) && r.request().method() === "POST"),
+    tPage.click('.review-form button[type="submit"]'),
+  ]);
+
+  step("alumno: ya no ve subir ni borrar, pero sigue descargando");
+  await sPage.reload();
+  await sPage.waitForSelector("#app-shell:not(.hidden)");
+  await sPage.click('.tab.student-only[data-view="submissions"]');
+  await sPage.click(`.submission-item[data-id="${submissionId}"]`);
+  await sPage.waitForSelector(`${BOX} a:has-text("${NAME}")`);
+  assert((await sPage.locator(`${BOX} form, ${BOX} [data-file-delete]`).count()) === 0, "con la entrega revisada no debía verse subir ni borrar");
+  const [again] = await Promise.all([sPage.waitForEvent("download"), sPage.click(`${BOX} a:has-text("${NAME}")`)]);
+  assert(again.suggestedFilename() === NAME, "el alumno debía poder descargar su adjunto después de la revisión");
+});

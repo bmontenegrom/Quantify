@@ -64,6 +64,7 @@ import {
   formulaHelpHtml,
   fileSizeText,
   practiceFilesHtml,
+  submissionFilesHtml,
 } from "../static/lib.js";
 
 function academicFixture() {
@@ -1353,4 +1354,24 @@ test("practiceFilesHtml lista guías con descarga y, si corresponde, borrar", ()
   assert.match(html, /2 KB/);
   assert.doesNotMatch(html, /data-file-delete/);
   assert.match(practiceFilesHtml(files, { canDelete: true }), /data-file-delete="a b"/);
+});
+
+test("submissionFilesHtml: subir y borrar solo con can_attach, nada vacío sin él", () => {
+  const files = [{ id: "f1", original_name: "informe.pdf", size: 2048 }];
+  assert.equal(submissionFilesHtml([]), "");
+  const readOnly = submissionFilesHtml(files);
+  assert.match(readOnly, /informe\.pdf/);
+  assert.doesNotMatch(readOnly, /data-file-delete|<form|de 10/);
+  const empty = submissionFilesHtml([], { canAttach: true });
+  assert.match(empty, /0 de 10/);
+  assert.match(empty, /Todavía no hay adjuntos/);
+  assert.match(empty, /<input type="file" name="file" accept="\.pdf,/);
+  const editable = submissionFilesHtml(files, { canAttach: true });
+  assert.match(editable, /1 de 10/);
+  assert.match(editable, /data-file-delete="f1"/);
+  assert.match(submissionFilesHtml(files, { canAttach: true, uploading: true }), /<button type="submit" disabled>/);
+  const full = submissionFilesHtml(Array.from({ length: 10 }, (_, i) => ({ ...files[0], id: `f${i}` })), { canAttach: true });
+  assert.match(full, /10 de 10/);
+  assert.doesNotMatch(full, /<form/);
+  assert.match(full, /borrá alguno/);
 });
