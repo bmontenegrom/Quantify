@@ -992,8 +992,26 @@ function tableHtml(t, items, { columns, fields, row, noun: [one, many], empty })
 
 export function mountTable(box, tables, key, items, options) {
   const t = (tables[key] ??= { query: "", sortKey: null, sortDir: "asc", page: 1 });
+  const detailFields = (row) => [...row.querySelectorAll("input[name], select[name], textarea[name]")];
+  const detailKey = (row) => detailFields(row).filter((f) => f.type === "hidden").map((f) => `${f.name}=${f.value}`).join("&");
+  const typed = (field) => field.type !== "hidden" && field.type !== "file";
   const draw = (...focusSelectors) => {
+    const drafts = new Map(
+      [...box.querySelectorAll(".directory-detail-row")].map((row) => [
+        detailKey(row),
+        detailFields(row).filter(typed).map((f) => [f.name, f.type === "checkbox" || f.type === "radio" ? f.checked : f.value]),
+      ]),
+    );
     box.innerHTML = tableHtml(t, items, options);
+    box.querySelectorAll(".directory-detail-row").forEach((row) => {
+      const fields = detailFields(row).filter(typed);
+      (drafts.get(detailKey(row)) ?? []).forEach(([name, value], i) => {
+        const field = fields[i];
+        if (field?.name !== name) return;
+        if (typeof value === "boolean") field.checked = value;
+        else field.value = value;
+      });
+    });
     const input = box.querySelector("[data-table-search]");
     if (input) {
       if (t.focused) {
