@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/bmontenegrom/Quantify/compare/v1.0.0...v1.1.0) (2026-12-15)
+
+
+### Funcionalidades
+
+* **archivos:** adjuntos de la entrega ([#218](https://github.com/bmontenegrom/Quantify/issues/218)) ([90fee96](https://github.com/bmontenegrom/Quantify/commit/90fee96af331726a32c114759890c5050b745107))
+* **archivos:** archivos de la práctica ([#217](https://github.com/bmontenegrom/Quantify/issues/217)) ([134f458](https://github.com/bmontenegrom/Quantify/commit/134f458272440be271e134e704c64ded493cf08e))
+
 ## [1.0.0](https://github.com/bmontenegrom/Quantify/compare/v0.9.1...v1.0.0) (2026-12-12)
 
 
