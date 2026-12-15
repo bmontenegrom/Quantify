@@ -615,6 +615,43 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+.table-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 10px 0;
+}
+
+.table-toolbar input[type="search"] {
+  flex: 0 1 280px;
+}
+
+.table-pager {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.data-table th .table-sort {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: 4px;
+  min-height: 0;
+  padding: 0;
+}
+
+.data-table th .table-sort:hover,
+.data-table th[aria-sort="ascending"] .table-sort,
+.data-table th[aria-sort="descending"] .table-sort {
+  color: var(--ink);
+}
+
 .grade-input {
   min-height: 34px;
   width: 86px;

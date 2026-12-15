@@ -4,7 +4,7 @@ import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
-import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile } from "./lib.js";
+import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, mountTable } from "./lib.js";
 import { selectView } from "./navigation.js";
 
 const managedCourses = () => {
@@ -123,7 +123,7 @@ export function renderInstrumentsPage() {
 function renderInstrumentDirectory() {
   if (!instrumentCatalog || !state.academic) return;
 
-  const rows = state.instruments.map((item) => `
+  const row = (item) => `
     <tr>
       <td class="directory-primary">
         <strong>${escapeHtml(item.name)}</strong>
@@ -137,7 +137,7 @@ function renderInstrumentDirectory() {
         <button type="button" class="btn-danger open-only" data-instrument-delete data-instrument-id="${escapeHtml(item.id)}">Eliminar</button>
       </td>
     </tr>
-  `);
+  `;
 
   const courseId = state.instrumentCourseId ?? "";
   const exportImportBar = `
@@ -168,31 +168,28 @@ function renderInstrumentDirectory() {
     </div>
   `;
 
-  instrumentCatalog.innerHTML = exportImportBar + (rows.length
-    ? `
-      <div class="data-table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Nombre</th>
-              <th>Tipo</th>
-              <th>Magnitud</th>
-              <th>Unidad</th>
-              <th>Escalas</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>${rows.join("")}</tbody>
-        </table>
-      </div>
-    `
-    : `<p class="submission-meta">No hay instrumentos para este curso.</p>`);
-
-  instrumentCatalog.querySelectorAll("[data-instrument-open]").forEach((btn) => {
-    btn.addEventListener("click", () => openInstrumentWorkspace(btn.dataset.instrumentId));
-  });
-  instrumentCatalog.querySelectorAll("[data-instrument-delete]").forEach((btn) => {
-    btn.addEventListener("click", () => deleteInstrument(btn.dataset.instrumentId));
+  instrumentCatalog.innerHTML = `${exportImportBar}<div data-table-box></div>`;
+  mountTable(instrumentCatalog.querySelector("[data-table-box]"), state.tables, "instruments", state.instruments, {
+    columns: [
+      { label: "Nombre", sort: (i) => i.name },
+      { label: "Tipo", sort: (i) => i.kind },
+      { label: "Magnitud", sort: (i) => i.quantity },
+      { label: "Unidad", sort: (i) => i.unit },
+      { label: "Escalas", sort: (i) => i.scales.length },
+      { label: "Acciones" },
+    ],
+    fields: (i) => [i.name, i.quantity, i.unit],
+    row,
+    noun: ["instrumento", "instrumentos"],
+    empty: "No hay instrumentos para este curso.",
+    wire: (box) => {
+      box.querySelectorAll("[data-instrument-open]").forEach((btn) => {
+        btn.addEventListener("click", () => openInstrumentWorkspace(btn.dataset.instrumentId));
+      });
+      box.querySelectorAll("[data-instrument-delete]").forEach((btn) => {
+        btn.addEventListener("click", () => deleteInstrument(btn.dataset.instrumentId));
+      });
+    },
   });
   instrumentCatalog.querySelector("#new-instrument-form")?.addEventListener("submit", saveNewInstrument);
   instrumentCatalog.querySelector("#instrument-export-btn")?.addEventListener("click", exportInstruments);

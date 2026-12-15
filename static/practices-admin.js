@@ -29,6 +29,7 @@ import {
   hasCompatibilityTest,
   FILE_ACCEPT,
   practiceFilesHtml,
+  mountTable,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -840,7 +841,7 @@ function renderPracticeDirectory() {
   const editable = new Set(editableInstitutes().map((i) => i.id));
   const canEdit = (p) => state.user?.role === "admin" || editable.has(p.institute_id);
 
-  const rows = state.practices.map((p) => `
+  const row = (p) => `
     <tr>
       <td class="directory-primary"><strong>${escapeHtml(p.name)}</strong>${instituteName(p.institute_id)}</td>
       <td>${practiceStatusChip(p.status)}</td>
@@ -855,7 +856,7 @@ function renderPracticeDirectory() {
         }
       </td>
     </tr>
-  `);
+  `;
 
   const libraryOpen = practiceCatalog.querySelector('details[open][data-add-panel="template"]') !== null;
   practiceCatalog.innerHTML = `
@@ -870,36 +871,35 @@ function renderPracticeDirectory() {
       <p class="submission-meta">Crea un borrador con la definición de una práctica de la biblioteca, para adaptarla.</p>
       <div id="practice-library"><p class="submission-meta">Cargando plantillas…</p></div>
     </details>
-    ${
-      rows.length
-        ? `
-      <div class="data-table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Práctica</th>
-              <th>Estado</th>
-              <th>Tipo de análisis</th>
-              <th>Descripción</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>${rows.join("")}</tbody>
-        </table>
-      </div>`
-        : `<p class="submission-meta">No hay prácticas definidas.</p>`
-    }
+    <div data-table-box></div>
   `;
+
+  const institutes = new Map((state.academic?.institutes ?? []).map((i) => [i.id, i.name]));
+  mountTable(practiceCatalog.querySelector("[data-table-box]"), state.tables, "practices", state.practices, {
+    columns: [
+      { label: "Práctica", sort: (p) => p.name },
+      { label: "Estado", sort: (p) => STATUS_LABELS[p.status] ?? p.status },
+      { label: "Tipo de análisis", sort: (p) => analysisKindLabel(p.analysis_kind) },
+      { label: "Descripción" },
+      { label: "Acciones" },
+    ],
+    fields: (p) => [p.name, p.description, institutes.get(p.institute_id)],
+    row,
+    noun: ["práctica", "prácticas"],
+    empty: "No hay prácticas definidas.",
+    wire: (box) => {
+      box.querySelectorAll("[data-practice-open]").forEach((btn) => {
+        btn.addEventListener("click", () => openPracticeWorkspace(btn.dataset.practiceId));
+      });
+      box.querySelectorAll("[data-practice-duplicate]").forEach((btn) => {
+        btn.addEventListener("click", () => duplicatePractice(btn.dataset.practiceId));
+      });
+    },
+  });
 
   practiceCatalog.querySelector("#new-practice-form")?.addEventListener("submit", createPractice);
   practiceCatalog.querySelector("#practice-institute")?.addEventListener("change", (e) => {
     state.practiceInstituteId = e.target.value;
-  });
-  practiceCatalog.querySelectorAll("[data-practice-open]").forEach((btn) => {
-    btn.addEventListener("click", () => openPracticeWorkspace(btn.dataset.practiceId));
-  });
-  practiceCatalog.querySelectorAll("[data-practice-duplicate]").forEach((btn) => {
-    btn.addEventListener("click", () => duplicatePractice(btn.dataset.practiceId));
   });
   practiceCatalog.querySelector('[data-add-panel="template"]')?.addEventListener("toggle", (e) => {
     if (e.target.open) renderLibrary().catch(showError);

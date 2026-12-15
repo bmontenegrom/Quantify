@@ -48,6 +48,7 @@ export const state = {
   editPrefill: null,
   invitations: [],
   submissionFilters: { groupId: "", subgroupNumber: "" },
+  tables: {},
 };
 
 export function courseResultFormat(courseId) {
