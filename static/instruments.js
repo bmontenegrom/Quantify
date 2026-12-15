@@ -333,11 +333,12 @@ async function saveNewInstrument(event) {
   const status = instrumentCatalog.querySelector("#new-instrument-status");
   try {
     if (status) status.textContent = "";
-    const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
-    await postJson("/api/instruments", payload);
-    event.currentTarget.reset();
-    event.currentTarget.querySelector('[name="course_id"]').value = state.instrumentCourseId ?? "";
-    resetTableSearch(state.tables, `instruments:${state.instrumentCourseId ?? ""}`);
+    const form = event.currentTarget;
+    const payload = Object.fromEntries(new FormData(form).entries());
+    const created = await postJson("/api/instruments", payload);
+    form.reset();
+    form.querySelector('[name="course_id"]').value = state.instrumentCourseId ?? "";
+    resetTableSearch(state.tables, `instruments:${state.instrumentCourseId ?? ""}`, created.id);
     await loadInstruments();
     renderInstrumentsPage();
     withInstrumentStatus("Instrumento creado");

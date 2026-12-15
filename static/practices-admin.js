@@ -981,7 +981,7 @@ async function createAndOpen(request, done, { guided = false } = {}) {
     notify(error.message, "error");
     return;
   }
-  resetTableSearch(state.tables, "practices");
+  resetTableSearch(state.tables, "practices", created.id);
   try {
     await refreshPractices();
   } catch (error) {

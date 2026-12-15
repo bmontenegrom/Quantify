@@ -1031,13 +1031,15 @@ function tableToolbar(t, many) {
   return bar;
 }
 
-export function resetTableSearch(tables, key) {
+export function resetTableSearch(tables, key, newId = null) {
   const t = tables[key];
   if (!t) return;
   t.query = "";
   t.page = 1;
+  t.showId = newId;
   const input = t.bar?.querySelector("[data-table-search]");
   if (input) input.value = "";
+  t.draw?.(false);
 }
 
 export function mountTable(box, tables, key, items, options) {
@@ -1059,7 +1061,17 @@ export function mountTable(box, tables, key, items, options) {
   else if (document.activeElement !== input) t.focused = false;
 
   const paint = (...focusSelectors) => {
-    const view = tableView(items, { ...t, fields, sortKey: columns.find((c) => c.sort && c.label === t.sortKey)?.sort });
+    const sortKey = columns.find((c) => c.sort && c.label === t.sortKey)?.sort;
+    if (t.showId != null) {
+      const idOf = options.id ?? ((item) => item.id);
+      const all = tableView(items, { ...t, fields, sortKey, page: 1, pageSize: items.length }).items;
+      const index = all.findIndex((item) => idOf(item) === t.showId);
+      if (index >= 0) {
+        t.page = Math.floor(index / TABLE_PAGE_SIZE) + 1;
+        t.showId = null;
+      }
+    }
+    const view = tableView(items, { ...t, fields, sortKey });
     t.page = view.page;
     t.bar.querySelector("[data-table-count]").textContent = view.total === items.length
       ? `${items.length} ${items.length === 1 ? one : many}`
@@ -1086,8 +1098,9 @@ export function mountTable(box, tables, key, items, options) {
     options.wire?.(body);
   };
   t.draw = (ownRedraw, ...focusSelectors) => {
-    if (ownRedraw) keepDetailDrafts(body, () => paint(...focusSelectors));
-    else paint(...focusSelectors);
+    if (!ownRedraw) return paint(...focusSelectors);
+    t.showId = null;
+    keepDetailDrafts(body, () => paint(...focusSelectors));
   };
   t.draw(false);
 }

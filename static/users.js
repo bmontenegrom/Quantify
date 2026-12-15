@@ -64,6 +64,7 @@ export function renderUsers() {
     ],
     fields: (u) => [u.user.display_name, u.user.email, u.user.role, ...u.courses.map((c) => c.name), ...u.groups.map((g) => g.name)],
     row,
+    id: (u) => u.user.id,
     noun: ["usuario", "usuarios"],
     empty: "No hay usuarios cargados.",
     wire: (box) => {
@@ -116,8 +117,10 @@ export async function saveUserReset(event) {
     state.userActionStatus = "";
     await postJson(`/api/users/${payload.id}/password`, { password: payload.password });
     await refreshAcademic("Contrasena reseteada");
-    state.editingUserId = null;
-    renderUsers();
+    if (state.editingUserId === payload.id) {
+      state.editingUserId = null;
+      renderUsers();
+    }
   } catch (error) {
     state.userActionStatus = error.message;
     renderUsers();
@@ -127,9 +130,9 @@ export async function saveUserReset(event) {
 userForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   await withAdminError(async () => {
-    await postJson("/api/users", Object.fromEntries(new FormData(userForm).entries()));
+    const created = await postJson("/api/users", Object.fromEntries(new FormData(userForm).entries()));
     userForm.reset();
-    resetTableSearch(state.tables, "users");
+    resetTableSearch(state.tables, "users", created.id);
     await refreshAcademic("Usuario creado");
   });
 });
