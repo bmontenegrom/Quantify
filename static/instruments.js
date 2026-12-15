@@ -346,7 +346,7 @@ async function saveNewInstrument(event) {
       withInstrumentStatus(`Instrumento creado, pero no se pudo actualizar la lista: ${error.message}`);
       return;
     }
-    resetTableSearch(state.tables, table, created.id, query);
+    if (table === `instruments:${state.instrumentCourseId ?? ""}`) resetTableSearch(state.tables, table, created.id, query);
     renderInstrumentsPage();
     withInstrumentStatus("Instrumento creado");
   } catch (error) {
@@ -478,7 +478,7 @@ async function importInstruments(event) {
       withInstrumentStatus(`Instrumentos importados, pero no se pudo actualizar la lista: ${error.message}`);
       return;
     }
-    resetTableSearch(state.tables, table, null, query);
+    if (table === `instruments:${state.instrumentCourseId ?? ""}`) resetTableSearch(state.tables, table, null, query);
     renderInstrumentsPage();
     withInstrumentStatus(`${catalog.instruments?.length ?? 0} instrumentos importados`);
   } catch (error) {

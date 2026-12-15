@@ -34,7 +34,6 @@ export function renderSubmissionsPage() {
   renderSubmissionList();
 }
 
-// El buscador vive fijo en index.html: redibujar la lista no lo toca, así que no pierde foco ni texto.
 function wireSubmissionSearch(teacher) {
   const input = searchEl();
   if (!input) return;
@@ -58,7 +57,6 @@ function searched(items) {
   return tableView(items, { query, fields: searchFields, pageSize: items.length || 1 }).items;
 }
 
-// ponytail: la lista no trae los nombres de los demás integrantes; buscarlos pide sumarlos al payload.
 const searchFields = (s) => [
   s.student_name, s.practice_name, s.course, s.group_name,
   s.subgroup_number != null ? `Subgrupo ${s.subgroup_number}` : "", s.subgroup_name,

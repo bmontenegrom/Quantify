@@ -114,6 +114,9 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   de compatibilidad del resultado de la app y del cargado por el alumno. El alumno la ve si el
   docente activa «Mostrar al alumno» y habilita los resultados de su entrega.
 - Notas por curso: preguntas, informes y parciales, con normalización a un total.
+- Tablas de usuarios, estudiantes, grupos, instrumentos y prácticas con búsqueda (sin distinguir
+  mayúsculas ni tildes), orden por columna y paginación de a 25; la lista de entregas se busca por
+  alumno, grupo, subgrupo, curso o práctica, junto con los filtros.
 
 ## Stack
 

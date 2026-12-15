@@ -1022,7 +1022,6 @@ function tableToolbar(t, many) {
   input.addEventListener("focus", () => {
     t.focused = true;
   });
-  // Un re-render desde afuera saca el buscador del DOM (blur) y mountTable lo vuelve a montar y enfocar en el mismo tick.
   input.addEventListener("blur", () => {
     queueMicrotask(() => {
       if (document.activeElement !== input) t.focused = false;

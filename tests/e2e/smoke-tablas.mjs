@@ -70,7 +70,6 @@ await withE2E({ port: PORT, dbName: "quantify-tablas.db" }, async ({ login }) =>
   await tPage.selectOption("#submission-filter-group", "");
 
   step("docente: busca por quien entregó y la tarjeta del subgrupo muestra su nombre");
-  // La siembra no trae entregas con subgrupo: se suma una a la lista del cliente (el servidor no participa de la búsqueda).
   const withSubgroup = await tPage.evaluate(async () => {
     const { state } = await import("/state.js");
     const { renderSubmissionList } = await import("/submissions.js");
