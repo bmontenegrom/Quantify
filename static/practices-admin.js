@@ -31,6 +31,7 @@ import {
   practiceFilesHtml,
   mountTable,
   resetTableSearch,
+  tableQuery,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -974,6 +975,7 @@ async function createAndOpen(request, done, { guided = false } = {}) {
   const stayed = () =>
     state.activePracticeId === startedOn && document.querySelector("#practices-view")?.classList.contains("active");
   const notify = (message, kind) => (stayed() ? withPracticeStatus(message) : showToast(message, kind));
+  const query = tableQuery(state.tables, "practices");
   let created;
   try {
     created = await request();
@@ -981,13 +983,13 @@ async function createAndOpen(request, done, { guided = false } = {}) {
     notify(error.message, "error");
     return;
   }
-  resetTableSearch(state.tables, "practices", created.id);
   try {
     await refreshPractices();
   } catch (error) {
     notify(`${done} («${created.name}»), pero no se pudo actualizar el catálogo: ${error.message}`, "error");
     return;
   }
+  resetTableSearch(state.tables, "practices", created.id, query);
   if (!stayed()) {
     showToast(`${done}: «${created.name}».`, "success");
     return;

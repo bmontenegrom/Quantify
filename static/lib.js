@@ -1031,9 +1031,13 @@ function tableToolbar(t, many) {
   return bar;
 }
 
-export function resetTableSearch(tables, key, newId = null) {
+export function tableQuery(tables, key) {
+  return tables[key]?.query ?? "";
+}
+
+export function resetTableSearch(tables, key, newId = null, queryBefore = "") {
   const t = tables[key];
-  if (!t) return;
+  if (!t || t.query !== queryBefore) return;
   t.query = "";
   t.page = 1;
   t.showId = newId;
@@ -1066,10 +1070,8 @@ export function mountTable(box, tables, key, items, options) {
       const idOf = options.id ?? ((item) => item.id);
       const all = tableView(items, { ...t, fields, sortKey, page: 1, pageSize: items.length }).items;
       const index = all.findIndex((item) => idOf(item) === t.showId);
-      if (index >= 0) {
-        t.page = Math.floor(index / TABLE_PAGE_SIZE) + 1;
-        t.showId = null;
-      }
+      if (index >= 0) t.page = Math.floor(index / TABLE_PAGE_SIZE) + 1;
+      t.showId = null;
     }
     const view = tableView(items, { ...t, fields, sortKey });
     t.page = view.page;

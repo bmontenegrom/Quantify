@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { userList, userStatus, userForm, adminStatus } from "./dom.js";
 import { postJson } from "./api.js";
-import { escapeHtml, format, studentCourses, studentGroups, studentTotals, mountTable, resetTableSearch } from "./lib.js";
+import { escapeHtml, format, studentCourses, studentGroups, studentTotals, mountTable, resetTableSearch, tableQuery } from "./lib.js";
 import { refreshAcademic, withAdminError } from "./academic.js";
 
 export function renderUsers() {
@@ -130,9 +130,10 @@ export async function saveUserReset(event) {
 userForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   await withAdminError(async () => {
+    const query = tableQuery(state.tables, "users");
     const created = await postJson("/api/users", Object.fromEntries(new FormData(userForm).entries()));
     userForm.reset();
-    resetTableSearch(state.tables, "users", created.id);
     await refreshAcademic("Usuario creado");
+    resetTableSearch(state.tables, "users", created.id, query);
   });
 });

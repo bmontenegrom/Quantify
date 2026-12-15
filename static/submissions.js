@@ -30,14 +30,17 @@ export function renderSubmissionsPage() {
     : "Tus entregas y el estado de correccion.";
   submissionsListTitle.textContent = teacher ? "Entregas por curso y grupo" : "Mis entregas";
   if (teacher) renderSubmissionFilters();
-  wireSubmissionSearch();
+  wireSubmissionSearch(teacher);
   renderSubmissionList();
 }
 
 // El buscador vive fijo en index.html: redibujar la lista no lo toca, así que no pierde foco ni texto.
-function wireSubmissionSearch() {
+function wireSubmissionSearch(teacher) {
   const input = searchEl();
-  if (!input || input.dataset.wired) return;
+  if (!input) return;
+  input.placeholder = teacher ? "Buscar alumno, grupo o práctica…" : "Buscar práctica…";
+  input.setAttribute("aria-label", teacher ? "Buscar entregas por alumno, grupo o práctica" : "Buscar entregas por práctica");
+  if (input.dataset.wired) return;
   input.dataset.wired = "1";
   input.value = state.submissionFilters.query;
   const search = () => {
@@ -52,8 +55,14 @@ function wireSubmissionSearch() {
 
 function searched(items) {
   const query = state.submissionFilters.query;
-  return tableView(items, { query, fields: (s) => [s.student_name, s.practice_name], pageSize: Infinity }).items;
+  return tableView(items, { query, fields: searchFields, pageSize: Infinity }).items;
 }
+
+// ponytail: la lista no trae los nombres de los demás integrantes; buscarlos pide sumarlos al payload.
+const searchFields = (s) => [
+  s.student_name, s.practice_name, s.group_name,
+  s.subgroup_number != null ? `Subgrupo ${s.subgroup_number}` : "", s.subgroup_name,
+];
 
 function noMatchesHtml() {
   return `<p class="submission-meta">Sin resultados para «${escapeHtml(state.submissionFilters.query.trim())}».</p>`;
@@ -222,12 +231,12 @@ function submissionItemHtml(item) {
     ? escapeHtml(item.practice_name)
     : `${escapeHtml(item.student_name)} — ${escapeHtml(item.practice_name)}`;
   const meta = item.subgroup_number != null
-    ? `${subgroupLabel(item.subgroup_number, item.subgroup_name)} · ${formatDate(item.submitted_at)}`
-    : formatDate(item.submitted_at);
+    ? `${subgroupLabel(item.subgroup_number, item.subgroup_name)} · Entregó ${escapeHtml(item.student_name)} · ${escapeHtml(formatDate(item.submitted_at))}`
+    : escapeHtml(formatDate(item.submitted_at));
   return `
     <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
       <strong>${label}</strong>
-      <div class="submission-meta">${escapeHtml(meta)}</div>
+      <div class="submission-meta">${meta}</div>
       <span class="status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
     </article>
   `;

@@ -4,7 +4,7 @@ import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
-import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, mountTable, resetTableSearch } from "./lib.js";
+import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, mountTable, resetTableSearch, tableQuery } from "./lib.js";
 import { selectView } from "./navigation.js";
 
 const managedCourses = () => {
@@ -335,12 +335,14 @@ async function saveNewInstrument(event) {
     if (status) status.textContent = "";
     const form = event.currentTarget;
     const payload = Object.fromEntries(new FormData(form).entries());
+    const table = `instruments:${state.instrumentCourseId ?? ""}`;
+    const query = tableQuery(state.tables, table);
     const created = await postJson("/api/instruments", payload);
     form.reset();
     form.querySelector('[name="course_id"]').value = state.instrumentCourseId ?? "";
-    resetTableSearch(state.tables, `instruments:${state.instrumentCourseId ?? ""}`, created.id);
     await loadInstruments();
     renderInstrumentsPage();
+    resetTableSearch(state.tables, table, created.id, query);
     withInstrumentStatus("Instrumento creado");
   } catch (error) {
     if (status) status.textContent = error.message;
@@ -452,15 +454,17 @@ async function importInstruments(event) {
   const importStatus = instrumentCatalog.querySelector("#instrument-import-status");
   try {
     if (importStatus) importStatus.textContent = "Importando...";
+    const table = `instruments:${state.instrumentCourseId ?? ""}`;
+    const query = tableQuery(state.tables, table);
     const catalog = await readJsonFile(file);
     await postJson("/api/instruments/import", {
       course_id: state.instrumentCourseId,
       instruments: catalog.instruments,
     });
     event.target.value = "";
-    resetTableSearch(state.tables, `instruments:${state.instrumentCourseId ?? ""}`);
     await loadInstruments();
     renderInstrumentsPage();
+    resetTableSearch(state.tables, table, null, query);
     withInstrumentStatus(`${catalog.instruments?.length ?? 0} instrumentos importados`);
   } catch (error) {
     if (importStatus) importStatus.textContent = error.message;

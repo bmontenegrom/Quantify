@@ -67,6 +67,24 @@ await withE2E({ port: PORT, dbName: "quantify-tablas.db" }, async ({ login }) =>
   assert((await sub.inputValue()) === fold(practice).toUpperCase(), "filtrar por grupo no debía borrar la búsqueda");
   const filtered = await tPage.locator("#submission-list .submission-item strong").allTextContents();
   assert(filtered.every((t) => fold(t).includes(fold(practice))), `el filtro de grupo debía respetar la búsqueda: ${JSON.stringify(filtered)}`);
+  await tPage.selectOption("#submission-filter-group", "");
+
+  step("docente: busca por quien entregó y la tarjeta del subgrupo muestra su nombre");
+  // La siembra no trae entregas con subgrupo: se suma una a la lista del cliente (el servidor no participa de la búsqueda).
+  const withSubgroup = await tPage.evaluate(async () => {
+    const { state } = await import("/state.js");
+    const { renderSubmissionList } = await import("/submissions.js");
+    const item = { ...state.submissions[0], id: "smoke-subgrupo", student_name: "Ramón Pérez", subgroup_number: 3, subgroup_name: null, member_count: 2 };
+    state.submissions.push(item);
+    renderSubmissionList();
+    return item;
+  });
+  await sub.fill(fold(withSubgroup.student_name));
+  const cards = await tPage.locator("#submission-list .submission-item").allTextContents();
+  assert(cards.length > 0 && cards.every((t) => t.includes(`Entregó ${withSubgroup.student_name}`)), `cada tarjeta debía mostrar quién entregó: ${JSON.stringify(cards)}`);
+  await sub.fill(`subgrupo ${withSubgroup.subgroup_number}`);
+  assert((await tPage.locator(`#submission-list .submission-item[data-id="${withSubgroup.id}"]`).count()) === 1, "debía encontrarla por número de subgrupo");
+
   await sub.fill("zzzz");
   await tPage.waitForSelector('#submission-list :text("Sin resultados")');
 });
