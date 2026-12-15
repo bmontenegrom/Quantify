@@ -5,11 +5,12 @@ import {
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
-import { escapeHtml, canReview, formatDate, groupBy, subgroupLabel, submissionFilesHtml } from "./lib.js";
+import { escapeHtml, canReview, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
 const filterSubgroupEl = () => document.querySelector("#submission-filter-subgroup");
+const searchEl = () => document.querySelector("#submission-search");
 
 export async function loadSubmissions() {
   state.submissions = await fetchJson("/api/submissions");
@@ -29,7 +30,33 @@ export function renderSubmissionsPage() {
     : "Tus entregas y el estado de correccion.";
   submissionsListTitle.textContent = teacher ? "Entregas por curso y grupo" : "Mis entregas";
   if (teacher) renderSubmissionFilters();
+  wireSubmissionSearch();
   renderSubmissionList();
+}
+
+// El buscador vive fijo en index.html: redibujar la lista no lo toca, así que no pierde foco ni texto.
+function wireSubmissionSearch() {
+  const input = searchEl();
+  if (!input || input.dataset.wired) return;
+  input.dataset.wired = "1";
+  input.value = state.submissionFilters.query;
+  const search = () => {
+    state.submissionFilters.query = input.value;
+    renderSubmissionList();
+  };
+  input.addEventListener("input", (event) => {
+    if (!event.isComposing) search();
+  });
+  input.addEventListener("compositionend", search);
+}
+
+function searched(items) {
+  const query = state.submissionFilters.query;
+  return tableView(items, { query, fields: (s) => [s.student_name, s.practice_name], pageSize: Infinity }).items;
+}
+
+function noMatchesHtml() {
+  return `<p class="submission-meta">Sin resultados para «${escapeHtml(state.submissionFilters.query.trim())}».</p>`;
 }
 
 function renderSubmissionFilters() {
@@ -113,11 +140,13 @@ function filteredSubmissions() {
   let items = state.submissions;
   if (groupId) items = items.filter((s) => s.group_id === groupId);
   if (subgroupNumber !== "") items = items.filter((s) => String(s.subgroup_number) === String(subgroupNumber));
-  return items;
+  return searched(items);
 }
 
 function renderStudentSubmissionRows() {
-  return state.submissions
+  const items = searched(state.submissions);
+  if (!items.length) return noMatchesHtml();
+  return items
     .map(
       (item) => `
         <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
@@ -135,6 +164,7 @@ function renderStudentSubmissionRows() {
 function renderTeacherSubmissionGroups() {
   const items = filteredSubmissions();
   if (items.length === 0) {
+    if (state.submissionFilters.query.trim()) return noMatchesHtml();
     return `<p class="submission-meta">No hay entregas para el filtro seleccionado.</p>`;
   }
 

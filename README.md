@@ -406,6 +406,11 @@ El docente o admin administra todo esto desde las pestañas **Cursos**, **Grupos
 contraseñas. El login es el email (único en la base, pensado para sumar notificaciones por correo
 más adelante). Cada usuario puede cambiar su propia contraseña desde la pestaña **Cuenta**.
 
+Las tablas de **Usuarios**, **Estudiantes**, **Grupos**, **Instrumentos** y el catálogo de
+**Prácticas** tienen buscador (sin distinguir mayúsculas ni tildes: «fisica» encuentra «Física»),
+orden al tocar el encabezado de una columna y páginas de 25 filas. En **Entregas** el buscador filtra
+por alumno o práctica y se combina con los filtros de grupo y subgrupo.
+
 ## Instrumentos
 
 La pestaña **Instrumentos** (docente/admin) administra el catálogo de instrumentos por curso y sus
