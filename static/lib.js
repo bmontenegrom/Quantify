@@ -1057,6 +1057,7 @@ export function mountTable(box, tables, key, items, options) {
   }
   t.bar ??= tableToolbar(t, many);
   const body = document.createElement("div");
+  body.className = "table-body";
   [...box.childNodes].forEach((node) => node !== t.bar && node.remove());
   if (t.bar.parentNode !== box) box.prepend(t.bar);
   box.append(body);

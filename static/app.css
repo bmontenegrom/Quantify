@@ -638,6 +638,11 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+[data-table-box],
+.table-body {
+  min-width: 0;
+}
+
 .table-toolbar {
   align-items: center;
   display: flex;
