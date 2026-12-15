@@ -382,10 +382,12 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     | `--accent-glow` | `rgba(15, 118, 110, 0.10)` | `rgba(45, 212, 191, 0.12)` | brillo del fondo |
 
     Cada tinta de estado contrasta con su superficie sin tinta `--on-*` aparte. `--line-strong`
-    pasa a `#7f8ea1` / `#71839a` (3:1 sobre `--panel`): oscurece a propósito el borde de botones,
+    pasa a `#7a899c` / `#71839a` (3:1 sobre `--panel` y `--bg-soft`): oscurece a propósito el borde de botones,
     pestañas y toasts, que ya la usaban, porque los componentes de UI piden 3:1; la usan también
     los bordes de `input`, `select` y `textarea`. `--muted` claro pasa a `#5f6b7e` para llegar a
-    4,5:1 sobre la fila resaltada de las tablas (`--accent-soft`). Fuera los fallbacks fijos de `var()`, `--border` → `--line`,
+    4,5:1 sobre la fila resaltada de las tablas (`--accent-soft`), y por lo mismo `--success` y `--warn`
+    claros pasan a `#147a3a` y `#985c06`. El placeholder ya no baja la opacidad, `.chip` lleva
+    borde `--accent-2` y la sombra del menú lateral angosto solo aparece con el menú abierto. Fuera los fallbacks fijos de `var()`, `--border` → `--line`,
     `--text-muted` → `--muted`, y la sombra del menú lateral usa `--shadow-md`. `--replicas` es
     un custom property de layout y queda. `tests/palette.test.js` parsea los dos temas (el oscuro
     hereda del claro y debe redefinir todo token salvo `--primary`, `--radius` y `--radius-sm`),
