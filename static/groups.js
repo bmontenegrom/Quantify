@@ -58,7 +58,7 @@ export function renderGroupDirectory() {
       { label: "Estudiantes" },
       { label: "Acciones" },
     ],
-    fields: (g) => [g.name, g.courseName, g.courseTerm],
+    fields: (g) => [g.name, g.courseName, g.courseTerm, renderGroupType(g.group_type), ...g.members.map((m) => m.display_name)],
     row,
     noun: ["grupo", "grupos"],
     empty: archivedCount ? "Todos los grupos son de cursos archivados." : "No hay grupos creados.",

@@ -952,20 +952,8 @@ export function tableView(items, { query = "", fields = () => [], sortKey = null
   return { items: rows.slice((current - 1) * pageSize, current * pageSize), total, page: current, pages };
 }
 
-function tableHtml(t, items, { columns, fields, row, noun: [one, many], empty }) {
-  if (!items.length) return `<p class="submission-meta">${escapeHtml(empty)}</p>`;
-  const view = tableView(items, { ...t, fields, sortKey: columns.find((c) => c.sort && c.label === t.sortKey)?.sort });
-  t.page = view.page;
-  const count = view.total === items.length
-    ? `${items.length} ${items.length === 1 ? one : many}`
-    : `${view.total} de ${items.length} ${many}`;
-  const pager = view.pages > 1
-    ? `<nav class="table-pager" aria-label="Páginas de ${escapeHtml(many)}">
-        <button type="button" data-table-page="-1"${view.page === 1 ? " disabled" : ""}>Anterior</button>
-        <span class="submission-meta">Página ${view.page} de ${view.pages}</span>
-        <button type="button" data-table-page="1"${view.page === view.pages ? " disabled" : ""}>Siguiente</button>
-      </nav>`
-    : "";
+function tableBodyHtml(t, view, { columns, row }) {
+  if (!view.total) return `<p class="submission-meta">Sin resultados para «${escapeHtml(t.query.trim())}».</p>`;
   const head = columns.map((c) => {
     if (!c.sort) return `<th>${escapeHtml(c.label)}</th>`;
     const active = c.label === t.sortKey;
@@ -973,95 +961,121 @@ function tableHtml(t, items, { columns, fields, row, noun: [one, many], empty })
     const arrow = active ? (t.sortDir === "desc" ? "▼" : "▲") : "";
     return `<th aria-sort="${dir}"><button type="button" class="table-sort" data-table-sort="${escapeHtml(c.label)}">${escapeHtml(c.label)}<span aria-hidden="true">${arrow}</span></button></th>`;
   }).join("");
-  const body = view.total
-    ? `<div class="data-table-wrap">
-        <table class="data-table">
-          <thead><tr>${head}</tr></thead>
-          <tbody>${view.items.map(row).join("")}</tbody>
-        </table>
-      </div>`
-    : `<p class="submission-meta">Sin resultados para «${escapeHtml(t.query.trim())}».</p>`;
-  return `
-    <div class="table-toolbar">
-      <input type="search" data-table-search placeholder="Buscar…" aria-label="Buscar ${escapeHtml(many)}" value="${escapeHtml(t.query)}" />
-      <span class="submission-meta" aria-live="polite">${count}</span>
-      ${pager}
-    </div>
-    ${body}`;
+  return `<div class="data-table-wrap">
+      <table class="data-table">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${view.items.map(row).join("")}</tbody>
+      </table>
+    </div>`;
+}
+
+function pagerHtml(view, many) {
+  if (view.pages < 2) return "";
+  return `<nav class="table-pager" aria-label="Páginas de ${escapeHtml(many)}">
+      <button type="button" data-table-page="-1"${view.page === 1 ? " disabled" : ""}>Anterior</button>
+      <span class="submission-meta">Página ${view.page} de ${view.pages}</span>
+      <button type="button" data-table-page="1"${view.page === view.pages ? " disabled" : ""}>Siguiente</button>
+    </nav>`;
+}
+
+const detailFields = (row) => [...row.querySelectorAll("input[name], select[name], textarea[name]")];
+const detailKey = (row) => detailFields(row).filter((f) => f.type === "hidden").map((f) => `${f.name}=${f.value}`).join("&");
+const typedField = (field) => field.type !== "hidden" && field.type !== "file";
+
+function keepDetailDrafts(container, redraw) {
+  const drafts = new Map(
+    [...container.querySelectorAll(".directory-detail-row")].map((row) => [
+      detailKey(row),
+      detailFields(row).filter(typedField).map((f) => [f.name, f.type === "checkbox" || f.type === "radio" ? f.checked : f.value]),
+    ]),
+  );
+  redraw();
+  container.querySelectorAll(".directory-detail-row").forEach((row) => {
+    const fields = detailFields(row).filter(typedField);
+    (drafts.get(detailKey(row)) ?? []).forEach(([name, value], i) => {
+      const field = fields[i];
+      if (field?.name !== name) return;
+      if (typeof value === "boolean") field.checked = value;
+      else field.value = value;
+    });
+  });
+}
+
+function tableToolbar(t, many) {
+  const bar = document.createElement("div");
+  bar.className = "table-toolbar";
+  bar.innerHTML = `
+    <input type="search" data-table-search placeholder="Buscar…" aria-label="Buscar ${escapeHtml(many)}" />
+    <span class="submission-meta" aria-live="polite" data-table-count></span>
+    <div data-table-pager></div>`;
+  const input = bar.querySelector("[data-table-search]");
+  input.value = t.query;
+  const search = () => {
+    t.query = input.value;
+    t.page = 1;
+    t.draw(true);
+  };
+  input.addEventListener("input", (event) => {
+    if (!event.isComposing) search();
+  });
+  input.addEventListener("compositionend", search);
+  input.addEventListener("focus", () => {
+    t.focused = true;
+  });
+  // Un re-render desde afuera saca el buscador del DOM (blur) y mountTable lo vuelve a montar y enfocar en el mismo tick.
+  input.addEventListener("blur", () => {
+    queueMicrotask(() => {
+      if (document.activeElement !== input) t.focused = false;
+    });
+  });
+  return bar;
 }
 
 export function mountTable(box, tables, key, items, options) {
   const t = (tables[key] ??= { query: "", sortKey: null, sortDir: "asc", page: 1 });
-  const detailFields = (row) => [...row.querySelectorAll("input[name], select[name], textarea[name]")];
-  const detailKey = (row) => detailFields(row).filter((f) => f.type === "hidden").map((f) => `${f.name}=${f.value}`).join("&");
-  const typed = (field) => field.type !== "hidden" && field.type !== "file";
-  const draw = (...focusSelectors) => {
-    const drafts = new Map(
-      [...box.querySelectorAll(".directory-detail-row")].map((row) => [
-        detailKey(row),
-        detailFields(row).filter(typed).map((f) => [f.name, f.type === "checkbox" || f.type === "radio" ? f.checked : f.value]),
-      ]),
-    );
-    box.innerHTML = tableHtml(t, items, options);
-    box.querySelectorAll(".directory-detail-row").forEach((row) => {
-      const fields = detailFields(row).filter(typed);
-      (drafts.get(detailKey(row)) ?? []).forEach(([name, value], i) => {
-        const field = fields[i];
-        if (field?.name !== name) return;
-        if (typeof value === "boolean") field.checked = value;
-        else field.value = value;
-      });
-    });
-    const input = box.querySelector("[data-table-search]");
-    if (input) {
-      if (t.focused) {
-        input.focus();
-        const pos = Math.min(t.cursor ?? input.value.length, input.value.length);
-        input.setSelectionRange(pos, pos);
-      }
-      const remember = () => {
-        t.cursor = input.selectionStart;
-      };
-      input.addEventListener("keyup", remember);
-      input.addEventListener("click", remember);
-      input.addEventListener("focus", () => {
-        t.focused = true;
-      });
-      input.addEventListener("blur", (event) => {
-        if (event.relatedTarget) {
-          t.focused = false;
-          return;
-        }
-        // Al re-renderizar, el buscador viejo sale del DOM y el nuevo toma el foco en el mismo tick.
-        setTimeout(() => {
-          if (!box.contains(document.activeElement) || !document.activeElement.matches("[data-table-search]")) t.focused = false;
-        });
-      });
-      input.addEventListener("input", () => {
-        t.query = input.value;
-        t.cursor = input.selectionStart;
-        t.focused = true;
-        t.page = 1;
-        draw();
-      });
-    }
-    box.querySelectorAll("[data-table-sort]").forEach((button) => {
+  const { columns, fields, noun: [one, many], empty } = options;
+  if (!items.length) {
+    box.innerHTML = `<p class="submission-meta">${escapeHtml(empty)}</p>`;
+    return;
+  }
+  t.bar ??= tableToolbar(t, many);
+  const body = document.createElement("div");
+  [...box.childNodes].forEach((node) => node !== t.bar && node.remove());
+  if (t.bar.parentNode !== box) box.prepend(t.bar);
+  box.append(body);
+  const input = t.bar.querySelector("[data-table-search]");
+  if (t.focused && document.activeElement !== input) input.focus();
+
+  const paint = (...focusSelectors) => {
+    const view = tableView(items, { ...t, fields, sortKey: columns.find((c) => c.sort && c.label === t.sortKey)?.sort });
+    t.page = view.page;
+    t.bar.querySelector("[data-table-count]").textContent = view.total === items.length
+      ? `${items.length} ${items.length === 1 ? one : many}`
+      : `${view.total} de ${items.length} ${many}`;
+    const pager = t.bar.querySelector("[data-table-pager]");
+    pager.innerHTML = pagerHtml(view, many);
+    body.innerHTML = tableBodyHtml(t, view, options);
+    body.querySelectorAll("[data-table-sort]").forEach((button) => {
       button.addEventListener("click", () => {
         const label = button.dataset.tableSort;
         t.sortDir = t.sortKey === label && t.sortDir === "asc" ? "desc" : "asc";
         t.sortKey = label;
         t.page = 1;
-        draw(`[data-table-sort="${cssEscape(label)}"]`);
+        t.draw(true, `[data-table-sort="${cssEscape(label)}"]`);
       });
     });
-    box.querySelectorAll("[data-table-page]").forEach((button) => {
+    pager.querySelectorAll("[data-table-page]").forEach((button) => {
       button.addEventListener("click", () => {
         t.page += Number(button.dataset.tablePage);
-        draw(`[data-table-page="${button.dataset.tablePage}"]:not(:disabled)`, "[data-table-page]:not(:disabled)");
+        t.draw(true, `[data-table-page="${button.dataset.tablePage}"]:not(:disabled)`, "[data-table-page]:not(:disabled)");
       });
     });
     focusSelectors.map((selector) => box.querySelector(selector)).find(Boolean)?.focus();
-    options.wire?.(box);
+    options.wire?.(body);
   };
-  draw();
+  t.draw = (ownRedraw, ...focusSelectors) => {
+    if (ownRedraw) keepDetailDrafts(body, () => paint(...focusSelectors));
+    else paint(...focusSelectors);
+  };
+  t.draw(false);
 }

@@ -883,7 +883,7 @@ function renderPracticeDirectory() {
       { label: "Descripción" },
       { label: "Acciones" },
     ],
-    fields: (p) => [p.name, p.description, institutes.get(p.institute_id)],
+    fields: (p) => [p.name, STATUS_LABELS[p.status] ?? p.status, analysisKindLabel(p.analysis_kind), p.description, institutes.get(p.institute_id)],
     row,
     noun: ["práctica", "prácticas"],
     empty: "No hay prácticas definidas.",

@@ -62,7 +62,7 @@ export function renderUsers() {
       { label: "Puntos", sort: (u) => u.totals?.points },
       { label: "Acciones" },
     ],
-    fields: (u) => [u.user.display_name, u.user.email, u.user.role],
+    fields: (u) => [u.user.display_name, u.user.email, u.user.role, ...u.courses.map((c) => c.name), ...u.groups.map((g) => g.name)],
     row,
     noun: ["usuario", "usuarios"],
     empty: "No hay usuarios cargados.",
@@ -115,7 +115,8 @@ export async function saveUserReset(event) {
   try {
     state.userActionStatus = "";
     await postJson(`/api/users/${payload.id}/password`, { password: payload.password });
-    state.userActionStatus = "Contrasena reseteada";
+    state.userActionStatus = "";
+    state.editingUserId = null;
     await refreshAcademic("Contrasena reseteada");
   } catch (error) {
     state.userActionStatus = error.message;
