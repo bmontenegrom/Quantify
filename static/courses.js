@@ -54,7 +54,7 @@ function renderInstitute(institute, isAdmin) {
     (member) => `
       <tr>
         <td class="directory-primary"><strong>${escapeHtml(member.display_name)}</strong> <span class="submission-meta">${escapeHtml(member.email)}</span></td>
-        <td><span class="chip">${member.manager ? "Administra el instituto" : "Docente"}</span></td>
+        <td><span class="status-chip">${member.manager ? "Administra el instituto" : "Docente"}</span></td>
         <td class="directory-actions">
           ${isAdmin ? `<button type="button" data-institute-manager data-manager="${member.manager}" data-user-id="${escapeHtml(member.id)}">${member.manager ? "Quitar administración" : "Hacer administrador"}</button>` : ""}
           ${isAdmin || !member.manager ? `<button type="button" class="btn-danger" data-institute-remove data-user-id="${escapeHtml(member.id)}">Quitar</button>` : ""}
@@ -666,7 +666,7 @@ function renderCourseStaffPanel(course) {
     (member) => `
       <tr>
         <td class="directory-primary"><strong>${escapeHtml(member.display_name)}</strong> <span class="submission-meta">${escapeHtml(member.email)}</span></td>
-        <td><span class="chip">${member.manager ? "Administra el curso" : "Docente"}</span></td>
+        <td><span class="status-chip">${member.manager ? "Administra el curso" : "Docente"}</span></td>
         <td class="directory-actions">
           ${isAdmin ? `<button type="button" data-toggle-manager data-manager="${member.manager}" data-user-id="${escapeHtml(member.id)}">${member.manager ? "Quitar administración" : "Hacer administrador"}</button>` : ""}
           ${isAdmin || !member.manager ? `<button type="button" class="btn-danger manager-only" data-remove-staff data-user-id="${escapeHtml(member.id)}">Quitar</button>` : ""}

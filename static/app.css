@@ -1916,13 +1916,17 @@ button.back-link {
 }
 
 .practice-problems {
-  border-color: var(--warn);
-  background: var(--warn-soft);
   color: var(--ink);
+}
+
+.edit-banner.practice-problems {
+  border-color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .practice-warnings {
   border: 1px solid var(--warn);
+  background: var(--warn-soft);
   border-radius: var(--radius-sm);
   padding: 8px 12px;
 }
@@ -2117,7 +2121,8 @@ button.back-link {
   color: var(--ink);
   font-size: 1rem;
   min-height: auto;
-  padding: 0 0 0 8px;
+  margin-left: 8px;
+  padding: 2px 6px;
 }
 
 .toast-close:hover {

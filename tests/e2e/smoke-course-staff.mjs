@@ -3,7 +3,7 @@ import { ADMIN, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
 const PORT = process.env.E2E_PORT ?? "8193";
 const SEEDED = '[data-course-open][data-course-id="fisica-experimental-i-2026"]';
 const visible = (page, selector) => page.locator(selector).first().isVisible();
-const staffChip = (page) => page.locator("#course-workspace tr:has([data-remove-staff]) .chip").textContent();
+const staffChip = (page) => page.locator("#course-workspace tr:has([data-remove-staff]) .status-chip").textContent();
 
 async function openCourse(page, selector) {
   await page.click('.tab[data-view="courses"]:visible');
