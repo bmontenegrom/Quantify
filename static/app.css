@@ -1358,13 +1358,19 @@ button.back-link {
 }
 
 .chip {
-  background: var(--accent-2-soft);
-  border: 1px solid var(--accent-2);
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
   border-radius: 999px;
-  color: var(--accent-2-strong);
+  color: var(--ink);
   font-size: 0.78rem;
   font-weight: 650;
   padding: 4px 8px;
+}
+
+.chip.accent {
+  background: var(--accent-2-soft);
+  border-color: var(--accent-2);
+  color: var(--accent-2-strong);
 }
 
 .chip.aviso {
@@ -1472,10 +1478,6 @@ button.back-link {
   padding: 12px;
 }
 
-.warnings {
-  overflow-wrap: anywhere;
-}
-
 .metric-value {
   font-size: 1.15rem;
   font-weight: 750;
@@ -1493,6 +1495,7 @@ button.back-link {
   display: grid;
   gap: 4px;
   margin-top: 14px;
+  overflow-wrap: anywhere;
   padding: 8px 12px;
 }
 
@@ -1777,6 +1780,10 @@ button.back-link {
 .verdict-pass { background: var(--success-soft); color: var(--success); font-weight: 600; }
 .verdict-fail { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
 .verdict-none { color: var(--muted); }
+
+.data-table tbody tr:hover td:is(.verdict-pass, .verdict-fail) {
+  background: var(--accent-soft);
+}
 
 .student-results-form input {
   width: 100%;

@@ -374,8 +374,8 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     | `--info` | `#1d4ed8` | `#4f9cf9` | tinta informativa |
     | `--info-soft` | `#e4edfd` | `#172a46` | superficie informativa (`.status-chip`, toast info) |
     | `--accent-2` | `#4f46e5` | `#818cf8` | acento secundario (índigo) |
-    | `--accent-2-strong` | `#3730a3` | `#c7d2fe` | tinta del acento secundario (`.chip`) |
-    | `--accent-2-soft` | `#eaeafd` | `#262a52` | superficie del acento secundario (`.chip`) |
+    | `--accent-2-strong` | `#3730a3` | `#c7d2fe` | tinta del acento secundario (`.chip.accent`) |
+    | `--accent-2-soft` | `#eaeafd` | `#262a52` | superficie del acento secundario (`.chip.accent`) |
     | `--success-soft` | `#edf8f0` | `#14301f` | `.status.aprobada`, toast de éxito, `.verdict-pass` |
     | `--warn-soft` | `#fbf1dc` | `#362a0e` | `.status.pendiente`, `.warnings`, avisos de la práctica (`.practice-warnings`), aviso de importación |
     | `--danger-soft` | `#fdeceb` | `#3b1d20` | `.status.observada`, toast de error, `.verdict-fail`, error de carga, problemas que bloquean la publicación, error de importación |
@@ -387,7 +387,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     los bordes de `input`, `select` y `textarea`. `--muted` claro pasa a `#5f6b7e` para llegar a
     4,5:1 sobre la fila resaltada de las tablas (`--accent-soft`), y por lo mismo `--success` y `--warn`
     claros pasan a `#147a3a` y `#985c06` y `--danger` oscuro a `#f98080`; el borde de `.btn-danger` es
-    `--danger`. El placeholder ya no baja la opacidad, `.chip` lleva
+    `--danger`. El placeholder ya no baja la opacidad, `.chip` es neutro (`--bg-soft`, `--ink`, borde `--line`), `.chip.accent` lleva
     borde `--accent-2` y la sombra del menú lateral angosto solo aparece con el menú abierto. Fuera los fallbacks fijos de `var()`, `--border` → `--line`,
     `--text-muted` → `--muted`, y la sombra del menú lateral usa `--shadow-md`. `--replicas` es
     un custom property de layout y queda. `tests/palette.test.js` parsea los dos temas (el oscuro

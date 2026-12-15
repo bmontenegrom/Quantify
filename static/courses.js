@@ -378,7 +378,7 @@ function renderImportReport(report) {
   if (!report) return "";
   const count = (status) => report.rows.filter((row) => row.status === status).length;
   const summary = Object.entries(IMPORT_STATUS)
-    .map(([status, label]) => `<span class="chip ${status}">${label}: ${count(status)}</span>`)
+    .map(([status, label]) => `<span class="chip${count(status) > 0 ? ` ${status}` : ""}">${label}: ${count(status)}</span>`)
     .join(" ");
   const rows = report.rows.map(
     (row) => `
