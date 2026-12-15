@@ -54,7 +54,7 @@
   --success-soft: #14301f;
   --warn-soft: #362a0e;
   --danger-soft: #3b1d20;
-  --info: #93c5fd;
+  --info: #4f9cf9;
   --info-soft: #172a46;
   --accent-2: #818cf8;
   --accent-2-strong: #c7d2fe;
@@ -1365,6 +1365,18 @@ button.back-link {
   font-size: 0.78rem;
   font-weight: 650;
   padding: 4px 8px;
+}
+
+.chip.aviso {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+  color: var(--warn-strong);
+}
+
+.chip.error {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .user-list {

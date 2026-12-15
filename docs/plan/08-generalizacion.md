@@ -371,14 +371,14 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
     | Token | Claro | Oscuro | Uso |
     |---|---|---|---|
-    | `--info` | `#1d4ed8` | `#93c5fd` | tinta informativa |
+    | `--info` | `#1d4ed8` | `#4f9cf9` | tinta informativa |
     | `--info-soft` | `#e4edfd` | `#172a46` | superficie informativa (`.status-chip`, toast info) |
     | `--accent-2` | `#4f46e5` | `#818cf8` | acento secundario (índigo) |
     | `--accent-2-strong` | `#3730a3` | `#c7d2fe` | tinta del acento secundario (`.chip`) |
     | `--accent-2-soft` | `#eaeafd` | `#262a52` | superficie del acento secundario (`.chip`) |
     | `--success-soft` | `#edf8f0` | `#14301f` | `.status.aprobada`, toast de éxito, `.verdict-pass` |
-    | `--warn-soft` | `#fbf1dc` | `#362a0e` | `.status.pendiente`, `.warnings`, problemas de la práctica |
-    | `--danger-soft` | `#fdeceb` | `#3b1d20` | `.status.observada`, toast de error, `.verdict-fail`, error de carga |
+    | `--warn-soft` | `#fbf1dc` | `#362a0e` | `.status.pendiente`, `.warnings`, avisos de la práctica (`.practice-warnings`), aviso de importación |
+    | `--danger-soft` | `#fdeceb` | `#3b1d20` | `.status.observada`, toast de error, `.verdict-fail`, error de carga, problemas que bloquean la publicación, error de importación |
     | `--accent-glow` | `rgba(15, 118, 110, 0.10)` | `rgba(45, 212, 191, 0.12)` | brillo del fondo |
 
     Cada tinta de estado contrasta con su superficie sin tinta `--on-*` aparte. `--line-strong`

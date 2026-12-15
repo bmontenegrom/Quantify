@@ -75,9 +75,9 @@ const STATES = [
   ["--accent-strong", "--warn-soft"],
   ["--accent-strong", "--danger-soft"],
 ];
-const STRIPED_ROW = ["--bg-soft", 55, "--panel"];
+const STRIPED_ROWS = ["--panel", "--panel-raised", "--bg"].map((under) => ["--bg-soft", 55, under]);
 const ROWS = ["--ink", "--muted", "--accent-strong", "--warn", "--success", "--danger"].flatMap((fg) => [
-  [fg, STRIPED_ROW, 4.5],
+  ...STRIPED_ROWS.map((row) => [fg, row, 4.5]),
   [fg, "--accent-soft", 4.5],
 ]);
 const PAIRS = [
@@ -116,6 +116,18 @@ test("contraste AA de la paleta en claro y oscuro", () => {
     }
   }
   assert.deepEqual(failures, []);
+});
+
+test("--info se distingue de --accent-strong y de --accent-2", () => {
+  const distance = (a, b) => Math.hypot(...rgb(a).map((c, i) => (c - rgb(b)[i]) * 255));
+  const close = [];
+  for (const [themeName, theme] of Object.entries(themes)) {
+    for (const other of ["--accent-strong", "--accent-2"]) {
+      const d = distance(resolve(theme, "--info"), resolve(theme, other));
+      if (d < 50) close.push(`${themeName}: --info y ${other} a ${d.toFixed(0)}`);
+    }
+  }
+  assert.deepEqual(close, []);
 });
 
 test("el tema oscuro redefine todo token del claro salvo los compartidos", () => {
