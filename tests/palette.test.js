@@ -76,7 +76,7 @@ const STATES = [
   ["--accent-strong", "--danger-soft"],
 ];
 const STRIPED_ROW = ["--bg-soft", 55, "--panel"];
-const ROWS = ["--ink", "--muted", "--accent-strong", "--warn", "--success"].flatMap((fg) => [
+const ROWS = ["--ink", "--muted", "--accent-strong", "--warn", "--success", "--danger"].flatMap((fg) => [
   [fg, STRIPED_ROW, 4.5],
   [fg, "--accent-soft", 4.5],
 ]);
@@ -95,6 +95,8 @@ const PAIRS = [
   ["--line-strong", "--panel", 3],
   ["--line-strong", "--panel-raised", 3],
   ["--line-strong", "--bg-soft", 3],
+  ["--danger", "--panel-raised", 3],
+  ["--danger", ["--danger", 9, "--panel-raised"], 4.5],
   ["--accent-2", "--accent-2-soft", 3],
   ["--accent", "--panel", 3],
   ["--accent-2", "--panel", 3],
