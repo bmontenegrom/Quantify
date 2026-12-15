@@ -63,6 +63,7 @@ export function renderStudentDirectory() {
     ],
     fields: (s) => [s.student.display_name, s.student.email, s.student.role, s.courses.length, ...s.courses.map((c) => c.name), s.groups.length, ...s.groups.map((g) => `${g.courseName} ${g.name}`), s.totals ? `${format(s.totals.points)} / ${format(s.totals.possible)}` : ""],
     row,
+    id: (s) => s.student.id,
     noun: ["estudiante", "estudiantes"],
     empty: "No hay estudiantes cargados.",
     wire: (box) => {
