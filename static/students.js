@@ -61,7 +61,7 @@ export function renderStudentDirectory() {
       { label: "Puntos", sort: (s) => s.totals?.points },
       { label: "Acciones" },
     ],
-    fields: (s) => [s.student.display_name, s.student.email, s.student.role, ...s.courses.map((c) => c.name), ...s.groups.map((g) => `${g.courseName} ${g.name}`)],
+    fields: (s) => [s.student.display_name, s.student.email, s.student.role, s.courses.length, ...s.courses.map((c) => c.name), s.groups.length, ...s.groups.map((g) => `${g.courseName} ${g.name}`), s.totals ? `${format(s.totals.points)} / ${format(s.totals.possible)}` : ""],
     row,
     noun: ["estudiante", "estudiantes"],
     empty: "No hay estudiantes cargados.",

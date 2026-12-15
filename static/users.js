@@ -63,7 +63,7 @@ export function renderUsers() {
       { label: "Puntos", sort: (u) => u.totals?.points },
       { label: "Acciones" },
     ],
-    fields: (u) => [u.user.display_name, u.user.email, u.user.role, ...u.courses.map((c) => c.name), ...u.groups.map((g) => g.name)],
+    fields: (u) => [u.user.display_name, u.user.email, u.user.role, u.courses.length, ...u.courses.map((c) => c.name), u.groups.length, ...u.groups.map((g) => g.name), u.totals ? `${format(u.totals.points)} / ${format(u.totals.possible)}` : ""],
     row,
     id: (u) => u.user.id,
     noun: ["usuario", "usuarios"],

@@ -178,7 +178,7 @@ function renderInstrumentDirectory() {
       { label: "Escalas", sort: (i) => i.scales.length },
       { label: "Acciones" },
     ],
-    fields: (i) => [i.name, i.kind, i.quantity, i.unit],
+    fields: (i) => [i.name, i.kind, i.quantity, i.unit, i.scales.length],
     row,
     noun: ["instrumento", "instrumentos"],
     empty: "No hay instrumentos para este curso.",

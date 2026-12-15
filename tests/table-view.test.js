@@ -25,6 +25,10 @@ test("tableView exige todas las palabras, en cualquier campo", () => {
   assert.equal(tableView(people, { query: "perez beatriz", fields }).total, 0);
 });
 
+test("tableView busca también en campos numéricos", () => {
+  assert.deepEqual(names(tableView(people, { query: "30", fields: (p) => [p.name, p.points] })), ["Química 10"]);
+});
+
 test("tableView ordena texto con locale y números naturales", () => {
   const byName = (p) => p.name;
   assert.deepEqual(names(tableView(people, { sortKey: byName })), ["álvaro Pérez", "Beatriz", "Física I", "Química 9", "Química 10"]);
