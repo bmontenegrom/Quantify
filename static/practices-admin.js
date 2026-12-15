@@ -30,6 +30,7 @@ import {
   FILE_ACCEPT,
   practiceFilesHtml,
   mountTable,
+  resetTableSearch,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -874,7 +875,8 @@ function renderPracticeDirectory() {
     <div data-table-box></div>
   `;
 
-  const institutes = new Map((state.academic?.institutes ?? []).map((i) => [i.id, i.name]));
+  const allInstitutes = state.academic?.institutes ?? [];
+  const institutes = new Map(allInstitutes.length < 2 ? [] : allInstitutes.map((i) => [i.id, i.name]));
   mountTable(practiceCatalog.querySelector("[data-table-box]"), state.tables, "practices", state.practices, {
     columns: [
       { label: "Práctica", sort: (p) => p.name },
@@ -979,6 +981,7 @@ async function createAndOpen(request, done, { guided = false } = {}) {
     notify(error.message, "error");
     return;
   }
+  resetTableSearch(state.tables, "practices");
   try {
     await refreshPractices();
   } catch (error) {

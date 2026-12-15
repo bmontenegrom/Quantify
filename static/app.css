@@ -634,6 +634,12 @@ textarea {
   margin-left: auto;
 }
 
+.table-pager button:disabled {
+  cursor: default;
+  filter: none;
+  opacity: 0.5;
+}
+
 .data-table th .table-sort {
   background: none;
   border: 0;

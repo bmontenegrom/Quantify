@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { escapeHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml } from "./lib.js";
+import { escapeHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -801,6 +801,7 @@ async function saveCourseGroup(event) {
       group_type: payload.group_type,
     });
     state.courseActionStatus = "Grupo creado";
+    resetTableSearch(state.tables, "groups");
     await refreshAcademic("Grupo creado");
   } catch (error) {
     state.courseActionStatus = error.message;

@@ -1031,10 +1031,20 @@ function tableToolbar(t, many) {
   return bar;
 }
 
+export function resetTableSearch(tables, key) {
+  const t = tables[key];
+  if (!t) return;
+  t.query = "";
+  t.page = 1;
+  const input = t.bar?.querySelector("[data-table-search]");
+  if (input) input.value = "";
+}
+
 export function mountTable(box, tables, key, items, options) {
   const t = (tables[key] ??= { query: "", sortKey: null, sortDir: "asc", page: 1 });
   const { columns, fields, noun: [one, many], empty } = options;
   if (!items.length) {
+    t.focused = false;
     box.innerHTML = `<p class="submission-meta">${escapeHtml(empty)}</p>`;
     return;
   }
@@ -1044,7 +1054,9 @@ export function mountTable(box, tables, key, items, options) {
   if (t.bar.parentNode !== box) box.prepend(t.bar);
   box.append(body);
   const input = t.bar.querySelector("[data-table-search]");
-  if (t.focused && document.activeElement !== input) input.focus();
+  const nothingFocused = !document.activeElement || document.activeElement === document.body;
+  if (t.focused && nothingFocused) input.focus();
+  else if (document.activeElement !== input) t.focused = false;
 
   const paint = (...focusSelectors) => {
     const view = tableView(items, { ...t, fields, sortKey: columns.find((c) => c.sort && c.label === t.sortKey)?.sort });

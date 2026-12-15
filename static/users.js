@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { userList, userStatus, userForm, adminStatus } from "./dom.js";
 import { postJson } from "./api.js";
-import { escapeHtml, format, studentCourses, studentGroups, studentTotals, mountTable } from "./lib.js";
+import { escapeHtml, format, studentCourses, studentGroups, studentTotals, mountTable, resetTableSearch } from "./lib.js";
 import { refreshAcademic, withAdminError } from "./academic.js";
 
 export function renderUsers() {
@@ -115,9 +115,9 @@ export async function saveUserReset(event) {
   try {
     state.userActionStatus = "";
     await postJson(`/api/users/${payload.id}/password`, { password: payload.password });
-    state.userActionStatus = "";
-    state.editingUserId = null;
     await refreshAcademic("Contrasena reseteada");
+    state.editingUserId = null;
+    renderUsers();
   } catch (error) {
     state.userActionStatus = error.message;
     renderUsers();
@@ -129,6 +129,7 @@ userForm.addEventListener("submit", async (event) => {
   await withAdminError(async () => {
     await postJson("/api/users", Object.fromEntries(new FormData(userForm).entries()));
     userForm.reset();
+    resetTableSearch(state.tables, "users");
     await refreshAcademic("Usuario creado");
   });
 });
