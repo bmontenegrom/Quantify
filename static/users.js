@@ -3,6 +3,7 @@ import { userList, userStatus, userForm, adminStatus } from "./dom.js";
 import { postJson } from "./api.js";
 import { escapeHtml, format, studentCourses, studentGroups, studentTotals, mountTable, resetTableSearch, tableQuery } from "./lib.js";
 import { refreshAcademic, withAdminError } from "./academic.js";
+import { renderStudentDirectory } from "./students.js";
 
 export function renderUsers() {
   const roleSelect = userForm.querySelector('select[name="role"]');
@@ -116,25 +117,44 @@ export async function saveUserReset(event) {
   try {
     state.userActionStatus = "";
     await postJson(`/api/users/${payload.id}/password`, { password: payload.password });
-    await refreshAcademic("Contrasena reseteada");
-    if (state.editingUserId === payload.id) {
-      state.editingUserId = null;
-      renderUsers();
-    }
   } catch (error) {
     state.userActionStatus = error.message;
     renderUsers();
+    return;
   }
+  if (state.editingUserId === payload.id) state.editingUserId = null;
+  try {
+    await refreshAcademic("Contraseña reseteada");
+  } catch (error) {
+    reloadFailed("Contraseña reseteada", error);
+    renderUsers();
+  }
+}
+
+function reloadFailed(done, error) {
+  const message = `${done}, pero no se pudo actualizar la lista: ${error.message}`;
+  userStatus.textContent = message;
+  adminStatus.textContent = message;
 }
 
 userForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   await withAdminError(async () => {
     const query = tableQuery(state.tables, "users");
+    const studentQuery = tableQuery(state.tables, "students");
     const created = await postJson("/api/users", Object.fromEntries(new FormData(userForm).entries()));
     userForm.reset();
-    await refreshAcademic("Usuario creado");
+    try {
+      await refreshAcademic("Usuario creado");
+    } catch (error) {
+      reloadFailed("Usuario creado", error);
+      return;
+    }
     resetTableSearch(state.tables, "users", created.id, query);
     renderUsers();
+    if (created.role === "estudiante") {
+      resetTableSearch(state.tables, "students", created.id, studentQuery);
+      renderStudentDirectory();
+    }
   });
 });

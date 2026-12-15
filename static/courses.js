@@ -17,7 +17,11 @@ document.querySelector("#course-create-form")?.addEventListener("submit", async 
     form.closest("details")?.removeAttribute("open");
     state.activeCourseId = course.id;
     state.courseActionStatus = "Curso creado";
-    await refreshAcademic("Curso creado");
+    try {
+      await refreshAcademic("Curso creado");
+    } catch (error) {
+      adminStatus.textContent = `Curso creado, pero no se pudo actualizar la lista: ${error.message}`;
+    }
   } catch (error) {
     adminStatus.textContent = error.message;
   }
@@ -802,7 +806,14 @@ async function saveCourseGroup(event) {
       group_type: payload.group_type,
     });
     state.courseActionStatus = "Grupo creado";
-    await refreshAcademic("Grupo creado");
+    try {
+      await refreshAcademic("Grupo creado");
+    } catch (error) {
+      state.courseActionStatus = `Grupo creado, pero no se pudo actualizar la lista: ${error.message}`;
+      adminStatus.textContent = state.courseActionStatus;
+      renderCoursesPage();
+      return;
+    }
     resetTableSearch(state.tables, "groups", created.id, query);
     renderGroupDirectory();
   } catch (error) {

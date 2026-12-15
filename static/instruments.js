@@ -340,7 +340,12 @@ async function saveNewInstrument(event) {
     const created = await postJson("/api/instruments", payload);
     form.reset();
     form.querySelector('[name="course_id"]').value = state.instrumentCourseId ?? "";
-    await loadInstruments();
+    try {
+      await loadInstruments();
+    } catch (error) {
+      withInstrumentStatus(`Instrumento creado, pero no se pudo actualizar la lista: ${error.message}`);
+      return;
+    }
     resetTableSearch(state.tables, table, created.id, query);
     renderInstrumentsPage();
     withInstrumentStatus("Instrumento creado");
@@ -380,9 +385,13 @@ async function saveNewScale(event) {
   const instrumentId = form.querySelector('[name="instrument_id"]').value;
   try {
     await postJson(`/api/instruments/${instrumentId}/scales`, scalePayloadFromForm(form));
-    await loadInstruments();
     state.editingScaleId = null;
-    state.instrumentActionStatus = "Escala agregada";
+    try {
+      await loadInstruments();
+      state.instrumentActionStatus = "Escala agregada";
+    } catch (error) {
+      state.instrumentActionStatus = `Escala agregada, pero no se pudo actualizar la lista: ${error.message}`;
+    }
     renderInstrumentsPage();
   } catch (error) {
     state.instrumentActionStatus = error.message;
@@ -462,7 +471,13 @@ async function importInstruments(event) {
       instruments: catalog.instruments,
     });
     event.target.value = "";
-    await loadInstruments();
+    if (importStatus) importStatus.textContent = "";
+    try {
+      await loadInstruments();
+    } catch (error) {
+      withInstrumentStatus(`Instrumentos importados, pero no se pudo actualizar la lista: ${error.message}`);
+      return;
+    }
     resetTableSearch(state.tables, table, null, query);
     renderInstrumentsPage();
     withInstrumentStatus(`${catalog.instruments?.length ?? 0} instrumentos importados`);
