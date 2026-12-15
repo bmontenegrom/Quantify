@@ -135,5 +135,6 @@ userForm.addEventListener("submit", async (event) => {
     userForm.reset();
     await refreshAcademic("Usuario creado");
     resetTableSearch(state.tables, "users", created.id, query);
+    renderUsers();
   });
 });

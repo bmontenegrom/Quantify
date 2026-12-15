@@ -6,7 +6,7 @@ import { escapeHtml, inheritedReference, mergeDefinitions, referenceNumber, subg
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
-import { openGroupWorkspace, unenrollStudent } from "./groups.js";
+import { openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
 
 document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -804,6 +804,7 @@ async function saveCourseGroup(event) {
     state.courseActionStatus = "Grupo creado";
     await refreshAcademic("Grupo creado");
     resetTableSearch(state.tables, "groups", created.id, query);
+    renderGroupDirectory();
   } catch (error) {
     state.courseActionStatus = error.message;
     renderCoursesPage();

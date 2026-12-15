@@ -990,6 +990,7 @@ async function createAndOpen(request, done, { guided = false } = {}) {
     return;
   }
   resetTableSearch(state.tables, "practices", created.id, query);
+  renderPracticeDirectory();
   if (!stayed()) {
     showToast(`${done}: «${created.name}».`, "success");
     return;

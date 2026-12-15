@@ -1013,7 +1013,7 @@ function tableToolbar(t, many) {
   const search = () => {
     t.query = input.value;
     t.page = 1;
-    t.draw(true);
+    t.draw?.(true);
   };
   input.addEventListener("input", (event) => {
     if (!event.isComposing) search();
@@ -1037,13 +1037,12 @@ export function tableQuery(tables, key) {
 
 export function resetTableSearch(tables, key, newId = null, queryBefore = "") {
   const t = tables[key];
-  if (!t || t.query !== queryBefore) return;
+  if (!t || t.query !== queryBefore || (!t.query && newId == null)) return;
   t.query = "";
   t.page = 1;
   t.showId = newId;
   const input = t.bar?.querySelector("[data-table-search]");
   if (input) input.value = "";
-  t.draw?.(false);
 }
 
 export function mountTable(box, tables, key, items, options) {
@@ -1051,6 +1050,8 @@ export function mountTable(box, tables, key, items, options) {
   const { columns, fields, noun: [one, many], empty } = options;
   if (!items.length) {
     t.focused = false;
+    t.showId = null;
+    t.draw = null;
     box.innerHTML = `<p class="submission-meta">${escapeHtml(empty)}</p>`;
     return;
   }

@@ -130,6 +130,7 @@ export function renderSubmissionList() {
   submissionWorkspace.classList.add("hidden");
   catalogPanel?.classList.remove("hidden");
 
+  searchEl()?.classList.toggle("hidden", !hasList);
   if (!hasList) {
     submissionList.innerHTML = `<p class="submission-meta">Todavia no hay entregas.</p>`;
     return;
@@ -149,7 +150,7 @@ function filteredSubmissions() {
   let items = state.submissions;
   if (groupId) items = items.filter((s) => s.group_id === groupId);
   if (subgroupNumber !== "") items = items.filter((s) => String(s.subgroup_number) === String(subgroupNumber));
-  return searched(items);
+  return items;
 }
 
 function renderStudentSubmissionRows() {
@@ -171,11 +172,12 @@ function renderStudentSubmissionRows() {
 }
 
 function renderTeacherSubmissionGroups() {
-  const items = filteredSubmissions();
-  if (items.length === 0) {
-    if (state.submissionFilters.query.trim()) return noMatchesHtml();
+  const filtered = filteredSubmissions();
+  if (filtered.length === 0) {
     return `<p class="submission-meta">No hay entregas para el filtro seleccionado.</p>`;
   }
+  const items = searched(filtered);
+  if (items.length === 0) return noMatchesHtml();
 
   const byCourse = groupBy(items, (item) => item.course);
   return Object.entries(byCourse)

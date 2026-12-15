@@ -341,8 +341,8 @@ async function saveNewInstrument(event) {
     form.reset();
     form.querySelector('[name="course_id"]').value = state.instrumentCourseId ?? "";
     await loadInstruments();
-    renderInstrumentsPage();
     resetTableSearch(state.tables, table, created.id, query);
+    renderInstrumentsPage();
     withInstrumentStatus("Instrumento creado");
   } catch (error) {
     if (status) status.textContent = error.message;
@@ -463,8 +463,8 @@ async function importInstruments(event) {
     });
     event.target.value = "";
     await loadInstruments();
-    renderInstrumentsPage();
     resetTableSearch(state.tables, table, null, query);
+    renderInstrumentsPage();
     withInstrumentStatus(`${catalog.instruments?.length ?? 0} instrumentos importados`);
   } catch (error) {
     if (importStatus) importStatus.textContent = error.message;
