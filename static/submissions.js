@@ -55,12 +55,12 @@ function wireSubmissionSearch(teacher) {
 
 function searched(items) {
   const query = state.submissionFilters.query;
-  return tableView(items, { query, fields: searchFields, pageSize: Infinity }).items;
+  return tableView(items, { query, fields: searchFields, pageSize: items.length || 1 }).items;
 }
 
 // ponytail: la lista no trae los nombres de los demás integrantes; buscarlos pide sumarlos al payload.
 const searchFields = (s) => [
-  s.student_name, s.practice_name, s.group_name,
+  s.student_name, s.practice_name, s.course, s.group_name,
   s.subgroup_number != null ? `Subgrupo ${s.subgroup_number}` : "", s.subgroup_name,
 ];
 
