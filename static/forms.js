@@ -2,10 +2,10 @@ import { state, courseResultFormat } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import {
   courseSelect, groupSelect, practiceSelect, subgroupSelect,
-  measurementFields, latestResult, submitStatus, submitButton,
+  measurementFields, practiceFilesBox, latestResult, submitStatus, submitButton,
   practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
 } from "./dom.js";
-import { fetchJson, postJson, deleteJson } from "./api.js";
+import { fetchJson, postJson, deleteJson, send, readJson, wireFileDownloads } from "./api.js";
 import { showToast, showError } from "./toast.js";
 import {
   uLabel, definitionExpansion,
@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses,
+  openCourses, practiceFilesHtml,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -125,6 +125,7 @@ export async function loadSubmissionForm() {
   delete measurementFields.dataset.groupId;
   const previewing = Boolean(state.draftPreviewPracticeId);
   if (canReview(state.user) && !previewing) {
+    renderPracticeFiles(null);
     if (practicaSubtitle) practicaSubtitle.textContent = DEFAULT_SUBTITLE;
     return;
   }
@@ -152,10 +153,12 @@ export async function loadSubmissionForm() {
   }
   renderPartTabs(practiceId);
   if (!practiceId || (!courseId && !previewing)) {
+    renderPracticeFiles(null);
     state.practiceForm = null;
     measurementFields.innerHTML = "";
     return;
   }
+  renderPracticeFiles(practiceId);
 
   if (!state.editingSubmissionId && !previewing) {
     const blocked = await checkExistingReport(practiceId, request);
@@ -203,6 +206,45 @@ export async function loadSubmissionForm() {
     state.practiceForm = null;
     measurementFields.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
   }
+}
+
+let latestFilesRequest = 0;
+
+async function renderPracticeFiles(practiceId) {
+  if (!practiceFilesBox) return;
+  const request = ++latestFilesRequest;
+  if (practiceFilesBox.dataset.practiceId !== practiceId) {
+    practiceFilesBox.classList.add("hidden");
+    practiceFilesBox.innerHTML = "";
+    delete practiceFilesBox.dataset.practiceId;
+  }
+  if (!practiceId) return;
+  let files = null;
+  try {
+    const response = await send(`/api/practices/${encodeURIComponent(practiceId)}/files`);
+    if (response.ok) files = await readJson(response);
+    else if (response.status === 403 || response.status === 404) files = [];
+  } catch {
+    files = null;
+  }
+  if (request !== latestFilesRequest) return;
+  practiceFilesBox.dataset.practiceId = practiceId;
+  const title = `<h4 class="measurement-section-title">Guías de la práctica</h4>`;
+  if (files === null) {
+    practiceFilesBox.innerHTML = `${title}<p class="submission-meta">No se pudieron cargar las guías. <button type="button" class="link-button" data-files-retry>Reintentar</button></p>`;
+    practiceFilesBox.querySelector("[data-files-retry]").addEventListener("click", () => renderPracticeFiles(practiceId));
+    practiceFilesBox.classList.remove("hidden");
+    return;
+  }
+  const list = practiceFilesHtml(files);
+  if (!list) {
+    practiceFilesBox.classList.add("hidden");
+    practiceFilesBox.innerHTML = "";
+    return;
+  }
+  practiceFilesBox.innerHTML = `${title}${list}`;
+  wireFileDownloads(practiceFilesBox, showError);
+  practiceFilesBox.classList.remove("hidden");
 }
 
 async function checkExistingReport(practiceId, request) {
@@ -1119,17 +1161,33 @@ export function exitEditMode() {
 }
 
 export async function cancelSubmission(submission, banner) {
+  const fail = (error) => {
+    const status = banner?.querySelector(".edit-banner-status");
+    if (status) status.textContent = error.message;
+    showError(error);
+  };
+  let shown;
+  try {
+    shown = (await fetchJson(`/api/submissions/${encodeURIComponent(submission.id)}/files`)).map((f) => f.id);
+  } catch (error) {
+    fail(error);
+    return;
+  }
+  const attachments = shown.length;
+  const filesWarning = attachments
+    ? ` Se borran también ${attachments === 1 ? "el adjunto" : `los ${attachments} adjuntos`} de la entrega ` +
+      "(incluidos los que subieron otros integrantes) y no se pueden recuperar."
+    : "";
   const confirmed = window.confirm(
     "¿Cancelar esta entrega? Se va a borrar del servidor; tus valores quedan cargados en el " +
-      "formulario para que sigas editando. Esta acción no se puede deshacer.",
+      `formulario para que sigas editando.${filesWarning} Esta acción no se puede deshacer.`,
   );
   if (!confirmed) return;
 
   try {
-    await deleteJson(`/api/submissions/${submission.id}`);
+    await deleteJson(`/api/submissions/${submission.id}?attachments=${encodeURIComponent(shown.join(","))}`);
   } catch (error) {
-    const status = banner?.querySelector(".edit-banner-status");
-    if (status) status.textContent = error.message;
+    fail(error);
     return;
   }
 

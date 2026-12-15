@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
-import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview } from "./submissions.js";
+import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview, renderSubmissionFiles } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
 import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
@@ -57,7 +57,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
         }
       }
     } else {
-      body += `<p class="submission-meta">El docente todavia no habilito los resultados de esta entrega.</p>`;
+      body += `<p class="submission-meta">El docente todavía no habilitó los resultados de esta entrega.</p>`;
     }
     body += referenceMarkup(submission.references);
     body += measurementMetaMarkup(submission, definition);
@@ -68,6 +68,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       ${studentCommentMarkup(submission)}
       ${!isTeacher ? editBannerMarkup(submission) : ""}
       ${body}
+      <section class="panel submission-files-box hidden"></section>
       ${includeReview ? renderReviewForm(submission) : ""}
       ${includeReview ? membersEditorMarkup(submission) : ""}
     `;
@@ -78,11 +79,10 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       );
     target
       .querySelector(".cancel-submission-btn")
-      ?.addEventListener("click", (event) =>
-        import("./forms.js").then(({ cancelSubmission }) =>
-          cancelSubmission(submission, event.currentTarget.closest(".edit-banner"))
-        )
-      );
+      ?.addEventListener("click", (event) => {
+        const banner = event.currentTarget.closest(".edit-banner");
+        import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner));
+      });
     const reviewForm = target.querySelector(".review-form");
     if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id, definition));
     const studentForm = target.querySelector(".student-results-form");
@@ -91,16 +91,29 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       studentForm.addEventListener("submit", (event) => saveStudentResults(event, submission.id));
     }
     wireMembersEditor(target, submission.id);
+    renderSubmissionFiles(target.querySelector(".submission-files-box"), submission);
     return;
   }
 
   const analysis = submission.analysis;
-  const regression = analysis.regression;
   target.innerHTML = `
     ${submissionHeader(submission)}
     ${teacherCommentMarkup(submission)}
     ${studentCommentMarkup(submission)}
+    ${analysis ? csvAnalysisMarkup(analysis) : `<p class="submission-meta">El docente todavía no habilitó los resultados de esta entrega.</p>`}
+    ${referenceMarkup(submission.references)}
+    <section class="panel submission-files-box hidden"></section>
+    ${includeReview ? renderReviewForm(submission) : ""}
+  `;
+  renderSubmissionFiles(target.querySelector(".submission-files-box"), submission);
 
+  const reviewForm = target.querySelector(".review-form");
+  if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id));
+}
+
+function csvAnalysisMarkup(analysis) {
+  const regression = analysis.regression;
+  return `
     <div class="metrics">
       <div class="metric">
         <div class="metric-label">Filas</div>
@@ -119,12 +132,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     ${renderStats(analysis.numeric_columns)}
     ${regression ? renderRegression(regression) : ""}
     ${renderWarnings(analysis.warnings)}
-    ${referenceMarkup(submission.references)}
-    ${includeReview ? renderReviewForm(submission) : ""}
   `;
-
-  const reviewForm = target.querySelector(".review-form");
-  if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id));
 }
 
 function renderStats(columns) {

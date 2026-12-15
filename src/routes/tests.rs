@@ -3536,6 +3536,10 @@ async fn an_institute_manager_runs_its_courses_staff_and_practices() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = app
+        .delete(&format!("/practices/{practice}"), &other_session)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = app
         .get(
             &format!("/practices/{practice}/problems"),
             Some(&other_session),
@@ -6402,6 +6406,17 @@ async fn the_submission_compares_with_its_most_specific_reference() {
         let (_, detail) = app.get(&detail_url, Some(&teacher)).await;
         assert!(has_references(&detail));
     }
+    sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, detail) = app.get(&detail_url, Some(&student)).await;
+    assert_eq!(detail["show_reference"], true, "{detail}");
+    assert!(has_references(&detail), "{detail}");
+    assert_eq!(detail["course_id"], course.as_str());
+    let (_, detail) = app.get(&detail_url, Some(&teacher)).await;
+    assert!(has_references(&detail), "{detail}");
     sqlx::query("UPDATE course_practices SET enabled = FALSE WHERE course_id = ?1")
         .bind(&course)
         .execute(&app.pool)
@@ -6941,4 +6956,889 @@ async fn a_new_series_part_is_compared_with_the_published_series_fit() {
         )],
         "{draft}"
     );
+}
+
+impl TestApp {
+    async fn upload(
+        &self,
+        session: &Session,
+        practice: &str,
+        name: &str,
+        content: &[u8],
+    ) -> (StatusCode, Value) {
+        self.upload_to(
+            session,
+            &format!("/practices/{practice}/files"),
+            name,
+            content,
+        )
+        .await
+    }
+
+    async fn upload_to(
+        &self,
+        session: &Session,
+        uri: &str,
+        name: &str,
+        content: &[u8],
+    ) -> (StatusCode, Value) {
+        let boundary = "quantify-boundary";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\
+             Content-Type: application/pdf\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(content);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let request = axum::http::Request::post(uri)
+            .header(header::COOKIE, &session.cookie)
+            .header("x-csrf-token", &session.csrf)
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(body))
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn download(&self, session: &Session, file_id: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let request = axum::http::Request::get(format!("/files/{file_id}"))
+            .header(header::COOKIE, &session.cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, headers, bytes.to_vec())
+    }
+
+    fn stored(&self, file_id: &str) -> std::path::PathBuf {
+        self._dir.path().join("files").join(file_id)
+    }
+
+    fn stored_count(&self) -> usize {
+        std::fs::read_dir(self._dir.path().join("files"))
+            .map(|dir| dir.count())
+            .unwrap_or(0)
+    }
+}
+
+#[tokio::test]
+async fn a_manager_uploads_lists_downloads_and_deletes_practice_files() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let (status, file) = app
+        .upload(&teacher, "p1-partes", "Guía.PDF", b"%PDF-1.4 guia")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert_eq!(file["original_name"], "Guía.PDF");
+    assert_eq!(file["ext"], "pdf");
+    assert_eq!(file["size"], 13);
+    let id = file["id"].as_str().unwrap().to_string();
+    assert!(app.stored(&id).exists());
+
+    let (status, listed) = app.get("/practices/p1-partes/files", Some(&teacher)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["id"], id.as_str());
+    assert!(listed[0].get("owner_id").is_none());
+
+    let (status, headers, body) = app.download(&teacher, &id).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"%PDF-1.4 guia");
+    assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"Gu_a.PDF\"; filename*=UTF-8''Gu%C3%ADa.PDF"
+    );
+
+    let uri = format!("/practices/p1-partes/files/{id}");
+    assert_eq!(app.delete(&uri, &teacher).await.0, StatusCode::OK);
+    assert!(!app.stored(&id).exists());
+    let (_, listed) = app.get("/practices/p1-partes/files", Some(&teacher)).await;
+    assert_eq!(listed, json!([]));
+    assert_eq!(app.delete(&uri, &teacher).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.download(&teacher, &id).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn practice_files_reject_bad_extensions_and_large_uploads() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let long = format!("{}.pdf", "a".repeat(252));
+    for name in ["virus.exe", "sin-extension", "../.pdf", long.as_str()] {
+        let (status, body) = app.upload(&teacher, "p1-partes", name, b"x").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+    }
+    let exact = vec![b'a'; crate::files::MAX_FILE_SIZE];
+    let (status, body) = app.upload(&teacher, "p1-partes", "datos.CSV", &exact).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let big = vec![b'a'; crate::files::MAX_FILE_SIZE + 1];
+    let (status, _) = app.upload(&teacher, "p1-partes", "datos.csv", &big).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let huge = vec![b'a'; crate::files::MAX_FILE_SIZE + 128 * 1024];
+    let (status, _) = app.upload(&teacher, "p1-partes", "datos.csv", &huge).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(app.stored_count(), 1);
+    let (_, listed) = app.get("/practices/p1-partes/files", Some(&teacher)).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(
+        app.upload(&teacher, "no-existe", "a.pdf", b"x").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn practice_files_follow_the_practice_visibility() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let (_, file) = app.upload(&teacher, "p1-partes", "guia.pdf", b"guia").await;
+    let id = file["id"].as_str().unwrap().to_string();
+    let (_, other) = app
+        .upload(&teacher, "p3-relajacion", "otra.pdf", b"otra")
+        .await;
+    let other = other["id"].as_str().unwrap().to_string();
+
+    let student = app.login(STUDENT).await;
+    let (status, listed) = app.get("/practices/p1-partes/files", Some(&student)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed[0]["id"], id.as_str());
+    let (status, _, body) = app.download(&student, &id).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"guia");
+    assert_eq!(
+        app.upload(&student, "p1-partes", "a.pdf", b"x").await.0,
+        StatusCode::FORBIDDEN
+    );
+    let uri = format!("/practices/p1-partes/files/{id}");
+    assert_eq!(app.delete(&uri, &student).await.0, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .get("/practices/p3-relajacion/files", Some(&student))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.download(&student, &other).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let (status, _) = app.get("/practices/p1-partes/files", Some(&helper)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        app.upload(&helper, "p1-partes", "a.pdf", b"x").await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(app.delete(&uri, &helper).await.0, StatusCode::FORBIDDEN);
+    let wrong_owner = format!("/practices/p3-relajacion/files/{id}");
+    assert_eq!(
+        app.delete(&wrong_owner, &teacher).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(app.stored(&id).exists());
+}
+
+#[tokio::test]
+async fn unsafe_file_names_download_with_a_safe_content_disposition() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let (status, file) = app
+        .upload(&teacher, "p1-partes", "dir/Año ñ.txt", b"hola")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert_eq!(file["original_name"], "Año ñ.txt");
+    sqlx::query("UPDATE files SET original_name = ?1")
+        .bind("a\"b\r\nSet-Cookie: x=1;\u{7}ñ.txt")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, headers, _) = app.download(&teacher, file["id"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"a_b__Set-Cookie: x=1;__.txt\"; \
+         filename*=UTF-8''a%22b%0D%0ASet-Cookie%3A%20x%3D1%3B%07%C3%B1.txt"
+    );
+    assert!(headers.get(header::SET_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn deleting_a_practice_deletes_its_files() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let (status, practice) = app
+        .post(
+            "/practices",
+            &teacher,
+            json!({ "name": "Con guía", "analysis_kind": "estadistico" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{practice}");
+    let practice = practice["id"].as_str().unwrap().to_string();
+    let (status, file) = app.upload(&teacher, &practice, "guia.pdf", b"guia").await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let id = file["id"].as_str().unwrap().to_string();
+    assert!(app.stored(&id).exists());
+    let (status, body) = app
+        .delete(&format!("/practices/{practice}"), &teacher)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!app.stored(&id).exists());
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM files")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn a_file_owned_by_something_else_is_not_downloadable() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let (_, file) = app.upload(&teacher, "p1-partes", "guia.pdf", b"x").await;
+    let id = file["id"].as_str().unwrap();
+    for (kind, owner) in [("submission", "no-existe"), ("otra-cosa", "p1-partes")] {
+        sqlx::query("UPDATE files SET owner_kind = ?1, owner_id = ?2 WHERE id = ?3")
+            .bind(kind)
+            .bind(owner)
+            .bind(id)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        for session in [&teacher, &admin] {
+            let (status, _, body) = app.download(session, id).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{kind}");
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"], "archivo no encontrado", "{kind}");
+        }
+    }
+}
+
+impl TestApp {
+    async fn submission_with_files(&self) -> (Session, Session, String) {
+        let teacher = self.login(TEACHER).await;
+        let (course_id, group_id) = self.course_with_student(&teacher).await;
+        let student = self.login(STUDENT).await;
+        let (status, created) = self
+            .form_submission(&student, &course_id, &group_id, 1)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        (
+            teacher,
+            student,
+            created["id"].as_str().unwrap().to_string(),
+        )
+    }
+
+    async fn member(
+        &self,
+        teacher: &Session,
+        submission: &str,
+        email: &str,
+        status: &str,
+    ) -> Session {
+        let user = self.new_student(teacher, email).await;
+        sqlx::query(
+            "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+             VALUES (?1, ?2, 'member', ?3, ?4)",
+        )
+        .bind(submission)
+        .bind(&user)
+        .bind(status)
+        .bind(chrono::Utc::now())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        self.login((email, "clave-segura")).await
+    }
+}
+
+#[tokio::test]
+async fn submission_members_attach_and_staff_only_read() {
+    let app = TestApp::new().await;
+    let (teacher, student, id) = app.submission_with_files().await;
+    let partner = app
+        .member(&teacher, &id, "companero@quantify.local", "accepted")
+        .await;
+    let uri = format!("/submissions/{id}/files");
+    let (status, file) = app
+        .upload_to(&student, &uri, "Informe.pdf", b"%PDF informe")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let fid = file["id"].as_str().unwrap().to_string();
+    assert!(app.stored(&fid).exists());
+
+    for session in [&student, &partner, &teacher] {
+        let (status, listed) = app.get(&uri, Some(session)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listed[0]["id"], fid.as_str());
+        let (status, _, body) = app.download(session, &fid).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, b"%PDF informe");
+    }
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(detail["can_attach"], true);
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    assert_eq!(detail["can_attach"], false);
+
+    let (status, body) = app.upload_to(&teacher, &uri, "a.pdf", b"x").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let file_uri = format!("{uri}/{fid}");
+    assert_eq!(
+        app.delete(&file_uri, &teacher).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(app.stored(&fid).exists());
+
+    let (status, body) = app.upload_to(&partner, &uri, "virus.exe", b"x").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("tipo de archivo"));
+    let big = vec![b'a'; crate::files::MAX_FILE_SIZE + 1];
+    let (status, body) = app.upload_to(&partner, &uri, "datos.csv", &big).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(body["error"], "el archivo supera los 10 MB");
+
+    assert_eq!(app.delete(&file_uri, &partner).await.0, StatusCode::OK);
+    assert!(!app.stored(&fid).exists());
+    assert_eq!(
+        app.delete(&file_uri, &partner).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(app.get(&uri, Some(&student)).await.1, json!([]));
+}
+
+#[tokio::test]
+async fn staff_responses_never_offer_to_attach() {
+    let app = TestApp::new().await;
+    let (teacher, _, id) = app.submission_with_files().await;
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &teacher,
+            json!({ "status": "pendiente" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_attach"], false);
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/report"),
+            &teacher,
+            json!({ "subgroup_number": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_attach"], false);
+}
+
+#[tokio::test]
+async fn a_submission_without_course_follows_its_group_course() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    sqlx::query("UPDATE submissions SET course_id = NULL")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(detail["can_attach"], true);
+    sqlx::query("UPDATE courses SET active = 0")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(detail["can_attach"], false);
+    assert_eq!(detail["course_active"], false);
+    let (status, body) = app
+        .upload_to(&student, &format!("/submissions/{id}/files"), "a.pdf", b"x")
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn strangers_and_pending_invitees_cannot_touch_submission_files() {
+    let app = TestApp::new().await;
+    let (teacher, student, id) = app.submission_with_files().await;
+    let uri = format!("/submissions/{id}/files");
+    let (_, file) = app.upload_to(&student, &uri, "informe.pdf", b"x").await;
+    let fid = file["id"].as_str().unwrap().to_string();
+    let invited = app
+        .member(&teacher, &id, "invitado@quantify.local", "pending")
+        .await;
+    app.new_student(&teacher, "ajeno@quantify.local").await;
+    let stranger = app.login(("ajeno@quantify.local", "clave-segura")).await;
+    for session in [&invited, &stranger] {
+        let detail = app
+            .get(&format!("/submissions/{id}"), Some(session))
+            .await
+            .0;
+        assert_eq!(app.get(&uri, Some(session)).await.0, detail);
+        assert_eq!(app.upload_to(session, &uri, "a.pdf", b"x").await.0, detail);
+        let file_uri = format!("{uri}/{fid}");
+        assert_eq!(app.delete(&file_uri, session).await.0, detail);
+        assert_eq!(app.download(session, &fid).await.0, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(
+        app.get(&uri, Some(&student))
+            .await
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn reviewed_published_or_archived_submissions_keep_their_files_read_only() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let uri = format!("/submissions/{id}/files");
+    let (_, file) = app.upload_to(&student, &uri, "informe.pdf", b"x").await;
+    let fid = file["id"].as_str().unwrap().to_string();
+    let file_uri = format!("{uri}/{fid}");
+    let set = |sql: &'static str| {
+        let pool = app.pool.clone();
+        async move { sqlx::query(sql).execute(&pool).await.unwrap() }
+    };
+    let (submitted_at,): (String,) = sqlx::query_as("SELECT submitted_at FROM submissions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    for (change, expected) in [
+        (
+            "UPDATE submissions SET status = 'observada'",
+            "ya fue corregida",
+        ),
+        (
+            "UPDATE submissions SET results_visible_to_student = 1",
+            "ya fue corregida",
+        ),
+        ("UPDATE courses SET active = 0", "archivado"),
+        (
+            "UPDATE submissions SET entry_mode = 'csv'",
+            "Las entregas por CSV no se pueden modificar.",
+        ),
+        (
+            "UPDATE submissions SET submitted_at = '2000-01-01T00:00:00Z'",
+            "El plazo de edición venció",
+        ),
+    ] {
+        sqlx::query("UPDATE submissions SET status = 'pendiente', results_visible_to_student = 0, entry_mode = 'form', submitted_at = ?1")
+        .bind(&submitted_at)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        set(change).await;
+        let (status, body) = app.upload_to(&student, &uri, "otro.pdf", b"y").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{change}: {body}");
+        assert!(body["error"].as_str().unwrap().contains(expected), "{body}");
+        let (status, body) = app.delete(&file_uri, &student).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{change}: {body}");
+        assert!(body["error"].as_str().unwrap().contains(expected), "{body}");
+        let (status, listed) = app.get(&uri, Some(&student)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(app.download(&student, &fid).await.0, StatusCode::OK);
+        let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+        assert_eq!(detail["can_attach"], false, "{change}");
+        set("UPDATE courses SET active = 1").await;
+    }
+    assert!(app.stored(&fid).exists());
+    assert_eq!(app.stored_count(), 1);
+}
+
+#[tokio::test]
+async fn the_eleventh_file_is_rejected() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(detail["can_attach"], true);
+    let uri = format!("/submissions/{id}/files");
+    for n in 0..crate::submissions::MAX_SUBMISSION_FILES {
+        let (status, body) = app
+            .upload_to(&student, &uri, &format!("hoja{n}.csv"), b"a,b")
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (first, second) = tokio::join!(
+        app.upload_to(&student, &uri, "once.pdf", b"x"),
+        app.upload_to(&student, &uri, "doce.pdf", b"x"),
+    );
+    for (status, body) in [first, second] {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["error"],
+            "La entrega ya tiene 10 adjuntos: borrá alguno para subir otro."
+        );
+    }
+    let big = vec![b'a'; crate::files::MAX_FILE_SIZE + 1];
+    let (status, body) = app.upload_to(&student, &uri, "grande.pdf", &big).await;
+    assert!(
+        [StatusCode::BAD_REQUEST, StatusCode::PAYLOAD_TOO_LARGE].contains(&status),
+        "{status}: {body}"
+    );
+    assert_eq!(app.stored_count(), 10);
+}
+
+#[tokio::test]
+async fn removed_members_and_missing_submissions_are_refused() {
+    let app = TestApp::new().await;
+    let (teacher, _, id) = app.submission_with_files().await;
+    let partner = app
+        .member(&teacher, &id, "companero@quantify.local", "accepted")
+        .await;
+    let uri = format!("/submissions/{id}/files");
+    let (_, file) = app.upload_to(&partner, &uri, "informe.pdf", b"x").await;
+    let fid = file["id"].as_str().unwrap().to_string();
+    sqlx::query("DELETE FROM report_members WHERE user_id = (SELECT id FROM users WHERE email = 'companero@quantify.local')")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.upload_to(&partner, &uri, "otro.pdf", b"y").await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.delete(&format!("{uri}/{fid}"), &partner).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(app.stored(&fid).exists());
+    assert_eq!(app.stored_count(), 1);
+
+    let admin = app.login(ADMIN).await;
+    let (status, body) = app.get("/submissions/no-existe/files", Some(&admin)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "entrega no encontrada");
+}
+
+#[tokio::test]
+async fn concurrent_uploads_never_pass_the_limit() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let uri = format!("/submissions/{id}/files");
+    for n in 0..crate::submissions::MAX_SUBMISSION_FILES - 1 {
+        app.upload_to(&student, &uri, &format!("a{n}.pdf"), b"x")
+            .await;
+    }
+    let (first, second) = tokio::join!(
+        app.upload_to(&student, &uri, "b.pdf", b"x"),
+        app.upload_to(&student, &uri, "c.pdf", b"x"),
+    );
+    let mut statuses = [first.0, second.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::BAD_REQUEST]);
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM files")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 10);
+    assert_eq!(app.stored_count(), 10);
+}
+
+#[tokio::test]
+async fn a_submission_reviewed_before_the_delete_keeps_its_row_and_files() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let uri = format!("/submissions/{id}/files");
+    let (_, file) = app.upload_to(&student, &uri, "informe.pdf", b"x").await;
+    let fid = file["id"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE submissions SET status = 'aprobada' WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let err = db::delete_submission(&app.pool, app._dir.path(), &id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No podés cancelar una entrega que ya fue corregida."
+    );
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions WHERE id = ?1")
+        .bind(&id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    assert!(app.stored(&fid).exists());
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM files")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn a_submission_reviewed_before_the_edit_keeps_its_measurements() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let (_, before) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    let input: Vec<crate::computation::MeasurementInput> =
+        serde_json::from_value(measurements_input(&before["measurements"])).unwrap();
+    sqlx::query("UPDATE submissions SET status = 'aprobada' WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No podés modificar una entrega que ya fue corregida."
+    );
+    let (_, after) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(after["measurements"], before["measurements"]);
+}
+
+#[tokio::test]
+async fn csv_submissions_cannot_be_edited_or_cancelled() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    sqlx::query("UPDATE submissions SET entry_mode = 'csv'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app.delete(&format!("/submissions/{id}"), &student).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "Las entregas por CSV no se pueden cancelar.");
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": [] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "Las entregas por CSV no se pueden modificar."
+    );
+}
+
+#[tokio::test]
+async fn cancelling_with_other_attachments_than_the_ones_shown_is_a_conflict() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let (_, file) = app
+        .upload_to(
+            &student,
+            &format!("/submissions/{id}/files"),
+            "informe.pdf",
+            b"x",
+        )
+        .await;
+    let fid = file["id"].as_str().unwrap().to_string();
+    let uri = format!("/submissions/{id}");
+    for stale in ["", "otro-id", &format!("{fid},otro-id")] {
+        let (status, body) = app
+            .delete(&format!("{uri}?attachments={stale}"), &student)
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{stale}: {body}");
+        assert_eq!(
+            body["error"],
+            "Cambiaron los adjuntos de la entrega; volvé a intentarlo."
+        );
+    }
+    assert!(app.stored(&fid).exists());
+    assert_eq!(app.get(&uri, Some(&student)).await.0, StatusCode::OK);
+    let (status, body) = app
+        .delete(&format!("{uri}?attachments={fid}"), &student)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!app.stored(&fid).exists());
+}
+
+#[tokio::test]
+async fn editing_a_submission_that_vanished_is_not_found() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let (_, before) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    let input: Vec<crate::computation::MeasurementInput> =
+        serde_json::from_value(measurements_input(&before["measurements"])).unwrap();
+    db::delete_submission(&app.pool, app._dir.path(), &id, None)
+        .await
+        .unwrap();
+    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        submissions::submission_write_error(err).status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_submission_deletes_its_files() {
+    let app = TestApp::new().await;
+    let (_, student, id) = app.submission_with_files().await;
+    let uri = format!("/submissions/{id}/files");
+    let (_, file) = app.upload_to(&student, &uri, "informe.pdf", b"x").await;
+    let fid = file["id"].as_str().unwrap().to_string();
+    assert!(app.stored(&fid).exists());
+    let (status, body) = app.delete(&format!("/submissions/{id}"), &student).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!app.stored(&fid).exists());
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM files")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn a_file_row_needs_its_practice_to_exist() {
+    let app = TestApp::new().await;
+    let file = |owner: &str| crate::files::StoredFile {
+        id: uuid::Uuid::new_v4().to_string(),
+        owner_kind: "practice".into(),
+        owner_id: owner.into(),
+        original_name: "guia.pdf".into(),
+        ext: "pdf".into(),
+        size: 1,
+        created_at: chrono::Utc::now(),
+    };
+    let (admin,): (String,) = sqlx::query_as("SELECT id FROM users WHERE role = 'admin'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(!crate::files::insert(&app.pool, &file("no-existe"), &admin)
+        .await
+        .unwrap());
+    assert!(crate::files::insert(&app.pool, &file("p1-partes"), &admin)
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn duplicating_a_practice_copies_its_files() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    let (_, kept) = app.upload(&teacher, "p1-partes", "guia.pdf", b"guia").await;
+    let (_, lost) = app.upload(&teacher, "p1-partes", "perdida.pdf", b"x").await;
+    std::fs::remove_file(app.stored(lost["id"].as_str().unwrap())).unwrap();
+    let (status, copy) = app
+        .post(
+            "/practices/p1-partes/duplicate",
+            &teacher,
+            json!({ "name": "Copia con guía" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let copy = copy["id"].as_str().unwrap();
+    let (status, listed) = app
+        .get(&format!("/practices/{copy}/files"), Some(&teacher))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let listed = listed.as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["original_name"], "guia.pdf");
+    let copied = listed[0]["id"].as_str().unwrap();
+    assert_ne!(copied, kept["id"].as_str().unwrap());
+    let (status, _, body) = app.download(&teacher, copied).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"guia");
+    let (_, original) = app.get("/practices/p1-partes/files", Some(&teacher)).await;
+    assert_eq!(original.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_file_copy_still_returns_the_duplicate() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    app.upload(&teacher, "p1-partes", "guia.pdf", b"guia").await;
+    sqlx::query(
+        "CREATE TRIGGER no_files BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'sin espacio'); END",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (status, copy) = app
+        .post("/practices/p1-partes/duplicate", &teacher, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let (status, listed) = app
+        .get(
+            &format!("/practices/{}/files", copy["id"].as_str().unwrap()),
+            Some(&teacher),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed, json!([]));
+    assert_eq!(app.stored_count(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_copy_does_not_stop_the_other_files() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    app.upload(&teacher, "p1-partes", "a-mala.pdf", b"mala")
+        .await;
+    app.upload(&teacher, "p1-partes", "b-buena.pdf", b"buena")
+        .await;
+    sqlx::query(
+        "CREATE TRIGGER no_mala BEFORE INSERT ON files WHEN NEW.original_name = 'a-mala.pdf' \
+         BEGIN SELECT RAISE(ABORT, 'sin espacio'); END",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (status, copy) = app
+        .post("/practices/p1-partes/duplicate", &teacher, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let (_, listed) = app
+        .get(
+            &format!("/practices/{}/files", copy["id"].as_str().unwrap()),
+            Some(&teacher),
+        )
+        .await;
+    let listed = listed.as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["original_name"], "b-buena.pdf");
+    assert_eq!(app.stored_count(), 3);
+}
+
+#[tokio::test]
+async fn practice_files_need_a_file_name_and_an_existing_practice() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    app.course_with_student(&teacher).await;
+    for name in ["", "dir/"] {
+        let (status, body) = app.upload(&teacher, "p1-partes", name, b"x").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "falta el archivo");
+    }
+    let (status, _) = app.get("/practices/no-existe/files", Some(&admin)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

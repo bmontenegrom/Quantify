@@ -33,6 +33,13 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - Avisos del editor: unidades no reconocidas, chequeo dimensional de las fórmulas y casos en que la
   incertidumbre puede no ser exacta.
 - Catálogo de constantes físicas y químicas, y sinónimos de magnitudes físicas.
+- Archivos de la práctica (guías, planillas, imágenes; hasta 10 MB cada uno): los sube y los borra quien
+  edita la práctica desde el panel «Guías», y los alumnos de los cursos donde está habilitada los
+  descargan desde el formulario de la práctica.
+- Adjuntos de la entrega (hasta 10 por entrega, 10 MB cada uno): los integrantes los suben y los
+  borran desde el detalle de la entrega mientras la puedan editar (entrega de formulario, pendiente,
+  sin resultados publicados, dentro del plazo de edición y con el curso activo); el docente los
+  descarga desde la revisión.
 
 **Carga de medidas**
 - Formulario por práctica, con filas de réplica, tabla de puntos para la regresión y columnas que se

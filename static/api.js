@@ -1,3 +1,5 @@
+import { downloadBlob } from "./lib.js";
+
 let csrfToken = null;
 
 export function setCsrfToken(token) {
@@ -68,4 +70,19 @@ export async function errorText(response) {
   } catch {
     return response.statusText;
   }
+}
+
+export async function downloadFile(url, filename) {
+  const response = await send(url);
+  if (!response.ok) throw new Error(await errorText(response));
+  downloadBlob(await response.blob(), filename);
+}
+
+export function wireFileDownloads(root, onError) {
+  root.querySelectorAll("a[data-file-download]").forEach((link) => {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      downloadFile(link.href, link.getAttribute("download")).catch(onError);
+    });
+  });
 }

@@ -59,7 +59,7 @@ async function studentSubmitsP1(page) {
   step("estudiante: el cálculo automático sigue oculto (gating en el server)");
   const latest = await page.locator("#latest-result").textContent();
   assert(
-    (latest ?? "").includes("El docente todavia no habilito"),
+    (latest ?? "").includes("El docente todavía no habilitó"),
     "la entrega recién creada no debía mostrar el cálculo automático al estudiante",
   );
   assert(
