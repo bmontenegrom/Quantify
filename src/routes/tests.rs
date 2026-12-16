@@ -902,6 +902,19 @@ async fn a_teacher_grades_and_the_gradebook_shows_it() {
     );
 
     let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": items[0], "student_id": student_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (kept,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM grade_scores")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1);
+    let (status, _) = app
         .post("/grades/scores", &teacher, score(&items[0], Value::Null))
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -8117,4 +8130,35 @@ async fn practice_files_need_a_file_name_and_an_existing_practice() {
     }
     let (status, _) = app.get("/practices/no-existe/files", Some(&admin)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_tiny_category_total_is_not_rounded_to_zero() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "otro", "name": "Mínima", "equal_items": true, "total_points": 1e-10 }),
+        )
+        .await;
+    let (status, _) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "Única", "max_points": 10.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(
+        book["categories"][0]["items"][0]["weight_points"], 1e-10,
+        "{book}"
+    );
+    let summary = &book["students"][0];
+    assert_eq!(summary["totals_by_category"][0]["possible"], 1e-10);
+    assert_eq!(summary["totals_by_category"][0]["pct"], 0.0);
+    assert_eq!(summary["total_possible"], 1e-10);
 }

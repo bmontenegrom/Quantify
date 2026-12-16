@@ -109,8 +109,13 @@ pub struct GradeComponentFields {
 pub struct UpsertGradeScore {
     pub component_id: String,
     pub student_id: String,
+    #[serde(deserialize_with = "present")]
     pub raw_points: Option<f64>,
     pub comment: Option<String>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    Option::deserialize(deserializer)
 }
 
 pub const GRADE_KINDS: [&str; 6] = [
@@ -488,9 +493,9 @@ async fn grade_categories(
         let (effective, total) =
             category_weights(category.equal_items, category.total_points, &weights);
         for (item, weight) in category.items.iter_mut().zip(effective) {
-            item.weight_points = Some(clean_zero(weight));
+            item.weight_points = Some(weight);
         }
-        category.total_points = Some(clean_zero(total));
+        category.total_points = Some(total);
     }
     Ok(categories)
 }
@@ -567,7 +572,7 @@ async fn student_grade_summary(
         scores: details,
         totals_by_category,
         total_points: clean_zero(total_points),
-        total_possible: clean_zero(total_possible),
+        total_possible,
         total_pct: pct(total_points, total_possible),
     })
 }
