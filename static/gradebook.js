@@ -3,7 +3,7 @@ import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
 import { fetchJson, postJson, putJson, deleteJson } from "./api.js";
-import { escapeHtml, format, pct, canReview } from "./lib.js";
+import { escapeHtml, format, pct, canReview, studentTotals } from "./lib.js";
 import { showToast } from "./toast.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
@@ -306,7 +306,6 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
     return;
   }
 
-  const restoreInputs = captureGradeInputs(teacherGradebook);
   teacherGradebook.innerHTML = `
     <section class="grade-course">
       <div>
@@ -322,7 +321,6 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   teacherGradebook.querySelectorAll(".grade-input").forEach((input) => {
     input.addEventListener("change", () => saveGradeInput(input));
   });
-  restoreInputs();
 
   if (state.highlightedStudentId) {
     teacherGradebook
@@ -333,13 +331,13 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
 
 export function renderStudentGradeCard(book, summary) {
   return `
-    <article class="student-grade-card ${summary.student.id === state.highlightedStudentId ? "highlighted" : ""}" data-student-id="${escapeHtml(summary.student.id)}">
+    <article class="student-grade-card ${summary.student.id === state.highlightedStudentId ? "highlighted" : ""}" data-student-id="${escapeHtml(summary.student.id)}" data-grade-card="${escapeHtml(`${book.course.id}|${summary.student.id}`)}">
       <div class="student-grade-head">
         <div>
           <h4>${escapeHtml(summary.student.display_name)}</h4>
           <p class="submission-meta">${escapeHtml(summary.student.email)}</p>
         </div>
-        <div class="grade-total">${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</div>
+        <div class="grade-total" data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</div>
       </div>
       ${renderKindTotals(summary)}
       ${renderGradeFields(book, summary)}
@@ -378,27 +376,27 @@ function renderGradeField(summary, item) {
   `;
 }
 
-export function captureGradeInputs(container) {
-  const key = (input) => `${input.dataset.studentId}|${input.dataset.componentId}`;
-  const active = document.activeElement;
-  const focused = active?.matches(".grade-input") && container.contains(active) ? key(active) : null;
-  const edited = new Map(
-    [...container.querySelectorAll(".grade-input")].filter((input) => input.value !== input.defaultValue).map((input) => [key(input), input.value]),
-  );
-  return () => {
-    container.querySelectorAll(".grade-input").forEach((input) => {
-      const id = key(input);
-      if (edited.has(id)) {
-        input.value = edited.get(id);
-        let changed = false;
-        input.addEventListener("change", () => (changed = true), { once: true });
-        input.addEventListener("blur", () => {
-          if (!changed && input.value !== input.defaultValue) input.dispatchEvent(new Event("change"));
-        }, { once: true });
-      }
-      if (id === focused) input.focus({ preventScroll: true });
+export function studentPointsText(totals) {
+  return totals ? `${format(totals.points)} / ${format(totals.possible)}` : "-";
+}
+
+function refreshGradeTotals(courseId, studentId) {
+  const book = state.gradebooks.find((item) => item.course.id === courseId);
+  const summary = book?.students.find((item) => item.student.id === studentId);
+  if (!summary) return;
+  document.querySelectorAll(`[data-grade-card="${CSS.escape(`${courseId}|${studentId}`)}"]`).forEach((card) => {
+    card.querySelector("[data-grade-total]").textContent = totalText(summary.total_points, summary.total_possible, summary.total_pct);
+    card.querySelector(".metrics").outerHTML = renderKindTotals(summary);
+    card.querySelectorAll(".grade-input").forEach((input) => {
+      const score = summary.scores.find((entry) => entry.component_id === input.dataset.componentId);
+      if (!score) return;
+      input.defaultValue = String(score.raw_points ?? "");
+      input.closest(".grade-field").querySelector(".submission-meta").textContent = `${format(score.normalized_points)} / ${format(score.weight_points)}`;
     });
-  };
+  });
+  document.querySelectorAll(`[data-student-points="${CSS.escape(studentId)}"]`).forEach((element) => {
+    element.textContent = studentPointsText(studentTotals(state.gradebooks, studentId));
+  });
 }
 
 export async function saveGradeInput(input) {
@@ -410,6 +408,7 @@ export async function saveGradeInput(input) {
     return;
   }
   const cleared = input.value === "";
+  const courseId = state.gradebooks.find((book) => gradeItems(book).some((item) => item.id === input.dataset.componentId))?.course.id;
   await withGradeError(async () => {
     try {
       await postJson("/api/grades/scores", {
@@ -423,10 +422,9 @@ export async function saveGradeInput(input) {
       error.toasted = true;
       throw error;
     }
+    input.defaultValue = input.value;
     await loadGrades();
-    renderGradebookAdmin({ schema: false });
-    const { renderStudentsPage } = await import("./students.js");
-    if (state.activeStudentId) renderStudentsPage();
+    refreshGradeTotals(courseId, input.dataset.studentId);
     reportGrade(cleared ? "Nota borrada" : "Nota guardada");
   });
 }

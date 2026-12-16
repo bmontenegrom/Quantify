@@ -2052,6 +2052,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lowering_the_max_ignores_scores_of_people_no_longer_shown() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let category = grade_category(&pool, false).await;
+        let item = grade_item(&pool, &category.id, Some(5.0)).await;
+        upsert_grade_score(
+            &pool,
+            UpsertGradeScore {
+                component_id: item.id.clone(),
+                student_id: student.id.clone(),
+                raw_points: Some(9.0),
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        let lower = || GradeComponentFields {
+            name: item.name.clone(),
+            max_points: 8.0,
+            weight_points: Some(5.0),
+        };
+        assert!(update_grade_component(&pool, &item.id, lower())
+            .await
+            .is_err());
+        sqlx::query("UPDATE users SET role = 'docente' WHERE id = ?1")
+            .bind(&student.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let updated = update_grade_component(&pool, &item.id, lower())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.max_points, 8.0);
+    }
+
+    #[tokio::test]
     async fn an_archived_course_rejects_a_csv_submission_at_write_time() {
         let (pool, dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;

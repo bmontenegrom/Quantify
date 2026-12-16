@@ -112,6 +112,15 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
     const scores = books.flatMap((b) => b.students).find((s) => s.student.id === id)?.scores ?? [];
     return scores.map((s) => s.raw_points).join() === "6,4";
   }, studentId);
+  await page.waitForFunction(
+    (id) => document.querySelector(`[data-student-id="${id}"] .grade-total`)?.textContent.includes("10 / 20"),
+    studentId,
+  );
+
+  step("docente: una nota fuera de escala vuelve al valor guardado");
+  await cell.fill("15");
+  await cell.blur();
+  await page.waitForFunction((id) => document.querySelector(`.grade-input[data-student-id="${id}"]`)?.value === "6", studentId);
   const nextCell = card.locator(".grade-input").nth(1);
   await nextCell.fill("");
   await nextCell.blur();

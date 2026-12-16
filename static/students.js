@@ -7,7 +7,7 @@ import {
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
-import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, captureGradeInputs, totalText } from "./gradebook.js";
+import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, totalText, studentPointsText } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
 import { removeGroupMember, unenrollStudent } from "./groups.js";
@@ -216,10 +216,10 @@ export function renderStudentGradeEditor(student) {
         `;
       }
       return `
-        <section class="grade-course">
+        <section class="grade-course" data-grade-card="${escapeHtml(`${course.id}|${student.id}`)}">
           <div>
             <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
-            <p class="submission-meta">Total: ${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</p>
+            <p class="submission-meta">Total: <span data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</span></p>
           </div>
           ${renderKindTotals(summary)}
           ${renderGradeFields(book, summary)}
@@ -244,7 +244,6 @@ export function renderStudentsPage() {
   const totals = studentTotals(state.gradebooks, student.id);
   const courses = studentCourses(state.academic, student.id);
   const groups = studentGroups(state.academic, student.id);
-  const restoreInputs = captureGradeInputs(studentWorkspace);
   studentWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>
@@ -263,7 +262,7 @@ export function renderStudentsPage() {
         </div>
         <div class="metric">
           <div class="metric-label">Puntos</div>
-          <div class="metric-value">${totals ? `${format(totals.points)} / ${format(totals.possible)}` : "-"}</div>
+          <div class="metric-value" data-student-points="${escapeHtml(student.id)}">${studentPointsText(totals)}</div>
         </div>
       </div>
     </div>
@@ -311,7 +310,6 @@ export function renderStudentsPage() {
   studentWorkspace.querySelectorAll(".grade-input").forEach((input) => {
     input.addEventListener("change", () => saveGradeInput(input));
   });
-  restoreInputs();
 
   focusStudentSection();
 }

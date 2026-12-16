@@ -427,9 +427,13 @@ pub async fn update_grade_component(
         return Ok(None);
     };
     require_weight(&mut tx, &old.category_id, fields.weight_points, 0.0).await?;
-    let over: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM grade_scores WHERE component_id = ?1 AND raw_points > ?2)",
-    )
+    let over: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM grade_scores gs \
+         JOIN grade_components gc ON gc.id = gs.component_id \
+         JOIN grade_categories cat ON cat.id = gc.category_id \
+         WHERE gs.component_id = ?1 AND gs.raw_points > ?2 \
+         AND gs.student_id IN (SELECT u.id {COURSE_STUDENTS} AND cm.course_id = cat.course_id))"
+    )))
     .bind(id)
     .bind(fields.max_points)
     .fetch_one(&mut *tx)
