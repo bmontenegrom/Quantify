@@ -116,6 +116,8 @@ function renderSubmissionFilters() {
   }
 }
 
+let lastViewedSubmissionId = null;
+
 export function renderSubmissionList() {
   const hasList = state.submissions.length > 0;
   const catalogPanel = submissionList.closest(".catalog-panel");
@@ -139,6 +141,7 @@ export function renderSubmissionList() {
   submissionList.innerHTML = canReview(state.user)
     ? renderTeacherSubmissionGroups()
     : renderStudentSubmissionRows();
+  lastViewedSubmissionId = null;
 
   submissionList.querySelectorAll(".submission-item").forEach((item) => {
     item.addEventListener("click", () => openSubmissionWorkspace(item.dataset.id));
@@ -185,7 +188,7 @@ function submissionFold(key, title, items, body, className) {
   return foldHtml(state.folds, `submissions:${key}`, {
     className,
     open: true,
-    force: Boolean(state.submissionFilters.query.trim()) || items.some((s) => s.id === state.activeSubmissionId),
+    force: Boolean(state.submissionFilters.query.trim()) || items.some((s) => s.id === lastViewedSubmissionId),
     summary: `${title} <span class="submission-meta">· ${countText(items.length, "entrega", "entregas")}</span>`,
     body,
   });
@@ -204,13 +207,14 @@ function renderTeacherSubmissionGroups() {
     .map(([course, courseItems]) => {
       const byGroup = groupBy(courseItems, (item) => item.group_id ?? item.group_name);
       const groups = Object.entries(byGroup)
-        .map(([groupKey, groupItems]) => {
+        .map(([groupId, groupItems]) => {
+          const groupKey = `course:${course}:group:${groupId}`;
           const group = groupItems[0].group_name || "-";
           const hasSubgroups = groupItems.some((s) => s.subgroup_number != null);
           const body = hasSubgroups
             ? renderSubgroupGroups(groupKey, groupItems)
             : groupItems.map(submissionItemHtml).join("");
-          return submissionFold(`group:${groupKey}`, `<strong>Grupo ${escapeHtml(group)}</strong>`, groupItems, body, "submission-course-group");
+          return submissionFold(groupKey, `<strong>Grupo ${escapeHtml(group)}</strong>`, groupItems, body, "submission-course-group");
         })
         .join("");
       return submissionFold(`course:${course}`, `<strong>${escapeHtml(course)}</strong>`, courseItems, groups, "submission-group");
@@ -227,7 +231,7 @@ function renderSubgroupGroups(groupKey, items) {
     .map(([subgroupNum, subgroupItems]) => {
       const members = subgroupItems[0]?.member_count ?? subgroupItems.length;
       return submissionFold(
-        `group:${groupKey}:sub:${subgroupNum}`,
+        `${groupKey}:sub:${subgroupNum}`,
         `${subgroupLabel(subgroupNum, subgroupItems[0]?.subgroup_name)} · ${countText(members, "integrante", "integrantes")}`,
         subgroupItems,
         subgroupItems.map(submissionItemHtml).join(""),
@@ -337,6 +341,7 @@ export async function openSubmissionWorkspace(id) {
 }
 
 export function closeSubmissionWorkspace() {
+  lastViewedSubmissionId = state.activeSubmissionId;
   state.activeSubmissionId = null;
   state.activeSubmission = null;
   renderSubmissionsPage();

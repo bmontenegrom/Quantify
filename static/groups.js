@@ -8,10 +8,13 @@ import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.j
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
+const groupOwnFields = (g) => [g.name, g.courseName, g.courseActive ? "" : "Archivado", g.courseTerm, g.members.length, g.subgroup_count ?? 4, renderGroupType(g.group_type)];
+
 export function groupMembersHtml(group, screen, query = "") {
   const n = group.members.length;
   if (!n) return `<span class="submission-meta">Sin estudiantes</span>`;
-  const matched = query.trim() !== "" && tableView(group.members, { query, fields: (m) => m.display_name }).total > 0;
+  const rest = query.split(/\s+/).filter((word) => word && !tableView([group], { query: word, fields: groupOwnFields }).total).join(" ");
+  const matched = rest !== "" && tableView(group.members, { query: rest, fields: (m) => m.display_name }).total > 0;
   return foldHtml(state.folds, `${screen}:group:${group.id}:members`, {
     className: "members-fold",
     force: matched,
@@ -67,7 +70,7 @@ export function renderGroupDirectory() {
       { label: "Estudiantes" },
       { label: "Acciones" },
     ],
-    fields: (g) => [g.name, g.courseName, g.courseActive ? "" : "Archivado", g.courseTerm, g.members.length, g.subgroup_count ?? 4, renderGroupType(g.group_type), ...g.members.map((m) => m.display_name)],
+    fields: (g) => [...groupOwnFields(g), ...g.members.map((m) => m.display_name)],
     row,
     noun: ["grupo", "grupos"],
     empty: archivedCount ? "Todos los grupos son de cursos archivados." : "No hay grupos creados.",
