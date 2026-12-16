@@ -409,6 +409,35 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     `tests/e2e/smoke-tablas.mjs`.
 20. **`feat(frontend): vistas densas`**: libreta de notas como grilla, miembros como conteo con
     desplegable, secciones colapsables en curso/práctica, menos texto pegado.
+    **Hecho:** helper único de plegables en `static/lib.js` (`foldHtml`, `wireFolds`, `revealFold`)
+    sobre `<details data-fold="<pantalla>:<id>:…">`, con el estado en memoria en `state.folds`. Regla
+    única: lo que el usuario abre o cierra se guarda y gana; la app guarda abierta una sección cuando
+    la abre sola (paso del modo guiado, problema nuevo que bloquea publicar, error de una acción,
+    volver de una entrega); el valor por defecto de la pantalla vale solo si no hay nada guardado.
+    Editor de práctica: cada sección es un plegable con conteo (abiertas las que tienen contenido o
+    problemas, «Guías» cerrada por defecto y sin abrirse al llegar la lista), ayudas largas en
+    «¿Cómo funciona?», unidades alternativas en un «+N» junto a la unidad; clic en un problema abre
+    su sección antes del scroll. Magnitudes de entrada: por decisión del usuario no se agrupan; van
+    en el orden real con un chip de color por tipo y subir/bajar como antes. Ficha del curso:
+    «Duplicar», «Personal docente», «Importar inscriptos» y «Nuevo grupo» plegables cerrados (se
+    abren si fallan); «Referencias» es un botón por práctica habilitada con un panel debajo (uno a la
+    vez, conserva lo tipeado). Entregas del docente y del alumno: filas compactas dentro de
+    plegables por curso (por id, con su periodo), grupo y subgrupo, abiertos por defecto y forzados
+    abiertos mientras se busca. Catálogo de prácticas: descripción recortada a 2 renglones con el
+    texto en `title`. Instrumentos: `groupByBaseName` agrupa solo los nombres con sufijo entre
+    paréntesis (un instrumento con el nombre base exacto se suma a sus variantes); la fila-grupo dice
+    «N magnitudes» o «N variantes» si alguna magnitud se repite; se agrupa antes de `mountTable`
+    (opción `members`), así un grupo no se parte entre páginas, el contador cuenta instrumentos
+    individuales y una coincidencia parcial muestra el grupo entero con las sub-filas que coinciden
+    marcadas. Grupos: «N integrantes» desplegable («Sin estudiantes» con 0); buscar por integrante
+    agrega una línea «coincide: …» en vez de abrir la lista. Libreta: grilla alumnos × ítems con
+    encabezado de dos niveles, subtotal por categoría y total general, columna del alumno fija y
+    scroll horizontal dentro de la tabla; «sobre X · aporta Y» en el `title` del encabezado y lo que
+    lleva en el `title` de cada celda; guardar sigue actualizando los totales en el lugar (#224).
+    Queda abierto: `wireFolds` envuelve el setter de `HTMLDetailsElement.prototype.open` para
+    distinguir los cambios hechos por código de los del usuario; si molesta, reemplazarlo por un
+    aviso explícito desde cada llamador. Smoke: `tests/e2e/smoke-vistas-densas.mjs` (la libreta la
+    cubre `smoke-notas.mjs`).
 
 ### Fase 8 — Extras
 
