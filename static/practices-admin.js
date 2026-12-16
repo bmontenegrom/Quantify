@@ -450,6 +450,7 @@ export function renderPracticesPage() {
       step: "datos",
       title: "Guías",
       count: lastFiles?.practiceId === practice.id && lastFiles.files ? lastFiles.files.length : "…",
+      open: false,
       body: `
         ${helpHtml("files", "Archivos para descargar desde el formulario de la práctica (pdf, imágenes, documentos, planillas, csv o txt; hasta 10 MB). No crean versión.")}
         <div id="practice-files"><p class="submission-meta">Cargando guías…</p></div>

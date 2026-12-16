@@ -2,17 +2,19 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
-import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel, mountTable, wireFolds } from "./lib.js";
+import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel, mountTable, tableQuery, tableView, wireFolds } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
-export function groupMembersHtml(group, screen) {
+export function groupMembersHtml(group, screen, query = "") {
   const n = group.members.length;
   if (!n) return `<span class="submission-meta">Sin estudiantes</span>`;
+  const matched = query.split(/\s+/).filter(Boolean).some((word) => tableView(group.members, { query: word, fields: (m) => m.display_name }).total > 0);
   return foldHtml(state.folds, `${screen}:group:${group.id}:members`, {
     className: "members-fold",
+    force: matched,
     summary: `${n} ${n === 1 ? "integrante" : "integrantes"}`,
     body: `<div class="directory-listing">${group.members.map((member) => `<span class="inline-pill">${escapeHtml(member.display_name)}</span>`).join("")}</div>`,
   });
@@ -44,7 +46,7 @@ export function renderGroupDirectory() {
           <strong>${group.subgroup_count ?? 4}</strong>
           <div class="submission-meta">${renderGroupType(group.group_type)}</div>
         </td>
-        <td>${groupMembersHtml(group, "groups")}</td>
+        <td>${groupMembersHtml(group, "groups", tableQuery(state.tables, "groups"))}</td>
         <td class="directory-actions">
           <button type="button" data-group-open data-group-id="${escapeHtml(group.id)}">Editar</button>
         </td>

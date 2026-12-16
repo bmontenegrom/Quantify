@@ -567,6 +567,7 @@ async function duplicateCourse(event, course) {
   }
   state.courseDuplicatePending = null;
   if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate = null;
+  delete state.folds[`course:${course.id}:duplicate`];
   const follow = state.activeCourseId === course.id;
   try {
     await refreshAcademic("Curso duplicado");
@@ -602,6 +603,8 @@ async function toggleCourseArchived(course) {
   }
 }
 
+let groupError = null;
+
 function renderCourseGroupForm(course) {
   return `
     <form id="course-group-form" class="detail-form detail-form-grid">
@@ -623,6 +626,7 @@ function renderCourseGroupForm(course) {
       </label>
       <div class="detail-actions">
         <button type="submit">Crear grupo</button>
+        ${groupError?.courseId === course.id ? `<span class="submission-meta">${escapeHtml(groupError.message)}</span>` : ""}
       </div>
     </form>
   `;
@@ -781,6 +785,7 @@ export function openCourseWorkspace(courseId) {
   state.courseActionStatus = "";
   if (state.courseDuplicate?.courseId !== courseId) state.courseDuplicate = null;
   state.courseStaffStatus = "";
+  groupError = null;
   renderCoursesPage();
   selectView("courses");
 }
@@ -789,6 +794,7 @@ export function closeCourseWorkspace() {
   state.activeCourseId = null;
   state.courseActionStatus = "";
   state.courseStaffStatus = "";
+  groupError = null;
   renderCoursesPage();
 }
 
@@ -818,6 +824,7 @@ async function saveCourseGroup(event) {
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   try {
     state.courseActionStatus = "";
+    groupError = null;
     const query = tableQuery(state.tables, "groups");
     const created = await postJson(`/api/academic/courses/${payload.course_id}/groups`, {
       name: payload.name,
@@ -836,7 +843,7 @@ async function saveCourseGroup(event) {
     resetTableSearch(state.tables, "groups", created.id, query);
     renderGroupDirectory();
   } catch (error) {
-    state.courseActionStatus = error.message;
+    groupError = { courseId: payload.course_id, message: error.message };
     state.folds[`course:${payload.course_id}:group`] = true;
     renderCoursesPage();
   }
@@ -909,8 +916,15 @@ function toggleReferences(course, practiceId) {
 
 function keepReferenceDraft(row) {
   const inputs = [...row.querySelectorAll("input")];
-  if (inputs.some((input) => input.value !== input.defaultValue)) referenceDrafts.set(rowKey(row), inputs.map((input) => [input.name, input.value]));
-  else referenceDrafts.delete(rowKey(row));
+  const kept = row.querySelector('[name="k"]')?.dataset.kept ?? "";
+  if (kept || inputs.some((input) => input.value !== input.defaultValue)) {
+    referenceDrafts.set(rowKey(row), { values: inputs.map((input) => [input.name, input.value]), kept });
+  } else referenceDrafts.delete(rowKey(row));
+}
+
+function liveReferences(course, details) {
+  const selector = `[data-references][data-course-id="${CSS.escape(course.id)}"][data-practice-id="${CSS.escape(details.dataset.practiceId)}"]`;
+  return courseWorkspace.querySelector(selector) ?? details;
 }
 
 async function loadReferences(course, details) {
@@ -940,10 +954,12 @@ async function loadReferences(course, details) {
   if (shown != null) toggle.checked = shown;
   if (busyShow.has(showKey)) toggle.disabled = true;
   body.querySelectorAll("[data-ref-row]").forEach((row) => {
-    for (const [name, value] of referenceDrafts.get(rowKey(row)) ?? []) {
+    const draft = referenceDrafts.get(rowKey(row));
+    for (const [name, value] of draft?.values ?? []) {
       const input = row.querySelector(`[name="${name}"]`);
       if (input) input.value = value;
     }
+    if (draft?.kept) row.querySelector('[name="k"]').dataset.kept = draft.kept;
     syncPlaceholders(row);
   });
 }
@@ -1041,23 +1057,25 @@ async function referenceAction(event, course, details) {
       showToast("Valor de referencia guardado", "success");
     }
     referenceDrafts.delete(key);
-    await loadReferences(course, details);
+    busyRows.delete(key);
+    await loadReferences(course, liveReferences(course, details));
   } catch (error) {
     showError(error);
   } finally {
     busyRows.delete(key);
-    const current = [...details.querySelectorAll("[data-ref-row]")].find((r) => rowKey(r) === key);
+    const current = [...liveReferences(course, details).querySelectorAll("[data-ref-row]")].find((r) => rowKey(r) === key);
     if (current) syncPlaceholders(current);
   }
 }
 
 async function setShowReference(course, details, show) {
   const key = `${course.id}|${details.dataset.practiceId}`;
-  const toggle = () => details.querySelector("[data-show-reference]");
+  const toggle = () => liveReferences(course, details).querySelector("[data-show-reference]") ?? document.createElement("input");
   busyShow.add(key);
   toggle().disabled = true;
   try {
     await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(details.dataset.practiceId)}/show-reference`, { show });
+    toggle().checked = show;
     showToast(show ? "El alumno verá la referencia cuando se habiliten sus resultados" : "El alumno ya no ve la referencia", "success");
   } catch (error) {
     showError(error);
