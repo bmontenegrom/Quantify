@@ -535,8 +535,21 @@ pub async fn course_of_grade_component(
 ) -> anyhow::Result<Option<String>> {
     course_id_of(
         pool,
-        "SELECT course_id FROM grade_components WHERE id = ?1",
+        "SELECT cat.course_id FROM grade_components gc \
+         JOIN grade_categories cat ON cat.id = gc.category_id WHERE gc.id = ?1",
         component_id,
+    )
+    .await
+}
+
+pub async fn course_of_grade_category(
+    pool: &SqlitePool,
+    category_id: &str,
+) -> anyhow::Result<Option<String>> {
+    course_id_of(
+        pool,
+        "SELECT course_id FROM grade_categories WHERE id = ?1",
+        category_id,
     )
     .await
 }

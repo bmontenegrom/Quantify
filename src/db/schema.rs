@@ -314,18 +314,24 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
 
     sqlx::query(
         r#"
-        CREATE TABLE IF NOT EXISTS grade_components (
+        CREATE TABLE IF NOT EXISTS grade_categories (
             id TEXT PRIMARY KEY,
             course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-            kind TEXT NOT NULL CHECK(kind IN ('pregunta', 'informe', 'parcial')),
+            kind TEXT NOT NULL CHECK(kind IN ('pregunta', 'informe', 'parcial', 'examen', 'concepto', 'otro')),
             name TEXT NOT NULL,
-            max_points REAL NOT NULL,
-            weight_points REAL NOT NULL,
+            equal_items INTEGER NOT NULL DEFAULT 0,
+            total_points REAL,
             position INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
         )
         "#,
     )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(sqlx::AssertSqlSafe(grade_components_sql(
+        "grade_components",
+    )))
     .execute(pool)
     .await?;
 
@@ -844,7 +850,65 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         .await?;
     create_institutes(pool).await?;
     assign_default_institute(pool).await?;
-    leave_general_when_grouped(pool).await
+    leave_general_when_grouped(pool).await?;
+    group_grade_components(pool).await
+}
+
+fn grade_components_sql(table: &str) -> String {
+    format!(
+        "CREATE TABLE IF NOT EXISTS {table} (
+            id TEXT PRIMARY KEY,
+            category_id TEXT NOT NULL REFERENCES grade_categories(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            max_points REAL NOT NULL,
+            weight_points REAL,
+            position INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )"
+    )
+}
+
+async fn group_grade_components(pool: &SqlitePool) -> anyhow::Result<()> {
+    let mut tx = super::begin_write(pool).await?;
+    if !has_column(&mut tx, "grade_components", "kind").await? {
+        return Ok(());
+    }
+    let statements = [
+        "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, \
+         position, created_at) SELECT lower(hex(randomblob(16))), course_id, kind, \
+         upper(substr(kind, 1, 1)) || substr(kind, 2), 0, NULL, \
+         CASE kind WHEN 'pregunta' THEN 1 WHEN 'informe' THEN 2 ELSE 3 END, MIN(created_at) \
+         FROM grade_components GROUP BY course_id, kind"
+            .to_string(),
+        grade_components_sql("grade_components_v2"),
+        "INSERT INTO grade_components_v2 (id, category_id, name, max_points, weight_points, \
+         position, created_at) SELECT gc.id, cat.id, gc.name, gc.max_points, gc.weight_points, \
+         gc.position, gc.created_at FROM grade_components gc \
+         JOIN grade_categories cat ON cat.course_id = gc.course_id AND cat.kind = gc.kind"
+            .to_string(),
+        "CREATE TABLE grade_scores_v2 (
+            component_id TEXT NOT NULL REFERENCES grade_components_v2(id) ON DELETE CASCADE,
+            student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            raw_points REAL NOT NULL,
+            comment TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(component_id, student_id)
+        )"
+        .to_string(),
+        "INSERT INTO grade_scores_v2 SELECT component_id, student_id, raw_points, comment, updated_at FROM grade_scores"
+            .to_string(),
+        "DROP TABLE grade_scores".to_string(),
+        "DROP TABLE grade_components".to_string(),
+        "ALTER TABLE grade_components_v2 RENAME TO grade_components".to_string(),
+        "ALTER TABLE grade_scores_v2 RENAME TO grade_scores".to_string(),
+    ];
+    for sql in statements {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn leave_general_when_grouped(pool: &SqlitePool) -> anyhow::Result<()> {

@@ -81,7 +81,12 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   assert(!(await visible(helperPage, "#course-practice-form")), "el docente común no habilita prácticas");
   assert(!(await visible(helperPage, "#course-staff-form")), "el docente común no asigna personal");
   await helperPage.click('.tab[data-view="gradebook"]:visible');
-  assert(!(await visible(helperPage, "#grade-component-form")), "el docente común no crea componentes de nota");
+  await helperPage.waitForSelector("#teacher-gradebook .detail-empty, #teacher-gradebook .grade-course");
+  assert(!(await visible(helperPage, "#grade-category-form")), "el docente común no edita el esquema de calificación");
+  assert(
+    (await helperPage.locator("#teacher-gradebook").textContent()).includes("lo arma quien administra el curso"),
+    "el docente común debía ver que el esquema lo arma quien administra el curso",
+  );
 });
 
 await withE2E({ port: String(Number(PORT) + 100), dbName: "quantify-institutes.db" }, async ({ login }) => {

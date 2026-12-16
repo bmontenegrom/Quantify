@@ -47,6 +47,14 @@ export async function postJson(url, payload) {
   return readJson(response);
 }
 
+export async function putJson(url, payload) {
+  const headers = { "content-type": "application/json" };
+  if (csrfToken) headers["x-csrf-token"] = csrfToken;
+  const response = await send(url, { method: "PUT", headers, body: JSON.stringify(payload) });
+  if (!response.ok) throw new Error(await errorText(response));
+  return readJson(response);
+}
+
 export async function postForm(url, formData) {
   const headers = {};
   if (csrfToken) headers["x-csrf-token"] = csrfToken;

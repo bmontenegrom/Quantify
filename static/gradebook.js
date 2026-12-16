@@ -1,10 +1,12 @@
 import { state } from "./state.js";
 import {
-  gradeCourseSelect, gradebookCourseFilter, teacherGradebook,
-  gradeStatus, gradeComponentForm,
+  gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
-import { fetchJson, postJson } from "./api.js";
-import { escapeHtml, format, canReview } from "./lib.js";
+import { fetchJson, postJson, putJson, deleteJson } from "./api.js";
+import { escapeHtml, format, pct, canReview, studentTotals } from "./lib.js";
+import { showToast } from "./toast.js";
+
+const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
 export async function loadGrades() {
   state.gradebooks = await fetchJson("/api/grades");
@@ -12,25 +14,28 @@ export async function loadGrades() {
 }
 
 export function renderGradeCourseOptions() {
-  const option = (course) =>
-    `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})${course.active === false ? " (archivado)" : ""}</option>`;
-  const options = state.academic.courses.map(option).join("");
-  gradeCourseSelect.innerHTML = state.academic.courses
-    .filter((course) => course.can_manage)
-    .map(option)
+  gradebookCourseFilter.innerHTML = state.academic.courses
+    .map((course) => `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})${course.active === false ? " (archivado)" : ""}</option>`)
     .join("");
-  gradebookCourseFilter.innerHTML = options;
+}
+
+export function gradeItems(book) {
+  return book.categories.flatMap((category) => category.items);
+}
+
+export function totalText(points, possible, percent) {
+  return `${format(points)} / ${format(possible)}${percent == null ? "" : ` (${pct(percent)})`}`;
 }
 
 export function renderKindTotals(summary) {
   return `
     <div class="metrics">
-      ${summary.totals_by_kind
+      ${summary.totals_by_category
         .map(
           (total) => `
             <div class="metric">
-              <div class="metric-label">${escapeHtml(total.kind)}</div>
-              <div class="metric-value">${format(total.points)} / ${format(total.possible)}</div>
+              <div class="metric-label">${escapeHtml(total.name)}</div>
+              <div class="metric-value">${totalText(total.points, total.possible, total.pct)}</div>
             </div>
           `,
         )
@@ -45,7 +50,7 @@ export function renderStudentGradeTable(summary) {
       <table class="data-table">
         <thead>
           <tr>
-            <th>Tipo</th>
+            <th>Categoría</th>
             <th>Item</th>
             <th>Puntaje</th>
             <th>Aporte</th>
@@ -57,9 +62,9 @@ export function renderStudentGradeTable(summary) {
             .map(
               (score) => `
                 <tr>
-                  <td>${escapeHtml(score.kind)}</td>
+                  <td>${escapeHtml(summary.totals_by_category.find((total) => total.category_id === score.category_id)?.name ?? "")}</td>
                   <td>${escapeHtml(score.name)}</td>
-                  <td>${score.raw_points ?? "-"} / ${format(score.max_points)}</td>
+                  <td>${score.raw_points == null ? "-" : format(score.raw_points)} / ${format(score.max_points)}</td>
                   <td>${format(score.normalized_points)} / ${format(score.weight_points)}</td>
                   <td>${escapeHtml(score.comment ?? "")}</td>
                 </tr>
@@ -72,8 +77,213 @@ export function renderStudentGradeTable(summary) {
   `;
 }
 
-export function renderGradebookAdmin() {
+function scoreCount(book, itemIds) {
+  const ids = new Set(itemIds);
+  return book.students.reduce(
+    (acc, summary) => acc + summary.scores.filter((score) => ids.has(score.component_id) && score.raw_points != null).length,
+    0,
+  );
+}
+
+function kindOptions(selected) {
+  return [...new Set([...KINDS, selected ?? KINDS[0]])].map((kind) => `<option value="${kind}" ${kind === selected ? "selected" : ""}>${kind}</option>`).join("");
+}
+
+function categoryFields(category) {
+  return `
+    <label>Tipo <select name="kind" required>${kindOptions(category?.kind)}</select></label>
+    <label>Nombre <input name="name" required value="${escapeHtml(category?.name ?? "")}" placeholder="Preguntas" /></label>
+    <label class="equal-only">Total <input name="total_points" type="number" min="0.01" step="any" value="${category ? Number(category.total_points.toFixed(9)) : ""}" data-exact="${category?.total_points ?? ""}" placeholder="30" ${category?.equal_items ? "" : "disabled"} /></label>
+    <label><input name="equal_items" type="checkbox" ${category?.equal_items ? "checked" : ""} data-equal-toggle /> Ítems iguales</label>
+  `;
+}
+
+function itemFields(category, item) {
+  return `
+    <label>Nombre <input name="name" required value="${escapeHtml(item?.name ?? "")}" placeholder="Pregunta 1" /></label>
+    <label>Sobre <input name="max_points" type="number" required min="0.01" step="any" value="${item?.max_points ?? ""}" placeholder="10" /></label>
+    ${category.equal_items
+      ? `<p class="submission-meta">Aporta ${format(item ? item.weight_points : category.total_points / (category.items.length + 1))}</p>`
+      : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item ? Number(item.weight_points.toFixed(9)) : ""}" data-exact="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
+  `;
+}
+
+function renderSchemaCategory(category) {
+  return `
+    <article class="grade-category" data-category-id="${escapeHtml(category.id)}">
+      <form class="grade-schema-row" data-category-edit="${escapeHtml(category.id)}">
+        ${categoryFields(category)}
+        <div class="detail-actions">
+          <p class="submission-meta">${category.equal_items ? `Total ${format(category.total_points)}` : `Suma de aportes: ${format(category.total_points)}`}</p>
+          <button type="submit">Guardar</button>
+          <button type="button" class="btn-danger" data-category-delete="${escapeHtml(category.id)}">Borrar categoría</button>
+        </div>
+      </form>
+      ${category.items
+        .map(
+          (item) => `
+            <form class="grade-schema-row grade-schema-item" data-item-edit="${escapeHtml(item.id)}" data-category-id="${escapeHtml(category.id)}">
+              ${itemFields(category, item)}
+              <div class="detail-actions">
+                <button type="submit">Guardar</button>
+                <button type="button" class="btn-danger" data-item-delete="${escapeHtml(item.id)}">Borrar</button>
+              </div>
+            </form>
+          `,
+        )
+        .join("")}
+      <form class="grade-schema-row grade-schema-item" data-item-create data-category-id="${escapeHtml(category.id)}">
+        ${itemFields(category)}
+        <div class="detail-actions"><button type="submit">Agregar ítem</button></div>
+      </form>
+    </article>
+  `;
+}
+
+function schemaFormKey(form) {
+  if (form.dataset.categoryEdit) return `category:${form.dataset.categoryEdit}`;
+  if (form.dataset.itemEdit) return `item:${form.dataset.itemEdit}`;
+  if (form.hasAttribute("data-item-create")) return `new-item:${form.dataset.categoryId}`;
+  return `${form.id}:${form.dataset.courseId}`;
+}
+
+function edited(field) {
+  if (field.type === "checkbox") return field.checked !== field.defaultChecked;
+  if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
+  return field.value !== field.defaultValue;
+}
+
+export function schemaNumber(field) {
+  return Number(field.dataset.exact && !edited(field) ? field.dataset.exact : field.value);
+}
+
+function schemaDrafts(submitted) {
+  return new Map(
+    [...gradeSchema.querySelectorAll("form")]
+      .filter((form) => form !== submitted)
+      .map((form) => [
+        schemaFormKey(form),
+        [...form.elements].filter((field) => field.name && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),
+      ]),
+  );
+}
+
+function restoreSchemaDrafts(drafts) {
+  gradeSchema.querySelectorAll("form").forEach((form) => {
+    (drafts.get(schemaFormKey(form)) ?? []).forEach(([name, value]) => {
+      const field = form.elements[name];
+      if (!field) return;
+      if (typeof value === "boolean") field.checked = value;
+      else field.value = value;
+    });
+    if (form.elements.total_points) form.elements.total_points.disabled = !form.elements.equal_items.checked;
+  });
+}
+
+function currentBook(book) {
+  return state.gradebooks.find((item) => item.course.id === book.course.id) ?? book;
+}
+
+function renderSchema(book, submitted) {
+  const drafts = schemaDrafts(submitted);
+  const course = state.academic.courses.find((item) => item.id === book.course.id);
+  if (!course?.can_manage) {
+    gradeSchema.innerHTML = "";
+    gradeSchema.classList.add("hidden");
+    return;
+  }
+  gradeSchema.classList.remove("hidden");
+  gradeSchema.innerHTML = `
+    <h3>Esquema de calificación</h3>
+    ${book.categories.map(renderSchemaCategory).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
+    <h4>Nueva categoría</h4>
+    <form id="grade-category-form" class="grade-schema-row" data-course-id="${escapeHtml(book.course.id)}">
+      ${categoryFields(null)}
+      <div class="detail-actions"><button type="submit">Crear categoría</button></div>
+    </form>
+  `;
+  restoreSchemaDrafts(drafts);
+  gradeSchema.querySelectorAll("[data-equal-toggle]").forEach((toggle) => {
+    toggle.addEventListener("change", () => {
+      toggle.form.elements.total_points.disabled = !toggle.checked;
+    });
+  });
+  const categoryPayload = (form) => {
+    const data = new FormData(form);
+    const equal = data.has("equal_items");
+    return {
+      kind: data.get("kind"),
+      name: data.get("name"),
+      equal_items: equal,
+      total_points: equal && data.get("total_points") !== "" ? schemaNumber(form.elements.total_points) : null,
+    };
+  };
+  const itemPayload = (form) => {
+    const data = new FormData(form);
+    return {
+      name: data.get("name"),
+      max_points: Number(data.get("max_points")),
+      weight_points: data.has("weight_points") ? schemaNumber(form.elements.weight_points) : null,
+    };
+  };
+  const onSubmit = (selector, action, message) => {
+    gradeSchema.querySelectorAll(selector).forEach((form) => {
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        schemaAction(() => action(form), message, form);
+      });
+    });
+  };
+  onSubmit("#grade-category-form", (form) => postJson("/api/grades/categories", { course_id: book.course.id, ...categoryPayload(form) }), "Categoría creada");
+  onSubmit("[data-category-edit]", (form) => putJson(`/api/grades/categories/${encodeURIComponent(form.dataset.categoryEdit)}`, categoryPayload(form)), "Categoría guardada");
+  onSubmit("[data-item-create]", (form) => postJson("/api/grades/components", { category_id: form.dataset.categoryId, ...itemPayload(form) }), "Ítem creado");
+  onSubmit("[data-item-edit]", (form) => putJson(`/api/grades/components/${encodeURIComponent(form.dataset.itemEdit)}`, itemPayload(form)), "Ítem guardado");
+
+  gradeSchema.querySelectorAll("[data-category-delete]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const category = book.categories.find((item) => item.id === button.dataset.categoryDelete);
+      const notes = scoreCount(currentBook(book), category.items.map((item) => item.id));
+      deleteSchema(`/api/grades/categories/${encodeURIComponent(category.id)}`, `la categoría "${category.name}" y sus ítems`, notes, "Categoría borrada");
+    });
+  });
+  gradeSchema.querySelectorAll("[data-item-delete]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const item = gradeItems(book).find((entry) => entry.id === button.dataset.itemDelete);
+      deleteSchema(`/api/grades/components/${encodeURIComponent(item.id)}`, `el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]), "Ítem borrado");
+    });
+  });
+}
+
+function deleteSchema(url, what, notes, message) {
+  if (!confirmDelete(what, notes)) return;
+  schemaAction(async () => {
+    try {
+      await deleteJson(`${url}?expected_scores=${notes}`);
+    } catch (error) {
+      await loadGrades();
+      renderGradebookAdmin();
+      throw error;
+    }
+  }, message);
+}
+
+function confirmDelete(what, notes) {
+  const lost = notes === 0 ? "No tiene notas cargadas." : `Se pierden ${notes} ${notes === 1 ? "nota cargada" : "notas cargadas"}.`;
+  return window.confirm(`¿Borrar ${what}? ${lost}`);
+}
+
+async function schemaAction(action, message, submitted = null) {
+  await withGradeError(async () => {
+    await action();
+    await loadGrades();
+    renderGradebookAdmin({ submitted });
+    gradeStatus.textContent = message;
+  });
+}
+
+export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   if (state.gradebooks.length === 0) {
+    gradeSchema.classList.add("hidden");
     teacherGradebook.innerHTML = `<section class="detail-empty">No hay cursos cargados.</section>`;
     return;
   }
@@ -82,11 +292,15 @@ export function renderGradebookAdmin() {
   const book = state.gradebooks.find((item) => item.course.id === selectedId) ?? state.gradebooks[0];
   gradebookCourseFilter.value = book.course.id;
   state.highlightedCourseId = book.course.id;
+  if (schema) renderSchema(book, submitted);
 
-  if (book.components.length === 0) {
+  const items = gradeItems(book);
+  if (items.length === 0) {
     teacherGradebook.innerHTML = `
       <section class="detail-empty">
-        Crea componentes para ${escapeHtml(book.course.name)} antes de cargar notas.
+        ${state.academic.courses.find((course) => course.id === book.course.id)?.can_manage
+          ? `Armá el esquema de calificación de ${escapeHtml(book.course.name)} antes de cargar notas.`
+          : `${escapeHtml(book.course.name)} todavía no tiene esquema de calificación: lo arma quien administra el curso.`}
       </section>
     `;
     return;
@@ -96,10 +310,10 @@ export function renderGradebookAdmin() {
     <section class="grade-course">
       <div>
         <h3>${escapeHtml(book.course.name)} (${escapeHtml(book.course.term)})</h3>
-        <p class="submission-meta">${book.components.length} componentes - ${book.students.length} estudiantes</p>
+        <p class="submission-meta">${items.length} ítems - ${book.students.length} estudiantes</p>
       </div>
       <div class="student-grade-list">
-        ${book.students.map((summary) => renderStudentGradeCard(summary, book.components)).join("")}
+        ${book.students.map((summary) => renderStudentGradeCard(book, summary)).join("")}
       </div>
     </section>
   `;
@@ -115,54 +329,109 @@ export function renderGradebookAdmin() {
   }
 }
 
-export function renderStudentGradeCard(summary, components) {
+export function renderStudentGradeCard(book, summary) {
   return `
-    <article class="student-grade-card ${summary.student.id === state.highlightedStudentId ? "highlighted" : ""}" data-student-id="${escapeHtml(summary.student.id)}">
+    <article class="student-grade-card ${summary.student.id === state.highlightedStudentId ? "highlighted" : ""}" data-student-id="${escapeHtml(summary.student.id)}" data-grade-card="${escapeHtml(`${book.course.id}|${summary.student.id}`)}">
       <div class="student-grade-head">
         <div>
           <h4>${escapeHtml(summary.student.display_name)}</h4>
           <p class="submission-meta">${escapeHtml(summary.student.email)}</p>
         </div>
-        <div class="grade-total">${format(summary.total_points)} / ${format(summary.total_possible)}</div>
+        <div class="grade-total" data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</div>
       </div>
       ${renderKindTotals(summary)}
-      <div class="student-grade-fields">
-        ${components.map((component) => renderGradeField(summary, component)).join("")}
-      </div>
+      ${renderGradeFields(book, summary)}
     </article>
   `;
 }
 
-export function renderGradeField(summary, component) {
-  const score = summary.scores.find((item) => item.component_id === component.id);
+export function renderGradeFields(book, summary) {
+  return book.categories
+    .filter((category) => category.items.length > 0)
+    .map(
+      (category) => `
+        <div class="grade-category-fields">
+          <h5>${escapeHtml(category.name)}</h5>
+          <div class="student-grade-fields">
+            ${category.items.map((item) => renderGradeField(summary, item)).join("")}
+          </div>
+        </div>
+      `,
+    )
+    .join("");
+}
+
+function renderGradeField(summary, item) {
+  const score = summary.scores.find((entry) => entry.component_id === item.id);
   return `
     <label class="grade-field">
-      <span>${escapeHtml(component.name)}</span>
-      <small>${escapeHtml(component.kind)} - sobre ${format(component.max_points)} - vale ${format(component.weight_points)}</small>
-      <input class="grade-input" type="number" min="0" max="${component.max_points}" step="0.01"
+      <span>${escapeHtml(item.name)}</span>
+      <small>sobre ${format(item.max_points)} · aporta ${format(item.weight_points)}</small>
+      <input class="grade-input" type="number" min="0" max="${item.max_points}" step="0.01"
         value="${score?.raw_points ?? ""}"
-        data-component-id="${escapeHtml(component.id)}"
+        data-component-id="${escapeHtml(item.id)}"
         data-student-id="${escapeHtml(summary.student.id)}" />
-      <div class="submission-meta">${format(score?.normalized_points ?? 0)} / ${format(component.weight_points)}</div>
+      <div class="submission-meta">${format(score?.normalized_points ?? 0)} / ${format(item.weight_points)}</div>
     </label>
   `;
 }
 
-export async function saveGradeInput(input) {
-  if (input.value === "") return;
-  await withGradeError(async () => {
-    await postJson("/api/grades/scores", {
-      component_id: input.dataset.componentId,
-      student_id: input.dataset.studentId,
-      raw_points: Number(input.value),
-      comment: null,
+export function studentPointsText(totals) {
+  return totals ? `${format(totals.points)} / ${format(totals.possible)}` : "-";
+}
+
+function refreshGradeTotals(courseId, studentId) {
+  const book = state.gradebooks.find((item) => item.course.id === courseId);
+  const summary = book?.students.find((item) => item.student.id === studentId);
+  if (!summary) return;
+  document.querySelectorAll(`[data-grade-card="${CSS.escape(`${courseId}|${studentId}`)}"]`).forEach((card) => {
+    card.querySelector("[data-grade-total]").textContent = totalText(summary.total_points, summary.total_possible, summary.total_pct);
+    card.querySelector(".metrics").outerHTML = renderKindTotals(summary);
+    card.querySelectorAll(".grade-input").forEach((input) => {
+      const score = summary.scores.find((entry) => entry.component_id === input.dataset.componentId);
+      if (!score) return;
+      input.defaultValue = String(score.raw_points ?? "");
+      input.closest(".grade-field").querySelector(".submission-meta").textContent = `${format(score.normalized_points)} / ${format(score.weight_points)}`;
     });
-    await loadGrades();
-    renderGradebookAdmin();
-    const { renderStudentsPage } = await import("./students.js");
-    if (state.activeStudentId) renderStudentsPage();
-    gradeStatus.textContent = "Nota guardada";
   });
+  document.querySelectorAll(`[data-student-points="${CSS.escape(studentId)}"]`).forEach((element) => {
+    element.textContent = studentPointsText(studentTotals(state.gradebooks, studentId));
+  });
+}
+
+export async function saveGradeInput(input) {
+  if (input.validity.badInput) {
+    input.value = input.defaultValue;
+    input.setCustomValidity("La nota no es un número válido: no se guardó.");
+    input.reportValidity();
+    input.addEventListener("input", () => input.setCustomValidity(""), { once: true });
+    return;
+  }
+  const cleared = input.value === "";
+  const courseId = state.gradebooks.find((book) => gradeItems(book).some((item) => item.id === input.dataset.componentId))?.course.id;
+  await withGradeError(async () => {
+    try {
+      await postJson("/api/grades/scores", {
+        component_id: input.dataset.componentId,
+        student_id: input.dataset.studentId,
+        raw_points: cleared ? null : Number(input.value),
+      });
+    } catch (error) {
+      input.value = input.defaultValue;
+      showToast(error.message, "error");
+      error.toasted = true;
+      throw error;
+    }
+    input.defaultValue = input.value;
+    await loadGrades();
+    refreshGradeTotals(courseId, input.dataset.studentId);
+    reportGrade(cleared ? "Nota borrada" : "Nota guardada");
+  });
+}
+
+function reportGrade(message, kind = "info", toasted = false) {
+  gradeStatus.textContent = message;
+  if (!toasted && !document.querySelector("#gradebook-view")?.classList.contains("active")) showToast(message, kind);
 }
 
 export async function withGradeError(action) {
@@ -170,22 +439,32 @@ export async function withGradeError(action) {
     gradeStatus.textContent = "";
     await action();
   } catch (error) {
-    gradeStatus.textContent = error.message;
+    reportGrade(error.message, "error", error.toasted);
   }
 }
 
-gradeComponentForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  await withGradeError(async () => {
-    const payload = Object.fromEntries(new FormData(gradeComponentForm).entries());
-    payload.max_points = Number(payload.max_points);
-    payload.weight_points = Number(payload.weight_points);
-    await postJson("/api/grades/components", payload);
-    gradeComponentForm.reset();
-    await loadGrades();
-    renderGradebookAdmin();
-    gradeStatus.textContent = "Componente creado";
-  });
-});
+export function renderStudentGrades() {
+  const books = state.gradebooks.filter((book) => book.students.length > 0);
+  studentGrades.innerHTML = books.length
+    ? books
+        .map((book) => {
+          const summary = book.students[0];
+          return `
+            <section class="grade-course">
+              <div class="student-grade-head">
+                <h3>${escapeHtml(book.course.name)} (${escapeHtml(book.course.term)})</h3>
+                <div class="grade-total">${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</div>
+              </div>
+              ${renderKindTotals(summary)}
+              ${summary.scores.length ? renderStudentGradeTable(summary) : `<p class="submission-meta">Todavía no hay ítems evaluables.</p>`}
+            </section>
+          `;
+        })
+        .join("")
+    : `<section class="detail-empty">No estás inscripto en ningún curso.</section>`;
+}
 
-gradebookCourseFilter.addEventListener("change", renderGradebookAdmin);
+gradebookCourseFilter.addEventListener("change", () => {
+  state.highlightedCourseId = gradebookCourseFilter.value;
+  renderGradebookAdmin();
+});

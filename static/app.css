@@ -325,7 +325,8 @@ button {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 4h16v11H15l-3 3-3-3H4z'/%3E%3Cpath d='M8 9h8M8 13h5'/%3E%3C/svg%3E");
 }
 
-.nav > .tab[data-view="gradebook"]::before {
+.nav > .tab[data-view="gradebook"]::before,
+.nav > .tab[data-view="grades"]::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h9l3 3v15H6z'/%3E%3Cpath d='M9 11l2 2 4-4'/%3E%3C/svg%3E");
 }
 
@@ -574,12 +575,47 @@ textarea {
   margin-top: 14px;
 }
 
-.grade-component-form {
+.grade-category {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 12px;
+}
+
+.grade-schema-row {
   align-items: end;
   display: grid;
-  gap: 14px;
-  grid-template-columns: 1.2fr 0.8fr 1fr 0.7fr 0.9fr auto;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.grade-schema-row > p,
+.grade-schema-row .detail-actions > p {
+  margin: 0 auto 0 0;
+}
+
+[data-category-edit] .detail-actions,
+#grade-category-form .detail-actions {
+  grid-column: 1 / -1;
+}
+
+.grade-schema-item {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+#grade-category-form {
   margin-top: 14px;
+}
+
+.grade-schema-row:has(input[name="equal_items"]:not(:checked)) .equal-only {
+  display: none;
+}
+
+.grade-category-fields h5 {
+  margin: 0 0 8px;
 }
 
 .gradebook-list {
@@ -1634,7 +1670,6 @@ button.back-link {
   .directory-grid,
   .inline-form,
   .user-create-form,
-  .grade-component-form,
   .teacher-grid,
   .review-row {
     grid-template-columns: 1fr;

@@ -116,7 +116,16 @@ pub fn api_router(state: SharedState) -> Router {
         .route("/users/{id}", post(update_user))
         .route("/users/{id}/password", post(reset_password))
         .route("/grades", get(grades))
+        .route("/grades/categories", post(create_grade_category))
+        .route(
+            "/grades/categories/{id}",
+            axum::routing::put(update_grade_category).delete(delete_grade_category),
+        )
         .route("/grades/components", post(create_grade_component))
+        .route(
+            "/grades/components/{id}",
+            axum::routing::put(update_grade_component).delete(delete_grade_component),
+        )
         .route("/grades/scores", post(upsert_grade_score))
         .route("/academic/context", get(academic_context))
         .route("/academic/courses", post(create_course))

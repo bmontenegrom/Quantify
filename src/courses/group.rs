@@ -228,7 +228,8 @@ pub async fn unenroll_course_member(
                         WHERE COALESCE(s.course_id, g.course_id) = ?1 \
                         AND (s.submitted_by_user_id = ?2 OR rm.status <> 'pending')) \
              OR EXISTS (SELECT 1 FROM grade_scores gs JOIN grade_components gc ON gc.id = gs.component_id \
-                        WHERE gc.course_id = ?1 AND gs.student_id = ?2)",
+                        JOIN grade_categories cat ON cat.id = gc.category_id \
+                        WHERE cat.course_id = ?1 AND gs.student_id = ?2)",
     )
     .bind(course_id)
     .bind(user_id)
