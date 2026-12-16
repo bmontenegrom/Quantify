@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { foldOpen, foldHtml, unseenProblems, problemFoldsToOpen } from "../static/lib.js";
+import { foldOpen, foldHtml, unseenProblems, problemFoldsToOpen, layoutProblemFold } from "../static/lib.js";
 
 test("foldOpen: la elección del usuario gana sobre el default; force abre sin recordar", () => {
   assert.equal(foldOpen({}, "k", { open: true }), true);
@@ -33,7 +33,7 @@ test("unseenProblems recuerda por práctica: A, B y de nuevo A no repite el prob
 
 test("problemFoldsToOpen: sin elección abre por tener problemas; con elección solo abre un problema nuevo", () => {
   const seen = new Map();
-  const keyOf = (kind) => `A:${kind}`;
+  const keyOf = ({ kind }) => `A:${kind}`;
   const a = [{ kind: "result", message: "faltan mensurandos" }];
   const open = (folds, practice, problems) => problemFoldsToOpen(folds, problems, unseenProblems(seen, practice, problems), keyOf);
   assert.deepEqual(open({}, "A", a), ["A:result"]);
@@ -42,4 +42,10 @@ test("problemFoldsToOpen: sin elección abre por tener problemas; con elección 
   assert.deepEqual(open({ "A:result": false }, "A", a), [], "lo cerró el usuario y el problema no es nuevo");
   const more = [...a, { kind: "result", message: "otro" }];
   assert.deepEqual(open({ "A:result": false }, "A", more), ["A:result"], "un problema nuevo lo abre una vez");
+});
+
+test("layoutProblemFold: determinaciones de una parte van a Partes; sin partes, a Configuración; la serie fuera de su parte, a Magnitudes", () => {
+  assert.equal(layoutProblemFold('la parte "Ajuste" tiene determinaciones pero ya no es estadística', true), "part");
+  assert.equal(layoutProblemFold("tiene determinaciones pero ya no es estadística", false), "config");
+  assert.equal(layoutProblemFold('tiene magnitudes por punto fuera de la parte "Serie", que es la de la serie', true), "quantity");
 });

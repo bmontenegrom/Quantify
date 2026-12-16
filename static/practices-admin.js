@@ -37,6 +37,7 @@ import {
   revealFold,
   unseenProblems,
   problemFoldsToOpen,
+  layoutProblemFold,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -1114,10 +1115,14 @@ function problemItemHtml({ message }, k) {
   return `<li><button type="button" class="link-button" data-problem="${k}">${escapeHtml(message)}</button></li>`;
 }
 
-function goToProblem({ kind, id }) {
+function goToProblem(problem) {
+  const { kind, id } = problem;
+  const fold = problemFoldId(problem);
+  const layoutElsewhere = kind === "layout" && fold !== "quantity";
   const guided = state.practiceGuide;
   const steps = guided ? practiceGuideSteps(state.practiceDefinition).map((s) => s.id) : [];
-  const step = steps.includes(GUIDE_STEP_OF_PROBLEM[kind]) ? GUIDE_STEP_OF_PROBLEM[kind] : null;
+  const wanted = layoutElsewhere ? { part: "partes", config: "datos" }[fold] : GUIDE_STEP_OF_PROBLEM[kind];
+  const step = steps.includes(wanted) ? wanted : null;
   const moves = step && guided.step !== step;
   const editable = id && EDITABLE_KINDS.has(kind);
   if (editable && state.editing.kind && !isEditing(kind, id) && !confirmDiscardForms(".scale-edit-cell form")) return;
@@ -1127,7 +1132,9 @@ function goToProblem({ kind, id }) {
   if (state.editing !== editing) renderPracticesPage();
   else if (moves) showGuideStep(guided.practiceId);
   const parts = '[data-add-panel="part"]';
-  let target = { axes: "#practice-regression-form", layout: '[data-add-panel="quantity"]' }[kind] ?? `[data-add-panel="${kind}"]`;
+  let target = layoutElsewhere
+    ? `[data-fold="${foldKey(fold)}"]`
+    : { axes: "#practice-regression-form", layout: '[data-add-panel="quantity"]' }[kind] ?? `[data-add-panel="${kind}"]`;
   if (editable) {
     const cell = practiceWorkspace.querySelector(".scale-edit-cell");
     if (cell) {
@@ -1239,12 +1246,12 @@ async function renderProblems(practiceId) {
     const fresh = unseenProblems(state.seenProblems, practiceId, blocking);
     lastProblems = { practiceId, problems };
     paintProblems(box, problems);
-    const keyOf = (kind) => foldKey(problemFoldId(kind));
+    const keyOf = (problem) => foldKey(problemFoldId(problem));
     for (const key of problemFoldsToOpen(state.folds, blocking, fresh, keyOf)) {
       const fold = practiceWorkspace.querySelector(`[data-fold="${key}"]`);
       if (fold) fold.open = true;
     }
-    for (const { kind } of fresh) state.folds[keyOf(kind)] = true;
+    for (const problem of fresh) state.folds[keyOf(problem)] = true;
   } catch (error) {
     if (request === problemsRequest) box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
   }
@@ -1523,8 +1530,8 @@ async function saveCompatibility(event, practiceId) {
 
 const FOLD_IDS = new Set(["config", "files", "part", "section", "quantity", "intermediate", "axes", "curve", "result", "pointResult", "aggregate"]);
 
-function problemFoldId(kind) {
-  if (kind === "layout") return "quantity";
+function problemFoldId({ kind, message }) {
+  if (kind === "layout") return layoutProblemFold(message, Boolean(state.practiceDefinition?.parts?.length));
   return FOLD_IDS.has(kind) ? kind : "part";
 }
 
@@ -1534,7 +1541,7 @@ function foldKey(id) {
 
 function sectionFold({ id, step, title, count, summary = "", open, body }) {
   const problems = lastProblems?.practiceId === state.activePracticeId ? lastProblems.problems : [];
-  const flagged = problems.some((p) => !p.warning && problemFoldId(p.kind) === id);
+  const flagged = problems.some((p) => !p.warning && problemFoldId(p) === id);
   const badge = count === undefined ? "" : ` <span class="count-badge">${count}</span>`;
   return foldHtml(state.folds, foldKey(id), {
     className: "panel workspace-panel admin-section",

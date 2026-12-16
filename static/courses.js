@@ -786,6 +786,7 @@ export function openCourseWorkspace(courseId) {
   if (state.courseDuplicate?.courseId !== courseId) state.courseDuplicate = null;
   state.courseStaffStatus = "";
   groupError = null;
+  referenceDrafts.clear();
   renderCoursesPage();
   selectView("courses");
 }
@@ -795,6 +796,7 @@ export function closeCourseWorkspace() {
   state.courseActionStatus = "";
   state.courseStaffStatus = "";
   groupError = null;
+  referenceDrafts.clear();
   renderCoursesPage();
 }
 
@@ -927,9 +929,14 @@ function liveReferences(course, details) {
   return courseWorkspace.querySelector(selector) ?? details;
 }
 
+const referenceRequests = new Map();
+
 async function loadReferences(course, details) {
   const body = details.querySelector("[data-references-body]");
   const practiceId = details.dataset.practiceId;
+  const showKey = `${course.id}|${practiceId}`;
+  const request = (referenceRequests.get(showKey) ?? 0) + 1;
+  referenceRequests.set(showKey, request);
   const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
   const definitionUrl = `/api/practices/${encodeURIComponent(practiceId)}/definition`;
   let data, definition;
@@ -942,11 +949,12 @@ async function loadReferences(course, details) {
     ]);
     definition = mergeDefinitions(draft, published);
   } catch (error) {
+    if (request !== referenceRequests.get(showKey)) return;
     if (body.querySelector("[data-ref-row]")) showError(error);
     else body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
     return;
   }
-  const showKey = `${course.id}|${practiceId}`;
+  if (request !== referenceRequests.get(showKey)) return;
   const shown = busyShow.has(showKey) ? body.querySelector("[data-show-reference]")?.checked : null;
   body.innerHTML = referencesMarkup(course, data, definition);
   details.dataset.loaded = "true";
@@ -954,12 +962,13 @@ async function loadReferences(course, details) {
   if (shown != null) toggle.checked = shown;
   if (busyShow.has(showKey)) toggle.disabled = true;
   body.querySelectorAll("[data-ref-row]").forEach((row) => {
-    const draft = referenceDrafts.get(rowKey(row));
+    const draft = row.querySelector("input") && !row.closest("[data-archived]") ? referenceDrafts.get(rowKey(row)) : null;
     for (const [name, value] of draft?.values ?? []) {
       const input = row.querySelector(`[name="${name}"]`);
       if (input) input.value = value;
     }
-    if (draft?.kept) row.querySelector('[name="k"]').dataset.kept = draft.kept;
+    const k = row.querySelector('[name="k"]');
+    if (draft?.kept && k) k.dataset.kept = draft.kept;
     syncPlaceholders(row);
   });
 }

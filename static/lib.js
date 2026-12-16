@@ -1151,6 +1151,11 @@ export function unseenProblems(seenByPractice, practiceId, problems) {
 }
 
 export function problemFoldsToOpen(folds, problems, fresh, keyOf) {
-  const keys = problems.filter((p) => fresh.includes(p) || folds[keyOf(p.kind)] === undefined).map((p) => keyOf(p.kind));
+  const keys = problems.filter((p) => fresh.includes(p) || folds[keyOf(p)] === undefined).map(keyOf);
   return [...new Set(keys)];
+}
+
+export function layoutProblemFold(message, hasParts) {
+  if (!hasParts) return "config";
+  return message.startsWith('la parte "') ? "part" : "quantity";
 }
