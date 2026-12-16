@@ -171,6 +171,7 @@ function renderStudentSubmissionRows() {
   if (!items.length) return noMatchesHtml();
   return items
     .map((item) => submissionRowHtml(item, [
+      `Entregó ${escapeHtml(item.student_name)}`,
       `${escapeHtml(item.course)} · Grupo ${escapeHtml(item.group_name)}`,
       subgroupCell(item),
       item.member_count > 1 ? `${item.member_count} integrantes` : "",

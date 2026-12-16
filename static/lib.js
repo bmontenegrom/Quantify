@@ -936,14 +936,13 @@ export const TABLE_PAGE_SIZE = 25;
 const fold = (value) => String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const isEmpty = (value) => value === null || value === undefined || value === "" || Number.isNaN(value);
 
-export function tableView(items, { query = "", fields = () => [], sortKey = null, sortDir = "asc", page = 1, pageSize = TABLE_PAGE_SIZE } = {}) {
+export function tableView(items, { query = "", fields = () => [], members = (item) => [item], sortKey = null, sortDir = "asc", page = 1, pageSize = TABLE_PAGE_SIZE } = {}) {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  let rows = words.length
-    ? items.filter((item) => {
-        const text = fold([fields(item)].flat().join(" "));
-        return words.every((word) => text.includes(word));
-      })
-    : [...items];
+  const matches = (member) => {
+    const text = fold([fields(member)].flat().join(" "));
+    return words.every((word) => text.includes(word));
+  };
+  let rows = words.length ? items.filter((item) => members(item).some(matches)) : [...items];
   if (sortKey) {
     const sign = sortDir === "desc" ? -1 : 1;
     rows = rows
@@ -1080,17 +1079,17 @@ export function mountTable(box, tables, key, items, options) {
     const sortKey = columns.find((c) => c.sort && c.label === t.sortKey)?.sort;
     if (t.showId != null) {
       const idOf = options.id ?? ((item) => item.id);
-      const all = tableView(items, { ...t, fields, sortKey, page: 1, pageSize: items.length }).items;
+      const all = tableView(items, { ...t, fields, members: options.members, sortKey, page: 1, pageSize: items.length }).items;
       const index = all.findIndex((item) => [idOf(item)].flat().includes(t.showId));
       if (index >= 0) t.page = Math.floor(index / TABLE_PAGE_SIZE) + 1;
       t.showId = null;
     }
-    const view = tableView(items, { ...t, fields, sortKey });
+    const view = tableView(items, { ...t, fields, members: options.members, sortKey });
     t.page = view.page;
     const size = options.size ?? (() => 1);
     const count = (list) => list.reduce((n, item) => n + size(item), 0);
     const all = count(items);
-    const shown = view.total === items.length ? all : count(tableView(items, { ...t, fields, page: 1, pageSize: items.length }).items);
+    const shown = view.total === items.length ? all : count(tableView(items, { ...t, fields, members: options.members, page: 1, pageSize: items.length }).items);
     t.bar.querySelector("[data-table-count]").textContent = shown === all
       ? `${all} ${all === 1 ? one : many}`
       : `${shown} de ${all} ${many}`;

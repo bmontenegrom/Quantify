@@ -74,6 +74,12 @@ test("groupByBaseName junta instrumentos con el mismo nombre base y deja solos a
 
 test("una búsqueda que coincide con un miembro devuelve el grupo entero", () => {
   const groups = groupByBaseName([{ name: "Tester (corriente)" }, { name: "Tester (tensión)" }, { name: "Regla" }]);
-  const view = tableView(groups, { query: "tension", fields: (g) => g.members.map((m) => m.name) });
+  const view = tableView(groups, { query: "tension", fields: (m) => m.name, members: (g) => g.members });
   assert.deepEqual(view.items.map((g) => g.members.length), [2]);
+});
+
+test("un grupo no coincide si las palabras están repartidas entre miembros distintos", () => {
+  const groups = groupByBaseName([{ name: "Tester (corriente)" }, { name: "Tester (tension)" }]);
+  const view = tableView(groups, { query: "corriente tension", fields: (m) => m.name, members: (g) => g.members });
+  assert.equal(view.total, 0);
 });
