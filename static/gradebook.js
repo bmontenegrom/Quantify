@@ -101,10 +101,10 @@ function categoryFields(category) {
 function itemFields(category, item) {
   return `
     <label>Nombre <input name="name" required value="${escapeHtml(item?.name ?? "")}" placeholder="Pregunta 1" /></label>
-    <label>Sobre <input name="max_points" type="number" required min="0.01" step="0.01" value="${item?.max_points ?? ""}" placeholder="10" /></label>
+    <label>Sobre <input name="max_points" type="number" required min="0.01" step="any" value="${item?.max_points ?? ""}" placeholder="10" /></label>
     ${category.equal_items
       ? `<p class="submission-meta">Aporta ${format(item ? item.weight_points : category.total_points / (category.items.length + 1))}</p>`
-      : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
+      : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item ? Number(item.weight_points.toFixed(9)) : ""}" placeholder="5" /></label>`}
   `;
 }
 
@@ -144,7 +144,7 @@ function schemaFormKey(form) {
   if (form.dataset.categoryEdit) return `category:${form.dataset.categoryEdit}`;
   if (form.dataset.itemEdit) return `item:${form.dataset.itemEdit}`;
   if (form.hasAttribute("data-item-create")) return `new-item:${form.dataset.categoryId}`;
-  return form.id;
+  return `${form.id}:${form.dataset.courseId}`;
 }
 
 function edited(field) {
@@ -193,7 +193,7 @@ function renderSchema(book, submitted) {
     <h3>Esquema de calificación</h3>
     ${book.categories.map(renderSchemaCategory).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
     <h4>Nueva categoría</h4>
-    <form id="grade-category-form" class="grade-schema-row">
+    <form id="grade-category-form" class="grade-schema-row" data-course-id="${escapeHtml(book.course.id)}">
       ${categoryFields(null)}
       <div class="detail-actions"><button type="submit">Crear categoría</button></div>
     </form>
@@ -282,7 +282,9 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   if (items.length === 0) {
     teacherGradebook.innerHTML = `
       <section class="detail-empty">
-        Armá el esquema de calificación de ${escapeHtml(book.course.name)} antes de cargar notas.
+        ${state.academic.courses.find((course) => course.id === book.course.id)?.can_manage
+          ? `Armá el esquema de calificación de ${escapeHtml(book.course.name)} antes de cargar notas.`
+          : `${escapeHtml(book.course.name)} todavía no tiene esquema de calificación: lo arma quien administra el curso.`}
       </section>
     `;
     return;
