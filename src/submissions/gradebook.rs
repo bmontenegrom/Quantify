@@ -157,16 +157,48 @@ const CATEGORY_COLUMNS: &str =
 const COMPONENT_COLUMNS: &str =
     "SELECT id, category_id, name, max_points, weight_points, position FROM grade_components";
 
+fn apply_weights(category: &mut GradeCategory) {
+    let weights: Vec<Option<f64>> = category.items.iter().map(|i| i.weight_points).collect();
+    let (effective, total) =
+        category_weights(category.equal_items, category.total_points, &weights);
+    for (item, weight) in category.items.iter_mut().zip(effective) {
+        item.weight_points = Some(weight);
+    }
+    category.total_points = Some(total);
+}
+
 async fn category_by_id(
     conn: &mut sqlx::SqliteConnection,
     id: &str,
 ) -> anyhow::Result<Option<GradeCategory>> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let category: Option<GradeCategory> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{CATEGORY_COLUMNS} WHERE id = ?1"
     )))
     .bind(id)
-    .fetch_optional(conn)
-    .await?)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(mut category) = category else {
+        return Ok(None);
+    };
+    category.items = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{COMPONENT_COLUMNS} WHERE category_id = ?1 ORDER BY position, name"
+    )))
+    .bind(id)
+    .fetch_all(conn)
+    .await?;
+    apply_weights(&mut category);
+    Ok(Some(category))
+}
+
+async fn effective_component(
+    conn: &mut sqlx::SqliteConnection,
+    id: &str,
+) -> anyhow::Result<Option<GradeComponent>> {
+    let Some(component) = component_by_id(conn, id).await? else {
+        return Ok(None);
+    };
+    let category = category_by_id(conn, &component.category_id).await?;
+    Ok(category.and_then(|category| category.items.into_iter().find(|item| item.id == id)))
 }
 
 async fn component_by_id(
@@ -294,7 +326,7 @@ pub async fn create_grade_component(
     .bind(Utc::now())
     .execute(&mut *tx)
     .await?;
-    let component = component_by_id(&mut tx, &id).await?;
+    let component = effective_component(&mut tx, &id).await?;
     tx.commit().await?;
     Ok(component.expect("item recien creado"))
 }
@@ -329,7 +361,7 @@ pub async fn update_grade_component(
     .bind(fields.weight_points)
     .execute(&mut *tx)
     .await?;
-    let component = component_by_id(&mut tx, id).await?;
+    let component = effective_component(&mut tx, id).await?;
     tx.commit().await?;
     Ok(component)
 }
@@ -391,7 +423,7 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
         VALUES (?1, ?2, ?3, ?4, ?5)
         ON CONFLICT(component_id, student_id) DO UPDATE SET
             raw_points = excluded.raw_points,
-            comment = excluded.comment,
+            comment = COALESCE(excluded.comment, grade_scores.comment),
             updated_at = excluded.updated_at
         "#,
     )
@@ -491,13 +523,7 @@ async fn grade_categories(
             .partition(|item| item.category_id == category.id);
         items = rest;
         category.items = mine;
-        let weights: Vec<Option<f64>> = category.items.iter().map(|i| i.weight_points).collect();
-        let (effective, total) =
-            category_weights(category.equal_items, category.total_points, &weights);
-        for (item, weight) in category.items.iter_mut().zip(effective) {
-            item.weight_points = Some(weight);
-        }
-        category.total_points = Some(total);
+        apply_weights(category);
     }
     Ok(categories)
 }

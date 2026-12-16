@@ -156,6 +156,10 @@ export function renderGradeField(summary, component) {
 }
 
 export async function saveGradeInput(input) {
+  if (input.validity.badInput) {
+    gradeStatus.textContent = "La nota no es un número válido: no se guardó.";
+    return;
+  }
   await withGradeError(async () => {
     await postJson("/api/grades/scores", {
       component_id: input.dataset.componentId,
