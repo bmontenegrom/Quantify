@@ -1390,14 +1390,23 @@ button.back-link {
 
 .input-units-hint {
   color: var(--muted);
-  cursor: help;
+  display: inline;
   font-size: 0.8rem;
+}
+
+.input-units-hint > summary {
+  cursor: pointer;
+  display: inline;
+  list-style: none;
   text-decoration: underline dotted;
 }
 
-.table-group-row > th {
-  background: var(--bg-soft);
-  position: static;
+.input-units-hint > summary::-webkit-details-marker {
+  display: none;
+}
+
+.input-units-hint[open] > summary::after {
+  content: " ";
 }
 
 .role-chip {

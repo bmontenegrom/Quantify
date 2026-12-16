@@ -1154,21 +1154,3 @@ export function problemFoldsToOpen(folds, problems, fresh, keyOf) {
   const keys = problems.filter((p) => fresh.includes(p) || folds[keyOf(p.kind)] === undefined).map((p) => keyOf(p.kind));
   return [...new Set(keys)];
 }
-
-export function groupInOrder(items, keyOf) {
-  const groups = new Map();
-  items.forEach((item, index) => {
-    const key = keyOf(item, index);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ item, index });
-  });
-  return [...groups].map(([key, entries]) => ({ key, entries }));
-}
-
-export function swapMovePlan(ids, i, j) {
-  const [a, b] = [Math.min(i, j), Math.max(i, j)];
-  return [
-    ...Array.from({ length: b - a }, () => [ids[b], true]),
-    ...Array.from({ length: Math.max(b - a - 1, 0) }, () => [ids[a], false]),
-  ];
-}

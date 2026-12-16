@@ -35,8 +35,6 @@ import {
   foldHtml,
   wireFolds,
   revealFold,
-  groupInOrder,
-  swapMovePlan,
   unseenProblems,
   problemFoldsToOpen,
 } from "./lib.js";
@@ -453,7 +451,7 @@ export function renderPracticesPage() {
       title: "Guías",
       count: lastFiles?.practiceId === practice.id && lastFiles.files ? lastFiles.files.length : "…",
       body: `
-        ${helpHtml("Archivos para descargar desde el formulario de la práctica (pdf, imágenes, documentos, planillas, csv o txt; hasta 10 MB). No crean versión.")}
+        ${helpHtml("files", "Archivos para descargar desde el formulario de la práctica (pdf, imágenes, documentos, planillas, csv o txt; hasta 10 MB). No crean versión.")}
         <div id="practice-files"><p class="submission-meta">Cargando guías…</p></div>
         <form id="practice-file-form" class="practice-file-form">
           <input type="file" name="file" accept="${FILE_ACCEPT}" required aria-label="Archivo de la guía" />
@@ -607,7 +605,7 @@ export function renderPracticesPage() {
     select.addEventListener("change", () => setItemSection(select.dataset.sectionSelect, select.dataset.id, select.value, practice.id));
   });
   practiceWorkspace.querySelectorAll("[data-move]").forEach((btn) => {
-    btn.addEventListener("click", () => movePracticeItem(btn.dataset.move, btn.dataset.id, practice.id, btn.dataset.dir, btn.dataset.swap));
+    btn.addEventListener("click", () => movePracticeItem(btn.dataset.move, btn.dataset.id, practice.id, btn.dataset.dir));
   });
   practiceWorkspace.querySelectorAll("[data-cancel-curve]").forEach((btn) => {
     btn.addEventListener("click", () => { state.editing = { kind: null, id: null }; renderPracticesPage(); });
@@ -771,7 +769,10 @@ function goToGuideStep(practiceId, step) {
 
 function openStepPanels(step) {
   for (const block of practiceWorkspace.querySelectorAll(`[data-guide-step="${step}"]`)) {
-    if (block.matches("details[data-fold]")) revealFold(block, state.folds);
+    if (block.matches("details[data-fold]")) {
+      block.open = true;
+      state.folds[block.dataset.fold] ??= true;
+    }
     else if (block.matches("details")) {
       block.open = true;
       continue;
@@ -1236,10 +1237,12 @@ async function renderProblems(practiceId) {
     const fresh = unseenProblems(state.seenProblems, practiceId, problems);
     lastProblems = { practiceId, problems };
     paintProblems(box, problems);
-    for (const key of problemFoldsToOpen(state.folds, problems, fresh, (kind) => foldKey(problemFoldId(kind)))) {
+    const keyOf = (kind) => foldKey(problemFoldId(kind));
+    for (const key of problemFoldsToOpen(state.folds, problems, fresh, keyOf)) {
       const fold = practiceWorkspace.querySelector(`[data-fold="${key}"]`);
       if (fold) fold.open = true;
     }
+    for (const { kind } of fresh) state.folds[keyOf(kind)] = true;
   } catch (error) {
     if (request === problemsRequest) box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
   }
@@ -1540,8 +1543,9 @@ function sectionFold({ id, step, title, count, summary = "", open, body }) {
   });
 }
 
-function helpHtml(text) {
-  return text ? `<details class="help"><summary>¿Cómo funciona?</summary><p class="submission-meta">${text}</p></details>` : "";
+function helpHtml(id, text) {
+  if (!text) return "";
+  return foldHtml(state.folds, foldKey(`${id}:help`), { className: "help", summary: "¿Cómo funciona?", body: `<p class="submission-meta">${text}</p>` });
 }
 
 function adminSection({ step, id, title, count, help = "", list, addLabel, form }) {
@@ -1551,7 +1555,7 @@ function adminSection({ step, id, title, count, help = "", list, addLabel, form 
     title,
     count,
     body: `
-      ${helpHtml(help)}
+      ${helpHtml(id, help)}
       ${list}
       <details class="add-panel" data-add-panel="${id}">
         <summary>${addLabel}</summary>
@@ -1759,38 +1763,34 @@ function inputUnitsHint(def, symbol) {
   const others = (def?.resolved?.input_units?.[symbol] ?? []).slice(1);
   if (!others.length) return "";
   const list = escapeHtml(others.map((u) => unitText(u.label)).join(", "));
-  return ` <abbr class="input-units-hint" title="El alumno también puede cargar en ${list}">+${others.length}</abbr>`;
+  return ` <details class="input-units-hint" title="El alumno también puede cargar en ${list}"><summary aria-label="El alumno también puede cargar en ${list}">+${others.length}</summary>${list}</details>`;
 }
 
 function renderQuantitiesList(def, practiceId) {
   const quantities = def?.quantities ?? [];
   if (quantities.length === 0) return `<p class="submission-meta">Sin magnitudes. Agregá una con «Nueva magnitud».</p>`;
 
-  const roleOf = (q) => QUANTITY_ROLES.find((r) => r.id === quantityRole(q, pointBasedFor(q)));
-  const rows = groupInOrder(quantities, (q) => roleOf(q).id).flatMap(({ key, entries }) => {
-    const role = roleOf(entries[0].item);
-    const head = `<tr class="table-group-row"><th colspan="7" scope="rowgroup"><span class="role-chip role-chip--${key}">${role.short}</span> <span class="submission-meta">${entries.length}</span></th></tr>`;
-    return [head, ...entries.flatMap(({ item: q }, k) => {
-      const editing = isEditing("quantity", q.id);
-      const baseRow = `
+  const rows = quantities.flatMap((q, i) => {
+    const role = QUANTITY_ROLES.find((r) => r.id === quantityRole(q, pointBasedFor(q)));
+    const editing = isEditing("quantity", q.id);
+    const baseRow = `
       <tr>
         <td class="directory-primary">${adminSymbolHtml(q.symbol)}</td>
         <td>${inlineMathHtml(q.name)}</td>
         <td>${q.unit ? unitHtml(q.unit) : '<span class="submission-meta">adimensional</span>'}${inputUnitsHint(def, q.symbol)}</td>
         <td>${q.quantity ? escapeHtml(q.quantity) : "-"}</td>
-        <td><span class="role-chip role-chip--${key}">${role.short}</span>${q.per_determination ? " · por determinación" : ""}${q.fixed ? " · fijo" : ""}</td>
+        <td><span class="role-chip role-chip--${role.id}">${role.short}</span>${q.per_determination ? " · por determinación" : ""}${q.fixed ? " · fijo" : ""}</td>
         <td>${sectionSelectHtml(def, "quantities", q)}</td>
         <td class="directory-actions">
-          ${moveButtonsHtml("quantities", q.id, k, entries.length, { up: entries[k - 1]?.item.id, down: entries[k + 1]?.item.id })}
+          ${moveButtonsHtml("quantities", q.id, i, quantities.length)}
           <button type="button" data-edit-quantity data-qid="${escapeHtml(q.id)}">${editing ? "Cerrar" : "Editar"}</button>
           <button type="button" class="btn-danger" data-delete-quantity data-qid="${escapeHtml(q.id)}">Eliminar</button>
         </td>
       </tr>`;
-      const editRow = editing
-        ? `<tr><td colspan="7" class="scale-edit-cell">${renderQuantityForm(q, practiceId)}</td></tr>`
-        : "";
-      return [baseRow, editRow];
-    })];
+    const editRow = editing
+      ? `<tr><td colspan="7" class="scale-edit-cell">${renderQuantityForm(q, practiceId)}</td></tr>`
+      : "";
+    return [baseRow, editRow];
   });
 
   return `
@@ -2240,7 +2240,7 @@ function renderLayoutSection(practice, def) {
       title: "Partes",
       count: parts.length,
       body: `
-        ${helpHtml("Cada parte es una pestaña del formulario del alumno y elige su análisis. Solo una puede ser de regresión o curva: es la que lleva la serie de datos (sus magnitudes por punto, intermedias, curvas y ajuste).")}
+        ${helpHtml("part", "Cada parte es una pestaña del formulario del alumno y elige su análisis. Solo una puede ser de regresión o curva: es la que lleva la serie de datos (sus magnitudes por punto, intermedias, curvas y ajuste).")}
         ${layoutTable("<th>Título</th><th>Análisis</th><th>Acciones</th>", partRows, "Sin partes: el formulario va en una sola pestaña.")}
         <details class="add-panel" data-add-panel="part">
           <summary>Nueva parte</summary>
@@ -2257,7 +2257,7 @@ function renderLayoutSection(practice, def) {
       title: "Secciones",
       count: sections.length,
       body: `
-        ${helpHtml("Una sección agrupa magnitudes y resultados bajo un título; sin parte, se ve en todas las pestañas (datos compartidos). La sección de cada magnitud y mensurando se elige en sus tablas.")}
+        ${helpHtml("section", "Una sección agrupa magnitudes y resultados bajo un título; sin parte, se ve en todas las pestañas (datos compartidos). La sección de cada magnitud y mensurando se elige en sus tablas.")}
         ${layoutTable("<th>Título y parte</th><th>Elementos</th><th>Acciones</th>", sectionRows, "Sin secciones.")}
         <details class="add-panel" data-add-panel="section">
           <summary>Nueva sección</summary>
@@ -2313,21 +2313,30 @@ async function setItemSection(list, id, sectionId, practiceId) {
   }, "Sección asignada");
 }
 
-function moveButtonsHtml(list, id, index, total, swap = {}) {
+function moveButtonsHtml(list, id, index, total) {
   const attrs = `data-move="${list}" data-id="${escapeHtml(id)}"`;
-  const swapAttr = (other) => (other ? ` data-swap="${escapeHtml(other)}"` : "");
   return `
-    <button type="button" ${attrs} data-dir="up"${swapAttr(swap.up)} title="Subir" ${index === 0 ? "disabled" : ""}>▲</button>
-    <button type="button" ${attrs} data-dir="down"${swapAttr(swap.down)} title="Bajar" ${index === total - 1 ? "disabled" : ""}>▼</button>`;
+    <button type="button" ${attrs} data-dir="up" title="Subir" ${index === 0 ? "disabled" : ""}>▲</button>
+    <button type="button" ${attrs} data-dir="down" title="Bajar" ${index === total - 1 ? "disabled" : ""}>▼</button>`;
 }
 
-async function movePracticeItem(list, id, practiceId, dir, swap) {
-  const ids = (state.practiceDefinition?.[list] ?? []).map((item) => item.id);
-  const moves = swap ? swapMovePlan(ids, ids.indexOf(id), ids.indexOf(swap)) : [[id, dir === "up"]];
-  await runPracticeAction(async () => {
-    for (const [moved, up] of moves) await postJson(`/api/practices/${practiceId}/${list}/${moved}/move`, { up });
-    await reloadDefinition(practiceId);
-  }, null);
+let moving = false;
+
+async function movePracticeItem(list, id, practiceId, dir) {
+  if (moving) return;
+  moving = true;
+  practiceWorkspace.querySelectorAll("[data-move]").forEach((btn) => { btn.disabled = true; });
+  try {
+    await runPracticeAction(async () => {
+      try {
+        await postJson(`/api/practices/${practiceId}/${list}/${id}/move`, { up: dir === "up" });
+      } finally {
+        await reloadDefinition(practiceId);
+      }
+    }, null);
+  } finally {
+    moving = false;
+  }
 }
 
 async function deletePracticeCurve(cid, practiceId) {
