@@ -1064,7 +1064,8 @@ textarea {
   margin-top: 0;
 }
 
-#practice-workspace > .panel + .panel {
+#practice-workspace > .panel + .panel,
+#course-workspace > .panel + .panel {
   margin-top: 14px;
 }
 
@@ -1367,6 +1368,30 @@ button.back-link {
 
 .fold.admin-section[open] > summary {
   margin-bottom: 8px;
+}
+
+.members-fold > summary {
+  color: var(--accent-strong);
+  cursor: pointer;
+  font-weight: 650;
+  list-style: none;
+  white-space: nowrap;
+}
+
+.members-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.members-fold > summary::after {
+  content: " ▸";
+}
+
+.members-fold[open] > summary::after {
+  content: " ▾";
+}
+
+.members-fold > .directory-listing {
+  margin-top: 6px;
 }
 
 .fold-summary {

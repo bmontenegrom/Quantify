@@ -2,11 +2,11 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { escapeHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery } from "./lib.js";
+import { escapeHtml, foldHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
-import { openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
+import { groupMembersHtml, openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
 
 document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -190,6 +190,8 @@ export function renderCoursesPage() {
 
   courseWorkspace.toggleAttribute("data-can-manage", Boolean(course.can_manage));
   courseWorkspace.toggleAttribute("data-archived", course.active === false);
+  const typedReferences = courseWorkspace.querySelector("[data-references-row]:not([hidden]) [data-references-body]");
+  wireFolds(courseWorkspace, state.folds);
   courseWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>
@@ -214,25 +216,21 @@ export function renderCoursesPage() {
       </div>
     </div>
 
-    <div class="workspace-grid manager-only">
-      <section class="panel workspace-panel">
-        <h3>Datos del curso</h3>
-        ${renderCourseProfileForm(course)}
-      </section>
-      <section class="panel workspace-panel open-only">
-        <h3>Nuevo grupo</h3>
-        ${renderCourseGroupForm(course)}
-      </section>
-    </div>
-
-    <section class="panel workspace-panel">
-      <h3>Personal docente</h3>
-      ${renderCourseStaffPanel(course)}
+    <section class="panel workspace-panel manager-only">
+      <h3>Datos del curso</h3>
+      ${renderCourseProfileForm(course)}
     </section>
 
-    <section class="panel workspace-panel manager-only open-only">
-      <h3>Importar inscriptos</h3>
-      <p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
+    ${courseFold(course, "group", "Nuevo grupo", "", renderCourseGroupForm(course), "manager-only open-only")}
+
+    ${courseFold(course, "staff", "Personal docente", `${course.staff.length} ${course.staff.length === 1 ? "docente" : "docentes"}`, renderCourseStaffPanel(course))}
+
+    ${courseFold(
+      course,
+      "import",
+      "Importar inscriptos",
+      "",
+      `<p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
       <form id="course-import-form" class="detail-form compact">
         <label>
           Archivo
@@ -242,8 +240,9 @@ export function renderCoursesPage() {
           <button type="submit">Vista previa</button>
         </div>
       </form>
-      <div id="course-import-report">${renderImportReport(state.importReport?.courseId === course.id ? state.importReport.report : null)}</div>
-    </section>
+      <div id="course-import-report">${renderImportReport(state.importReport?.courseId === course.id ? state.importReport.report : null)}</div>`,
+      "manager-only open-only",
+    )}
 
     <section class="panel workspace-panel group-profile-panel">
       <h3>Practicas habilitadas</h3>
@@ -261,10 +260,10 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));
-  courseWorkspace.querySelector("#course-duplicate")?.addEventListener("click", () => toggleDuplicateForm(course));
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("input", (event) => {
-    if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate[event.target.name] = event.target.value;
+    state.courseDuplicate = { courseId: course.id, ...Object.fromEntries(new FormData(event.currentTarget).entries()) };
   });
+  courseWorkspace.querySelector("#course-duplicate-panel")?.addEventListener("toggle", (event) => closeDuplicateForm(event.currentTarget, course));
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("submit", (event) => duplicateCourse(event, course));
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
@@ -307,8 +306,12 @@ export function renderCoursesPage() {
   courseWorkspace.querySelectorAll("[data-disable-practice]").forEach((button) => {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
   });
+  courseWorkspace.querySelectorAll("[data-references-toggle]").forEach((button) => {
+    button.addEventListener("click", () => toggleReferences(course, button.dataset.practiceId));
+  });
+  const openReferences = courseWorkspace.querySelector("[data-references-row]:not([hidden]) [data-references]");
+  if (openReferences) loadReferences(course, openReferences, null, typedReferences);
   courseWorkspace.querySelectorAll("[data-references]").forEach((details) => {
-    details.addEventListener("toggle", () => details.open && !details.dataset.loaded && loadReferences(course, details));
     details.addEventListener("click", (event) => referenceAction(event, course, details));
     details.addEventListener("input", (event) => event.target.closest("[data-ref-row]") && syncPlaceholders(event.target.closest("[data-ref-row]")));
     details.addEventListener("change", (event) => event.target.matches("[data-show-reference]") && setShowReference(course, details, event.target.checked));
@@ -478,17 +481,33 @@ function renderCourseProfileForm(course) {
       <div class="detail-actions">
         <button type="submit">Guardar cambios</button>
         <button type="button" id="course-archive-toggle" class="${course.active === false ? "" : "btn-danger"}">${course.active === false ? "Reactivar curso" : "Archivar curso"}</button>
-        ${canDuplicate(course) ? `<button type="button" id="course-duplicate">Duplicar curso</button>` : ""}
         <span class="submission-meta">${escapeHtml(state.courseActionStatus)}</span>
       </div>
     </form>
-    ${canDuplicate(course) ? renderCourseDuplicateForm(course) : ""}
+    ${
+      canDuplicate(course)
+        ? foldHtml(state.folds, `course:${course.id}:duplicate`, {
+            className: "add-panel",
+            attrs: 'id="course-duplicate-panel"',
+            summary: '<span id="course-duplicate">Duplicar curso</span>',
+            body: renderCourseDuplicateForm(course),
+          })
+        : ""
+    }
   `;
+}
+
+function courseFold(course, id, title, summary, body, className = "") {
+  return foldHtml(state.folds, `course:${course.id}:${id}`, {
+    className: `panel workspace-panel admin-section${className ? ` ${className}` : ""}`,
+    summary: `<h3 class="admin-section-title">${title}${summary ? ` <span class="fold-summary">${summary}</span>` : ""}</h3>`,
+    body,
+  });
 }
 
 function renderCourseDuplicateForm(course) {
   const draft = state.courseDuplicate?.courseId === course.id ? state.courseDuplicate : null;
-  return `<form id="course-duplicate-form" class="detail-form detail-form-grid${draft ? "" : " hidden"}">
+  return `<form id="course-duplicate-form" class="detail-form detail-form-grid">
       <label>
         Nombre
         <input name="name" value="${escapeHtml(draft?.name ?? `${course.name} (copia)`)}" required />
@@ -507,18 +526,12 @@ function canDuplicate(course) {
   return state.user?.role === "admin" || managedInstitutes().some((institute) => institute.id === course.institute_id);
 }
 
-function toggleDuplicateForm(course) {
-  const form = courseWorkspace.querySelector("#course-duplicate-form");
-  if (state.courseDuplicate?.courseId === course.id) {
-    if (state.courseDuplicatePending === course.id) return;
-    state.courseDuplicate = null;
-    form.elements.name.value = `${course.name} (copia)`;
-    form.elements.term.value = course.term;
-    form.classList.add("hidden");
-    return;
-  }
-  state.courseDuplicate = { courseId: course.id, ...Object.fromEntries(new FormData(form).entries()) };
-  form.classList.remove("hidden");
+function closeDuplicateForm(panel, course) {
+  if (panel.open || state.courseDuplicatePending === course.id) return;
+  if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate = null;
+  const form = panel.querySelector("#course-duplicate-form");
+  form.elements.name.value = `${course.name} (copia)`;
+  form.elements.term.value = course.term;
 }
 
 async function duplicateCourse(event, course) {
@@ -614,27 +627,30 @@ function renderCoursePracticesPanel(course) {
   const available = state.practices.filter(
     (practice) => practice.status === "publicada" && practice.institute_id === course.institute_id && !enabled.has(practice.id),
   );
-  const rows = course.practices.map(
-    (practice) => `
+  const openId = state.folds[`course:${course.id}:references`];
+  const rows = course.practices.map((practice) => {
+    const open = practice.id === openId;
+    const id = escapeHtml(practice.id);
+    return `
       <tr>
         <td class="directory-primary">
           <strong>${escapeHtml(practice.name)}</strong>
           ${practice.status === "archivada" ? '<span class="practice-state practice-state--archivada" title="No admite entregas ni la ven los estudiantes; se restaura desde Prácticas">Archivada</span>' : ""}
         </td>
         <td class="directory-actions">
-          <button type="button" class="btn-danger manager-only open-only" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
+          <button type="button" class="manager-only" data-references-toggle data-practice-id="${id}" aria-expanded="${open}" title="Valores de referencia">Referencias</button>
+          <button type="button" class="btn-danger manager-only open-only" data-disable-practice data-practice-id="${id}">Deshabilitar</button>
         </td>
       </tr>
-      <tr class="manager-only">
+      <tr class="manager-only" data-references-row${open ? "" : " hidden"}>
         <td colspan="2">
-          <details data-references data-course-id="${escapeHtml(course.id)}" data-practice-id="${escapeHtml(practice.id)}">
-            <summary>Valores de referencia</summary>
+          <div data-references data-course-id="${escapeHtml(course.id)}" data-practice-id="${id}">
             <div data-references-body><p class="submission-meta">Cargando…</p></div>
-          </details>
+          </div>
         </td>
       </tr>
-    `,
-  );
+    `;
+  });
   return `
     ${
       rows.length
@@ -727,11 +743,7 @@ function renderCourseGroupsTable(course) {
           <strong>${group.subgroup_count ?? 4}</strong>
           <div class="submission-meta">${group.group_type === "recuperacion" ? "Recuperación" : "Regular"}</div>
         </td>
-        <td>
-          <div class="directory-listing">
-            ${group.members.map((member) => `<span class="inline-pill">${escapeHtml(member.display_name)}</span>`).join("") || `<span class="submission-meta">Sin estudiantes</span>`}
-          </div>
-        </td>
+        <td>${groupMembersHtml(group, "course")}</td>
         <td class="directory-actions">
           <button type="button" data-group-open data-group-id="${escapeHtml(group.id)}">Editar</button>
         </td>
@@ -873,7 +885,20 @@ function syncPlaceholders(row) {
   k.placeholder = inherit ? row.dataset.inheritK : "2";
 }
 
-async function loadReferences(course, details, skip = null) {
+function toggleReferences(course, practiceId) {
+  const key = `course:${course.id}:references`;
+  state.folds[key] = state.folds[key] === practiceId ? undefined : practiceId;
+  courseWorkspace.querySelectorAll("[data-references-toggle]").forEach((button) => {
+    const open = button.dataset.practiceId === state.folds[key];
+    button.setAttribute("aria-expanded", String(open));
+    const row = button.closest("tr").nextElementSibling;
+    row.hidden = !open;
+    const details = row.querySelector("[data-references]");
+    if (open && !details.dataset.loaded) loadReferences(course, details);
+  });
+}
+
+async function loadReferences(course, details, skip = null, previous = null) {
   const body = details.querySelector("[data-references-body]");
   const practiceId = details.dataset.practiceId;
   const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
@@ -893,7 +918,7 @@ async function loadReferences(course, details, skip = null) {
     return;
   }
   const typed = new Map(
-    [...body.querySelectorAll("[data-ref-row]")]
+    [...(previous ?? body).querySelectorAll("[data-ref-row]")]
       .filter((row) => row !== skip && [...row.querySelectorAll("input")].some((input) => input.value !== input.defaultValue))
       .map((row) => [rowKey(row), [...row.querySelectorAll("input")].map((input) => [input.name, input.value])]),
   );

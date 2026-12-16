@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ADMIN, ROOT, TEACHER, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, ROOT, TEACHER, assert, revealFolds, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8203";
 const SEEDED = '[data-course-open][data-course-id="fisica-experimental-i-2026"]';
@@ -10,6 +10,7 @@ await withE2E({ port: PORT, dbName: "quantify-importar-ods.db" }, async ({ brows
   const { page } = await login(TEACHER, "docente");
   await page.click('.tab[data-view="courses"]:visible');
   await page.click(SEEDED);
+  await revealFolds(page, "#course-import-form");
   await page.setInputFiles('#course-import-form input[name="file"]', FIXTURE);
   await page.click('#course-import-form button[type="submit"]');
   await page.waitForSelector("#course-import-confirm");

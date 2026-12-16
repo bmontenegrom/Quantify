@@ -34,8 +34,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8214", dbName: "quantify-valor-re
   await page.waitForSelector(`[data-disable-practice][data-practice-id="${ID}"]`);
 
   step("docente: carga la referencia del curso y la del subgrupo 1 del grupo del estudiante");
-  const panel = page.locator(`details[data-references][data-practice-id="${ID}"]`);
-  await panel.locator("summary").click();
+  const panel = page.locator(`[data-references][data-practice-id="${ID}"]`);
+  await page.click(`[data-references-toggle][data-practice-id="${ID}"]`);
   const rows = panel.locator("tr[data-ref-row]");
   await rows.first().waitFor();
   const courseRow = rows.nth(0);
@@ -123,8 +123,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8214", dbName: "quantify-valor-re
   step("docente: activa «Mostrar al alumno»");
   const { page: t2, context: t2Context } = await login(TEACHER, "docente");
   await openCourse(t2);
-  const panel2 = t2.locator(`details[data-references][data-practice-id="${ID}"]`);
-  await panel2.locator("summary").click();
+  const panel2 = t2.locator(`[data-references][data-practice-id="${ID}"]`);
+  await t2.click(`[data-references-toggle][data-practice-id="${ID}"]`);
   const toggle = panel2.locator("[data-show-reference]");
   await toggle.waitFor();
   await toggle.check();
