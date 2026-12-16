@@ -127,6 +127,18 @@ fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f
 
 pub const MIN_GRADE_POINTS: f64 = 0.01;
 
+/// Indica si unos puntos llegan al mínimo de 0,01, tolerando el error de redondeo.
+///
+/// ```
+/// use quantify::db::reaches_min_points;
+/// assert!(reaches_min_points(0.29 / 29.0) && !reaches_min_points(0.009));
+/// ```
+pub fn reaches_min_points(points: f64) -> bool {
+    points + 1e-9 >= MIN_GRADE_POINTS
+}
+
+const SHARE_TOO_SMALL: &str = "con items iguales cada item aportaria menos de 0,01";
+
 pub const GRADE_KINDS: [&str; 6] = [
     "pregunta", "informe", "parcial", "examen", "concepto", "otro",
 ];
@@ -143,9 +155,6 @@ pub fn category_weights(
     weights: &[Option<f64>],
 ) -> (Vec<f64>, f64) {
     if equal_items {
-        if weights.is_empty() {
-            return (Vec::new(), 0.0);
-        }
         let total = total_points.unwrap_or(0.0);
         (vec![total / weights.len() as f64; weights.len()], total)
     } else {
@@ -257,12 +266,19 @@ pub async fn update_grade_category(
     let Some(old) = category_by_id(&mut tx, id).await? else {
         return Ok(None);
     };
+    let count = old.items.len() as f64;
+    if fields.equal_items
+        && count > 0.0
+        && !reaches_min_points(fields.total_points.unwrap_or(0.0) / count)
+    {
+        anyhow::bail!(SHARE_TOO_SMALL);
+    }
     if old.equal_items && !fields.equal_items {
         if old
             .items
             .first()
             .and_then(|item| item.weight_points)
-            .is_some_and(|weight| weight < MIN_GRADE_POINTS)
+            .is_some_and(|weight| !reaches_min_points(weight))
         {
             anyhow::bail!("al separar los items cada uno aportaria menos de 0,01");
         }
@@ -302,12 +318,19 @@ async fn require_weight(
     conn: &mut sqlx::SqliteConnection,
     category_id: &str,
     weight_points: Option<f64>,
+    new_items: f64,
 ) -> anyhow::Result<()> {
-    let equal: bool = sqlx::query_scalar("SELECT equal_items FROM grade_categories WHERE id = ?1")
-        .bind(category_id)
-        .fetch_one(conn)
-        .await?;
-    if !equal && weight_points.is_none_or(|w| w < MIN_GRADE_POINTS) {
+    let (equal, total, count): (bool, Option<f64>, i64) = sqlx::query_as(
+        "SELECT equal_items, total_points,          (SELECT COUNT(*) FROM grade_components WHERE category_id = ?1)          FROM grade_categories WHERE id = ?1",
+    )
+    .bind(category_id)
+    .fetch_one(conn)
+    .await?;
+    if equal {
+        if !reaches_min_points(total.unwrap_or(0.0) / (count as f64 + new_items)) {
+            anyhow::bail!(SHARE_TOO_SMALL);
+        }
+    } else if !weight_points.is_some_and(reaches_min_points) {
         anyhow::bail!("el aporte del item tiene que ser al menos 0,01");
     }
     Ok(())
@@ -320,7 +343,7 @@ pub async fn create_grade_component(
     let id = Uuid::new_v4().to_string();
     let mut tx = crate::db::begin_write(pool).await?;
     let fields = input.fields;
-    require_weight(&mut tx, &input.category_id, fields.weight_points).await?;
+    require_weight(&mut tx, &input.category_id, fields.weight_points, 1.0).await?;
     let position = next_position(
         &mut tx,
         "grade_components",
@@ -355,7 +378,7 @@ pub async fn update_grade_component(
     let Some(old) = component_by_id(&mut tx, id).await? else {
         return Ok(None);
     };
-    require_weight(&mut tx, &old.category_id, fields.weight_points).await?;
+    require_weight(&mut tx, &old.category_id, fields.weight_points, 0.0).await?;
     let over: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM grade_scores WHERE component_id = ?1 AND raw_points > ?2)",
     )
@@ -600,7 +623,11 @@ async fn student_grade_summary(
             });
         }
         total_points += points;
-        let possible = category.total_points.unwrap_or(0.0);
+        let possible = if category.items.is_empty() {
+            0.0
+        } else {
+            category.total_points.unwrap_or(0.0)
+        };
         totals_by_category.push(GradeCategoryTotal {
             category_id: category.id.clone(),
             name: category.name.clone(),
@@ -648,7 +675,7 @@ mod tests {
 
     #[test]
     fn an_empty_category_has_nothing_to_earn() {
-        assert_eq!(category_weights(true, Some(30.0), &[]), (vec![], 0.0));
+        assert_eq!(category_weights(true, Some(30.0), &[]), (vec![], 30.0));
         assert_eq!(category_weights(false, None, &[]), (vec![], 0.0));
         assert_eq!(pct(0.0, 0.0), None);
         assert_eq!(pct(7.5, 10.0), Some(75.0));
