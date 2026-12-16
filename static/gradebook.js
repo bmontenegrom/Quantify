@@ -93,8 +93,8 @@ function categoryFields(category) {
   return `
     <label>Tipo <select name="kind" required>${kindOptions(category?.kind)}</select></label>
     <label>Nombre <input name="name" required value="${escapeHtml(category?.name ?? "")}" placeholder="Preguntas" /></label>
-    <label class="equal-only">Total <input name="total_points" type="number" min="0.01" step="0.01" value="${category?.total_points ?? ""}" placeholder="30" /></label>
-    <label><input name="equal_items" type="checkbox" ${category?.equal_items ? "checked" : ""} /> Ítems iguales</label>
+    <label class="equal-only">Total <input name="total_points" type="number" min="0.01" step="any" value="${category?.total_points ?? ""}" placeholder="30" ${category?.equal_items ? "" : "disabled"} /></label>
+    <label><input name="equal_items" type="checkbox" ${category?.equal_items ? "checked" : ""} data-equal-toggle /> Ítems iguales</label>
   `;
 }
 
@@ -104,7 +104,7 @@ function itemFields(category, item) {
     <label>Sobre <input name="max_points" type="number" required min="0.01" step="0.01" value="${item?.max_points ?? ""}" placeholder="10" /></label>
     ${category.equal_items
       ? `<p class="submission-meta">Aporta ${format(item ? item.weight_points : category.total_points / (category.items.length + 1))}</p>`
-      : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="0.01" value="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
+      : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
   `;
 }
 
@@ -157,6 +157,11 @@ function renderSchema(book) {
       <div class="detail-actions"><button type="submit">Crear categoría</button></div>
     </form>
   `;
+  gradeSchema.querySelectorAll("[data-equal-toggle]").forEach((toggle) => {
+    toggle.addEventListener("change", () => {
+      toggle.form.elements.total_points.disabled = !toggle.checked;
+    });
+  });
   const categoryPayload = (form) => {
     const data = new FormData(form);
     const equal = data.has("equal_items");
@@ -320,11 +325,18 @@ export async function saveGradeInput(input) {
   }
   const cleared = input.value === "";
   await withGradeError(async () => {
-    await postJson("/api/grades/scores", {
-      component_id: input.dataset.componentId,
-      student_id: input.dataset.studentId,
-      raw_points: cleared ? null : Number(input.value),
-    });
+    try {
+      await postJson("/api/grades/scores", {
+        component_id: input.dataset.componentId,
+        student_id: input.dataset.studentId,
+        raw_points: cleared ? null : Number(input.value),
+      });
+    } catch (error) {
+      input.value = input.defaultValue;
+      showToast(error.message, "error");
+      error.toasted = true;
+      throw error;
+    }
     await loadGrades();
     renderGradebookAdmin();
     const { renderStudentsPage } = await import("./students.js");
@@ -333,9 +345,9 @@ export async function saveGradeInput(input) {
   });
 }
 
-function reportGrade(message, kind = "info") {
+function reportGrade(message, kind = "info", toasted = false) {
   gradeStatus.textContent = message;
-  if (!document.querySelector("#gradebook-view")?.classList.contains("active")) showToast(message, kind);
+  if (!toasted && !document.querySelector("#gradebook-view")?.classList.contains("active")) showToast(message, kind);
 }
 
 export async function withGradeError(action) {
@@ -343,7 +355,7 @@ export async function withGradeError(action) {
     gradeStatus.textContent = "";
     await action();
   } catch (error) {
-    reportGrade(error.message, "error");
+    reportGrade(error.message, "error", error.toasted);
   }
 }
 

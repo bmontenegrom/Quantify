@@ -1,6 +1,11 @@
 import { STUDENT, TEACHER, assert, step, withE2E } from "./lib.mjs";
 
 const COURSE = "fisica-experimental-i-2026";
+const gradesLoaded = async (page, action) => {
+  const [response] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/grades")), action()]);
+  await response.finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+};
 const statusIs = (page, text) =>
   page.waitForFunction((t) => document.querySelector("#grade-status")?.textContent === t, text);
 
@@ -47,17 +52,33 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   await statusIs(page, "Nota borrada");
   assert((await card.locator(".grade-total").textContent()).includes("0 / 20"), "la nota debía borrarse");
 
+  step("docente: una nota fuera de escala se rechaza y la celda vuelve a lo guardado");
+  await card.locator(".grade-input").first().fill("15");
+  await card.locator(".grade-input").first().blur();
+  await page.waitForSelector(".toast[data-kind=\"error\"]");
+  assert((await card.locator(".grade-input").first().inputValue()) === "", "la celda debía volver a lo guardado");
+
   step("docente: carga desde la ficha del estudiante y ve el aviso");
   const studentId = await card.getAttribute("data-student-id");
-  await page.click('.tab[data-view="students"]:visible');
-  await page.click(`[data-student-open][data-student-id="${studentId}"]`);
-  await page.waitForLoadState("networkidle");
+  await gradesLoaded(page, () => page.click('.tab[data-view="students"]:visible'));
+  await gradesLoaded(page, () => page.click(`[data-student-open][data-student-id="${studentId}"]`));
   const field = page.locator("#student-grades-panel .grade-input").first();
   await field.fill("5");
   await field.blur();
   await page.waitForSelector('.toast:has-text("Nota guardada")');
-  await page.click('.tab[data-view="gradebook"]:visible');
-  await page.waitForSelector("[data-item-delete]");
+  await gradesLoaded(page, () => page.click('.tab[data-view="gradebook"]:visible'));
+
+  step("docente: renombra una categoría de aportes propios sin ítems");
+  await page.fill('#grade-category-form input[name="name"]', "Informes");
+  await page.selectOption('#grade-category-form select[name="kind"]', "informe");
+  await page.click('#grade-category-form button[type="submit"]');
+  await statusIs(page, "Categoría creada");
+  const informes = page.locator("[data-category-edit]").nth(1);
+  await informes.locator('input[name="name"]').fill("Informes de laboratorio");
+  await informes.locator('button[type="submit"]').click();
+  await statusIs(page, "Categoría guardada");
+  await page.locator('[data-category-delete]').nth(1).click();
+  await statusIs(page, "Categoría borrada");
 
   step("docente: borra un ítem y la categoría");
   await page.click("[data-item-delete]");

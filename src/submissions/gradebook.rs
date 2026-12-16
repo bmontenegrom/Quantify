@@ -320,12 +320,15 @@ async fn require_weight(
     weight_points: Option<f64>,
     new_items: f64,
 ) -> anyhow::Result<()> {
-    let (equal, total, count): (bool, Option<f64>, i64) = sqlx::query_as(
+    let found: Option<(bool, Option<f64>, i64)> = sqlx::query_as(
         "SELECT equal_items, total_points,          (SELECT COUNT(*) FROM grade_components WHERE category_id = ?1)          FROM grade_categories WHERE id = ?1",
     )
     .bind(category_id)
-    .fetch_one(conn)
+    .fetch_optional(conn)
     .await?;
+    let Some((equal, total, count)) = found else {
+        anyhow::bail!("la categoria no existe");
+    };
     if equal {
         if !reaches_min_points(total.unwrap_or(0.0) / (count as f64 + new_items)) {
             anyhow::bail!(SHARE_TOO_SMALL);
