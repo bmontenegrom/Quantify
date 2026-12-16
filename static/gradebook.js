@@ -312,9 +312,7 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
         <h3>${escapeHtml(book.course.name)} (${escapeHtml(book.course.term)})</h3>
         <p class="submission-meta">${items.length} ítems - ${book.students.length} estudiantes</p>
       </div>
-      <div class="student-grade-list">
-        ${book.students.map((summary) => renderStudentGradeCard(book, summary)).join("")}
-      </div>
+      ${renderGradeGrid(book)}
     </section>
   `;
 
@@ -329,20 +327,72 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   }
 }
 
-export function renderStudentGradeCard(book, summary) {
+function itemHint(item) {
+  return `sobre ${format(item.max_points)} · aporta ${format(item.weight_points)}`;
+}
+
+function categoryTotalText(summary, categoryId) {
+  const total = summary.totals_by_category.find((entry) => entry.category_id === categoryId);
+  return total ? totalText(total.points, total.possible, total.pct) : "-";
+}
+
+function renderGradeGrid(book) {
+  const categories = book.categories.filter((category) => category.items.length > 0);
   return `
-    <article class="student-grade-card ${summary.student.id === state.highlightedStudentId ? "highlighted" : ""}" data-student-id="${escapeHtml(summary.student.id)}" data-grade-card="${escapeHtml(`${book.course.id}|${summary.student.id}`)}">
-      <div class="student-grade-head">
-        <div>
-          <h4>${escapeHtml(summary.student.display_name)}</h4>
-          <p class="submission-meta">${escapeHtml(summary.student.email)}</p>
-        </div>
-        <div class="grade-total" data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</div>
-      </div>
-      ${renderKindTotals(summary)}
-      ${renderGradeFields(book, summary)}
-    </article>
+    <div class="data-table-wrap">
+      <table class="data-table gradebook-grid">
+        <thead>
+          <tr>
+            <th rowspan="2" class="grade-student-col">Estudiante</th>
+            ${categories.map((category) => `<th colspan="${category.items.length + 1}" class="grade-category-head">${escapeHtml(category.name)}</th>`).join("")}
+            <th rowspan="2" class="grade-total-col">Total</th>
+          </tr>
+          <tr>
+            ${categories
+              .map(
+                (category) => `
+                  ${category.items.map((item) => `<th title="${itemHint(item)}">${escapeHtml(item.name)}<small>${itemHint(item)}</small></th>`).join("")}
+                  <th class="grade-subtotal">Subtotal</th>
+                `,
+              )
+              .join("")}
+          </tr>
+        </thead>
+        <tbody>
+          ${book.students.map((summary) => renderGradeRow(book, categories, summary)).join("")}
+        </tbody>
+      </table>
+    </div>
   `;
+}
+
+function renderGradeRow(book, categories, summary) {
+  return `
+    <tr class="${summary.student.id === state.highlightedStudentId ? "highlighted" : ""}" data-student-id="${escapeHtml(summary.student.id)}" data-grade-card="${escapeHtml(`${book.course.id}|${summary.student.id}`)}">
+      <th scope="row" class="grade-student-col">${escapeHtml(summary.student.display_name)}<small>${escapeHtml(summary.student.email)}</small></th>
+      ${categories
+        .map(
+          (category) => `
+            ${category.items
+              .map((item) => {
+                const score = summary.scores.find((entry) => entry.component_id === item.id);
+                return `<td>${gradeInput(summary, item, score, `${item.name}: ${itemHint(item)}`)}</td>`;
+              })
+              .join("")}
+            <td class="grade-subtotal" data-category-total="${escapeHtml(category.id)}">${categoryTotalText(summary, category.id)}</td>
+          `,
+        )
+        .join("")}
+      <td class="grade-total" data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</td>
+    </tr>
+  `;
+}
+
+function gradeInput(summary, item, score, title = "") {
+  return `<input class="grade-input" type="number" min="0" max="${item.max_points}" step="0.01"
+        value="${score?.raw_points ?? ""}" ${title ? `title="${escapeHtml(title)}" aria-label="${escapeHtml(`${summary.student.display_name}, ${title}`)}"` : ""}
+        data-component-id="${escapeHtml(item.id)}"
+        data-student-id="${escapeHtml(summary.student.id)}" />`;
 }
 
 export function renderGradeFields(book, summary) {
@@ -366,11 +416,8 @@ function renderGradeField(summary, item) {
   return `
     <label class="grade-field">
       <span>${escapeHtml(item.name)}</span>
-      <small>sobre ${format(item.max_points)} · aporta ${format(item.weight_points)}</small>
-      <input class="grade-input" type="number" min="0" max="${item.max_points}" step="0.01"
-        value="${score?.raw_points ?? ""}"
-        data-component-id="${escapeHtml(item.id)}"
-        data-student-id="${escapeHtml(summary.student.id)}" />
+      <small>${itemHint(item)}</small>
+      ${gradeInput(summary, item, score)}
       <div class="submission-meta">${format(score?.normalized_points ?? 0)} / ${format(item.weight_points)}</div>
     </label>
   `;
@@ -386,12 +433,17 @@ function refreshGradeTotals(courseId, studentId) {
   if (!summary) return;
   document.querySelectorAll(`[data-grade-card="${CSS.escape(`${courseId}|${studentId}`)}"]`).forEach((card) => {
     card.querySelector("[data-grade-total]").textContent = totalText(summary.total_points, summary.total_possible, summary.total_pct);
-    card.querySelector(".metrics").outerHTML = renderKindTotals(summary);
+    const metrics = card.querySelector(".metrics");
+    if (metrics) metrics.outerHTML = renderKindTotals(summary);
+    card.querySelectorAll("[data-category-total]").forEach((cell) => {
+      cell.textContent = categoryTotalText(summary, cell.dataset.categoryTotal);
+    });
     card.querySelectorAll(".grade-input").forEach((input) => {
       const score = summary.scores.find((entry) => entry.component_id === input.dataset.componentId);
       if (!score) return;
       input.defaultValue = String(score.raw_points ?? "");
-      input.closest(".grade-field").querySelector(".submission-meta").textContent = `${format(score.normalized_points)} / ${format(score.weight_points)}`;
+      const meta = input.closest(".grade-field")?.querySelector(".submission-meta");
+      if (meta) meta.textContent = `${format(score.normalized_points)} / ${format(score.weight_points)}`;
     });
   });
   document.querySelectorAll(`[data-student-points="${CSS.escape(studentId)}"]`).forEach((element) => {

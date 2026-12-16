@@ -42,14 +42,20 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   await page.waitForFunction(() => document.querySelector('[data-item-edit] input[name="max_points"]').getAttribute("value") === "10");
 
   step("docente: carga una nota y ve el total y el %");
-  const card = page.locator(".student-grade-card").filter({ hasText: STUDENT.email });
+  const card = page.locator("#teacher-gradebook tr[data-grade-card]").filter({ hasText: STUDENT.email });
+  await card.locator(".grade-total").evaluate((cell) => { cell.dataset.kept = "1"; });
   await card.locator(".grade-input").first().fill("7");
   await card.locator(".grade-input").first().blur();
   await statusIs(page, "Nota guardada");
+  assert((await card.locator(".grade-total").getAttribute("data-kept")) === "1", "el total debía actualizarse en el lugar");
   assert((await second.inputValue()) === "Pregunta dos", "guardar una nota no debía redibujar el esquema");
   const total = await card.locator(".grade-total").textContent();
   assert(total.includes("7 / 20") && total.includes("35 %"), `total inesperado: ${total}`);
-  assert((await card.locator(".metric-value").first().textContent()).includes("35 %"), "el % por categoría");
+  assert((await card.locator("[data-category-total]").first().textContent()).includes("35 %"), "el % por categoría");
+  assert(
+    (await page.locator("#teacher-gradebook thead th").filter({ hasText: "Pregunta 1" }).getAttribute("title")) === "sobre 10 · aporta 10",
+    "el encabezado del ítem debía decir sobre cuánto es y cuánto aporta",
+  );
 
   step("alumno: ve sus totales por categoría");
   const { page: student } = await login(STUDENT, "estudiante");
@@ -86,7 +92,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   await page.keyboard.press("Control+A");
   await page.keyboard.type("1e");
   await cell.blur();
-  await page.waitForFunction(() => document.querySelector(".student-grade-card .grade-input")?.validationMessage.includes("no se guardó"));
+  await page.waitForFunction(() => document.querySelector("#teacher-gradebook .grade-input")?.validationMessage.includes("no se guardó"));
   assert((await cell.inputValue()) === "5", `la celda debía volver a 5: ${await cell.inputValue()}`);
 
   step("docente: escribe en una celda, tabula y escribe en la siguiente sin perder nada");

@@ -731,22 +731,57 @@ textarea {
   font-weight: 800;
 }
 
-.student-grade-list {
-  display: grid;
-  gap: 12px;
+.gradebook-grid {
+  min-width: 0;
+  width: auto;
 }
 
-.student-grade-card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  display: grid;
-  gap: 12px;
-  padding: 14px;
+.gradebook-grid th,
+.gradebook-grid td {
+  padding: 6px 8px;
+  white-space: nowrap;
 }
 
-.student-grade-card.highlighted {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+.gradebook-grid thead th {
+  text-align: center;
+}
+
+.gradebook-grid th small {
+  color: var(--muted);
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.gradebook-grid .grade-category-head {
+  border-left: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.gradebook-grid .grade-student-col {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  left: 0;
+  position: sticky;
+  text-align: left;
+  z-index: 2;
+}
+
+.gradebook-grid thead .grade-student-col {
+  z-index: 3;
+}
+
+.gradebook-grid .grade-subtotal {
+  background: var(--bg-soft);
+  border-right: 1px solid var(--line);
+}
+
+.gradebook-grid .grade-input {
+  width: 72px;
+}
+
+.gradebook-grid tr.highlighted .grade-student-col {
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .student-grade-head {
