@@ -535,6 +535,7 @@ async fn student_grade_summary(
 
     let mut details = Vec::new();
     let mut totals_by_category = Vec::with_capacity(categories.len());
+    let mut total_points = 0.0;
     for category in categories {
         let mut points = 0.0;
         for item in &category.items {
@@ -556,6 +557,7 @@ async fn student_grade_summary(
                 comment: score.and_then(|score| score.comment.clone()),
             });
         }
+        total_points += points;
         let possible = category.total_points.unwrap_or(0.0);
         totals_by_category.push(GradeCategoryTotal {
             category_id: category.id.clone(),
@@ -567,7 +569,6 @@ async fn student_grade_summary(
         });
     }
 
-    let total_points: f64 = totals_by_category.iter().map(|t| t.points).sum();
     let total_possible: f64 = totals_by_category.iter().map(|t| t.possible).sum();
     Ok(StudentGradeSummary {
         student,

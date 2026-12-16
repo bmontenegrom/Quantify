@@ -8184,3 +8184,39 @@ async fn grade_points_below_a_hundredth_are_rejected() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn a_tiny_score_keeps_a_positive_percentage() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "otro", "name": "Mínima", "equal_items": false }),
+        )
+        .await;
+    let (_, item) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "Única", "max_points": 10.0, "weight_points": 0.01 }),
+        )
+        .await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": item["id"], "student_id": student_id, "raw_points": 0.0000001 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let book = app.gradebook(&teacher, &course_id).await;
+    let summary = &book["students"][0];
+    let category_pct = summary["totals_by_category"][0]["pct"].as_f64().unwrap();
+    let total_pct = summary["total_pct"].as_f64().unwrap();
+    assert!(category_pct > 0.0, "{summary}");
+    assert_eq!(total_pct, category_pct, "{summary}");
+}
