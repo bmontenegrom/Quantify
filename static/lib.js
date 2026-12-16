@@ -179,14 +179,19 @@ export function groupBy(items, keyFn) {
 }
 
 export function groupByBaseName(items, nameOf = (item) => item.name) {
-  const groups = new Map();
+  const groups = [];
+  const byBase = new Map();
   for (const item of items) {
     const name = String(nameOf(item) ?? "");
-    const base = name.replace(/ \([^()]*\)$/, "") || name;
-    if (!groups.has(base)) groups.set(base, { base, members: [] });
-    groups.get(base).members.push(item);
+    const base = name.replace(/ \([^()]*\)$/, "");
+    if (!base || base === name) {
+      groups.push({ base: name, members: [item] });
+      continue;
+    }
+    if (!byBase.has(base)) groups.push(byBase.set(base, { base, members: [] }).get(base));
+    byBase.get(base).members.push(item);
   }
-  return [...groups.values()];
+  return groups;
 }
 
 export function renderGroupType(value) {
@@ -936,13 +941,25 @@ export const TABLE_PAGE_SIZE = 25;
 const fold = (value) => String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const isEmpty = (value) => value === null || value === undefined || value === "" || Number.isNaN(value);
 
-export function tableView(items, { query = "", fields = () => [], members = (item) => [item], sortKey = null, sortDir = "asc", page = 1, pageSize = TABLE_PAGE_SIZE } = {}) {
+function queryMatcher(query, fields) {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  const matches = (member) => {
+  if (!words.length) return null;
+  return (member) => {
     const text = fold([fields(member)].flat().join(" "));
     return words.every((word) => text.includes(word));
   };
-  let rows = words.length ? items.filter((item) => members(item).some(matches)) : [...items];
+}
+
+export function tableCount(items, { query = "", fields = () => [], members = (item) => [item] } = {}) {
+  const all = items.reduce((n, item) => n + members(item).length, 0);
+  const matches = queryMatcher(query, fields);
+  const shown = matches ? items.reduce((n, item) => n + members(item).filter(matches).length, 0) : all;
+  return { shown, all };
+}
+
+export function tableView(items, { query = "", fields = () => [], members = (item) => [item], sortKey = null, sortDir = "asc", page = 1, pageSize = TABLE_PAGE_SIZE } = {}) {
+  const matches = queryMatcher(query, fields);
+  let rows = matches ? items.filter((item) => members(item).some(matches)) : [...items];
   if (sortKey) {
     const sign = sortDir === "desc" ? -1 : 1;
     rows = rows
@@ -1086,10 +1103,7 @@ export function mountTable(box, tables, key, items, options) {
     }
     const view = tableView(items, { ...t, fields, members: options.members, sortKey });
     t.page = view.page;
-    const size = options.size ?? (() => 1);
-    const count = (list) => list.reduce((n, item) => n + size(item), 0);
-    const all = count(items);
-    const shown = view.total === items.length ? all : count(tableView(items, { ...t, fields, members: options.members, page: 1, pageSize: items.length }).items);
+    const { shown, all } = tableCount(items, { query: t.query, fields, members: options.members });
     t.bar.querySelector("[data-table-count]").textContent = shown === all
       ? `${all} ${all === 1 ? one : many}`
       : `${shown} de ${all} ${many}`;

@@ -264,10 +264,9 @@ export function renderCoursesPage() {
   });
   courseWorkspace.querySelector("#course-duplicate-panel")?.addEventListener("toggle", (event) => closeDuplicateForm(event.currentTarget, course));
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("submit", (event) => duplicateCourse(event, course));
-  groupError = null;
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector(`[data-fold="course:${CSS.escape(course.id)}:group"]`)?.addEventListener("toggle", (event) => {
-    if (!event.currentTarget.open) event.currentTarget.querySelector("[data-group-error]")?.remove();
+    if (!event.currentTarget.open) clearGroupError();
   });
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
   courseWorkspace.querySelector("#course-import-report")?.addEventListener("click", async (event) => {
@@ -609,6 +608,22 @@ async function toggleCourseArchived(course) {
 
 let groupError = null;
 
+function clearGroupError() {
+  groupError = null;
+  courseWorkspace?.querySelector("[data-group-error]")?.remove();
+}
+
+for (const type of ["click", "submit"]) {
+  courseWorkspace?.addEventListener(
+    type,
+    (event) => {
+      const action = type === "submit" ? event.target : event.target.closest?.("button");
+      if (action && !action.closest('#course-group-form, [data-fold$=":group"]')) clearGroupError();
+    },
+    true,
+  );
+}
+
 function renderCourseGroupForm(course) {
   return `
     <form id="course-group-form" class="detail-form detail-form-grid">
@@ -785,6 +800,7 @@ function renderCourseGroupsTable(course) {
 
 export function openCourseWorkspace(courseId) {
   if (!canLeaveBoard(null)) return;
+  groupError = null;
   state.activeCourseId = courseId;
   state.courseActionStatus = "";
   if (state.courseDuplicate?.courseId !== courseId) state.courseDuplicate = null;
@@ -795,6 +811,7 @@ export function openCourseWorkspace(courseId) {
 }
 
 export function closeCourseWorkspace() {
+  groupError = null;
   state.activeCourseId = null;
   state.courseActionStatus = "";
   state.courseStaffStatus = "";
@@ -825,6 +842,7 @@ async function saveCourseEdit(event) {
 
 async function saveCourseGroup(event) {
   event.preventDefault();
+  clearGroupError();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   try {
     state.courseActionStatus = "";
@@ -959,14 +977,17 @@ async function loadReferences(course, details) {
     return;
   }
   if (request !== referenceRequests.get(showKey)) return;
+  const unchanged = details.dataset.loaded && cached && JSON.stringify(cached) === JSON.stringify({ data, definition });
   referenceCache.set(showKey, { data, definition });
-  paintReferences(course, details, data, definition);
+  if (!unchanged) paintReferences(course, details, data, definition);
 }
 
 function paintReferences(course, details, data, definition) {
   const body = details.querySelector("[data-references-body]");
   const showKey = `${course.id}|${details.dataset.practiceId}`;
   const shown = busyShow.has(showKey) ? body.querySelector("[data-show-reference]")?.checked : null;
+  const active = body.contains(document.activeElement) && document.activeElement.closest("[data-ref-row]") ? document.activeElement : null;
+  const focusKey = active && rowKey(active.closest("[data-ref-row]"));
   body.innerHTML = referencesMarkup(course, data, definition);
   details.dataset.loaded = "true";
   const toggle = body.querySelector("[data-show-reference]");
@@ -982,6 +1003,13 @@ function paintReferences(course, details, data, definition) {
     if (draft?.kept && k) k.dataset.kept = draft.kept;
     syncPlaceholders(row);
   });
+  const again = focusKey && [...body.querySelectorAll("[data-ref-row]")].find((row) => rowKey(row) === focusKey)?.querySelector(`[name="${active.name}"]`);
+  if (again && !again.disabled) {
+    again.focus();
+    try {
+      again.setSelectionRange(active.selectionStart, active.selectionEnd);
+    } catch {}
+  }
 }
 
 function referencesMarkup(course, data, definition) {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { groupByBaseName, tableView } from "../static/lib.js";
+import { groupByBaseName, tableCount, tableView } from "../static/lib.js";
 
 const people = [
   { name: "Física I", email: "a@x", points: 10 },
@@ -82,4 +82,21 @@ test("un grupo no coincide si las palabras están repartidas entre miembros dist
   const groups = groupByBaseName([{ name: "Tester (corriente)" }, { name: "Tester (tension)" }]);
   const view = tableView(groups, { query: "corriente tension", fields: (m) => m.name, members: (g) => g.members });
   assert.equal(view.total, 0);
+});
+
+test("un instrumento llamado igual que el nombre base queda en su propia fila", () => {
+  const groups = groupByBaseName([{ name: "Balanza" }, { name: "Balanza (precisión)" }, { name: "Balanza (carga)" }]);
+  assert.deepEqual(groups.map((g) => [g.base, g.members.map((m) => m.name)]), [
+    ["Balanza", ["Balanza"]],
+    ["Balanza", ["Balanza (precisión)", "Balanza (carga)"]],
+  ]);
+});
+
+test("tableCount ignora el orden de la tabla y cuenta solo los miembros que coinciden", () => {
+  const groups = groupByBaseName([{ name: "Tester (corriente)" }, { name: "Tester (tension)" }, { name: "Regla" }]);
+  const t = { query: "", sortKey: "Nombre", sortDir: "desc", page: 1 };
+  const opts = { fields: (m) => m.name, members: (g) => g.members };
+  assert.deepEqual(tableCount(groups, { ...t, ...opts }), { shown: 3, all: 3 });
+  assert.deepEqual(tableCount(groups, { ...t, ...opts, query: "tension" }), { shown: 1, all: 3 });
+  assert.deepEqual(tableCount(people, { ...t, query: "fisica", fields: (p) => p.name }), { shown: 1, all: people.length });
 });

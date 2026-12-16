@@ -181,11 +181,12 @@ function renderStudentSubmissionRows() {
 
 const countText = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-function submissionFold(key, title, count, body, className) {
+function submissionFold(key, title, items, body, className) {
   return foldHtml(state.folds, `submissions:${key}`, {
     className,
     open: true,
-    summary: `${title} <span class="submission-meta">· ${count}</span>`,
+    force: Boolean(state.submissionFilters.query.trim()) || items.some((s) => s.id === state.activeSubmissionId),
+    summary: `${title} <span class="submission-meta">· ${countText(items.length, "entrega", "entregas")}</span>`,
     body,
   });
 }
@@ -209,10 +210,10 @@ function renderTeacherSubmissionGroups() {
           const body = hasSubgroups
             ? renderSubgroupGroups(groupKey, groupItems)
             : groupItems.map(submissionItemHtml).join("");
-          return submissionFold(`group:${groupKey}`, `<strong>Grupo ${escapeHtml(group)}</strong>`, countText(groupItems.length, "entrega", "entregas"), body, "submission-course-group");
+          return submissionFold(`group:${groupKey}`, `<strong>Grupo ${escapeHtml(group)}</strong>`, groupItems, body, "submission-course-group");
         })
         .join("");
-      return submissionFold(`course:${course}`, `<strong>${escapeHtml(course)}</strong>`, countText(courseItems.length, "entrega", "entregas"), groups, "submission-group");
+      return submissionFold(`course:${course}`, `<strong>${escapeHtml(course)}</strong>`, courseItems, groups, "submission-group");
     })
     .join("");
 }
@@ -228,7 +229,7 @@ function renderSubgroupGroups(groupKey, items) {
       return submissionFold(
         `group:${groupKey}:sub:${subgroupNum}`,
         `${subgroupLabel(subgroupNum, subgroupItems[0]?.subgroup_name)} · ${countText(members, "integrante", "integrantes")}`,
-        countText(subgroupItems.length, "entrega", "entregas"),
+        subgroupItems,
         subgroupItems.map(submissionItemHtml).join(""),
         "submission-subgroup-group",
       );

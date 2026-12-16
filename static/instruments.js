@@ -191,7 +191,6 @@ function renderInstrumentDirectory() {
     fields,
     members: (g) => g.members,
     id: (g) => g.members.map((i) => i.id),
-    size: (g) => g.members.length,
     row,
     noun: ["instrumento", "instrumentos"],
     empty: "No hay instrumentos para este curso.",
