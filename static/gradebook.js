@@ -23,7 +23,7 @@ export function gradeItems(book) {
   return book.categories.flatMap((category) => category.items);
 }
 
-function totalText(points, possible, percent) {
+export function totalText(points, possible, percent) {
   return `${format(points)} / ${format(possible)}${percent == null ? "" : ` (${pct(percent)})`}`;
 }
 
@@ -86,7 +86,7 @@ function scoreCount(book, itemIds) {
 }
 
 function kindOptions(selected) {
-  return KINDS.map((kind) => `<option value="${kind}" ${kind === selected ? "selected" : ""}>${kind}</option>`).join("");
+  return [...new Set([...KINDS, selected ?? KINDS[0]])].map((kind) => `<option value="${kind}" ${kind === selected ? "selected" : ""}>${kind}</option>`).join("");
 }
 
 function categoryFields(category) {
@@ -306,6 +306,7 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
     return;
   }
 
+  const restoreInputs = captureGradeInputs(teacherGradebook);
   teacherGradebook.innerHTML = `
     <section class="grade-course">
       <div>
@@ -321,6 +322,7 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   teacherGradebook.querySelectorAll(".grade-input").forEach((input) => {
     input.addEventListener("change", () => saveGradeInput(input));
   });
+  restoreInputs();
 
   if (state.highlightedStudentId) {
     teacherGradebook
@@ -374,6 +376,29 @@ function renderGradeField(summary, item) {
       <div class="submission-meta">${format(score?.normalized_points ?? 0)} / ${format(item.weight_points)}</div>
     </label>
   `;
+}
+
+export function captureGradeInputs(container) {
+  const key = (input) => `${input.dataset.studentId}|${input.dataset.componentId}`;
+  const active = document.activeElement;
+  const focused = active?.matches(".grade-input") && container.contains(active) ? key(active) : null;
+  const edited = new Map(
+    [...container.querySelectorAll(".grade-input")].filter((input) => input.value !== input.defaultValue).map((input) => [key(input), input.value]),
+  );
+  return () => {
+    container.querySelectorAll(".grade-input").forEach((input) => {
+      const id = key(input);
+      if (edited.has(id)) {
+        input.value = edited.get(id);
+        let changed = false;
+        input.addEventListener("change", () => (changed = true), { once: true });
+        input.addEventListener("blur", () => {
+          if (!changed && input.value !== input.defaultValue) input.dispatchEvent(new Event("change"));
+        }, { once: true });
+      }
+      if (id === focused) input.focus({ preventScroll: true });
+    });
+  };
 }
 
 export async function saveGradeInput(input) {

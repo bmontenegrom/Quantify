@@ -314,7 +314,9 @@ async fn delete_if_scores_seen(
     let scores: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM grade_scores gs \
          JOIN grade_components gc ON gc.id = gs.component_id \
-         WHERE {scores_sql} = ?1 AND gs.raw_points IS NOT NULL"
+         JOIN grade_categories cat ON cat.id = gc.category_id \
+         WHERE {scores_sql} = ?1 AND gs.raw_points IS NOT NULL \
+         AND gs.student_id IN (SELECT u.id {COURSE_STUDENTS} AND cm.course_id = cat.course_id)"
     )))
     .bind(id)
     .fetch_one(&mut *tx)
@@ -620,16 +622,14 @@ async fn grade_categories(
     Ok(categories)
 }
 
+const COURSE_STUDENTS: &str = "FROM users u JOIN course_members cm ON cm.user_id = u.id \
+     WHERE u.role = 'estudiante'";
+
 async fn students_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Result<Vec<AuthUser>> {
-    Ok(sqlx::query_as::<_, AuthUser>(
-        r#"
-        SELECT DISTINCT u.id, u.username, u.email, u.display_name, u.role
-        FROM users u
-        JOIN course_members cm ON cm.user_id = u.id
-        WHERE cm.course_id = ?1 AND u.role = 'estudiante'
-        ORDER BY u.display_name
-        "#,
-    )
+    Ok(sqlx::query_as::<_, AuthUser>(sqlx::AssertSqlSafe(format!(
+        "SELECT DISTINCT u.id, u.username, u.email, u.display_name, u.role \
+         {COURSE_STUDENTS} AND cm.course_id = ?1 ORDER BY u.display_name"
+    )))
     .bind(course_id)
     .fetch_all(pool)
     .await?)

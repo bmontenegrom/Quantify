@@ -89,6 +89,34 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   await page.waitForFunction(() => document.querySelector(".student-grade-card .grade-input")?.validationMessage.includes("no se guardó"));
   assert((await cell.inputValue()) === "5", `la celda debía volver a 5: ${await cell.inputValue()}`);
 
+  step("docente: escribe en una celda, tabula y escribe en la siguiente sin perder nada");
+  const slowGrades = (route) => setTimeout(() => route.continue(), 500);
+  await page.route("**/api/grades", slowGrades);
+  await cell.click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("6");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("4");
+  await statusIs(page, "Nota guardada");
+  assert(
+    await page.evaluate((id) => {
+      const active = document.activeElement;
+      return active === document.querySelectorAll(`.grade-input[data-student-id="${id}"]`)[1] && active.value === "4";
+    }, studentId),
+    "la celda en la que se escribía debía conservar el foco y lo escrito",
+  );
+  await page.unroute("**/api/grades", slowGrades);
+  await page.keyboard.press("Tab");
+  await page.waitForFunction(async (id) => {
+    const books = await (await fetch("/api/grades")).json();
+    const scores = books.flatMap((b) => b.students).find((s) => s.student.id === id)?.scores ?? [];
+    return scores.map((s) => s.raw_points).join() === "6,4";
+  }, studentId);
+  const nextCell = card.locator(".grade-input").nth(1);
+  await nextCell.fill("");
+  await nextCell.blur();
+  await statusIs(page, "Nota borrada");
+
   step("docente: renombra una categoría de aportes propios sin ítems");
   await page.fill('#grade-category-form input[name="name"]', "Informes");
   await page.selectOption('#grade-category-form select[name="kind"]', "informe");

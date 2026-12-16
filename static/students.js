@@ -2,12 +2,12 @@ import { state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import {
-  escapeHtml, format, pct, canReview,
+  escapeHtml, format, canReview,
   studentCourses, studentGroups, studentTotals,
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
-import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems } from "./gradebook.js";
+import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, captureGradeInputs, totalText } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
 import { removeGroupMember, unenrollStudent } from "./groups.js";
@@ -219,7 +219,7 @@ export function renderStudentGradeEditor(student) {
         <section class="grade-course">
           <div>
             <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
-            <p class="submission-meta">Total: ${format(summary.total_points)} / ${format(summary.total_possible)}${summary.total_pct == null ? "" : ` (${pct(summary.total_pct)})`}</p>
+            <p class="submission-meta">Total: ${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</p>
           </div>
           ${renderKindTotals(summary)}
           ${renderGradeFields(book, summary)}
@@ -244,6 +244,7 @@ export function renderStudentsPage() {
   const totals = studentTotals(state.gradebooks, student.id);
   const courses = studentCourses(state.academic, student.id);
   const groups = studentGroups(state.academic, student.id);
+  const restoreInputs = captureGradeInputs(studentWorkspace);
   studentWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>
@@ -310,6 +311,7 @@ export function renderStudentsPage() {
   studentWorkspace.querySelectorAll(".grade-input").forEach((input) => {
     input.addEventListener("change", () => saveGradeInput(input));
   });
+  restoreInputs();
 
   focusStudentSection();
 }
