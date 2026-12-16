@@ -939,6 +939,38 @@ async fn a_teacher_grades_and_the_gradebook_shows_it() {
 }
 
 #[tokio::test]
+async fn an_equal_items_category_ignores_the_item_weight() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (status, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "pregunta", "name": "Preguntas", "equal_items": true, "total_points": 10.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let (status, item) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "P1", "max_points": 10.0, "weight_points": 0.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["weight_points"], 10.0, "{item}");
+    let (status, item) = app
+        .put(
+            &format!("/grades/components/{}", item["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "name": "P1", "max_points": 10.0, "weight_points": 0.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+}
+
+#[tokio::test]
 async fn an_enrolled_student_without_a_group_sees_the_course_grades() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;

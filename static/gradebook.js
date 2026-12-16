@@ -93,7 +93,7 @@ function categoryFields(category) {
   return `
     <label>Tipo <select name="kind" required>${kindOptions(category?.kind)}</select></label>
     <label>Nombre <input name="name" required value="${escapeHtml(category?.name ?? "")}" placeholder="Preguntas" /></label>
-    <label class="equal-only">Total <input name="total_points" type="number" min="0.01" step="any" value="${category?.total_points ?? ""}" placeholder="30" ${category?.equal_items ? "" : "disabled"} /></label>
+    <label class="equal-only">Total <input name="total_points" type="number" min="0.01" step="any" value="${category ? Number(category.total_points.toFixed(9)) : ""}" placeholder="30" ${category?.equal_items ? "" : "disabled"} /></label>
     <label><input name="equal_items" type="checkbox" ${category?.equal_items ? "checked" : ""} data-equal-toggle /> Ítems iguales</label>
   `;
 }
@@ -140,7 +140,48 @@ function renderSchemaCategory(category) {
   `;
 }
 
-function renderSchema(book) {
+function schemaFormKey(form) {
+  if (form.dataset.categoryEdit) return `category:${form.dataset.categoryEdit}`;
+  if (form.dataset.itemEdit) return `item:${form.dataset.itemEdit}`;
+  if (form.hasAttribute("data-item-create")) return `new-item:${form.dataset.categoryId}`;
+  return form.id;
+}
+
+function edited(field) {
+  if (field.type === "checkbox") return field.checked !== field.defaultChecked;
+  if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
+  return field.value !== field.defaultValue;
+}
+
+function schemaDrafts(submitted) {
+  return new Map(
+    [...gradeSchema.querySelectorAll("form")]
+      .filter((form) => form !== submitted)
+      .map((form) => [
+        schemaFormKey(form),
+        [...form.elements].filter((field) => field.name && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),
+      ]),
+  );
+}
+
+function restoreSchemaDrafts(drafts) {
+  gradeSchema.querySelectorAll("form").forEach((form) => {
+    (drafts.get(schemaFormKey(form)) ?? []).forEach(([name, value]) => {
+      const field = form.elements[name];
+      if (!field) return;
+      if (typeof value === "boolean") field.checked = value;
+      else field.value = value;
+    });
+    if (form.elements.total_points) form.elements.total_points.disabled = !form.elements.equal_items.checked;
+  });
+}
+
+function currentBook(book) {
+  return state.gradebooks.find((item) => item.course.id === book.course.id) ?? book;
+}
+
+function renderSchema(book, submitted) {
+  const drafts = schemaDrafts(submitted);
   const course = state.academic.courses.find((item) => item.id === book.course.id);
   if (!course?.can_manage) {
     gradeSchema.innerHTML = "";
@@ -157,6 +198,7 @@ function renderSchema(book) {
       <div class="detail-actions"><button type="submit">Crear categoría</button></div>
     </form>
   `;
+  restoreSchemaDrafts(drafts);
   gradeSchema.querySelectorAll("[data-equal-toggle]").forEach((toggle) => {
     toggle.addEventListener("change", () => {
       toggle.form.elements.total_points.disabled = !toggle.checked;
@@ -184,7 +226,7 @@ function renderSchema(book) {
     gradeSchema.querySelectorAll(selector).forEach((form) => {
       form.addEventListener("submit", (event) => {
         event.preventDefault();
-        schemaAction(() => action(form), message);
+        schemaAction(() => action(form), message, form);
       });
     });
   };
@@ -196,14 +238,14 @@ function renderSchema(book) {
   gradeSchema.querySelectorAll("[data-category-delete]").forEach((button) => {
     button.addEventListener("click", () => {
       const category = book.categories.find((item) => item.id === button.dataset.categoryDelete);
-      if (!confirmDelete(`la categoría "${category.name}" y sus ítems`, scoreCount(book, category.items.map((item) => item.id)))) return;
+      if (!confirmDelete(`la categoría "${category.name}" y sus ítems`, scoreCount(currentBook(book), category.items.map((item) => item.id)))) return;
       schemaAction(() => deleteJson(`/api/grades/categories/${encodeURIComponent(category.id)}`), "Categoría borrada");
     });
   });
   gradeSchema.querySelectorAll("[data-item-delete]").forEach((button) => {
     button.addEventListener("click", () => {
       const item = gradeItems(book).find((entry) => entry.id === button.dataset.itemDelete);
-      if (!confirmDelete(`el ítem "${item.name}"`, scoreCount(book, [item.id]))) return;
+      if (!confirmDelete(`el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]))) return;
       schemaAction(() => deleteJson(`/api/grades/components/${encodeURIComponent(item.id)}`), "Ítem borrado");
     });
   });
@@ -214,16 +256,16 @@ function confirmDelete(what, notes) {
   return window.confirm(`¿Borrar ${what}? ${lost}`);
 }
 
-async function schemaAction(action, message) {
+async function schemaAction(action, message, submitted = null) {
   await withGradeError(async () => {
     await action();
     await loadGrades();
-    renderGradebookAdmin();
+    renderGradebookAdmin({ submitted });
     gradeStatus.textContent = message;
   });
 }
 
-export function renderGradebookAdmin() {
+export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   if (state.gradebooks.length === 0) {
     gradeSchema.classList.add("hidden");
     teacherGradebook.innerHTML = `<section class="detail-empty">No hay cursos cargados.</section>`;
@@ -234,7 +276,7 @@ export function renderGradebookAdmin() {
   const book = state.gradebooks.find((item) => item.course.id === selectedId) ?? state.gradebooks[0];
   gradebookCourseFilter.value = book.course.id;
   state.highlightedCourseId = book.course.id;
-  renderSchema(book);
+  if (schema) renderSchema(book, submitted);
 
   const items = gradeItems(book);
   if (items.length === 0) {
@@ -338,7 +380,7 @@ export async function saveGradeInput(input) {
       throw error;
     }
     await loadGrades();
-    renderGradebookAdmin();
+    renderGradebookAdmin({ schema: false });
     const { renderStudentsPage } = await import("./students.js");
     if (state.activeStudentId) renderStudentsPage();
     reportGrade(cleared ? "Nota borrada" : "Nota guardada");

@@ -222,14 +222,6 @@ fn check_grade_component(fields: &db::GradeComponentFields) -> Result<(), AppErr
             "el item necesita nombre y una escala de al menos 0,01",
         ));
     }
-    if fields
-        .weight_points
-        .is_some_and(|weight| !db::reaches_min_points(weight))
-    {
-        return Err(AppError::bad_request(
-            "el aporte del item tiene que ser al menos 0,01",
-        ));
-    }
     Ok(())
 }
 

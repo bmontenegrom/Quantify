@@ -159,9 +159,13 @@ pub fn category_weights(
         (vec![total / weights.len() as f64; weights.len()], total)
     } else {
         let effective: Vec<f64> = weights.iter().map(|w| w.unwrap_or(0.0)).collect();
-        let total = effective.iter().sum();
+        let total = tidy(effective.iter().sum());
         (effective, total)
     }
+}
+
+fn tidy(value: f64) -> f64 {
+    clean_zero((value * 1e9).round() / 1e9)
 }
 
 fn pct(points: f64, possible: f64) -> Option<f64> {
@@ -394,7 +398,7 @@ pub async fn update_grade_component(
     }
     sqlx::query(
         "UPDATE grade_components SET name = ?2, max_points = ?3, \
-         weight_points = COALESCE(?4, weight_points) WHERE id = ?1",
+         weight_points = ?4 WHERE id = ?1",
     )
     .bind(id)
     .bind(fields.name.trim())
@@ -634,18 +638,18 @@ async fn student_grade_summary(
             category_id: category.id.clone(),
             name: category.name.clone(),
             kind: category.kind.clone(),
-            points: clean_zero(points),
+            points: tidy(points),
             possible,
             pct: pct(points, possible),
         });
     }
 
-    let total_possible: f64 = totals_by_category.iter().map(|t| t.possible).sum();
+    let total_possible = tidy(totals_by_category.iter().map(|t| t.possible).sum());
     Ok(StudentGradeSummary {
         student,
         scores: details,
         totals_by_category,
-        total_points: clean_zero(total_points),
+        total_points: tidy(total_points),
         total_possible,
         total_pct: pct(total_points, total_possible),
     })
@@ -673,6 +677,15 @@ mod tests {
             category_weights(false, Some(99.0), &[Some(4.0), Some(6.0), None]),
             (vec![4.0, 6.0, 0.0], 10.0)
         );
+    }
+
+    #[test]
+    fn summed_totals_drop_float_noise() {
+        assert_eq!(
+            category_weights(false, None, &[Some(0.1), Some(0.2)]).1,
+            0.3
+        );
+        assert_eq!(tidy(0.1 + 0.2), 0.3);
     }
 
     #[test]

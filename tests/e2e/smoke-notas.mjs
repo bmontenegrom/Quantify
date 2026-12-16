@@ -30,11 +30,23 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   }
   assert(!(await page.locator('[data-item-create] input[name="weight_points"]').count()), "con ítems iguales el aporte no se edita");
 
+  step("docente: guardar un ítem o una nota no pisa lo que escribe en otro formulario");
+  const second = page.locator("[data-item-edit]").nth(1).locator('input[name="name"]');
+  await second.fill("Pregunta dos");
+  await page.locator("[data-item-edit]").first().locator('input[name="max_points"]').fill("12");
+  await page.locator("[data-item-edit]").first().locator('button[type="submit"]').click();
+  await statusIs(page, "Ítem guardado");
+  assert((await second.inputValue()) === "Pregunta dos", "el borrador del otro ítem debía conservarse");
+  await page.locator("[data-item-edit]").first().locator('input[name="max_points"]').fill("10");
+  await page.locator("[data-item-edit]").first().locator('button[type="submit"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-item-edit] input[name="max_points"]').getAttribute("value") === "10");
+
   step("docente: carga una nota y ve el total y el %");
   const card = page.locator(".student-grade-card").filter({ hasText: STUDENT.email });
   await card.locator(".grade-input").first().fill("7");
   await card.locator(".grade-input").first().blur();
   await statusIs(page, "Nota guardada");
+  assert((await second.inputValue()) === "Pregunta dos", "guardar una nota no debía redibujar el esquema");
   const total = await card.locator(".grade-total").textContent();
   assert(total.includes("7 / 20") && total.includes("35 %"), `total inesperado: ${total}`);
   assert((await card.locator(".metric-value").first().textContent()).includes("35 %"), "el % por categoría");
