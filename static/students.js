@@ -7,7 +7,7 @@ import {
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
-import { saveGradeInput, renderKindTotals, renderGradeField } from "./gradebook.js";
+import { saveGradeInput, renderKindTotals, renderGradeField, gradeItems } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
 import { removeGroupMember, unenrollStudent } from "./groups.js";
@@ -204,7 +204,7 @@ export function renderStudentGradeEditor(student) {
           </section>
         `;
       }
-      if (book.components.length === 0) {
+      if (gradeItems(book).length === 0) {
         return `
           <section class="grade-course">
             <div>
@@ -222,7 +222,7 @@ export function renderStudentGradeEditor(student) {
           </div>
           ${renderKindTotals(summary)}
           <div class="student-grade-fields">
-            ${book.components.map((component) => renderGradeField(summary, component)).join("")}
+            ${gradeItems(book).map((component) => renderGradeField(summary, component)).join("")}
           </div>
         </section>
       `;

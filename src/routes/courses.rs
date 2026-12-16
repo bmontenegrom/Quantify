@@ -198,20 +198,123 @@ pub(super) async fn grades(
     Ok(Json(db::gradebook_for_user(&state.pool, &user).await?))
 }
 
+fn check_grade_category(fields: &db::GradeCategoryFields) -> Result<(), AppError> {
+    if fields.name.trim().is_empty() || !db::GRADE_KINDS.contains(&fields.kind.as_str()) {
+        return Err(AppError::bad_request(
+            "la categoria necesita nombre y un tipo valido",
+        ));
+    }
+    if fields.equal_items && fields.total_points.is_none_or(|total| total <= 0.0) {
+        return Err(AppError::bad_request(
+            "con items iguales el total tiene que ser mayor que cero",
+        ));
+    }
+    Ok(())
+}
+
+fn check_grade_component(fields: &db::GradeComponentFields) -> Result<(), AppError> {
+    if fields.name.trim().is_empty() || fields.max_points <= 0.0 {
+        return Err(AppError::bad_request(
+            "el item necesita nombre y una escala mayor que cero",
+        ));
+    }
+    Ok(())
+}
+
+async fn manage_grade_category(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<(), AppError> {
+    let course = found(
+        db::course_of_grade_category(&state.pool, id).await?,
+        "la categoria no existe",
+    )?;
+    require_course_manager(state, headers, &course).await?;
+    Ok(())
+}
+
+async fn manage_grade_component(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<(), AppError> {
+    let course = found(
+        db::course_of_grade_component(&state.pool, id).await?,
+        "el componente de nota no existe",
+    )?;
+    require_course_manager(state, headers, &course).await?;
+    Ok(())
+}
+
+pub(super) async fn create_grade_category(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(input): Json<db::CreateGradeCategory>,
+) -> Result<Json<db::GradeCategory>, AppError> {
+    require_course_manager(&state, &headers, &input.course_id).await?;
+    check_grade_category(&input.fields)?;
+    Ok(Json(db::create_grade_category(&state.pool, input).await?))
+}
+
+pub(super) async fn update_grade_category(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(fields): Json<db::GradeCategoryFields>,
+) -> Result<Json<db::GradeCategory>, AppError> {
+    manage_grade_category(&state, &headers, &id).await?;
+    check_grade_category(&fields)?;
+    let category = db::update_grade_category(&state.pool, &id, fields).await?;
+    Ok(Json(found(category, "la categoria no existe")?))
+}
+
+pub(super) async fn delete_grade_category(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Health>, AppError> {
+    manage_grade_category(&state, &headers, &id).await?;
+    db::delete_grade_category(&state.pool, &id).await?;
+    Ok(Json(Health { status: "ok" }))
+}
+
 pub(super) async fn create_grade_component(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Json(input): Json<db::CreateGradeComponent>,
 ) -> Result<Json<db::GradeComponent>, AppError> {
-    require_course_manager(&state, &headers, &input.course_id).await?;
-    if input.name.trim().is_empty()
-        || !matches!(input.kind.as_str(), "pregunta" | "informe" | "parcial")
-        || input.max_points <= 0.0
-        || input.weight_points <= 0.0
-    {
-        return Err(AppError::bad_request("datos de componente invalidos"));
-    }
-    Ok(Json(db::create_grade_component(&state.pool, input).await?))
+    manage_grade_category(&state, &headers, &input.category_id).await?;
+    check_grade_component(&input.fields)?;
+    Ok(Json(
+        db::create_grade_component(&state.pool, input)
+            .await
+            .map_err(AppError::from_domain_or_db)?,
+    ))
+}
+
+pub(super) async fn update_grade_component(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(fields): Json<db::GradeComponentFields>,
+) -> Result<Json<db::GradeComponent>, AppError> {
+    manage_grade_component(&state, &headers, &id).await?;
+    check_grade_component(&fields)?;
+    let component = db::update_grade_component(&state.pool, &id, fields)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    Ok(Json(found(component, "el componente de nota no existe")?))
+}
+
+pub(super) async fn delete_grade_component(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Health>, AppError> {
+    manage_grade_component(&state, &headers, &id).await?;
+    db::delete_grade_component(&state.pool, &id).await?;
+    Ok(Json(Health { status: "ok" }))
 }
 
 pub(super) async fn upsert_grade_score(
@@ -225,7 +328,7 @@ pub(super) async fn upsert_grade_score(
         "el componente de nota no existe",
     )?;
     require_course_staff(&state, &headers, &course).await?;
-    if input.raw_points < 0.0 {
+    if input.raw_points.is_some_and(|points| points < 0.0) {
         return Err(AppError::bad_request("la nota no puede ser negativa"));
     }
     db::upsert_grade_score(&state.pool, input)

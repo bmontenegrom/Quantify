@@ -101,7 +101,8 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   donde está asignado, y puede administrar uno y ser docente común en otro.
 - Duplicar un curso (el admin o quien administra su instituto), incluso archivado, con otro nombre
   y periodo: copia grupos, prácticas, instrumentos, personal y valores de referencia (salvo los de
-  resultados borrados), sin alumnos, entregas ni notas.
+  resultados borrados) y el esquema de calificación (categorías e ítems), sin alumnos, entregas
+  ni notas.
 - Revisión docente de cada entrega; el docente puede habilitar que el alumno vea el cálculo
   automático y compare sus propios resultados, con una tolerancia por mensurando para el valor y
   otra para U.
@@ -113,7 +114,10 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   subgrupo (vale el más específico), con U y k: la entrega muestra el apartamiento % y la prueba
   de compatibilidad del resultado de la app y del cargado por el alumno. El alumno la ve si el
   docente activa «Mostrar al alumno» y habilita los resultados de su entrega.
-- Notas por curso: preguntas, informes y parciales, con normalización a un total.
+- Esquema de calificación por curso: categorías (pregunta, informe, parcial, examen, concepto u
+  otro) con ítems que se cargan en su propia escala y aportan una parte del total; en una categoría
+  de ítems iguales el total se reparte entre ellos. Totales y porcentajes por categoría y del curso;
+  dejar la nota vacía la borra.
 - Tablas de usuarios, estudiantes, grupos, instrumentos y prácticas con búsqueda (sin distinguir
   mayúsculas ni tildes), orden por columna y paginación de a 25; la lista de entregas se busca por
   alumno, grupo, subgrupo, curso o práctica, junto con los filtros.
@@ -434,24 +438,33 @@ de Hidrostática: balanza digital (truncamiento `R = 0,1 g` ⊕ 3 % de calibraci
 
 ## Notas
 
-La pestaña **Cargar notas** permite a docentes definir componentes evaluables por curso:
+El esquema de calificación de cada curso lo define quien lo administra; las notas las carga
+cualquier docente del curso (también con el curso archivado).
 
-- preguntas
-- informes
-- parciales
+El esquema son **categorías** (tipo `pregunta`, `informe`, `parcial`, `examen`, `concepto` u
+`otro`, con un nombre libre) que agrupan **ítems**. Cada ítem tiene:
 
-Cada componente tiene:
-
-- `Sobre`: puntaje máximo usado al corregir ese ítem.
-- `Valor normalizado`: puntos que aporta al total del curso.
-
-La normalización es:
+- `max_points`: la escala en que se carga la nota (por ejemplo «sobre 10»).
+- un **aporte**: los puntos que suma al total del curso.
 
 ```text
-puntos_normalizados = puntos_obtenidos / sobre * valor_normalizado
+puntos = nota / max_points * aporte
 ```
 
-La sección **Notas** muestra al estudiante sus subtotales por tipo y su total normalizado.
+El aporte depende de la categoría:
+
+- **Ítems iguales**: la categoría tiene un total y cada ítem aporta `total / cantidad de ítems`;
+  agregar o quitar un ítem cambia el aporte de los demás. Por ejemplo, 3 preguntas con total 30
+  valen 10 cada una; con una cuarta, 7,5.
+- **Ítems no iguales**: cada ítem tiene su aporte y el total de la categoría es la suma. Al pasar
+  una categoría de iguales a no iguales cada ítem conserva el aporte que tenía.
+
+Un ítem sin nota suma 0 pero cuenta en lo posible. Dejar la nota vacía la borra; borrar un ítem o
+una categoría borra sus notas. No se puede bajar la escala de un ítem por debajo de una nota ya
+cargada.
+
+La sección **Notas** muestra al estudiante, por categoría, los puntos sobre lo posible y el
+porcentaje, y el total del curso.
 
 ## Deploy simple en Ubuntu
 
@@ -478,7 +491,9 @@ Los datos persistentes quedan en `./data`. Ver `deploy/ubuntu.md` para más deta
 - **Usuarios**: `GET/POST /users`, `POST /users/{id}`, `POST /users/{id}/password`
 - **Académico**: `GET /academic/context`; CRUD de cursos, grupos, miembros, prácticas
   habilitadas y subgrupos (`/academic/courses…`, `/academic/groups…`)
-- **Notas**: `GET /grades`, `POST /grades/components`, `POST /grades/scores`
+- **Notas**: `GET /grades`, `POST /grades/categories`, `PUT/DELETE /grades/categories/{id}`,
+  `POST /grades/components`, `PUT/DELETE /grades/components/{id}`, `POST /grades/scores`
+  (`raw_points: null` borra la nota)
 - **Prácticas**: `GET /practices`, `GET /practices/{id}/definition`, y edición de
   `analysis-kind`, `regression-formulas`, `quantities` y `results`
 - **Instrumentos**: `GET/POST /instruments`, `POST/DELETE /instruments/{id}`, escalas

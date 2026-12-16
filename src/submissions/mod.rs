@@ -1877,33 +1877,50 @@ mod tests {
             .is_some());
     }
 
+    async fn grade_category(pool: &SqlitePool, equal_items: bool) -> GradeCategory {
+        create_grade_category(
+            pool,
+            CreateGradeCategory {
+                course_id: COURSE.into(),
+                fields: GradeCategoryFields {
+                    kind: "pregunta".into(),
+                    name: "Preguntas".into(),
+                    equal_items,
+                    total_points: Some(10.0),
+                },
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn grade_item(
+        pool: &SqlitePool,
+        category_id: &str,
+        weight: Option<f64>,
+    ) -> GradeComponent {
+        create_grade_component(
+            pool,
+            CreateGradeComponent {
+                category_id: category_id.into(),
+                fields: GradeComponentFields {
+                    name: "P1".into(),
+                    max_points: 10.0,
+                    weight_points: weight,
+                },
+            },
+        )
+        .await
+        .unwrap()
+    }
+
     #[tokio::test]
     async fn grade_component_position_increments() {
         let (pool, _dir) = seeded().await;
-        let c1 = create_grade_component(
-            &pool,
-            CreateGradeComponent {
-                course_id: COURSE.into(),
-                kind: "pregunta".into(),
-                name: "P1".into(),
-                max_points: 10.0,
-                weight_points: 5.0,
-            },
-        )
-        .await
-        .unwrap();
-        let c2 = create_grade_component(
-            &pool,
-            CreateGradeComponent {
-                course_id: COURSE.into(),
-                kind: "informe".into(),
-                name: "I1".into(),
-                max_points: 20.0,
-                weight_points: 10.0,
-            },
-        )
-        .await
-        .unwrap();
+        let category = grade_category(&pool, true).await;
+        let c1 = grade_item(&pool, &category.id, None).await;
+        let c2 = grade_item(&pool, &category.id, None).await;
+        assert_eq!(category.position, 1);
         assert_eq!(c1.position, 1);
         assert_eq!(c2.position, 2);
     }
@@ -1912,64 +1929,51 @@ mod tests {
     async fn upsert_grade_score_normalizes_and_rejects_over_max() {
         let (pool, _dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
-        let component = create_grade_component(
-            &pool,
-            CreateGradeComponent {
-                course_id: COURSE.into(),
-                kind: "pregunta".into(),
-                name: "P1".into(),
-                max_points: 10.0,
-                weight_points: 5.0,
-            },
-        )
-        .await
-        .unwrap();
+        let category = grade_category(&pool, false).await;
+        let component = grade_item(&pool, &category.id, Some(5.0)).await;
+        grade_item(&pool, &category.id, Some(5.0)).await;
+        let score = |component_id: &str, raw_points: Option<f64>| UpsertGradeScore {
+            component_id: component_id.into(),
+            student_id: student.id.clone(),
+            raw_points,
+            comment: None,
+        };
 
-        upsert_grade_score(
-            &pool,
-            UpsertGradeScore {
-                component_id: component.id.clone(),
-                student_id: student.id.clone(),
-                raw_points: 8.0,
-                comment: None,
-            },
-        )
-        .await
-        .unwrap();
-
-        assert!(upsert_grade_score(
-            &pool,
-            UpsertGradeScore {
-                component_id: component.id.clone(),
-                student_id: student.id.clone(),
-                raw_points: 11.0,
-                comment: None
-            },
-        )
-        .await
-        .is_err());
-
-        assert!(upsert_grade_score(
-            &pool,
-            UpsertGradeScore {
-                component_id: "no-existe".into(),
-                student_id: student.id.clone(),
-                raw_points: 1.0,
-                comment: None
-            },
-        )
-        .await
-        .is_err());
+        upsert_grade_score(&pool, score(&component.id, Some(8.0)))
+            .await
+            .unwrap();
+        assert!(upsert_grade_score(&pool, score(&component.id, Some(11.0)))
+            .await
+            .is_err());
+        assert!(upsert_grade_score(&pool, score("no-existe", Some(1.0)))
+            .await
+            .is_err());
 
         let teacher = find_user(&pool, TEACHER).await;
-        let books = gradebook_for_user(&pool, &teacher).await.unwrap();
-        let course_book = books.into_iter().find(|b| b.course.id == COURSE).unwrap();
-        let summary = course_book
-            .students
-            .into_iter()
-            .find(|s| s.student.id == student.id)
+        let summary = |books: Vec<CourseGradebook>| {
+            books
+                .into_iter()
+                .find(|b| b.course.id == COURSE)
+                .unwrap()
+                .students
+                .into_iter()
+                .find(|s| s.student.id == student.id)
+                .unwrap()
+        };
+        let graded = summary(gradebook_for_user(&pool, &teacher).await.unwrap());
+        assert!((graded.total_points - 4.0).abs() < 1e-9);
+        assert_eq!(graded.total_possible, 10.0);
+        assert_eq!(graded.total_pct, Some(40.0));
+        assert_eq!(graded.scores[1].raw_points, None);
+        assert_eq!(graded.scores[1].normalized_points, 0.0);
+        assert_eq!(graded.totals_by_category[0].pct, Some(40.0));
+
+        upsert_grade_score(&pool, score(&component.id, None))
+            .await
             .unwrap();
-        assert!((summary.total_points - 4.0).abs() < 1e-9);
+        let cleared = summary(gradebook_for_user(&pool, &teacher).await.unwrap());
+        assert_eq!(cleared.total_points, 0.0);
+        assert_eq!(cleared.scores[0].raw_points, None);
     }
 
     #[tokio::test]

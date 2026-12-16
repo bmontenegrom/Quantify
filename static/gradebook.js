@@ -22,14 +22,20 @@ export function renderGradeCourseOptions() {
   gradebookCourseFilter.innerHTML = options;
 }
 
+export function gradeItems(book) {
+  return book.categories.flatMap((category) =>
+    category.items.map((item) => ({ ...item, category: category.name })),
+  );
+}
+
 export function renderKindTotals(summary) {
   return `
     <div class="metrics">
-      ${summary.totals_by_kind
+      ${summary.totals_by_category
         .map(
           (total) => `
             <div class="metric">
-              <div class="metric-label">${escapeHtml(total.kind)}</div>
+              <div class="metric-label">${escapeHtml(total.name)}</div>
               <div class="metric-value">${format(total.points)} / ${format(total.possible)}</div>
             </div>
           `,
@@ -45,7 +51,7 @@ export function renderStudentGradeTable(summary) {
       <table class="data-table">
         <thead>
           <tr>
-            <th>Tipo</th>
+            <th>Categoría</th>
             <th>Item</th>
             <th>Puntaje</th>
             <th>Aporte</th>
@@ -57,7 +63,7 @@ export function renderStudentGradeTable(summary) {
             .map(
               (score) => `
                 <tr>
-                  <td>${escapeHtml(score.kind)}</td>
+                  <td>${escapeHtml(summary.totals_by_category.find((total) => total.category_id === score.category_id)?.name ?? "")}</td>
                   <td>${escapeHtml(score.name)}</td>
                   <td>${score.raw_points ?? "-"} / ${format(score.max_points)}</td>
                   <td>${format(score.normalized_points)} / ${format(score.weight_points)}</td>
@@ -83,7 +89,8 @@ export function renderGradebookAdmin() {
   gradebookCourseFilter.value = book.course.id;
   state.highlightedCourseId = book.course.id;
 
-  if (book.components.length === 0) {
+  const items = gradeItems(book);
+  if (items.length === 0) {
     teacherGradebook.innerHTML = `
       <section class="detail-empty">
         Crea componentes para ${escapeHtml(book.course.name)} antes de cargar notas.
@@ -96,10 +103,10 @@ export function renderGradebookAdmin() {
     <section class="grade-course">
       <div>
         <h3>${escapeHtml(book.course.name)} (${escapeHtml(book.course.term)})</h3>
-        <p class="submission-meta">${book.components.length} componentes - ${book.students.length} estudiantes</p>
+        <p class="submission-meta">${items.length} componentes - ${book.students.length} estudiantes</p>
       </div>
       <div class="student-grade-list">
-        ${book.students.map((summary) => renderStudentGradeCard(summary, book.components)).join("")}
+        ${book.students.map((summary) => renderStudentGradeCard(summary, items)).join("")}
       </div>
     </section>
   `;
@@ -138,7 +145,7 @@ export function renderGradeField(summary, component) {
   return `
     <label class="grade-field">
       <span>${escapeHtml(component.name)}</span>
-      <small>${escapeHtml(component.kind)} - sobre ${format(component.max_points)} - vale ${format(component.weight_points)}</small>
+      <small>${escapeHtml(component.category)} - sobre ${format(component.max_points)} - vale ${format(component.weight_points)}</small>
       <input class="grade-input" type="number" min="0" max="${component.max_points}" step="0.01"
         value="${score?.raw_points ?? ""}"
         data-component-id="${escapeHtml(component.id)}"
@@ -149,12 +156,11 @@ export function renderGradeField(summary, component) {
 }
 
 export async function saveGradeInput(input) {
-  if (input.value === "") return;
   await withGradeError(async () => {
     await postJson("/api/grades/scores", {
       component_id: input.dataset.componentId,
       student_id: input.dataset.studentId,
-      raw_points: Number(input.value),
+      raw_points: input.value === "" ? null : Number(input.value),
       comment: null,
     });
     await loadGrades();
@@ -178,9 +184,22 @@ gradeComponentForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   await withGradeError(async () => {
     const payload = Object.fromEntries(new FormData(gradeComponentForm).entries());
-    payload.max_points = Number(payload.max_points);
-    payload.weight_points = Number(payload.weight_points);
-    await postJson("/api/grades/components", payload);
+    const book = state.gradebooks.find((item) => item.course.id === payload.course_id);
+    let category = book?.categories.find((item) => item.kind === payload.kind && !item.equal_items);
+    if (!category) {
+      category = await postJson("/api/grades/categories", {
+        course_id: payload.course_id,
+        kind: payload.kind,
+        name: payload.kind.charAt(0).toUpperCase() + payload.kind.slice(1),
+        equal_items: false,
+      });
+    }
+    await postJson("/api/grades/components", {
+      category_id: category.id,
+      name: payload.name,
+      max_points: Number(payload.max_points),
+      weight_points: Number(payload.weight_points),
+    });
     gradeComponentForm.reset();
     await loadGrades();
     renderGradebookAdmin();

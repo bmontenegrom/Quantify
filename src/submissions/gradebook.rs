@@ -7,13 +7,25 @@ use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 #[derive(Debug, Serialize, FromRow)]
-pub struct GradeComponent {
+pub struct GradeCategory {
     pub id: String,
     pub course_id: String,
     pub kind: String,
     pub name: String,
+    pub equal_items: bool,
+    pub total_points: Option<f64>,
+    pub position: i64,
+    #[sqlx(skip)]
+    pub items: Vec<GradeComponent>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct GradeComponent {
+    pub id: String,
+    pub category_id: String,
+    pub name: String,
     pub max_points: f64,
-    pub weight_points: f64,
+    pub weight_points: Option<f64>,
     pub position: i64,
 }
 
@@ -28,7 +40,7 @@ pub struct GradeScore {
 #[derive(Debug, Serialize)]
 pub struct GradeScoreDetail {
     pub component_id: String,
-    pub kind: String,
+    pub category_id: String,
     pub name: String,
     pub max_points: f64,
     pub weight_points: f64,
@@ -41,40 +53,210 @@ pub struct GradeScoreDetail {
 pub struct StudentGradeSummary {
     pub student: AuthUser,
     pub scores: Vec<GradeScoreDetail>,
-    pub totals_by_kind: Vec<GradeKindTotal>,
+    pub totals_by_category: Vec<GradeCategoryTotal>,
     pub total_points: f64,
     pub total_possible: f64,
+    pub total_pct: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
-pub struct GradeKindTotal {
+pub struct GradeCategoryTotal {
+    pub category_id: String,
+    pub name: String,
     pub kind: String,
     pub points: f64,
     pub possible: f64,
+    pub pct: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct CourseGradebook {
     pub course: Course,
-    pub components: Vec<GradeComponent>,
+    pub categories: Vec<GradeCategory>,
     pub students: Vec<StudentGradeSummary>,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct CreateGradeComponent {
+pub struct CreateGradeCategory {
     pub course_id: String,
+    #[serde(flatten)]
+    pub fields: GradeCategoryFields,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GradeCategoryFields {
     pub kind: String,
     pub name: String,
+    pub equal_items: bool,
+    pub total_points: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateGradeComponent {
+    pub category_id: String,
+    #[serde(flatten)]
+    pub fields: GradeComponentFields,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GradeComponentFields {
+    pub name: String,
     pub max_points: f64,
-    pub weight_points: f64,
+    pub weight_points: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpsertGradeScore {
     pub component_id: String,
     pub student_id: String,
-    pub raw_points: f64,
+    pub raw_points: Option<f64>,
     pub comment: Option<String>,
+}
+
+pub const GRADE_KINDS: [&str; 6] = [
+    "pregunta", "informe", "parcial", "examen", "concepto", "otro",
+];
+
+/// Aporte efectivo de cada ítem y total de la categoría.
+///
+/// ```
+/// use quantify::db::category_weights;
+/// assert_eq!(category_weights(true, Some(30.0), &[None; 4]), (vec![7.5; 4], 30.0));
+/// ```
+pub fn category_weights(
+    equal_items: bool,
+    total_points: Option<f64>,
+    weights: &[Option<f64>],
+) -> (Vec<f64>, f64) {
+    if equal_items {
+        if weights.is_empty() {
+            return (Vec::new(), 0.0);
+        }
+        let total = total_points.unwrap_or(0.0);
+        (vec![total / weights.len() as f64; weights.len()], total)
+    } else {
+        let effective: Vec<f64> = weights.iter().map(|w| w.unwrap_or(0.0)).collect();
+        let total = effective.iter().sum();
+        (effective, total)
+    }
+}
+
+fn pct(points: f64, possible: f64) -> Option<f64> {
+    (possible > 0.0).then(|| clean_zero(points / possible * 100.0))
+}
+
+const CATEGORY_COLUMNS: &str =
+    "SELECT id, course_id, kind, name, equal_items, total_points, position FROM grade_categories";
+const COMPONENT_COLUMNS: &str =
+    "SELECT id, category_id, name, max_points, weight_points, position FROM grade_components";
+
+async fn category_by_id(
+    conn: &mut sqlx::SqliteConnection,
+    id: &str,
+) -> anyhow::Result<Option<GradeCategory>> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{CATEGORY_COLUMNS} WHERE id = ?1"
+    )))
+    .bind(id)
+    .fetch_optional(conn)
+    .await?)
+}
+
+async fn component_by_id(
+    conn: &mut sqlx::SqliteConnection,
+    id: &str,
+) -> anyhow::Result<Option<GradeComponent>> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{COMPONENT_COLUMNS} WHERE id = ?1"
+    )))
+    .bind(id)
+    .fetch_optional(conn)
+    .await?)
+}
+
+pub async fn create_grade_category(
+    pool: &SqlitePool,
+    input: CreateGradeCategory,
+) -> anyhow::Result<GradeCategory> {
+    let id = Uuid::new_v4().to_string();
+    let mut tx = crate::db::begin_write(pool).await?;
+    let position =
+        next_position(&mut tx, "grade_categories", "course_id", &input.course_id).await?;
+    let fields = input.fields;
+    sqlx::query(
+        "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, position, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )
+    .bind(&id)
+    .bind(&input.course_id)
+    .bind(fields.kind)
+    .bind(fields.name.trim())
+    .bind(fields.equal_items)
+    .bind(fields.total_points.filter(|_| fields.equal_items))
+    .bind(position)
+    .bind(Utc::now())
+    .execute(&mut *tx)
+    .await?;
+    let category = category_by_id(&mut tx, &id).await?;
+    tx.commit().await?;
+    Ok(category.expect("categoria recien creada"))
+}
+
+pub async fn update_grade_category(
+    pool: &SqlitePool,
+    id: &str,
+    fields: GradeCategoryFields,
+) -> anyhow::Result<Option<GradeCategory>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let Some(old) = category_by_id(&mut tx, id).await? else {
+        return Ok(None);
+    };
+    if old.equal_items && !fields.equal_items {
+        sqlx::query(
+            "UPDATE grade_components SET weight_points = ?2 / \
+             (SELECT COUNT(*) FROM grade_components WHERE category_id = ?1) WHERE category_id = ?1",
+        )
+        .bind(id)
+        .bind(old.total_points.unwrap_or(0.0))
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE grade_categories SET kind = ?2, name = ?3, equal_items = ?4, total_points = ?5 WHERE id = ?1",
+    )
+    .bind(id)
+    .bind(fields.kind)
+    .bind(fields.name.trim())
+    .bind(fields.equal_items)
+    .bind(fields.total_points.filter(|_| fields.equal_items))
+    .execute(&mut *tx)
+    .await?;
+    let category = category_by_id(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(category)
+}
+
+pub async fn delete_grade_category(pool: &SqlitePool, id: &str) -> anyhow::Result<bool> {
+    let done = sqlx::query("DELETE FROM grade_categories WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+async fn require_weight(
+    conn: &mut sqlx::SqliteConnection,
+    category_id: &str,
+    weight_points: Option<f64>,
+) -> anyhow::Result<()> {
+    let equal: bool = sqlx::query_scalar("SELECT equal_items FROM grade_categories WHERE id = ?1")
+        .bind(category_id)
+        .fetch_one(conn)
+        .await?;
+    if !equal && weight_points.is_none_or(|w| w <= 0.0) {
+        anyhow::bail!("el aporte del item tiene que ser mayor que cero");
+    }
+    Ok(())
 }
 
 pub async fn create_grade_component(
@@ -83,39 +265,74 @@ pub async fn create_grade_component(
 ) -> anyhow::Result<GradeComponent> {
     let id = Uuid::new_v4().to_string();
     let mut tx = crate::db::begin_write(pool).await?;
-    let position =
-        next_position(&mut tx, "grade_components", "course_id", &input.course_id).await?;
-
+    let fields = input.fields;
+    require_weight(&mut tx, &input.category_id, fields.weight_points).await?;
+    let position = next_position(
+        &mut tx,
+        "grade_components",
+        "category_id",
+        &input.category_id,
+    )
+    .await?;
     sqlx::query(
-        r#"
-        INSERT INTO grade_components (
-            id, course_id, kind, name, max_points, weight_points, position, created_at
-        )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-        "#,
+        "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, position, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(&id)
-    .bind(input.course_id)
-    .bind(input.kind)
-    .bind(input.name.trim())
-    .bind(input.max_points)
-    .bind(input.weight_points)
+    .bind(&input.category_id)
+    .bind(fields.name.trim())
+    .bind(fields.max_points)
+    .bind(fields.weight_points)
     .bind(position)
     .bind(Utc::now())
     .execute(&mut *tx)
     .await?;
+    let component = component_by_id(&mut tx, &id).await?;
     tx.commit().await?;
+    Ok(component.expect("item recien creado"))
+}
 
-    Ok(sqlx::query_as::<_, GradeComponent>(
-        r#"
-        SELECT id, course_id, kind, name, max_points, weight_points, position
-        FROM grade_components
-        WHERE id = ?1
-        "#,
+pub async fn update_grade_component(
+    pool: &SqlitePool,
+    id: &str,
+    fields: GradeComponentFields,
+) -> anyhow::Result<Option<GradeComponent>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let Some(old) = component_by_id(&mut tx, id).await? else {
+        return Ok(None);
+    };
+    require_weight(&mut tx, &old.category_id, fields.weight_points).await?;
+    let over: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM grade_scores WHERE component_id = ?1 AND raw_points > ?2)",
     )
     .bind(id)
-    .fetch_one(pool)
-    .await?)
+    .bind(fields.max_points)
+    .fetch_one(&mut *tx)
+    .await?;
+    if over {
+        anyhow::bail!("hay notas que superan el nuevo máximo");
+    }
+    sqlx::query(
+        "UPDATE grade_components SET name = ?2, max_points = ?3, \
+         weight_points = COALESCE(?4, weight_points) WHERE id = ?1",
+    )
+    .bind(id)
+    .bind(fields.name.trim())
+    .bind(fields.max_points)
+    .bind(fields.weight_points)
+    .execute(&mut *tx)
+    .await?;
+    let component = component_by_id(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(component)
+}
+
+pub async fn delete_grade_component(pool: &SqlitePool, id: &str) -> anyhow::Result<bool> {
+    let done = sqlx::query("DELETE FROM grade_components WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> anyhow::Result<()> {
@@ -129,7 +346,16 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
     let Some((max_points,)) = component else {
         return Err(anyhow::anyhow!("el componente de nota no existe"));
     };
-    if input.raw_points > max_points {
+    let Some(raw_points) = input.raw_points else {
+        sqlx::query("DELETE FROM grade_scores WHERE component_id = ?1 AND student_id = ?2")
+            .bind(&input.component_id)
+            .bind(&input.student_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return Ok(());
+    };
+    if raw_points > max_points {
         return Err(anyhow::anyhow!(
             "el puntaje supera el maximo del componente"
         ));
@@ -137,7 +363,8 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
     let enrolled: Option<(i64,)> = sqlx::query_as(
         r#"
         SELECT 1 FROM grade_components gc
-        JOIN course_members cm ON cm.course_id = gc.course_id
+        JOIN grade_categories cat ON cat.id = gc.category_id
+        JOIN course_members cm ON cm.course_id = cat.course_id
         WHERE gc.id = ?1 AND cm.user_id = ?2
         "#,
     )
@@ -163,7 +390,7 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
     )
     .bind(input.component_id)
     .bind(input.student_id)
-    .bind(input.raw_points)
+    .bind(raw_points)
     .bind(input.comment)
     .bind(Utc::now())
     .execute(&mut *tx)
@@ -212,7 +439,7 @@ pub async fn gradebook_for_user(
 
     let mut gradebooks = Vec::with_capacity(courses.len());
     for course in courses {
-        let components = grade_components(pool, &course.id).await?;
+        let categories = grade_categories(pool, &course.id).await?;
         let students = if user.role.is_staff() {
             students_for_course(pool, &course.id).await?
         } else {
@@ -221,12 +448,12 @@ pub async fn gradebook_for_user(
 
         let mut summaries = Vec::with_capacity(students.len());
         for student in students {
-            summaries.push(student_grade_summary(pool, student, &components).await?);
+            summaries.push(student_grade_summary(pool, student, &categories).await?);
         }
 
         gradebooks.push(CourseGradebook {
             course,
-            components,
+            categories,
             students: summaries,
         });
     }
@@ -234,21 +461,38 @@ pub async fn gradebook_for_user(
     Ok(gradebooks)
 }
 
-async fn grade_components(
+async fn grade_categories(
     pool: &SqlitePool,
     course_id: &str,
-) -> anyhow::Result<Vec<GradeComponent>> {
-    Ok(sqlx::query_as::<_, GradeComponent>(
-        r#"
-        SELECT id, course_id, kind, name, max_points, weight_points, position
-        FROM grade_components
-        WHERE course_id = ?1
-        ORDER BY position, name
-        "#,
-    )
+) -> anyhow::Result<Vec<GradeCategory>> {
+    let mut categories: Vec<GradeCategory> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{CATEGORY_COLUMNS} WHERE course_id = ?1 ORDER BY position, name"
+    )))
     .bind(course_id)
     .fetch_all(pool)
-    .await?)
+    .await?;
+    let mut items: Vec<GradeComponent> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{COMPONENT_COLUMNS} WHERE category_id IN (SELECT id FROM grade_categories WHERE course_id = ?1) \
+         ORDER BY position, name"
+    )))
+    .bind(course_id)
+    .fetch_all(pool)
+    .await?;
+    for category in &mut categories {
+        let (mine, rest) = items
+            .into_iter()
+            .partition(|item| item.category_id == category.id);
+        items = rest;
+        category.items = mine;
+        let weights: Vec<Option<f64>> = category.items.iter().map(|i| i.weight_points).collect();
+        let (effective, total) =
+            category_weights(category.equal_items, category.total_points, &weights);
+        for (item, weight) in category.items.iter_mut().zip(effective) {
+            item.weight_points = Some(clean_zero(weight));
+        }
+        category.total_points = Some(clean_zero(total));
+    }
+    Ok(categories)
 }
 
 async fn students_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Result<Vec<AuthUser>> {
@@ -269,7 +513,7 @@ async fn students_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
 async fn student_grade_summary(
     pool: &SqlitePool,
     student: AuthUser,
-    components: &[GradeComponent],
+    categories: &[GradeCategory],
 ) -> anyhow::Result<StudentGradeSummary> {
     let scores = sqlx::query_as::<_, GradeScore>(
         r#"
@@ -282,58 +526,81 @@ async fn student_grade_summary(
     .fetch_all(pool)
     .await?;
 
-    let mut details = Vec::with_capacity(components.len());
-    for component in components {
-        let score = scores
-            .iter()
-            .find(|score| score.component_id == component.id);
-        let raw_points = score.map(|score| score.raw_points);
-        let normalized_points = raw_points
-            .map(|points| (points / component.max_points) * component.weight_points)
-            .unwrap_or(0.0);
-
-        details.push(GradeScoreDetail {
-            component_id: component.id.clone(),
-            kind: component.kind.clone(),
-            name: component.name.clone(),
-            max_points: component.max_points,
-            weight_points: component.weight_points,
-            raw_points,
-            normalized_points: clean_zero(normalized_points),
-            comment: score.and_then(|score| score.comment.clone()),
-        });
-    }
-
-    let mut totals_by_kind = Vec::new();
-    for kind in ["pregunta", "informe", "parcial"] {
-        let points = details
-            .iter()
-            .filter(|detail| detail.kind == kind)
-            .map(|detail| detail.normalized_points)
-            .sum();
-        let possible = components
-            .iter()
-            .filter(|component| component.kind == kind)
-            .map(|component| component.weight_points)
-            .sum();
-        totals_by_kind.push(GradeKindTotal {
-            kind: kind.to_string(),
+    let mut details = Vec::new();
+    let mut totals_by_category = Vec::with_capacity(categories.len());
+    for category in categories {
+        let mut points = 0.0;
+        for item in &category.items {
+            let score = scores.iter().find(|score| score.component_id == item.id);
+            let raw_points = score.map(|score| score.raw_points);
+            let weight_points = item.weight_points.unwrap_or(0.0);
+            let normalized_points = raw_points
+                .map(|raw| raw / item.max_points * weight_points)
+                .unwrap_or(0.0);
+            points += normalized_points;
+            details.push(GradeScoreDetail {
+                component_id: item.id.clone(),
+                category_id: category.id.clone(),
+                name: item.name.clone(),
+                max_points: item.max_points,
+                weight_points,
+                raw_points,
+                normalized_points: clean_zero(normalized_points),
+                comment: score.and_then(|score| score.comment.clone()),
+            });
+        }
+        let possible = category.total_points.unwrap_or(0.0);
+        totals_by_category.push(GradeCategoryTotal {
+            category_id: category.id.clone(),
+            name: category.name.clone(),
+            kind: category.kind.clone(),
             points: clean_zero(points),
-            possible: clean_zero(possible),
+            possible,
+            pct: pct(points, possible),
         });
     }
 
-    let total_points = clean_zero(details.iter().map(|detail| detail.normalized_points).sum());
-    let total_possible = components
-        .iter()
-        .map(|component| component.weight_points)
-        .sum();
-
+    let total_points: f64 = totals_by_category.iter().map(|t| t.points).sum();
+    let total_possible: f64 = totals_by_category.iter().map(|t| t.possible).sum();
     Ok(StudentGradeSummary {
         student,
         scores: details,
-        totals_by_kind,
-        total_points,
+        totals_by_category,
+        total_points: clean_zero(total_points),
         total_possible: clean_zero(total_possible),
+        total_pct: pct(total_points, total_possible),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_items_split_the_total_and_follow_the_item_count() {
+        assert_eq!(
+            category_weights(true, Some(30.0), &[None; 3]),
+            (vec![10.0; 3], 30.0)
+        );
+        assert_eq!(
+            category_weights(true, Some(30.0), &[Some(99.0), None, None, None]),
+            (vec![7.5; 4], 30.0)
+        );
+    }
+
+    #[test]
+    fn unequal_items_add_up_to_the_category_total() {
+        assert_eq!(
+            category_weights(false, Some(99.0), &[Some(4.0), Some(6.0), None]),
+            (vec![4.0, 6.0, 0.0], 10.0)
+        );
+    }
+
+    #[test]
+    fn an_empty_category_has_nothing_to_earn() {
+        assert_eq!(category_weights(true, Some(30.0), &[]), (vec![], 0.0));
+        assert_eq!(category_weights(false, None, &[]), (vec![], 0.0));
+        assert_eq!(pct(0.0, 0.0), None);
+        assert_eq!(pct(7.5, 10.0), Some(75.0));
+    }
 }
