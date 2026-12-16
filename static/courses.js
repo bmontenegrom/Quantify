@@ -534,6 +534,8 @@ function canDuplicate(course) {
   return state.user?.role === "admin" || managedInstitutes().some((institute) => institute.id === course.institute_id);
 }
 
+let duplicateError = null;
+
 function closeDuplicateForm(panel, course) {
   if (panel.open) return;
   if (state.courseDuplicatePending === course.id) {
@@ -542,6 +544,12 @@ function closeDuplicateForm(panel, course) {
     return;
   }
   if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate = null;
+  if (duplicateError && state.courseActionStatus === duplicateError) {
+    state.courseActionStatus = "";
+    const status = courseWorkspace.querySelector("#course-profile-form .detail-actions .submission-meta");
+    if (status) status.textContent = "";
+  }
+  duplicateError = null;
   const form = panel.querySelector("#course-duplicate-form");
   form.elements.name.value = `${course.name} (copia)`;
   form.elements.term.value = course.term;
@@ -565,7 +573,7 @@ async function duplicateCourse(event, course) {
   } catch (error) {
     state.courseDuplicatePending = null;
     if (state.activeCourseId === course.id) {
-      state.courseActionStatus = error.message;
+      state.courseActionStatus = duplicateError = error.message;
       state.folds[`course:${course.id}:duplicate`] = true;
       renderCoursesPage();
     } else {

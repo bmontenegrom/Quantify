@@ -13,8 +13,7 @@ const groupOwnFields = (g) => [g.name, g.courseName, g.courseActive ? "" : "Arch
 export function groupMembersHtml(group, screen, query = "") {
   const n = group.members.length;
   if (!n) return `<span class="submission-meta">Sin estudiantes</span>`;
-  const rest = query.split(/\s+/).filter((word) => word && !tableView([group], { query: word, fields: groupOwnFields }).total).join(" ");
-  const matched = rest !== "" && tableView(group.members, { query: rest, fields: (m) => m.display_name }).total > 0;
+  const matched = query.split(/\s+/).some((word) => word && tableView(group.members, { query: word, fields: (m) => m.display_name }).total > 0);
   return foldHtml(state.folds, `${screen}:group:${group.id}:members`, {
     className: "members-fold",
     force: matched,
