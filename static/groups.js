@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
-import { escapeHtml, allGroups, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel } from "./lib.js";
+import { escapeHtml, allGroups, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel, mountTable } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
@@ -16,8 +16,7 @@ export function renderGroupDirectory() {
     ? `<label class="checkbox-field"><input type="checkbox" id="group-show-archived" ${state.showArchivedCourses ? "checked" : ""} /> Mostrar archivados (${archivedCount})</label>`
     : "";
 
-  const rows = groups.map(
-    (group) => `
+  const row = (group) => `
       <tr>
         <td class="directory-primary">
           <strong>${escapeHtml(group.name)}</strong>
@@ -42,38 +41,32 @@ export function renderGroupDirectory() {
         <td class="directory-actions">
           <button type="button" data-group-open data-group-id="${escapeHtml(group.id)}">Editar</button>
         </td>
-      </tr>`,
-  );
+      </tr>`;
 
-  groupDirectory.innerHTML = archivedToggle + (rows.length
-    ? `
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Grupo</th>
-                <th>Curso</th>
-                <th>Cantidad</th>
-                <th>Subgrupos</th>
-                <th>Estudiantes</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.join("")}
-            </tbody>
-          </table>
-        </div>
-      `
-    : `<p class="submission-meta">${archivedCount ? "Todos los grupos son de cursos archivados." : "No hay grupos creados."}</p>`);
-
+  groupDirectory.innerHTML = `${archivedToggle}<div data-table-box></div>`;
   groupDirectory.querySelector("#group-show-archived")?.addEventListener("change", (event) => {
     state.showArchivedCourses = event.currentTarget.checked;
     renderGroupDirectory();
   });
 
-  groupDirectory.querySelectorAll("[data-group-open]").forEach((button) => {
-    button.addEventListener("click", () => openGroupWorkspace(button.dataset.groupId));
+  mountTable(groupDirectory.querySelector("[data-table-box]"), state.tables, "groups", groups, {
+    columns: [
+      { label: "Grupo", sort: (g) => g.name },
+      { label: "Curso", sort: (g) => g.courseName },
+      { label: "Cantidad", sort: (g) => g.members.length },
+      { label: "Subgrupos", sort: (g) => g.subgroup_count ?? 4 },
+      { label: "Estudiantes" },
+      { label: "Acciones" },
+    ],
+    fields: (g) => [g.name, g.courseName, g.courseActive ? "" : "Archivado", g.courseTerm, g.members.length, g.subgroup_count ?? 4, renderGroupType(g.group_type), ...g.members.map((m) => m.display_name)],
+    row,
+    noun: ["grupo", "grupos"],
+    empty: archivedCount ? "Todos los grupos son de cursos archivados." : "No hay grupos creados.",
+    wire: (box) => {
+      box.querySelectorAll("[data-group-open]").forEach((button) => {
+        button.addEventListener("click", () => openGroupWorkspace(button.dataset.groupId));
+      });
+    },
   });
 }
 

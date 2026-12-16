@@ -919,3 +919,191 @@ export function submissionFilesHtml(files, { canAttach = false, uploading = fals
       </form>`;
   return `<h4 class="measurement-section-title">Adjuntos${count}</h4>${list}${form}`;
 }
+
+export const TABLE_PAGE_SIZE = 25;
+
+const fold = (value) => String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const isEmpty = (value) => value === null || value === undefined || value === "" || Number.isNaN(value);
+
+export function tableView(items, { query = "", fields = () => [], sortKey = null, sortDir = "asc", page = 1, pageSize = TABLE_PAGE_SIZE } = {}) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  let rows = words.length
+    ? items.filter((item) => {
+        const text = fold([fields(item)].flat().join(" "));
+        return words.every((word) => text.includes(word));
+      })
+    : [...items];
+  if (sortKey) {
+    const sign = sortDir === "desc" ? -1 : 1;
+    rows = rows
+      .map((item) => [sortKey(item), item])
+      .sort(([a], [b]) => {
+        if (isEmpty(a) || isEmpty(b)) return isEmpty(a) - isEmpty(b);
+        const diff = typeof a === "number" && typeof b === "number"
+          ? a - b
+          : String(a).localeCompare(String(b), "es", { sensitivity: "base", numeric: true });
+        return sign * diff;
+      })
+      .map(([, item]) => item);
+  }
+  const total = rows.length;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const current = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+  return { items: rows.slice((current - 1) * pageSize, current * pageSize), total, page: current, pages };
+}
+
+function tableBodyHtml(t, view, { columns, row }) {
+  if (!view.total) return `<p class="submission-meta">Sin resultados para «${escapeHtml(t.query.trim())}».</p>`;
+  const head = columns.map((c) => {
+    if (!c.sort) return `<th>${escapeHtml(c.label)}</th>`;
+    const active = c.label === t.sortKey;
+    const dir = active ? (t.sortDir === "desc" ? "descending" : "ascending") : "none";
+    const arrow = active ? (t.sortDir === "desc" ? "▼" : "▲") : "";
+    return `<th aria-sort="${dir}"><button type="button" class="table-sort" data-table-sort="${escapeHtml(c.label)}">${escapeHtml(c.label)}<span aria-hidden="true">${arrow}</span></button></th>`;
+  }).join("");
+  return `<div class="data-table-wrap">
+      <table class="data-table">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${view.items.map(row).join("")}</tbody>
+      </table>
+    </div>`;
+}
+
+function pagerHtml(view, many) {
+  if (view.pages < 2) return "";
+  return `<nav class="table-pager" aria-label="Páginas de ${escapeHtml(many)}">
+      <button type="button" data-table-page="-1"${view.page === 1 ? " disabled" : ""}>Anterior</button>
+      <span class="submission-meta">Página ${view.page} de ${view.pages}</span>
+      <button type="button" data-table-page="1"${view.page === view.pages ? " disabled" : ""}>Siguiente</button>
+    </nav>`;
+}
+
+const detailFields = (row) => [...row.querySelectorAll("input[name], select[name], textarea[name]")];
+const detailKey = (row) => detailFields(row).filter((f) => f.type === "hidden").map((f) => `${f.name}=${f.value}`).join("&");
+const typedField = (field) => field.type !== "hidden" && field.type !== "file";
+
+function keepDetailDrafts(container, redraw) {
+  const drafts = new Map(
+    [...container.querySelectorAll(".directory-detail-row")].map((row) => [
+      detailKey(row),
+      detailFields(row).filter(typedField).map((f) => [f.name, f.type === "checkbox" || f.type === "radio" ? f.checked : f.value]),
+    ]),
+  );
+  redraw();
+  container.querySelectorAll(".directory-detail-row").forEach((row) => {
+    const fields = detailFields(row).filter(typedField);
+    (drafts.get(detailKey(row)) ?? []).forEach(([name, value], i) => {
+      const field = fields[i];
+      if (field?.name !== name) return;
+      if (typeof value === "boolean") field.checked = value;
+      else field.value = value;
+    });
+  });
+}
+
+function tableToolbar(t, many) {
+  const bar = document.createElement("div");
+  bar.className = "table-toolbar";
+  bar.innerHTML = `
+    <input type="search" data-table-search placeholder="Buscar…" aria-label="Buscar ${escapeHtml(many)}" />
+    <span class="submission-meta" aria-live="polite" data-table-count></span>
+    <div data-table-pager></div>`;
+  const input = bar.querySelector("[data-table-search]");
+  input.value = t.query;
+  const search = () => {
+    t.query = input.value;
+    t.page = 1;
+    t.draw?.(true);
+  };
+  input.addEventListener("input", (event) => {
+    if (!event.isComposing) search();
+  });
+  input.addEventListener("compositionend", search);
+  input.addEventListener("focus", () => {
+    t.focused = true;
+  });
+  input.addEventListener("blur", () => {
+    queueMicrotask(() => {
+      if (document.activeElement !== input) t.focused = false;
+    });
+  });
+  return bar;
+}
+
+export function tableQuery(tables, key) {
+  return tables[key]?.query ?? "";
+}
+
+export function resetTableSearch(tables, key, newId = null, queryBefore = "") {
+  const t = tables[key];
+  if (!t || t.query !== queryBefore || (!t.query && newId == null)) return;
+  t.query = "";
+  t.page = 1;
+  t.showId = newId;
+  const input = t.bar?.querySelector("[data-table-search]");
+  if (input) input.value = "";
+}
+
+export function mountTable(box, tables, key, items, options) {
+  const t = (tables[key] ??= { query: "", sortKey: null, sortDir: "asc", page: 1 });
+  const { columns, fields, noun: [one, many], empty } = options;
+  if (!items.length) {
+    t.focused = false;
+    t.showId = null;
+    t.draw = null;
+    box.innerHTML = `<p class="submission-meta">${escapeHtml(empty)}</p>`;
+    return;
+  }
+  t.bar ??= tableToolbar(t, many);
+  const body = document.createElement("div");
+  body.className = "table-body";
+  [...box.childNodes].forEach((node) => node !== t.bar && node.remove());
+  if (t.bar.parentNode !== box) box.prepend(t.bar);
+  box.append(body);
+  const input = t.bar.querySelector("[data-table-search]");
+  const nothingFocused = !document.activeElement || document.activeElement === document.body;
+  if (t.focused && nothingFocused) input.focus();
+  else if (document.activeElement !== input) t.focused = false;
+
+  const paint = (...focusSelectors) => {
+    const sortKey = columns.find((c) => c.sort && c.label === t.sortKey)?.sort;
+    if (t.showId != null) {
+      const idOf = options.id ?? ((item) => item.id);
+      const all = tableView(items, { ...t, fields, sortKey, page: 1, pageSize: items.length }).items;
+      const index = all.findIndex((item) => idOf(item) === t.showId);
+      if (index >= 0) t.page = Math.floor(index / TABLE_PAGE_SIZE) + 1;
+      t.showId = null;
+    }
+    const view = tableView(items, { ...t, fields, sortKey });
+    t.page = view.page;
+    t.bar.querySelector("[data-table-count]").textContent = view.total === items.length
+      ? `${items.length} ${items.length === 1 ? one : many}`
+      : `${view.total} de ${items.length} ${many}`;
+    const pager = t.bar.querySelector("[data-table-pager]");
+    pager.innerHTML = pagerHtml(view, many);
+    body.innerHTML = tableBodyHtml(t, view, options);
+    body.querySelectorAll("[data-table-sort]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const label = button.dataset.tableSort;
+        t.sortDir = t.sortKey === label && t.sortDir === "asc" ? "desc" : "asc";
+        t.sortKey = label;
+        t.page = 1;
+        t.draw(true, `[data-table-sort="${cssEscape(label)}"]`);
+      });
+    });
+    pager.querySelectorAll("[data-table-page]").forEach((button) => {
+      button.addEventListener("click", () => {
+        t.page += Number(button.dataset.tablePage);
+        t.draw(true, `[data-table-page="${button.dataset.tablePage}"]:not(:disabled)`, "[data-table-page]:not(:disabled)");
+      });
+    });
+    focusSelectors.map((selector) => box.querySelector(selector)).find(Boolean)?.focus();
+    options.wire?.(body);
+  };
+  t.draw = (ownRedraw, ...focusSelectors) => {
+    if (!ownRedraw) return paint(...focusSelectors);
+    t.showId = null;
+    keepDetailDrafts(body, () => paint(...focusSelectors));
+  };
+  t.draw(false);
+}

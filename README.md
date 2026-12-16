@@ -114,6 +114,9 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   de compatibilidad del resultado de la app y del cargado por el alumno. El alumno la ve si el
   docente activa «Mostrar al alumno» y habilita los resultados de su entrega.
 - Notas por curso: preguntas, informes y parciales, con normalización a un total.
+- Tablas de usuarios, estudiantes, grupos, instrumentos y prácticas con búsqueda (sin distinguir
+  mayúsculas ni tildes), orden por columna y paginación de a 25; la lista de entregas se busca por
+  alumno, grupo, subgrupo, curso o práctica, junto con los filtros.
 
 ## Stack
 
@@ -405,6 +408,11 @@ El docente o admin administra todo esto desde las pestañas **Cursos**, **Grupos
 **Usuarios**: crear usuarios, asignar estudiantes a grupos, asignar subgrupos por práctica y resetear
 contraseñas. El login es el email (único en la base, pensado para sumar notificaciones por correo
 más adelante). Cada usuario puede cambiar su propia contraseña desde la pestaña **Cuenta**.
+
+Las tablas de **Usuarios**, **Estudiantes**, **Grupos**, **Instrumentos** y el catálogo de
+**Prácticas** tienen buscador (sin distinguir mayúsculas ni tildes: «fisica» encuentra «Física»),
+orden al tocar el encabezado de una columna y páginas de 25 filas. En **Entregas** el buscador filtra
+por alumno, práctica, curso, grupo o subgrupo y se combina con los filtros de grupo y subgrupo.
 
 ## Instrumentos
 

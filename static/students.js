@@ -4,7 +4,7 @@ import { postJson } from "./api.js";
 import {
   escapeHtml, format, canReview,
   studentCourses, studentGroups, studentTotals,
-  availableCoursesForStudent, availableGroupsForStudent, allStudents,
+  availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeField } from "./gradebook.js";
@@ -23,11 +23,13 @@ export function renderStudentPoints(totals) {
 export function renderStudentDirectory() {
   if (!studentDirectory || !state.academic) return;
 
-  const rows = allStudents(state.academic).map((student) => {
-    const courses = studentCourses(state.academic, student.id);
-    const groups = studentGroups(state.academic, student.id);
-    const totals = studentTotals(state.gradebooks, student.id);
-    return `
+  const students = allStudents(state.academic).map((student) => ({
+    student,
+    courses: studentCourses(state.academic, student.id),
+    groups: studentGroups(state.academic, student.id),
+    totals: studentTotals(state.gradebooks, student.id),
+  }));
+  const row = ({ student, courses, groups, totals }) => `
       <tr>
         <td class="directory-primary">
           <strong>${escapeHtml(student.display_name)}</strong>
@@ -49,31 +51,26 @@ export function renderStudentDirectory() {
           <button type="button" data-student-open="overview" data-student-id="${escapeHtml(student.id)}">Editar</button>
         </td>
       </tr>`;
-  });
 
-  studentDirectory.innerHTML = rows.length
-    ? `
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Estudiante</th>
-                <th>Rol</th>
-                <th>Cursos</th>
-                <th>Grupos</th>
-                <th>Puntos</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.join("")}
-            </tbody>
-          </table>
-        </div>
-      `
-    : `<p class="submission-meta">No hay estudiantes cargados.</p>`;
-  studentDirectory.querySelectorAll("[data-student-open]").forEach((button) => {
-    button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
+  mountTable(studentDirectory, state.tables, "students", students, {
+    columns: [
+      { label: "Estudiante", sort: (s) => s.student.display_name },
+      { label: "Rol", sort: (s) => s.student.role },
+      { label: "Cursos", sort: (s) => s.courses.length },
+      { label: "Grupos", sort: (s) => s.groups.length },
+      { label: "Puntos", sort: (s) => s.totals?.points },
+      { label: "Acciones" },
+    ],
+    fields: (s) => [s.student.display_name, s.student.email, s.student.role, s.courses.length, ...s.courses.map((c) => c.name), s.groups.length, ...s.groups.map((g) => `${g.courseName} / ${g.name}`), s.totals ? `${format(s.totals.points)} / ${format(s.totals.possible)}` : ""],
+    row,
+    id: (s) => s.student.id,
+    noun: ["estudiante", "estudiantes"],
+    empty: "No hay estudiantes cargados.",
+    wire: (box) => {
+      box.querySelectorAll("[data-student-open]").forEach((button) => {
+        button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
+      });
+    },
   });
 }
 

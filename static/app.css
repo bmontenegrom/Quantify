@@ -375,6 +375,29 @@ button:hover {
   filter: brightness(0.96);
 }
 
+input[type="file"] {
+  background: transparent;
+  border-color: transparent;
+  padding: 2px;
+}
+
+input[type="file"]::file-selector-button {
+  background: var(--panel-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+  margin-right: 10px;
+  min-height: 36px;
+  padding: 0 14px;
+}
+
+input[type="file"]:hover::file-selector-button {
+  filter: brightness(0.96);
+}
+
 .btn-danger,
 button.btn-danger {
   border-color: var(--danger);
@@ -613,6 +636,54 @@ textarea {
 
 .data-table td {
   font-variant-numeric: tabular-nums;
+}
+
+[data-table-box],
+.table-body {
+  min-width: 0;
+}
+
+.table-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 10px 0;
+}
+
+.table-toolbar input[type="search"] {
+  flex: 0 1 280px;
+}
+
+.table-pager {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.table-pager button:disabled {
+  cursor: default;
+  filter: none;
+  opacity: 0.5;
+}
+
+.data-table th .table-sort {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: 4px;
+  min-height: 0;
+  padding: 0;
+}
+
+.data-table th .table-sort:hover,
+.data-table th[aria-sort="ascending"] .table-sort,
+.data-table th[aria-sort="descending"] .table-sort {
+  color: var(--ink);
 }
 
 .grade-input {
@@ -2017,6 +2088,15 @@ button.back-link {
   display: flex;
   gap: 10px;
   align-items: center;
+  flex-wrap: wrap;
+}
+
+#submission-search {
+  flex: 0 1 260px;
+  min-width: 0;
+}
+
+.list-head {
   flex-wrap: wrap;
 }
 

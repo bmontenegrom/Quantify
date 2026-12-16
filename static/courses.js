@@ -2,11 +2,11 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { escapeHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml } from "./lib.js";
+import { escapeHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
-import { openGroupWorkspace, unenrollStudent } from "./groups.js";
+import { openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
 
 document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -17,7 +17,11 @@ document.querySelector("#course-create-form")?.addEventListener("submit", async 
     form.closest("details")?.removeAttribute("open");
     state.activeCourseId = course.id;
     state.courseActionStatus = "Curso creado";
-    await refreshAcademic("Curso creado");
+    try {
+      await refreshAcademic("Curso creado");
+    } catch (error) {
+      adminStatus.textContent = `Curso creado, pero no se pudo actualizar la lista: ${error.message}`;
+    }
   } catch (error) {
     adminStatus.textContent = error.message;
   }
@@ -795,13 +799,23 @@ async function saveCourseGroup(event) {
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   try {
     state.courseActionStatus = "";
-    await postJson(`/api/academic/courses/${payload.course_id}/groups`, {
+    const query = tableQuery(state.tables, "groups");
+    const created = await postJson(`/api/academic/courses/${payload.course_id}/groups`, {
       name: payload.name,
       subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
     });
     state.courseActionStatus = "Grupo creado";
-    await refreshAcademic("Grupo creado");
+    try {
+      await refreshAcademic("Grupo creado");
+    } catch (error) {
+      state.courseActionStatus = `Grupo creado, pero no se pudo actualizar la lista: ${error.message}`;
+      adminStatus.textContent = state.courseActionStatus;
+      renderCoursesPage();
+      return;
+    }
+    resetTableSearch(state.tables, "groups", created.id, query);
+    renderGroupDirectory();
   } catch (error) {
     state.courseActionStatus = error.message;
     renderCoursesPage();

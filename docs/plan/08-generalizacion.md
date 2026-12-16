@@ -397,6 +397,16 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     fuera de los tokens ni `var()` sin definir.
 19. **`feat(frontend): tablas con búsqueda, orden y paginación`**: un helper en `lib.js` que
     reciben usuarios, estudiantes, entregas, grupos, instrumentos y prácticas.
+    **Hecho:** `tableView` (función pura: búsqueda sin mayúsculas ni tildes con todas las palabras,
+    orden con `localeCompare("es")` y vacíos al final, páginas de 25) y `mountTable` en
+    `static/lib.js`, con el estado por tabla en `state.tables` (sobrevive a los redibujos, no se
+    persiste). Lo usan usuarios, estudiantes, grupos, instrumentos y el catálogo de prácticas:
+    buscador con total («n de m»), encabezados ordenables con `aria-sort`, paginador solo si hay más
+    de una página, y la fila de detalle abierta sigue pegada a su fila y conserva lo escrito. Entregas
+    suma un buscador fijo por alumno o práctica que respeta la agrupación curso/grupo/subgrupo y los
+    filtros. Los selectores de archivo visibles (guías, inscriptos ODS, adjuntos) usan
+    `::file-selector-button` con el aspecto de los botones secundarios. Smoke:
+    `tests/e2e/smoke-tablas.mjs`.
 20. **`feat(frontend): vistas densas`**: libreta de notas como grilla, miembros como conteo con
     desplegable, secciones colapsables en curso/práctica, menos texto pegado.
 

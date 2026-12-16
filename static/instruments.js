@@ -4,7 +4,7 @@ import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
-import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile } from "./lib.js";
+import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, mountTable, resetTableSearch, tableQuery } from "./lib.js";
 import { selectView } from "./navigation.js";
 
 const managedCourses = () => {
@@ -123,7 +123,7 @@ export function renderInstrumentsPage() {
 function renderInstrumentDirectory() {
   if (!instrumentCatalog || !state.academic) return;
 
-  const rows = state.instruments.map((item) => `
+  const row = (item) => `
     <tr>
       <td class="directory-primary">
         <strong>${escapeHtml(item.name)}</strong>
@@ -137,7 +137,7 @@ function renderInstrumentDirectory() {
         <button type="button" class="btn-danger open-only" data-instrument-delete data-instrument-id="${escapeHtml(item.id)}">Eliminar</button>
       </td>
     </tr>
-  `);
+  `;
 
   const courseId = state.instrumentCourseId ?? "";
   const exportImportBar = `
@@ -168,31 +168,28 @@ function renderInstrumentDirectory() {
     </div>
   `;
 
-  instrumentCatalog.innerHTML = exportImportBar + (rows.length
-    ? `
-      <div class="data-table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Nombre</th>
-              <th>Tipo</th>
-              <th>Magnitud</th>
-              <th>Unidad</th>
-              <th>Escalas</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>${rows.join("")}</tbody>
-        </table>
-      </div>
-    `
-    : `<p class="submission-meta">No hay instrumentos para este curso.</p>`);
-
-  instrumentCatalog.querySelectorAll("[data-instrument-open]").forEach((btn) => {
-    btn.addEventListener("click", () => openInstrumentWorkspace(btn.dataset.instrumentId));
-  });
-  instrumentCatalog.querySelectorAll("[data-instrument-delete]").forEach((btn) => {
-    btn.addEventListener("click", () => deleteInstrument(btn.dataset.instrumentId));
+  instrumentCatalog.innerHTML = `${exportImportBar}<div data-table-box></div>`;
+  mountTable(instrumentCatalog.querySelector("[data-table-box]"), state.tables, `instruments:${courseId}`, state.instruments, {
+    columns: [
+      { label: "Nombre", sort: (i) => i.name },
+      { label: "Tipo", sort: (i) => i.kind },
+      { label: "Magnitud", sort: (i) => i.quantity },
+      { label: "Unidad", sort: (i) => i.unit },
+      { label: "Escalas", sort: (i) => i.scales.length },
+      { label: "Acciones" },
+    ],
+    fields: (i) => [i.name, i.kind, i.quantity, i.unit, i.scales.length],
+    row,
+    noun: ["instrumento", "instrumentos"],
+    empty: "No hay instrumentos para este curso.",
+    wire: (box) => {
+      box.querySelectorAll("[data-instrument-open]").forEach((btn) => {
+        btn.addEventListener("click", () => openInstrumentWorkspace(btn.dataset.instrumentId));
+      });
+      box.querySelectorAll("[data-instrument-delete]").forEach((btn) => {
+        btn.addEventListener("click", () => deleteInstrument(btn.dataset.instrumentId));
+      });
+    },
   });
   instrumentCatalog.querySelector("#new-instrument-form")?.addEventListener("submit", saveNewInstrument);
   instrumentCatalog.querySelector("#instrument-export-btn")?.addEventListener("click", exportInstruments);
@@ -336,11 +333,20 @@ async function saveNewInstrument(event) {
   const status = instrumentCatalog.querySelector("#new-instrument-status");
   try {
     if (status) status.textContent = "";
-    const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
-    await postJson("/api/instruments", payload);
-    event.currentTarget.reset();
-    event.currentTarget.querySelector('[name="course_id"]').value = state.instrumentCourseId ?? "";
-    await loadInstruments();
+    const form = event.currentTarget;
+    const payload = Object.fromEntries(new FormData(form).entries());
+    const table = `instruments:${state.instrumentCourseId ?? ""}`;
+    const query = tableQuery(state.tables, table);
+    const created = await postJson("/api/instruments", payload);
+    form.reset();
+    form.querySelector('[name="course_id"]').value = state.instrumentCourseId ?? "";
+    try {
+      await loadInstruments();
+    } catch (error) {
+      withInstrumentStatus(`Instrumento creado, pero no se pudo actualizar la lista: ${error.message}`);
+      return;
+    }
+    if (table === `instruments:${state.instrumentCourseId ?? ""}`) resetTableSearch(state.tables, table, created.id, query);
     renderInstrumentsPage();
     withInstrumentStatus("Instrumento creado");
   } catch (error) {
@@ -379,9 +385,13 @@ async function saveNewScale(event) {
   const instrumentId = form.querySelector('[name="instrument_id"]').value;
   try {
     await postJson(`/api/instruments/${instrumentId}/scales`, scalePayloadFromForm(form));
-    await loadInstruments();
     state.editingScaleId = null;
-    state.instrumentActionStatus = "Escala agregada";
+    try {
+      await loadInstruments();
+      state.instrumentActionStatus = "Escala agregada";
+    } catch (error) {
+      state.instrumentActionStatus = `Escala agregada, pero no se pudo actualizar la lista: ${error.message}`;
+    }
     renderInstrumentsPage();
   } catch (error) {
     state.instrumentActionStatus = error.message;
@@ -453,13 +463,22 @@ async function importInstruments(event) {
   const importStatus = instrumentCatalog.querySelector("#instrument-import-status");
   try {
     if (importStatus) importStatus.textContent = "Importando...";
+    const table = `instruments:${state.instrumentCourseId ?? ""}`;
+    const query = tableQuery(state.tables, table);
     const catalog = await readJsonFile(file);
     await postJson("/api/instruments/import", {
       course_id: state.instrumentCourseId,
       instruments: catalog.instruments,
     });
     event.target.value = "";
-    await loadInstruments();
+    if (importStatus) importStatus.textContent = "";
+    try {
+      await loadInstruments();
+    } catch (error) {
+      withInstrumentStatus(`Instrumentos importados, pero no se pudo actualizar la lista: ${error.message}`);
+      return;
+    }
+    if (table === `instruments:${state.instrumentCourseId ?? ""}`) resetTableSearch(state.tables, table, null, query);
     renderInstrumentsPage();
     withInstrumentStatus(`${catalog.instruments?.length ?? 0} instrumentos importados`);
   } catch (error) {

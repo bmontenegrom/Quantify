@@ -5,11 +5,12 @@ import {
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
-import { escapeHtml, canReview, formatDate, groupBy, subgroupLabel, submissionFilesHtml } from "./lib.js";
+import { escapeHtml, canReview, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
 const filterSubgroupEl = () => document.querySelector("#submission-filter-subgroup");
+const searchEl = () => document.querySelector("#submission-search");
 
 export async function loadSubmissions() {
   state.submissions = await fetchJson("/api/submissions");
@@ -29,7 +30,41 @@ export function renderSubmissionsPage() {
     : "Tus entregas y el estado de correccion.";
   submissionsListTitle.textContent = teacher ? "Entregas por curso y grupo" : "Mis entregas";
   if (teacher) renderSubmissionFilters();
+  wireSubmissionSearch(teacher);
   renderSubmissionList();
+}
+
+function wireSubmissionSearch(teacher) {
+  const input = searchEl();
+  if (!input) return;
+  input.placeholder = teacher ? "Buscar alumno, práctica, curso o grupo…" : "Buscar práctica, curso o grupo…";
+  input.setAttribute("aria-label", teacher ? "Buscar entregas por alumno, práctica, curso, grupo o subgrupo" : "Buscar entregas por práctica, curso, grupo o subgrupo");
+  if (input.dataset.wired) return;
+  input.dataset.wired = "1";
+  input.value = state.submissionFilters.query;
+  const search = () => {
+    state.submissionFilters.query = input.value;
+    renderSubmissionList();
+  };
+  input.addEventListener("input", (event) => {
+    if (!event.isComposing) search();
+  });
+  input.addEventListener("compositionend", search);
+}
+
+function searched(items) {
+  const query = state.submissionFilters.query;
+  return tableView(items, { query, fields: searchFields, pageSize: items.length || 1 }).items;
+}
+
+const searchFields = (s) => [
+  s.student_name, s.practice_name, s.course, `Grupo ${s.group_name}`,
+  s.subgroup_number != null ? `Subgrupo ${s.subgroup_number} · ${s.subgroup_name ?? ""} ${s.member_count ?? ""} integrantes` : "",
+  s.status, formatDate(s.submitted_at),
+];
+
+function noMatchesHtml() {
+  return `<p class="submission-meta">Sin resultados para «${escapeHtml(state.submissionFilters.query.trim())}».</p>`;
 }
 
 function renderSubmissionFilters() {
@@ -94,6 +129,7 @@ export function renderSubmissionList() {
   submissionWorkspace.classList.add("hidden");
   catalogPanel?.classList.remove("hidden");
 
+  searchEl()?.classList.toggle("hidden", !hasList);
   if (!hasList) {
     submissionList.innerHTML = `<p class="submission-meta">Todavia no hay entregas.</p>`;
     return;
@@ -117,7 +153,9 @@ function filteredSubmissions() {
 }
 
 function renderStudentSubmissionRows() {
-  return state.submissions
+  const items = searched(state.submissions);
+  if (!items.length) return noMatchesHtml();
+  return items
     .map(
       (item) => `
         <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
@@ -133,10 +171,12 @@ function renderStudentSubmissionRows() {
 }
 
 function renderTeacherSubmissionGroups() {
-  const items = filteredSubmissions();
-  if (items.length === 0) {
+  const filtered = filteredSubmissions();
+  if (filtered.length === 0) {
     return `<p class="submission-meta">No hay entregas para el filtro seleccionado.</p>`;
   }
+  const items = searched(filtered);
+  if (items.length === 0) return noMatchesHtml();
 
   const byCourse = groupBy(items, (item) => item.course);
   return Object.entries(byCourse)
@@ -192,12 +232,12 @@ function submissionItemHtml(item) {
     ? escapeHtml(item.practice_name)
     : `${escapeHtml(item.student_name)} — ${escapeHtml(item.practice_name)}`;
   const meta = item.subgroup_number != null
-    ? `${subgroupLabel(item.subgroup_number, item.subgroup_name)} · ${formatDate(item.submitted_at)}`
-    : formatDate(item.submitted_at);
+    ? `${subgroupLabel(item.subgroup_number, item.subgroup_name)} · Entregó ${escapeHtml(item.student_name)} · ${escapeHtml(formatDate(item.submitted_at))}`
+    : escapeHtml(formatDate(item.submitted_at));
   return `
     <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
       <strong>${label}</strong>
-      <div class="submission-meta">${escapeHtml(meta)}</div>
+      <div class="submission-meta">${meta}</div>
       <span class="status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
     </article>
   `;
