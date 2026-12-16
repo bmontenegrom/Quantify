@@ -483,6 +483,14 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     - Borrar una nota en la libreta (dejar la celda vacía borra la fila de `grade_scores`). Del
       review de #204: hoy una nota cargada por error no se puede quitar, y la baja de un alumno
       se rechaza mientras tenga notas en el curso.
+    **Hecho:** `grade_categories` por curso (ítems iguales con total repartido al leer, o aporte
+    propio por ítem y total = suma); cada ítem guarda su escala (`max_points`). La migración pasa
+    los componentes viejos a una categoría por `kind`. `/grades/categories` y `/grades/components`
+    con alta, edición y borrado en cascada (el front confirma cuántas notas se pierden);
+    `raw_points: null` borra la nota. Panel «Esquema de calificación» en Cargar notas (quien
+    administra el curso), libreta y ficha agrupadas por categoría con totales y %, y vista
+    «Notas» del alumno. Duplicar curso copia el esquema sin notas. El asistente pasa a una PR
+    aparte; `min_pct` va en la PR 27 y `practice_id` con el asistente o la PR 26.
 26. **`feat(notas): informes calificados desde la revisión`**.
     - La revisión de una entrega pide puntos sobre el máximo del componente de informe de esa
       práctica (reemplaza el 0–100). Al guardar, se copia a los integrantes aceptados

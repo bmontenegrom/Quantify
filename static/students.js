@@ -2,12 +2,12 @@ import { state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import {
-  escapeHtml, format, canReview,
+  escapeHtml, format, pct, canReview,
   studentCourses, studentGroups, studentTotals,
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
-import { saveGradeInput, renderKindTotals, renderGradeField, gradeItems } from "./gradebook.js";
+import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
 import { removeGroupMember, unenrollStudent } from "./groups.js";
@@ -209,7 +209,7 @@ export function renderStudentGradeEditor(student) {
           <section class="grade-course">
             <div>
               <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
-              <p class="submission-meta">Este curso todavia no tiene componentes evaluables.</p>
+              <p class="submission-meta">Este curso todavía no tiene ítems evaluables.</p>
             </div>
           </section>
         `;
@@ -218,12 +218,10 @@ export function renderStudentGradeEditor(student) {
         <section class="grade-course">
           <div>
             <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
-            <p class="submission-meta">Total: ${format(summary.total_points)} / ${format(summary.total_possible)}</p>
+            <p class="submission-meta">Total: ${format(summary.total_points)} / ${format(summary.total_possible)}${summary.total_pct == null ? "" : ` (${pct(summary.total_pct)})`}</p>
           </div>
           ${renderKindTotals(summary)}
-          <div class="student-grade-fields">
-            ${gradeItems(book).map((component) => renderGradeField(summary, component)).join("")}
-          </div>
+          ${renderGradeFields(book, summary)}
         </section>
       `;
     })

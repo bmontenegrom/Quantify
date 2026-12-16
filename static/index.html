@@ -62,6 +62,7 @@
         <p class="nav-group-title student-only">Prácticas</p>
         <div id="practice-nav-children" class="nav-children student-only"></div>
         <button class="tab student-only" data-view="submissions">Mis entregas</button>
+        <button class="tab student-only" data-view="grades">Notas</button>
 
         <button class="tab teacher-only" data-view="submissions">Entregas</button>
         <button class="tab teacher-only" data-view="gradebook">Cargar notas</button>
@@ -160,51 +161,29 @@
       <section id="gradebook-view" class="view">
         <div class="section-head">
           <h2>Cargar notas</h2>
-          <p>Define componentes evaluables y carga puntajes por estudiante.</p>
+          <p>Arma el esquema de calificación del curso y carga las notas de cada estudiante.</p>
         </div>
 
-        <section class="panel manager-only">
-          <h3>Nuevo componente</h3>
-          <form id="grade-component-form" class="grade-component-form">
-            <label>
-              Curso
-              <select name="course_id" id="grade-course-select" required></select>
-            </label>
-            <label>
-              Tipo
-              <select name="kind" required>
-                <option value="pregunta">pregunta</option>
-                <option value="informe">informe</option>
-                <option value="parcial">parcial</option>
-              </select>
-            </label>
-            <label>
-              Nombre
-              <input name="name" required placeholder="Pregunta 1" />
-            </label>
-            <label>
-              Sobre
-              <input name="max_points" type="number" required min="0.01" step="0.01" placeholder="10" />
-            </label>
-            <label>
-              Valor normalizado
-              <input name="weight_points" type="number" required min="0.01" step="0.01" placeholder="5" />
-            </label>
-            <button type="submit">Crear</button>
-          </form>
-        </section>
+        <label class="grade-course-filter">
+          Curso
+          <select id="gradebook-course-filter"></select>
+        </label>
+        <p id="grade-status" class="submission-meta" role="status"></p>
+
+        <section id="grade-schema" class="panel manager-only hidden"></section>
 
         <section class="panel catalog-panel">
-          <div class="list-head">
-            <h3>Estudiantes</h3>
-            <span id="grade-status" class="submission-meta"></span>
-          </div>
-          <label class="grade-course-filter">
-            Curso
-            <select id="gradebook-course-filter"></select>
-          </label>
+          <h3>Estudiantes</h3>
           <div id="teacher-gradebook" class="gradebook-list"></div>
         </section>
+      </section>
+
+      <section id="grades-view" class="view">
+        <div class="section-head">
+          <h2>Notas</h2>
+          <p>Tus puntos por categoría y el total de cada curso.</p>
+        </div>
+        <section id="student-grades" class="panel gradebook-list"></section>
       </section>
 
       <section id="students-view" class="view">

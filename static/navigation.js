@@ -3,7 +3,7 @@ import { state } from "./state.js";
 import { sidebar, navToggle, practiceNavChildren, courseSelect, practiceSelect } from "./dom.js";
 import { escapeHtml, canReview } from "./lib.js";
 import { renderAccount } from "./auth.js";
-import { loadGrades, renderGradebookAdmin } from "./gradebook.js";
+import { loadGrades, renderGradebookAdmin, renderStudentGrades } from "./gradebook.js";
 import { renderStudentsPage } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
 import { renderCoursesPage } from "./courses.js";
@@ -19,6 +19,7 @@ export function selectView(view) {
   document.querySelector(`#${view}-view`).classList.add("active");
   if (view === "submissions") import("./submissions.js").then(({ loadSubmissions }) => loadSubmissions()).catch(showError);
   if (view === "gradebook") loadGrades().then(renderGradebookAdmin).catch(showError);
+  if (view === "grades") loadGrades().then(renderStudentGrades).catch(showError);
   if (view === "students") {
     loadGrades().then(renderStudentsPage).catch(showError);
     renderStudentsPage();

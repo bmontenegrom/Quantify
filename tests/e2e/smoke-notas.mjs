@@ -1,0 +1,56 @@
+import { STUDENT, TEACHER, assert, step, withE2E } from "./lib.mjs";
+
+const COURSE = "fisica-experimental-i-2026";
+const statusIs = (page, text) =>
+  page.waitForFunction((t) => document.querySelector("#grade-status")?.textContent === t, text);
+
+await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db" }, async ({ login }) => {
+  step("docente: crea una categoría de ítems iguales con dos ítems");
+  const { page } = await login(TEACHER, "docente");
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.click('.tab[data-view="gradebook"]:visible');
+  await page.selectOption("#gradebook-course-filter", COURSE);
+  await page.waitForSelector("#grade-category-form");
+  await page.selectOption('#grade-category-form select[name="kind"]', "pregunta");
+  await page.fill('#grade-category-form input[name="name"]', "Preguntas");
+  await page.check('#grade-category-form input[name="equal_items"]');
+  await page.fill('#grade-category-form input[name="total_points"]', "20");
+  await page.click('#grade-category-form button[type="submit"]');
+  await statusIs(page, "Categoría creada");
+  for (const name of ["Pregunta 1", "Pregunta 2"]) {
+    await page.fill("[data-item-create] input[name=\"name\"]", name);
+    await page.fill("[data-item-create] input[name=\"max_points\"]", "10");
+    await page.click("[data-item-create] button[type=\"submit\"]");
+    await page.waitForSelector(`[data-item-edit] input[value="${name}"]`);
+  }
+  assert(!(await page.locator('[data-item-create] input[name="weight_points"]').count()), "con ítems iguales el aporte no se edita");
+
+  step("docente: carga una nota y ve el total y el %");
+  const card = page.locator(".student-grade-card").filter({ hasText: STUDENT.email });
+  await card.locator(".grade-input").first().fill("7");
+  await card.locator(".grade-input").first().blur();
+  await statusIs(page, "Nota guardada");
+  const total = await card.locator(".grade-total").textContent();
+  assert(total.includes("7 / 20") && total.includes("35 %"), `total inesperado: ${total}`);
+  assert((await card.locator(".metric-value").first().textContent()).includes("35 %"), "el % por categoría");
+
+  step("alumno: ve sus totales por categoría");
+  const { page: student } = await login(STUDENT, "estudiante");
+  await student.click('.tab[data-view="grades"]:visible');
+  await student.waitForSelector("#student-grades .grade-total");
+  const own = await student.locator("#student-grades").textContent();
+  assert(own.includes("Preguntas") && own.includes("7 / 20") && own.includes("35 %"), `el alumno debía ver su nota: ${own}`);
+
+  step("docente: vacía la celda y la nota se borra");
+  await card.locator(".grade-input").first().fill("");
+  await card.locator(".grade-input").first().blur();
+  await statusIs(page, "Nota borrada");
+  assert((await card.locator(".grade-total").textContent()).includes("0 / 20"), "la nota debía borrarse");
+
+  step("docente: borra un ítem y la categoría");
+  await page.click("[data-item-delete]");
+  await statusIs(page, "Ítem borrado");
+  await page.click("[data-category-delete]");
+  await statusIs(page, "Categoría borrada");
+  assert(!(await page.locator("[data-category-edit]").count()), "la categoría debía borrarse");
+});

@@ -116,8 +116,8 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   docente activa «Mostrar al alumno» y habilita los resultados de su entrega.
 - Esquema de calificación por curso: categorías (pregunta, informe, parcial, examen, concepto u
   otro) con ítems que se cargan en su propia escala y aportan una parte del total; en una categoría
-  de ítems iguales el total se reparte entre ellos. Totales y porcentajes por categoría y del curso;
-  dejar la nota vacía la borra.
+  de ítems iguales el total se reparte entre ellos. Totales y porcentajes por categoría y del curso
+  en la libreta y en la pestaña Notas del alumno; dejar la nota vacía la borra.
 - Tablas de usuarios, estudiantes, grupos, instrumentos y prácticas con búsqueda (sin distinguir
   mayúsculas ni tildes), orden por columna y paginación de a 25; la lista de entregas se busca por
   alumno, grupo, subgrupo, curso o práctica, junto con los filtros.
@@ -438,8 +438,9 @@ de Hidrostática: balanza digital (truncamiento `R = 0,1 g` ⊕ 3 % de calibraci
 
 ## Notas
 
-El esquema de calificación de cada curso lo define quien lo administra; las notas las carga
-cualquier docente del curso (también con el curso archivado).
+En la pestaña **Cargar notas**, quien administra el curso arma su **Esquema de calificación**
+(crear, editar y borrar categorías e ítems); las notas las carga cualquier docente del curso en
+las tarjetas de cada estudiante o en su ficha (también con el curso archivado).
 
 El esquema son **categorías** (tipo `pregunta`, `informe`, `parcial`, `examen`, `concepto` u
 `otro`, con un nombre libre) que agrupan **ítems**. Cada ítem tiene:
@@ -460,10 +461,10 @@ El aporte depende de la categoría:
   una categoría de iguales a no iguales cada ítem conserva el aporte que tenía.
 
 Un ítem sin nota suma 0 pero cuenta en lo posible. Dejar la nota vacía la borra; borrar un ítem o
-una categoría borra sus notas. No se puede bajar la escala de un ítem por debajo de una nota ya
+una categoría borra sus notas, y antes la app pide confirmar diciendo cuántas se pierden. No se puede bajar la escala de un ítem por debajo de una nota ya
 cargada.
 
-La sección **Notas** muestra al estudiante, por categoría, los puntos sobre lo posible y el
+La pestaña **Notas** muestra al estudiante, por categoría, los puntos sobre lo posible y el
 porcentaje, y el total del curso.
 
 ## Deploy simple en Ubuntu
