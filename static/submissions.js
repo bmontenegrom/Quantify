@@ -58,8 +58,9 @@ function searched(items) {
 }
 
 const searchFields = (s) => [
-  s.student_name, s.practice_name, s.course, s.group_name,
-  s.subgroup_number != null ? `Subgrupo ${s.subgroup_number}` : "", s.subgroup_name,
+  s.student_name, s.practice_name, s.course, `Grupo ${s.group_name}`,
+  s.subgroup_number != null ? `Subgrupo ${s.subgroup_number} · ${s.subgroup_name ?? ""} ${s.member_count ?? ""} integrantes` : "",
+  s.status, formatDate(s.submitted_at),
 ];
 
 function noMatchesHtml() {
