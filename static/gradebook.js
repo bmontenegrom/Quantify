@@ -399,7 +399,7 @@ function gradeTitle(hint, normalized, weight) {
 function gradeInput(summary, item, score, hint = "") {
   const title = hint && gradeTitle(hint, score?.normalized_points, item.weight_points);
   return `<input class="grade-input" type="number" min="0" max="${item.max_points}" step="0.01"
-        value="${score?.raw_points ?? ""}" ${hint ? `data-grade-hint="${escapeHtml(hint)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${summary.student.display_name}, ${title}`)}"` : ""}
+        value="${score?.raw_points ?? ""}" ${hint ? `data-grade-hint="${escapeHtml(hint)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${summary.student.display_name}, ${hint}`)}"` : ""}
         data-component-id="${escapeHtml(item.id)}"
         data-student-id="${escapeHtml(summary.student.id)}" />`;
 }

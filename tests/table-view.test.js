@@ -100,3 +100,8 @@ test("tableCount ignora el orden de la tabla y cuenta las filas de los grupos qu
   assert.deepEqual(tableCount(groups, { ...t, ...opts, query: "tension" }), { shown: 2, all: 3 });
   assert.deepEqual(tableCount(people, { ...t, query: "fisica", fields: (p) => p.name }), { shown: 1, all: people.length });
 });
+
+test("un instrumento con sufijo y sin hermanos queda con su nombre completo como base", () => {
+  const groups = groupByBaseName([{ name: "Termómetro (ambiente)" }, { name: "Regla" }]);
+  assert.deepEqual(groups.map((g) => [g.base, g.members.length]), [["Termómetro (ambiente)", 1], ["Regla", 1]]);
+});

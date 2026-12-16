@@ -197,7 +197,7 @@ export function groupByBaseName(items, nameOf = (item) => item.name) {
     if (!byBase.has(base)) groups.push(byBase.set(base, { base, members: [] }).get(base));
     byBase.get(base).members.push(item);
   }
-  return groups;
+  return groups.map((g) => (g.members.length === 1 ? { ...g, base: baseOf(g.members[0]).name } : g));
 }
 
 export function renderGroupType(value) {

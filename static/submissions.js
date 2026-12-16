@@ -5,7 +5,7 @@ import {
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
-import { escapeHtml, canReview, foldHtml, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
+import { escapeHtml, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
@@ -116,8 +116,6 @@ function renderSubmissionFilters() {
   }
 }
 
-let lastViewedSubmissionId = null;
-
 export function renderSubmissionList() {
   const hasList = state.submissions.length > 0;
   const catalogPanel = submissionList.closest(".catalog-panel");
@@ -187,7 +185,7 @@ function submissionFold(key, title, items, body, className) {
   return foldHtml(state.folds, `submissions:${key}`, {
     className,
     open: true,
-    force: Boolean(state.submissionFilters.query.trim()) || items.some((s) => s.id === lastViewedSubmissionId),
+    force: Boolean(state.submissionFilters.query.trim()),
     summary: `${title} <span class="submission-meta">· ${countText(items.length, "entrega", "entregas")}</span>`,
     body,
   });
@@ -344,7 +342,8 @@ export async function openSubmissionWorkspace(id) {
 }
 
 export function closeSubmissionWorkspace() {
-  lastViewedSubmissionId = state.activeSubmissionId;
+  const row = state.activeSubmissionId && submissionList.querySelector(`.submission-item[data-id="${cssEscape(state.activeSubmissionId)}"]`);
+  if (row) revealFold(row, state.folds);
   state.activeSubmissionId = null;
   state.activeSubmission = null;
   renderSubmissionsPage();
