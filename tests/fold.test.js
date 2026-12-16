@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { foldOpen, foldHtml, unseenProblems, problemFoldsToOpen, layoutProblemFold } from "../static/lib.js";
+import { foldOpen, foldHtml, foldToggleChoice, unseenProblems, problemFoldsToOpen, layoutProblemFold } from "../static/lib.js";
 
 test("foldOpen: la elección del usuario gana sobre el default; force abre sin recordar", () => {
   assert.equal(foldOpen({}, "k", { open: true }), true);
@@ -14,7 +14,7 @@ test("foldOpen: la elección del usuario gana sobre el default; force abre sin r
 
 test("foldHtml arma un details con su clave y resumen", () => {
   const html = foldHtml({}, "practice:1:quantity", { summary: "Magnitudes", body: "<p>x</p>", open: true, className: "panel" });
-  assert.match(html, /^<details class="fold panel" data-fold="practice:1:quantity" open><summary>Magnitudes<\/summary><p>x<\/p><\/details>$/);
+  assert.match(html, /^<details class="fold panel" data-fold="practice:1:quantity" open data-fold-drawn><summary>Magnitudes<\/summary><p>x<\/p><\/details>$/);
   assert.doesNotMatch(foldHtml({}, "k", { summary: "", body: "" }), / open/);
 });
 
@@ -48,4 +48,13 @@ test("layoutProblemFold: determinaciones de una parte van a Partes; sin partes, 
   assert.equal(layoutProblemFold('la parte "Ajuste" tiene determinaciones pero ya no es estadística', true), "part");
   assert.equal(layoutProblemFold("tiene determinaciones pero ya no es estadística", false), "config");
   assert.equal(layoutProblemFold('tiene magnitudes por punto fuera de la parte "Serie", que es la de la serie', true), "quantity");
+});
+
+test("foldToggleChoice: guarda lo que hace el usuario e ignora el dibujo inicial y los cambios de la app", () => {
+  assert.equal(foldToggleChoice(true, {}), true, "abrir con clic, teclado o buscar en la página");
+  assert.equal(foldToggleChoice(false, {}), false, "cerrar");
+  assert.equal(foldToggleChoice(true, { drawn: true }), null, "toggle del details dibujado abierto");
+  assert.equal(foldToggleChoice(true, { app: true }), null, "details.open = true desde el código");
+  assert.equal(foldToggleChoice(false, { app: false }), null, "details.open = false desde el código");
+  assert.equal(foldToggleChoice(false, { drawn: true }), false, "el usuario cierra uno dibujado abierto");
 });

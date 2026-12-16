@@ -264,7 +264,11 @@ export function renderCoursesPage() {
   });
   courseWorkspace.querySelector("#course-duplicate-panel")?.addEventListener("toggle", (event) => closeDuplicateForm(event.currentTarget, course));
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("submit", (event) => duplicateCourse(event, course));
+  groupError = null;
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
+  courseWorkspace.querySelector(`[data-fold="course:${CSS.escape(course.id)}:group"]`)?.addEventListener("toggle", (event) => {
+    if (!event.currentTarget.open) event.currentTarget.querySelector("[data-group-error]")?.remove();
+  });
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
   courseWorkspace.querySelector("#course-import-report")?.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-unenroll]");
@@ -626,7 +630,7 @@ function renderCourseGroupForm(course) {
       </label>
       <div class="detail-actions">
         <button type="submit">Crear grupo</button>
-        ${groupError?.courseId === course.id ? `<span class="submission-meta">${escapeHtml(groupError.message)}</span>` : ""}
+        ${groupError?.courseId === course.id ? `<span class="submission-meta" data-group-error>${escapeHtml(groupError.message)}</span>` : ""}
       </div>
     </form>
   `;
@@ -785,7 +789,6 @@ export function openCourseWorkspace(courseId) {
   state.courseActionStatus = "";
   if (state.courseDuplicate?.courseId !== courseId) state.courseDuplicate = null;
   state.courseStaffStatus = "";
-  groupError = null;
   referenceDrafts.clear();
   renderCoursesPage();
   selectView("courses");
@@ -795,7 +798,6 @@ export function closeCourseWorkspace() {
   state.activeCourseId = null;
   state.courseActionStatus = "";
   state.courseStaffStatus = "";
-  groupError = null;
   referenceDrafts.clear();
   renderCoursesPage();
 }
@@ -826,7 +828,6 @@ async function saveCourseGroup(event) {
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   try {
     state.courseActionStatus = "";
-    groupError = null;
     const query = tableQuery(state.tables, "groups");
     const created = await postJson(`/api/academic/courses/${payload.course_id}/groups`, {
       name: payload.name,
@@ -930,6 +931,7 @@ function liveReferences(course, details) {
 }
 
 const referenceRequests = new Map();
+const referenceCache = new Map();
 
 async function loadReferences(course, details) {
   const body = details.querySelector("[data-references-body]");
@@ -939,6 +941,8 @@ async function loadReferences(course, details) {
   referenceRequests.set(showKey, request);
   const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
   const definitionUrl = `/api/practices/${encodeURIComponent(practiceId)}/definition`;
+  const cached = referenceCache.get(showKey);
+  if (cached && !body.querySelector("[data-ref-row]")) paintReferences(course, details, cached.data, cached.definition);
   let data, definition;
   try {
     let draft, published;
@@ -955,6 +959,13 @@ async function loadReferences(course, details) {
     return;
   }
   if (request !== referenceRequests.get(showKey)) return;
+  referenceCache.set(showKey, { data, definition });
+  paintReferences(course, details, data, definition);
+}
+
+function paintReferences(course, details, data, definition) {
+  const body = details.querySelector("[data-references-body]");
+  const showKey = `${course.id}|${details.dataset.practiceId}`;
   const shown = busyShow.has(showKey) ? body.querySelector("[data-show-reference]")?.checked : null;
   body.innerHTML = referencesMarkup(course, data, definition);
   details.dataset.loaded = "true";
@@ -1085,6 +1096,7 @@ async function setShowReference(course, details, show) {
   try {
     await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(details.dataset.practiceId)}/show-reference`, { show });
     toggle().checked = show;
+    if (referenceCache.has(key)) referenceCache.get(key).data.show_reference = show;
     showToast(show ? "El alumno verá la referencia cuando se habiliten sus resultados" : "El alumno ya no ve la referencia", "success");
   } catch (error) {
     showError(error);

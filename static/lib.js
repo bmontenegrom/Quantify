@@ -1113,7 +1113,9 @@ export function mountTable(box, tables, key, items, options) {
  * - `foldHtml(folds, key, { summary, body, open, force, className, attrs })`: `<details data-fold="key">`.
  *   Abierto si `force`, si no `folds[key]` (lo que eligió el usuario) y, si no eligió, `open` (el default de la pantalla).
  *   `force` abre en este dibujo sin tocar lo recordado (p. ej. un error nuevo).
- * - `wireFolds(root, folds)`: recuerda en `folds` cada apertura/cierre hecho desde un `<summary>` dentro de root (idempotente).
+ * - `wireFolds(root, folds)`: recuerda en `folds` cada apertura/cierre que no hizo la app (clic, teclado, buscar en la página,
+ *   tecnologías de asistencia), escuchando `toggle`; los `toggle` del dibujo inicial y de `details.open = …` en el código se ignoran
+ *   (idempotente).
  * - `revealFold(el, folds)`: abre el plegable `el` (si lo es) y los que lo contienen, y lo recuerda.
  */
 export function foldOpen(folds, key, { open = false, force = false } = {}) {
@@ -1122,19 +1124,45 @@ export function foldOpen(folds, key, { open = false, force = false } = {}) {
 
 export function foldHtml(folds, key, { summary, body, open = false, force = false, className = "", attrs = "" }) {
   const isOpen = foldOpen(folds, key, { open, force });
-  return `<details class="fold${className ? ` ${className}` : ""}" data-fold="${escapeHtml(key)}"${attrs ? ` ${attrs}` : ""}${isOpen ? " open" : ""}><summary>${summary}</summary>${body}</details>`;
+  return `<details class="fold${className ? ` ${className}` : ""}" data-fold="${escapeHtml(key)}"${attrs ? ` ${attrs}` : ""}${isOpen ? " open data-fold-drawn" : ""}><summary>${summary}</summary>${body}</details>`;
 }
 
 const wiredFolds = new WeakSet();
 
+const APP_OPEN = Symbol("foldAppOpen");
+let appOpensMarked = false;
+
+// ponytail: marca los cambios de `open` hechos por código envolviendo el setter, así ningún llamador tiene que avisar.
+function markAppOpens() {
+  if (appOpensMarked) return;
+  appOpensMarked = true;
+  const open = Object.getOwnPropertyDescriptor(HTMLDetailsElement.prototype, "open");
+  Object.defineProperty(HTMLDetailsElement.prototype, "open", {
+    ...open,
+    set(value) {
+      if (Boolean(value) !== this.open) this[APP_OPEN] = Boolean(value);
+      open.set.call(this, value);
+    },
+  });
+}
+
+export function foldToggleChoice(open, { app, drawn }) {
+  return app === open || (drawn && open) ? null : open;
+}
+
 export function wireFolds(root, folds) {
   if (wiredFolds.has(root)) return;
   wiredFolds.add(root);
-  root.addEventListener("click", (event) => {
-    const details = event.target.closest?.("summary")?.parentElement;
-    if (!details?.matches("details[data-fold]") || details.querySelector(":scope > summary") !== event.target.closest("summary")) return;
-    folds[details.dataset.fold] = !details.open;
-  });
+  markAppOpens();
+  root.addEventListener("toggle", (event) => {
+    const details = event.target;
+    if (!details.matches?.("details[data-fold]")) return;
+    const open = event.newState ? event.newState === "open" : details.open;
+    const choice = foldToggleChoice(open, { app: details[APP_OPEN], drawn: details.hasAttribute("data-fold-drawn") });
+    delete details[APP_OPEN];
+    details.removeAttribute("data-fold-drawn");
+    if (choice !== null) folds[details.dataset.fold] = choice;
+  }, true);
 }
 
 export function revealFold(el, folds) {

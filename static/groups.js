@@ -8,18 +8,13 @@ import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.j
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
-const membersSearched = new Map();
-
 export function groupMembersHtml(group, screen, query = "") {
   const n = group.members.length;
   if (!n) return `<span class="submission-meta">Sin estudiantes</span>`;
-  const key = `${screen}:group:${group.id}:members`;
-  if (membersSearched.get(key) !== query) {
-    membersSearched.set(key, query);
-    if (query.split(/\s+/).filter(Boolean).some((word) => tableView(group.members, { query: word, fields: (m) => m.display_name }).total > 0)) state.folds[key] = true;
-  }
-  return foldHtml(state.folds, key, {
+  const matched = query.split(/\s+/).filter(Boolean).some((word) => tableView(group.members, { query: word, fields: (m) => m.display_name }).total > 0);
+  return foldHtml(state.folds, `${screen}:group:${group.id}:members`, {
     className: "members-fold",
+    force: matched,
     summary: `${n} ${n === 1 ? "integrante" : "integrantes"}`,
     body: `<div class="directory-listing">${group.members.map((member) => `<span class="inline-pill">${escapeHtml(member.display_name)}</span>`).join("")}</div>`,
   });
