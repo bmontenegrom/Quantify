@@ -1,4 +1,4 @@
-import { TEACHER, apiPost, assert, openPractice, step, withE2E } from "./lib.mjs";
+import { TEACHER, apiPost, assert, openPractice, step, waitForStatus, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8223";
 const COURSE = "fisica-experimental-i-2026";
@@ -58,6 +58,20 @@ await withE2E({ port: PORT, dbName: "quantify-vistas-densas.db" }, async ({ logi
   assert(await isOpen(page, fold("files:help")), "la ayuda abierta debía seguir abierta");
   assert(await isOpen(page, fold("files")), "Guías abierta por el usuario debía seguir abierta");
   assert(!(await isOpen(page, fold("result"))), "Mensurandos cerrada por el usuario debía seguir cerrada");
+
+  step("editor: guardar dentro de una sección abierta por defecto no la cierra (Ejes del ajuste)");
+  const axesId = "vistas-densas-ejes";
+  await apiPost(page, "/api/practices", { name: "Vistas densas ejes", analysis_kind: "regresion_lineal" });
+  await apiPost(page, `/api/practices/${axesId}/quantities`, { symbol: "h", name: "Altura", unit: "m", repeated: false, per_point: true });
+  await openPractice(page, axesId);
+  const axes = `[data-fold="practice:${axesId}:axes"]`;
+  await page.waitForSelector(`${axes} #practice-regression-form`, { state: "attached" });
+  assert(await isOpen(page, axes), "Ejes sin fórmulas debía arrancar abierta");
+  await page.fill('#practice-regression-form [name="x_formula"]', "h");
+  await page.fill('#practice-regression-form [name="y_formula"]', "h");
+  await page.click('#practice-regression-form button[type="submit"]');
+  await waitForStatus(page, "Fórmulas de ajuste guardadas");
+  assert(await isOpen(page, axes), "Ejes debía seguir abierta tras guardar las fórmulas");
 
   step("curso: secciones de gestión cerradas y «Referencias» desde la fila de la práctica");
   await apiPost(page, `${base}/status`, { status: "publicada" });

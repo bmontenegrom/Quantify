@@ -47,10 +47,13 @@ document.querySelector("#practice-import-btn")?.addEventListener("click", () => 
 importFile?.addEventListener("change", importPractice);
 
 wireFolds(practiceWorkspace, state.folds);
-practiceWorkspace.addEventListener("click", (e) => {
-  const fold = e.target.closest?.("button.btn-danger")?.closest("details[data-fold]");
+const keepFoldOf = (el) => {
+  const fold = el?.closest("details[data-fold]");
   if (fold) state.folds[fold.dataset.fold] = fold.open;
-}, true);
+};
+practiceWorkspace.addEventListener("click", (e) => keepFoldOf(e.target.closest?.("button.btn-danger")), true);
+practiceWorkspace.addEventListener("submit", (e) => keepFoldOf(e.target), true);
+practiceWorkspace.addEventListener("change", (e) => keepFoldOf(e.target), true);
 
 let dropped = new Set();
 let submitted = null;
