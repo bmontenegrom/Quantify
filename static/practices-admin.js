@@ -38,6 +38,7 @@ import {
   groupInOrder,
   swapMovePlan,
   unseenProblems,
+  problemFoldsToOpen,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -1235,8 +1236,8 @@ async function renderProblems(practiceId) {
     const fresh = unseenProblems(state.seenProblems, practiceId, problems);
     lastProblems = { practiceId, problems };
     paintProblems(box, problems);
-    for (const { kind } of fresh) {
-      const fold = practiceWorkspace.querySelector(`[data-fold="${foldKey(problemFoldId(kind))}"]`);
+    for (const key of problemFoldsToOpen(state.folds, problems, fresh, (kind) => foldKey(problemFoldId(kind)))) {
+      const fold = practiceWorkspace.querySelector(`[data-fold="${key}"]`);
       if (fold) fold.open = true;
     }
   } catch (error) {

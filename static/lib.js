@@ -1150,6 +1150,11 @@ export function unseenProblems(seenByPractice, practiceId, problems) {
   return problems.filter((p) => !seen.has(p.message));
 }
 
+export function problemFoldsToOpen(folds, problems, fresh, keyOf) {
+  const keys = problems.filter((p) => fresh.includes(p) || folds[keyOf(p.kind)] === undefined).map((p) => keyOf(p.kind));
+  return [...new Set(keys)];
+}
+
 export function groupInOrder(items, keyOf) {
   const groups = new Map();
   items.forEach((item, index) => {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { foldOpen, foldHtml, groupInOrder, swapMovePlan, unseenProblems } from "../static/lib.js";
+import { foldOpen, foldHtml, groupInOrder, swapMovePlan, unseenProblems, problemFoldsToOpen } from "../static/lib.js";
 
 test("foldOpen: la elección del usuario gana sobre el default; force abre sin recordar", () => {
   assert.equal(foldOpen({}, "k", { open: true }), true);
@@ -55,4 +55,17 @@ test("unseenProblems recuerda por práctica: A, B y de nuevo A no repite el prob
   assert.deepEqual(unseenProblems(seen, "A", more), [more[1]]);
   assert.deepEqual(unseenProblems(seen, "A", []), []);
   assert.deepEqual(unseenProblems(seen, "A", a), a, "un problema resuelto que vuelve cuenta como nuevo");
+});
+
+test("problemFoldsToOpen: sin elección abre por tener problemas; con elección solo abre un problema nuevo", () => {
+  const seen = new Map();
+  const keyOf = (kind) => `A:${kind}`;
+  const a = [{ kind: "result", message: "faltan mensurandos" }];
+  const open = (folds, practice, problems) => problemFoldsToOpen(folds, problems, unseenProblems(seen, practice, problems), keyOf);
+  assert.deepEqual(open({}, "A", a), ["A:result"]);
+  open({}, "B", [{ kind: "quantity", message: "falta x" }]);
+  assert.deepEqual(open({}, "A", a), ["A:result"], "A, B, A sin elección: sigue abriendo por tener problemas");
+  assert.deepEqual(open({ "A:result": false }, "A", a), [], "lo cerró el usuario y el problema no es nuevo");
+  const more = [...a, { kind: "result", message: "otro" }];
+  assert.deepEqual(open({ "A:result": false }, "A", more), ["A:result"], "un problema nuevo lo abre una vez");
 });
