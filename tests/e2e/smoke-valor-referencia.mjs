@@ -63,6 +63,15 @@ await withE2E({ port: process.env.E2E_PORT ?? "8214", dbName: "quantify-valor-re
   assert(savedK === "2", `la fila guardada debía mostrar k = 2: ${savedK}`);
   const saved = await getJson(page, `/api/academic/courses/${COURSE}/practices/${ID}/references`);
   assert(saved.references.length === 2 && saved.references.some((r) => r.subgroup_number === 1 && r.value === 2.02), `referencias inesperadas: ${JSON.stringify(saved)}`);
+
+  step("docente: lo tipeado sin guardar sobrevive a cerrar el panel y redibujar el curso");
+  await page.click(`[data-references-toggle][data-practice-id="${ID}"]`);
+  await page.click('#course-profile-form button[type="submit"]');
+  await page.waitForSelector('#course-profile-form .submission-meta:has-text("Cambios guardados")');
+  await page.click(`[data-references-toggle][data-practice-id="${ID}"]`);
+  await groupRow.locator('input[name="value"]').waitFor();
+  const redrawn = await groupRow.locator('input[name="value"]').inputValue();
+  assert(redrawn === "9", `lo tipeado debía seguir tras cerrar y redibujar: ${redrawn}`);
   await context.close();
 
   step("estudiante del subgrupo 1: entrega con su resultado");

@@ -28,6 +28,13 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   await page.click('#course-staff-form button[type="submit"]');
   await page.waitForSelector(remove);
 
+  step("admin: un error en Personal docente cerrado abre la sección");
+  await page.click('[data-fold$=":staff"] > summary');
+  await page.route("**/staff/remove", (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Error de prueba" }) }));
+  await page.locator(remove).first().evaluate((button) => button.click());
+  await page.waitForSelector('[data-fold$=":staff"][open] :text("Error de prueba")');
+  await page.unroute("**/staff/remove");
+
   step("admin: crea un curso y suma al docente como docente común");
   await page.click("#course-workspace-back");
   await page.click("#course-create-panel summary");

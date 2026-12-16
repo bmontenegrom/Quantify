@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { escapeHtml, foldHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
+import { escapeHtml, foldHtml, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -190,7 +190,6 @@ export function renderCoursesPage() {
 
   courseWorkspace.toggleAttribute("data-can-manage", Boolean(course.can_manage));
   courseWorkspace.toggleAttribute("data-archived", course.active === false);
-  const typedReferences = courseWorkspace.querySelector("[data-references-row]:not([hidden]) [data-references-body]");
   wireFolds(courseWorkspace, state.folds);
   courseWorkspace.innerHTML = `
     <div class="workspace-head">
@@ -310,10 +309,15 @@ export function renderCoursesPage() {
     button.addEventListener("click", () => toggleReferences(course, button.dataset.practiceId));
   });
   const openReferences = courseWorkspace.querySelector("[data-references-row]:not([hidden]) [data-references]");
-  if (openReferences) loadReferences(course, openReferences, null, typedReferences);
+  if (openReferences) loadReferences(course, openReferences);
   courseWorkspace.querySelectorAll("[data-references]").forEach((details) => {
     details.addEventListener("click", (event) => referenceAction(event, course, details));
-    details.addEventListener("input", (event) => event.target.closest("[data-ref-row]") && syncPlaceholders(event.target.closest("[data-ref-row]")));
+    details.addEventListener("input", (event) => {
+      const row = event.target.closest("[data-ref-row]");
+      if (!row) return;
+      syncPlaceholders(row);
+      keepReferenceDraft(row);
+    });
     details.addEventListener("change", (event) => event.target.matches("[data-show-reference]") && setShowReference(course, details, event.target.checked));
   });
   courseWorkspace.querySelectorAll("[data-group-open]").forEach((button) => {
@@ -434,6 +438,7 @@ async function importMembers(course, form, confirm) {
     }
   } catch (error) {
     box.textContent = error.message;
+    revealFold(box, state.folds);
   }
 }
 
@@ -553,6 +558,7 @@ async function duplicateCourse(event, course) {
     state.courseDuplicatePending = null;
     if (state.activeCourseId === course.id) {
       state.courseActionStatus = error.message;
+      state.folds[`course:${course.id}:duplicate`] = true;
       renderCoursesPage();
     } else {
       adminStatus.textContent = `No se pudo duplicar "${course.name}": ${error.message}`;
@@ -728,6 +734,7 @@ async function changeCourseStaff(course, action, body, done) {
     await refreshAcademic(done);
   } catch (error) {
     state.courseStaffStatus = error.message;
+    state.folds[`course:${course.id}:staff`] = true;
     renderCoursesPage();
   }
 }
@@ -830,6 +837,7 @@ async function saveCourseGroup(event) {
     renderGroupDirectory();
   } catch (error) {
     state.courseActionStatus = error.message;
+    state.folds[`course:${payload.course_id}:group`] = true;
     renderCoursesPage();
   }
 }
@@ -868,6 +876,7 @@ const rowKey = (row) => {
 };
 
 const busyRows = new Set();
+const referenceDrafts = new Map();
 const busyShow = new Set();
 
 function syncPlaceholders(row) {
@@ -898,7 +907,13 @@ function toggleReferences(course, practiceId) {
   });
 }
 
-async function loadReferences(course, details, skip = null, previous = null) {
+function keepReferenceDraft(row) {
+  const inputs = [...row.querySelectorAll("input")];
+  if (inputs.some((input) => input.value !== input.defaultValue)) referenceDrafts.set(rowKey(row), inputs.map((input) => [input.name, input.value]));
+  else referenceDrafts.delete(rowKey(row));
+}
+
+async function loadReferences(course, details) {
   const body = details.querySelector("[data-references-body]");
   const practiceId = details.dataset.practiceId;
   const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
@@ -917,11 +932,6 @@ async function loadReferences(course, details, skip = null, previous = null) {
     else body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
     return;
   }
-  const typed = new Map(
-    [...(previous ?? body).querySelectorAll("[data-ref-row]")]
-      .filter((row) => row !== skip && [...row.querySelectorAll("input")].some((input) => input.value !== input.defaultValue))
-      .map((row) => [rowKey(row), [...row.querySelectorAll("input")].map((input) => [input.name, input.value])]),
-  );
   const showKey = `${course.id}|${practiceId}`;
   const shown = busyShow.has(showKey) ? body.querySelector("[data-show-reference]")?.checked : null;
   body.innerHTML = referencesMarkup(course, data, definition);
@@ -930,7 +940,7 @@ async function loadReferences(course, details, skip = null, previous = null) {
   if (shown != null) toggle.checked = shown;
   if (busyShow.has(showKey)) toggle.disabled = true;
   body.querySelectorAll("[data-ref-row]").forEach((row) => {
-    for (const [name, value] of typed.get(rowKey(row)) ?? []) {
+    for (const [name, value] of referenceDrafts.get(rowKey(row)) ?? []) {
       const input = row.querySelector(`[name="${name}"]`);
       if (input) input.value = value;
     }
@@ -1030,7 +1040,8 @@ async function referenceAction(event, course, details) {
       });
       showToast("Valor de referencia guardado", "success");
     }
-    await loadReferences(course, details, row);
+    referenceDrafts.delete(key);
+    await loadReferences(course, details);
   } catch (error) {
     showError(error);
   } finally {
