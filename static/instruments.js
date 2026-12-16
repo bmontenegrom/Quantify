@@ -146,7 +146,7 @@ function renderInstrumentDirectory() {
         <td colspan="6"><strong>${escapeHtml(group.base)}</strong> <span class="submission-meta">· ${group.members.length} ${new Set(group.members.map((i) => i.quantity)).size === group.members.length ? "magnitudes" : "variantes"}</span></td>
       </tr>
       ${group.members.map((item) => `
-      <tr class="instrument-sub-row${matches(item) ? " table-match" : ""}">${cells(item, `<span title="${escapeHtml(item.name)}">${escapeHtml(item.name.slice(group.base.length).trim())}</span>`)}</tr>`).join("")}`;
+      <tr class="instrument-sub-row${matches(item) ? " table-match" : ""}">${cells(item, `<span title="${escapeHtml(item.name)}">${escapeHtml(item.name.slice(group.base.length).trim() || item.name)}</span>`)}</tr>`).join("")}`;
   };
   const joined = (group, key) => group.members.map((i) => i[key]).join(" ");
 

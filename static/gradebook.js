@@ -388,9 +388,18 @@ function renderGradeRow(book, categories, summary) {
   `;
 }
 
-function gradeInput(summary, item, score, title = "") {
+function earnedText(normalized, weight) {
+  return `${format(normalized ?? 0)} / ${format(weight)}`;
+}
+
+function gradeTitle(hint, normalized, weight) {
+  return `${hint} · lleva ${earnedText(normalized, weight)}`;
+}
+
+function gradeInput(summary, item, score, hint = "") {
+  const title = hint && gradeTitle(hint, score?.normalized_points, item.weight_points);
   return `<input class="grade-input" type="number" min="0" max="${item.max_points}" step="0.01"
-        value="${score?.raw_points ?? ""}" ${title ? `title="${escapeHtml(title)}" aria-label="${escapeHtml(`${summary.student.display_name}, ${title}`)}"` : ""}
+        value="${score?.raw_points ?? ""}" ${hint ? `data-grade-hint="${escapeHtml(hint)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${summary.student.display_name}, ${title}`)}"` : ""}
         data-component-id="${escapeHtml(item.id)}"
         data-student-id="${escapeHtml(summary.student.id)}" />`;
 }
@@ -418,7 +427,7 @@ function renderGradeField(summary, item) {
       <span>${escapeHtml(item.name)}</span>
       <small>${itemHint(item)}</small>
       ${gradeInput(summary, item, score)}
-      <div class="submission-meta">${format(score?.normalized_points ?? 0)} / ${format(item.weight_points)}</div>
+      <div class="submission-meta">${earnedText(score?.normalized_points, item.weight_points)}</div>
     </label>
   `;
 }
@@ -443,7 +452,8 @@ function refreshGradeTotals(courseId, studentId) {
       if (!score) return;
       input.defaultValue = String(score.raw_points ?? "");
       const meta = input.closest(".grade-field")?.querySelector(".submission-meta");
-      if (meta) meta.textContent = `${format(score.normalized_points)} / ${format(score.weight_points)}`;
+      if (meta) meta.textContent = earnedText(score.normalized_points, score.weight_points);
+      if (input.dataset.gradeHint) input.title = gradeTitle(input.dataset.gradeHint, score.normalized_points, score.weight_points);
     });
   });
   document.querySelectorAll(`[data-student-points="${CSS.escape(studentId)}"]`).forEach((element) => {

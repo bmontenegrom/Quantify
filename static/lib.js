@@ -181,10 +181,16 @@ export function groupBy(items, keyFn) {
 export function groupByBaseName(items, nameOf = (item) => item.name) {
   const groups = [];
   const byBase = new Map();
-  for (const item of items) {
+  const baseOf = (item) => {
     const name = String(nameOf(item) ?? "");
     const base = name.replace(/ \([^()]*\)$/, "");
-    if (!base || base === name) {
+    return { name, base: base && base !== name ? base : null };
+  };
+  const suffixed = new Set(items.map((item) => baseOf(item).base).filter(Boolean));
+  for (const item of items) {
+    const { name, base: stripped } = baseOf(item);
+    const base = stripped ?? (suffixed.has(name) ? name : null);
+    if (!base) {
       groups.push({ base: name, members: [item] });
       continue;
     }

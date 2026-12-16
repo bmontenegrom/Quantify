@@ -141,7 +141,6 @@ export function renderSubmissionList() {
   submissionList.innerHTML = canReview(state.user)
     ? renderTeacherSubmissionGroups()
     : renderStudentSubmissionRows();
-  lastViewedSubmissionId = null;
 
   submissionList.querySelectorAll(".submission-item").forEach((item) => {
     item.addEventListener("click", () => openSubmissionWorkspace(item.dataset.id));
@@ -202,9 +201,13 @@ function renderTeacherSubmissionGroups() {
   const items = searched(filtered);
   if (items.length === 0) return noMatchesHtml();
 
-  const byCourse = groupBy(items, (item) => item.course);
+  const courseByGroup = new Map((state.academic?.courses ?? []).flatMap((c) => c.groups.map((g) => [g.id, c])));
+  const courseOf = (item) => courseByGroup.get(item.group_id);
+  const byCourse = groupBy(items, (item) => courseOf(item)?.id ?? item.course);
   return Object.entries(byCourse)
     .map(([course, courseItems]) => {
+      const known = courseOf(courseItems[0]);
+      const courseLabel = known ? `${known.name} (${known.term})` : courseItems[0].course;
       const byGroup = groupBy(courseItems, (item) => item.group_id ?? item.group_name);
       const groups = Object.entries(byGroup)
         .map(([groupId, groupItems]) => {
@@ -217,7 +220,7 @@ function renderTeacherSubmissionGroups() {
           return submissionFold(groupKey, `<strong>Grupo ${escapeHtml(group)}</strong>`, groupItems, body, "submission-course-group");
         })
         .join("");
-      return submissionFold(`course:${course}`, `<strong>${escapeHtml(course)}</strong>`, courseItems, groups, "submission-group");
+      return submissionFold(`course:${course}`, `<strong>${escapeHtml(courseLabel)}</strong>`, courseItems, groups, "submission-group");
     })
     .join("");
 }

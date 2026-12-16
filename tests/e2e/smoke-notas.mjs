@@ -52,6 +52,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   const total = await card.locator(".grade-total").textContent();
   assert(total.includes("7 / 20") && total.includes("35 %"), `total inesperado: ${total}`);
   assert((await card.locator("[data-category-total]").first().textContent()).includes("35 %"), "el % por categoría");
+  const cellTitle = await card.locator(".grade-input").first().getAttribute("title");
+  assert(cellTitle.endsWith("lleva 7 / 10"), `la celda debía decir cuánto lleva: ${cellTitle}`);
   assert(
     (await page.locator("#teacher-gradebook thead th").filter({ hasText: "Pregunta 1" }).getAttribute("title")) === "sobre 10 · aporta 10",
     "el encabezado del ítem debía decir sobre cuánto es y cuánto aporta",

@@ -13,13 +13,14 @@ const groupOwnFields = (g) => [g.name, g.courseName, g.courseActive ? "" : "Arch
 export function groupMembersHtml(group, screen, query = "") {
   const n = group.members.length;
   if (!n) return `<span class="submission-meta">Sin estudiantes</span>`;
-  const matched = query.split(/\s+/).some((word) => word && tableView(group.members, { query: word, fields: (m) => m.display_name }).total > 0);
-  return foldHtml(state.folds, `${screen}:group:${group.id}:members`, {
+  const words = query.split(/\s+/).filter((word) => word.length >= 2);
+  const matches = group.members.filter((m) => words.some((word) => tableView([m], { query: word, fields: (x) => x.display_name }).total));
+  const fold = foldHtml(state.folds, `${screen}:group:${group.id}:members`, {
     className: "members-fold",
-    force: matched,
     summary: `${n} ${n === 1 ? "integrante" : "integrantes"}`,
     body: `<div class="directory-listing">${group.members.map((member) => `<span class="inline-pill">${escapeHtml(member.display_name)}</span>`).join("")}</div>`,
   });
+  return matches.length ? `${fold}<div class="submission-meta">coincide: ${matches.map((m) => escapeHtml(m.display_name)).join(", ")}</div>` : fold;
 }
 
 export function renderGroupDirectory() {

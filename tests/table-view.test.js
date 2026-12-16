@@ -84,11 +84,11 @@ test("un grupo no coincide si las palabras están repartidas entre miembros dist
   assert.equal(view.total, 0);
 });
 
-test("un instrumento llamado igual que el nombre base queda en su propia fila", () => {
-  const groups = groupByBaseName([{ name: "Balanza" }, { name: "Balanza (precisión)" }, { name: "Balanza (carga)" }]);
+test("un instrumento llamado igual que el nombre base se suma al grupo de sus variantes", () => {
+  const groups = groupByBaseName([{ name: "Balanza" }, { name: "Regla" }, { name: "Balanza (precisión)" }, { name: "Balanza (carga)" }]);
   assert.deepEqual(groups.map((g) => [g.base, g.members.map((m) => m.name)]), [
-    ["Balanza", ["Balanza"]],
-    ["Balanza", ["Balanza (precisión)", "Balanza (carga)"]],
+    ["Balanza", ["Balanza", "Balanza (precisión)", "Balanza (carga)"]],
+    ["Regla", ["Regla"]],
   ]);
 });
 
