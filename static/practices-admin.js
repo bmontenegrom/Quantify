@@ -769,7 +769,10 @@ function goToGuideStep(practiceId, step) {
 
 function openStepPanels(step) {
   for (const block of practiceWorkspace.querySelectorAll(`[data-guide-step="${step}"]`)) {
-    if (block.matches("details[data-fold]")) block.open = true;
+    if (block.matches("details[data-fold]")) {
+      block.open = true;
+      state.folds[block.dataset.fold] = true;
+    }
     else if (block.matches("details")) {
       block.open = true;
       continue;
@@ -1153,8 +1156,6 @@ function paintPracticeFiles(practiceId, files) {
   box.innerHTML = practiceFilesHtml(files, { canDelete: true }) || `<p class="submission-meta">Todavía no hay guías.</p>`;
   const badge = practiceWorkspace.querySelector(`[data-fold="${foldKey("files")}"] .count-badge`);
   if (badge) badge.textContent = files.length;
-  const fold = badge?.closest("details[data-fold]");
-  if (fold && files.length && state.folds[fold.dataset.fold] === undefined) fold.open = true;
   box.querySelectorAll("[data-file-delete]").forEach((btn) => {
     btn.addEventListener("click", () => deletePracticeFile(practiceId, btn.dataset.fileDelete));
   });
@@ -1232,7 +1233,7 @@ async function renderProblems(practiceId) {
   const request = ++problemsRequest;
   try {
     const problems = await fetchJson(`/api/practices/${practiceId}/problems`);
-    if (request !== problemsRequest) return;
+    if (request !== problemsRequest || state.activePracticeId !== practiceId || practiceWorkspace.dataset.practiceId !== practiceId) return;
     const blocking = problems.filter((p) => !p.warning);
     const fresh = unseenProblems(state.seenProblems, practiceId, blocking);
     lastProblems = { practiceId, problems };
@@ -1533,13 +1534,11 @@ function foldKey(id) {
 function sectionFold({ id, step, title, count, summary = "", open, body }) {
   const problems = lastProblems?.practiceId === state.activePracticeId ? lastProblems.problems : [];
   const flagged = problems.some((p) => !p.warning && problemFoldId(p.kind) === id);
-  const guide = state.practiceGuide?.practiceId === state.activePracticeId ? state.practiceGuide.step : null;
   const badge = count === undefined ? "" : ` <span class="count-badge">${count}</span>`;
   return foldHtml(state.folds, foldKey(id), {
     className: "panel workspace-panel admin-section",
     attrs: `data-guide-step="${step}"`,
     open: (open ?? count > 0) || flagged,
-    force: guide === step,
     summary: `<h3 class="admin-section-title">${title}${badge}${summary ? ` <span class="fold-summary">${summary}</span>` : ""}</h3>`,
     body,
   });
@@ -2317,9 +2316,10 @@ async function setItemSection(list, id, sectionId, practiceId) {
 
 function moveButtonsHtml(list, id, index, total) {
   const attrs = `data-move="${list}" data-id="${escapeHtml(id)}"`;
+  const busy = moving.has(state.activePracticeId);
   return `
-    <button type="button" ${attrs} data-dir="up" title="Subir" ${index === 0 ? "disabled" : ""}>▲</button>
-    <button type="button" ${attrs} data-dir="down" title="Bajar" ${index === total - 1 ? "disabled" : ""}>▼</button>`;
+    <button type="button" ${attrs} data-dir="up" title="Subir" ${busy || index === 0 ? "disabled" : ""}>▲</button>
+    <button type="button" ${attrs} data-dir="down" title="Bajar" ${busy || index === total - 1 ? "disabled" : ""}>▼</button>`;
 }
 
 const moving = new Set();
@@ -2341,6 +2341,7 @@ async function movePracticeItem(list, id, practiceId, dir) {
       } catch (error) {
         failed ??= error;
       }
+      moving.delete(practiceId);
       if (failed) throw failed;
     }, null);
   } finally {
