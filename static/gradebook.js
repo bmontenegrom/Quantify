@@ -93,7 +93,7 @@ function categoryFields(category) {
   return `
     <label>Tipo <select name="kind" required>${kindOptions(category?.kind)}</select></label>
     <label>Nombre <input name="name" required value="${escapeHtml(category?.name ?? "")}" placeholder="Preguntas" /></label>
-    <label class="equal-only">Total <input name="total_points" type="number" min="0.01" step="any" value="${category ? Number(category.total_points.toFixed(9)) : ""}" placeholder="30" ${category?.equal_items ? "" : "disabled"} /></label>
+    <label class="equal-only">Total <input name="total_points" type="number" min="0.01" step="any" value="${category ? Number(category.total_points.toFixed(9)) : ""}" data-exact="${category?.total_points ?? ""}" placeholder="30" ${category?.equal_items ? "" : "disabled"} /></label>
     <label><input name="equal_items" type="checkbox" ${category?.equal_items ? "checked" : ""} data-equal-toggle /> Ítems iguales</label>
   `;
 }
@@ -104,7 +104,7 @@ function itemFields(category, item) {
     <label>Sobre <input name="max_points" type="number" required min="0.01" step="any" value="${item?.max_points ?? ""}" placeholder="10" /></label>
     ${category.equal_items
       ? `<p class="submission-meta">Aporta ${format(item ? item.weight_points : category.total_points / (category.items.length + 1))}</p>`
-      : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item ? Number(item.weight_points.toFixed(9)) : ""}" placeholder="5" /></label>`}
+      : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item ? Number(item.weight_points.toFixed(9)) : ""}" data-exact="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
   `;
 }
 
@@ -151,6 +151,10 @@ function edited(field) {
   if (field.type === "checkbox") return field.checked !== field.defaultChecked;
   if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
   return field.value !== field.defaultValue;
+}
+
+export function schemaNumber(field) {
+  return Number(field.dataset.exact && !edited(field) ? field.dataset.exact : field.value);
 }
 
 function schemaDrafts(submitted) {
@@ -211,7 +215,7 @@ function renderSchema(book, submitted) {
       kind: data.get("kind"),
       name: data.get("name"),
       equal_items: equal,
-      total_points: equal && data.get("total_points") !== "" ? Number(data.get("total_points")) : null,
+      total_points: equal && data.get("total_points") !== "" ? schemaNumber(form.elements.total_points) : null,
     };
   };
   const itemPayload = (form) => {
@@ -219,7 +223,7 @@ function renderSchema(book, submitted) {
     return {
       name: data.get("name"),
       max_points: Number(data.get("max_points")),
-      weight_points: data.has("weight_points") ? Number(data.get("weight_points")) : null,
+      weight_points: data.has("weight_points") ? schemaNumber(form.elements.weight_points) : null,
     };
   };
   const onSubmit = (selector, action, message) => {
@@ -362,6 +366,7 @@ function renderGradeField(summary, item) {
 
 export async function saveGradeInput(input) {
   if (input.validity.badInput) {
+    input.value = input.defaultValue;
     input.setCustomValidity("La nota no es un número válido: no se guardó.");
     input.reportValidity();
     input.addEventListener("input", () => input.setCustomValidity(""), { once: true });

@@ -80,6 +80,15 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   await page.waitForSelector('.toast:has-text("Nota guardada")');
   await gradesLoaded(page, () => page.click('.tab[data-view="gradebook"]:visible'));
 
+  step("docente: una nota mal escrita no se guarda y la celda vuelve a lo guardado");
+  const cell = card.locator(".grade-input").first();
+  await cell.click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("1e");
+  await cell.blur();
+  await page.waitForFunction(() => document.querySelector(".student-grade-card .grade-input")?.validationMessage.includes("no se guardó"));
+  assert((await cell.inputValue()) === "5", `la celda debía volver a 5: ${await cell.inputValue()}`);
+
   step("docente: renombra una categoría de aportes propios sin ítems");
   await page.fill('#grade-category-form input[name="name"]', "Informes");
   await page.selectOption('#grade-category-form select[name="kind"]', "informe");
@@ -89,6 +98,22 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   await informes.locator('input[name="name"]').fill("Informes de laboratorio");
   await informes.locator('button[type="submit"]').click();
   await statusIs(page, "Categoría guardada");
+
+  step("docente: renombrar un ítem no redondea su aporte guardado");
+  const newReport = page.locator('[data-item-create][data-category-id]').nth(1);
+  await newReport.locator('input[name="name"]').fill("Informe 1");
+  await newReport.locator('input[name="max_points"]').fill("10");
+  await newReport.locator('input[name="weight_points"]').fill("0.014999999999");
+  await newReport.locator('button[type="submit"]').click();
+  await statusIs(page, "Ítem creado");
+  const informe = page.locator("[data-item-edit]").filter({ has: page.locator('input[value="Informe 1"]') });
+  await informe.locator('input[name="name"]').fill("Informe uno");
+  const [put] = await Promise.all([
+    page.waitForRequest((r) => r.method() === "PUT" && r.url().includes("/api/grades/components/")),
+    informe.locator('button[type="submit"]').click(),
+  ]);
+  assert(put.postDataJSON().weight_points === 0.014999999999, `el aporte se redondeó: ${put.postData()}`);
+  await statusIs(page, "Ítem guardado");
   await page.locator('[data-category-delete]').nth(1).click();
   await statusIs(page, "Categoría borrada");
 
