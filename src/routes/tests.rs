@@ -8133,32 +8133,54 @@ async fn practice_files_need_a_file_name_and_an_existing_practice() {
 }
 
 #[tokio::test]
-async fn a_tiny_category_total_is_not_rounded_to_zero() {
+async fn grade_points_below_a_hundredth_are_rejected() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
     let (course_id, _) = app.course_with_student(&teacher).await;
+    let (status, answer) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "otro", "name": "Mínima", "equal_items": true, "total_points": 0.009 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "con items iguales el total tiene que ser al menos 0,01"
+    );
     let (_, category) = app
         .post(
             "/grades/categories",
             &teacher,
-            json!({ "course_id": course_id, "kind": "otro", "name": "Mínima", "equal_items": true, "total_points": 1e-10 }),
+            json!({ "course_id": course_id, "kind": "otro", "name": "Mínima", "equal_items": false }),
         )
         .await;
+    let item = |max: f64, weight: f64| json!({ "category_id": category["id"], "name": "Única", "max_points": max, "weight_points": weight });
+    for (body, message) in [
+        (
+            item(0.009, 1.0),
+            "el item necesita nombre y una escala de al menos 0,01",
+        ),
+        (
+            item(10.0, 0.009),
+            "el aporte del item tiene que ser al menos 0,01",
+        ),
+    ] {
+        let (status, answer) = app.post("/grades/components", &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(answer["error"], message);
+    }
+    let (status, created) = app
+        .post("/grades/components", &teacher, item(0.01, 0.01))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
     let (status, _) = app
-        .post(
-            "/grades/components",
+        .put(
+            &format!("/grades/components/{}", created["id"].as_str().unwrap()),
             &teacher,
-            json!({ "category_id": category["id"], "name": "Única", "max_points": 10.0 }),
+            json!({ "name": "Única", "max_points": 10.0, "weight_points": 0.001 }),
         )
         .await;
-    assert_eq!(status, StatusCode::OK);
-    let book = app.gradebook(&teacher, &course_id).await;
-    assert_eq!(
-        book["categories"][0]["items"][0]["weight_points"], 1e-10,
-        "{book}"
-    );
-    let summary = &book["students"][0];
-    assert_eq!(summary["totals_by_category"][0]["possible"], 1e-10);
-    assert_eq!(summary["totals_by_category"][0]["pct"], 0.0);
-    assert_eq!(summary["total_possible"], 1e-10);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

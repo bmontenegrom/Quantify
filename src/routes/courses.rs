@@ -204,18 +204,30 @@ fn check_grade_category(fields: &db::GradeCategoryFields) -> Result<(), AppError
             "la categoria necesita nombre y un tipo valido",
         ));
     }
-    if fields.equal_items && fields.total_points.is_none_or(|total| total <= 0.0) {
+    if fields.equal_items
+        && fields
+            .total_points
+            .is_none_or(|total| total < db::MIN_GRADE_POINTS)
+    {
         return Err(AppError::bad_request(
-            "con items iguales el total tiene que ser mayor que cero",
+            "con items iguales el total tiene que ser al menos 0,01",
         ));
     }
     Ok(())
 }
 
 fn check_grade_component(fields: &db::GradeComponentFields) -> Result<(), AppError> {
-    if fields.name.trim().is_empty() || fields.max_points <= 0.0 {
+    if fields.name.trim().is_empty() || fields.max_points < db::MIN_GRADE_POINTS {
         return Err(AppError::bad_request(
-            "el item necesita nombre y una escala mayor que cero",
+            "el item necesita nombre y una escala de al menos 0,01",
+        ));
+    }
+    if fields
+        .weight_points
+        .is_some_and(|weight| weight < db::MIN_GRADE_POINTS)
+    {
+        return Err(AppError::bad_request(
+            "el aporte del item tiene que ser al menos 0,01",
         ));
     }
     Ok(())

@@ -118,6 +118,8 @@ fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f
     Option::deserialize(deserializer)
 }
 
+pub const MIN_GRADE_POINTS: f64 = 0.01;
+
 pub const GRADE_KINDS: [&str; 6] = [
     "pregunta", "informe", "parcial", "examen", "concepto", "otro",
 ];
@@ -258,8 +260,8 @@ async fn require_weight(
         .bind(category_id)
         .fetch_one(conn)
         .await?;
-    if !equal && weight_points.is_none_or(|w| w <= 0.0) {
-        anyhow::bail!("el aporte del item tiene que ser mayor que cero");
+    if !equal && weight_points.is_none_or(|w| w < MIN_GRADE_POINTS) {
+        anyhow::bail!("el aporte del item tiene que ser al menos 0,01");
     }
     Ok(())
 }
