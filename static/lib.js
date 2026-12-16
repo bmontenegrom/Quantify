@@ -953,7 +953,7 @@ function queryMatcher(query, fields) {
 export function tableCount(items, { query = "", fields = () => [], members = (item) => [item] } = {}) {
   const all = items.reduce((n, item) => n + members(item).length, 0);
   const matches = queryMatcher(query, fields);
-  const shown = matches ? items.reduce((n, item) => n + members(item).filter(matches).length, 0) : all;
+  const shown = matches ? items.filter((item) => members(item).some(matches)).reduce((n, item) => n + members(item).length, 0) : all;
   return { shown, all };
 }
 

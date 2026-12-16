@@ -92,11 +92,11 @@ test("un instrumento llamado igual que el nombre base queda en su propia fila", 
   ]);
 });
 
-test("tableCount ignora el orden de la tabla y cuenta solo los miembros que coinciden", () => {
+test("tableCount ignora el orden de la tabla y cuenta las filas de los grupos que coinciden", () => {
   const groups = groupByBaseName([{ name: "Tester (corriente)" }, { name: "Tester (tension)" }, { name: "Regla" }]);
   const t = { query: "", sortKey: "Nombre", sortDir: "desc", page: 1 };
   const opts = { fields: (m) => m.name, members: (g) => g.members };
   assert.deepEqual(tableCount(groups, { ...t, ...opts }), { shown: 3, all: 3 });
-  assert.deepEqual(tableCount(groups, { ...t, ...opts, query: "tension" }), { shown: 1, all: 3 });
+  assert.deepEqual(tableCount(groups, { ...t, ...opts, query: "tension" }), { shown: 2, all: 3 });
   assert.deepEqual(tableCount(people, { ...t, query: "fisica", fields: (p) => p.name }), { shown: 1, all: people.length });
 });

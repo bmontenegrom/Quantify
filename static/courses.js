@@ -266,7 +266,7 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("submit", (event) => duplicateCourse(event, course));
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
   courseWorkspace.querySelector(`[data-fold="course:${CSS.escape(course.id)}:group"]`)?.addEventListener("toggle", (event) => {
-    if (!event.currentTarget.open) clearGroupError();
+    if (!event.currentTarget.open) clearGroupStatus();
   });
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
   courseWorkspace.querySelector("#course-import-report")?.addEventListener("click", async (event) => {
@@ -535,7 +535,12 @@ function canDuplicate(course) {
 }
 
 function closeDuplicateForm(panel, course) {
-  if (panel.open || state.courseDuplicatePending === course.id) return;
+  if (panel.open) return;
+  if (state.courseDuplicatePending === course.id) {
+    panel.open = true;
+    state.folds[panel.dataset.fold] = true;
+    return;
+  }
   if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate = null;
   const form = panel.querySelector("#course-duplicate-form");
   form.elements.name.value = `${course.name} (copia)`;
@@ -606,11 +611,11 @@ async function toggleCourseArchived(course) {
   }
 }
 
-let groupError = null;
+let groupStatus = null;
 
-function clearGroupError() {
-  groupError = null;
-  courseWorkspace?.querySelector("[data-group-error]")?.remove();
+function clearGroupStatus() {
+  groupStatus = null;
+  courseWorkspace?.querySelector("[data-group-status]")?.remove();
 }
 
 for (const type of ["click", "submit"]) {
@@ -618,7 +623,7 @@ for (const type of ["click", "submit"]) {
     type,
     (event) => {
       const action = type === "submit" ? event.target : event.target.closest?.("button");
-      if (action && !action.closest('#course-group-form, [data-fold$=":group"]')) clearGroupError();
+      if (action && !action.closest('#course-group-form, [data-fold$=":group"]')) clearGroupStatus();
     },
     true,
   );
@@ -645,7 +650,7 @@ function renderCourseGroupForm(course) {
       </label>
       <div class="detail-actions">
         <button type="submit">Crear grupo</button>
-        ${groupError?.courseId === course.id ? `<span class="submission-meta" data-group-error>${escapeHtml(groupError.message)}</span>` : ""}
+        ${groupStatus?.courseId === course.id ? `<span class="submission-meta" data-group-status>${escapeHtml(groupStatus.message)}</span>` : ""}
       </div>
     </form>
   `;
@@ -800,7 +805,7 @@ function renderCourseGroupsTable(course) {
 
 export function openCourseWorkspace(courseId) {
   if (!canLeaveBoard(null)) return;
-  groupError = null;
+  groupStatus = null;
   state.activeCourseId = courseId;
   state.courseActionStatus = "";
   if (state.courseDuplicate?.courseId !== courseId) state.courseDuplicate = null;
@@ -811,7 +816,7 @@ export function openCourseWorkspace(courseId) {
 }
 
 export function closeCourseWorkspace() {
-  groupError = null;
+  groupStatus = null;
   state.activeCourseId = null;
   state.courseActionStatus = "";
   state.courseStaffStatus = "";
@@ -842,7 +847,7 @@ async function saveCourseEdit(event) {
 
 async function saveCourseGroup(event) {
   event.preventDefault();
-  clearGroupError();
+  clearGroupStatus();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   try {
     state.courseActionStatus = "";
@@ -852,19 +857,19 @@ async function saveCourseGroup(event) {
       subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
     });
-    state.courseActionStatus = "Grupo creado";
+    groupStatus = { courseId: payload.course_id, message: "Grupo creado" };
     try {
       await refreshAcademic("Grupo creado");
     } catch (error) {
-      state.courseActionStatus = `Grupo creado, pero no se pudo actualizar la lista: ${error.message}`;
-      adminStatus.textContent = state.courseActionStatus;
+      groupStatus = { courseId: payload.course_id, message: `Grupo creado, pero no se pudo actualizar la lista: ${error.message}` };
+      adminStatus.textContent = groupStatus.message;
       renderCoursesPage();
       return;
     }
     resetTableSearch(state.tables, "groups", created.id, query);
     renderGroupDirectory();
   } catch (error) {
-    groupError = { courseId: payload.course_id, message: error.message };
+    groupStatus = { courseId: payload.course_id, message: error.message };
     state.folds[`course:${payload.course_id}:group`] = true;
     renderCoursesPage();
   }

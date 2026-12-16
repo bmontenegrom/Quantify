@@ -11,7 +11,7 @@ import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 export function groupMembersHtml(group, screen, query = "") {
   const n = group.members.length;
   if (!n) return `<span class="submission-meta">Sin estudiantes</span>`;
-  const matched = query.split(/\s+/).filter(Boolean).some((word) => tableView(group.members, { query: word, fields: (m) => m.display_name }).total > 0);
+  const matched = query.trim() !== "" && tableView(group.members, { query, fields: (m) => m.display_name }).total > 0;
   return foldHtml(state.folds, `${screen}:group:${group.id}:members`, {
     className: "members-fold",
     force: matched,
