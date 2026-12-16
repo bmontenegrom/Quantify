@@ -117,6 +117,19 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   await page.locator('[data-category-delete]').nth(1).click();
   await statusIs(page, "Categoría borrada");
 
+  step("docente: borrar con notas que no vio se rechaza y recarga");
+  const secondItem = await page.locator("[data-item-edit]").nth(1).getAttribute("data-item-edit");
+  await page.evaluate(
+    async ([component_id, student_id]) => {
+      const { postJson } = await import("/api.js");
+      await postJson("/api/grades/scores", { component_id, student_id, raw_points: 3 });
+    },
+    [secondItem, studentId],
+  );
+  await page.click("[data-category-delete]");
+  await page.waitForFunction(() => document.querySelector("#grade-status")?.textContent.startsWith("Hay 2 notas cargadas"));
+  assert(await page.locator("[data-category-edit]").count(), "la categoría no debía borrarse");
+
   step("docente: borra un ítem y la categoría");
   await page.click("[data-item-delete]");
   await statusIs(page, "Ítem borrado");

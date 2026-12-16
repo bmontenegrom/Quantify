@@ -278,14 +278,6 @@ pub async fn update_grade_category(
         anyhow::bail!(SHARE_TOO_SMALL);
     }
     if old.equal_items && !fields.equal_items {
-        if old
-            .items
-            .first()
-            .and_then(|item| item.weight_points)
-            .is_some_and(|weight| !reaches_min_points(weight))
-        {
-            anyhow::bail!("al separar los items cada uno aportaria menos de 0,01");
-        }
         sqlx::query(
             "UPDATE grade_components SET weight_points = ?2 / \
              (SELECT COUNT(*) FROM grade_components WHERE category_id = ?1) WHERE category_id = ?1",
@@ -310,12 +302,57 @@ pub async fn update_grade_category(
     Ok(category)
 }
 
-pub async fn delete_grade_category(pool: &SqlitePool, id: &str) -> anyhow::Result<bool> {
-    let done = sqlx::query("DELETE FROM grade_categories WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
-        .await?;
+async fn delete_if_scores_seen(
+    pool: &SqlitePool,
+    table: &str,
+    scores_sql: &str,
+    id: &str,
+    expected_scores: i64,
+    place: &str,
+) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let scores: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM grade_scores gs \
+         JOIN grade_components gc ON gc.id = gs.component_id \
+         WHERE {scores_sql} = ?1 AND gs.raw_points IS NOT NULL"
+    )))
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if scores > expected_scores {
+        anyhow::bail!(
+            "Hay {scores} {} en {place}; recargá y confirmá de nuevo.",
+            if scores == 1 {
+                "nota cargada"
+            } else {
+                "notas cargadas"
+            }
+        );
+    }
+    let done = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {table} WHERE id = ?1"
+    )))
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(done.rows_affected() > 0)
+}
+
+pub async fn delete_grade_category(
+    pool: &SqlitePool,
+    id: &str,
+    expected_scores: i64,
+) -> anyhow::Result<bool> {
+    delete_if_scores_seen(
+        pool,
+        "grade_categories",
+        "gc.category_id",
+        id,
+        expected_scores,
+        "la categoría",
+    )
+    .await
 }
 
 async fn require_weight(
@@ -325,7 +362,9 @@ async fn require_weight(
     new_items: f64,
 ) -> anyhow::Result<()> {
     let found: Option<(bool, Option<f64>, i64)> = sqlx::query_as(
-        "SELECT equal_items, total_points,          (SELECT COUNT(*) FROM grade_components WHERE category_id = ?1)          FROM grade_categories WHERE id = ?1",
+        "SELECT equal_items, total_points, \
+         (SELECT COUNT(*) FROM grade_components WHERE category_id = ?1) \
+         FROM grade_categories WHERE id = ?1",
     )
     .bind(category_id)
     .fetch_optional(conn)
@@ -411,12 +450,20 @@ pub async fn update_grade_component(
     Ok(component)
 }
 
-pub async fn delete_grade_component(pool: &SqlitePool, id: &str) -> anyhow::Result<bool> {
-    let done = sqlx::query("DELETE FROM grade_components WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
-        .await?;
-    Ok(done.rows_affected() > 0)
+pub async fn delete_grade_component(
+    pool: &SqlitePool,
+    id: &str,
+    expected_scores: i64,
+) -> anyhow::Result<bool> {
+    delete_if_scores_seen(
+        pool,
+        "grade_components",
+        "gc.id",
+        id,
+        expected_scores,
+        "el ítem",
+    )
+    .await
 }
 
 pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> anyhow::Result<()> {

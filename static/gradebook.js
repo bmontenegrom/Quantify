@@ -242,17 +242,29 @@ function renderSchema(book, submitted) {
   gradeSchema.querySelectorAll("[data-category-delete]").forEach((button) => {
     button.addEventListener("click", () => {
       const category = book.categories.find((item) => item.id === button.dataset.categoryDelete);
-      if (!confirmDelete(`la categoría "${category.name}" y sus ítems`, scoreCount(currentBook(book), category.items.map((item) => item.id)))) return;
-      schemaAction(() => deleteJson(`/api/grades/categories/${encodeURIComponent(category.id)}`), "Categoría borrada");
+      const notes = scoreCount(currentBook(book), category.items.map((item) => item.id));
+      deleteSchema(`/api/grades/categories/${encodeURIComponent(category.id)}`, `la categoría "${category.name}" y sus ítems`, notes, "Categoría borrada");
     });
   });
   gradeSchema.querySelectorAll("[data-item-delete]").forEach((button) => {
     button.addEventListener("click", () => {
       const item = gradeItems(book).find((entry) => entry.id === button.dataset.itemDelete);
-      if (!confirmDelete(`el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]))) return;
-      schemaAction(() => deleteJson(`/api/grades/components/${encodeURIComponent(item.id)}`), "Ítem borrado");
+      deleteSchema(`/api/grades/components/${encodeURIComponent(item.id)}`, `el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]), "Ítem borrado");
     });
   });
+}
+
+function deleteSchema(url, what, notes, message) {
+  if (!confirmDelete(what, notes)) return;
+  schemaAction(async () => {
+    try {
+      await deleteJson(`${url}?expected_scores=${notes}`);
+    } catch (error) {
+      await loadGrades();
+      renderGradebookAdmin();
+      throw error;
+    }
+  }, message);
 }
 
 function confirmDelete(what, notes) {

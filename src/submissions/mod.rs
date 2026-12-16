@@ -1977,6 +1977,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_grade_schema_refuses_scores_the_teacher_did_not_see() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let category = grade_category(&pool, false).await;
+        let item = grade_item(&pool, &category.id, Some(5.0)).await;
+        let other = grade_item(&pool, &category.id, Some(5.0)).await;
+        let scores = |pool: SqlitePool| async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM grade_scores")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        for component in [&item, &other] {
+            upsert_grade_score(
+                &pool,
+                UpsertGradeScore {
+                    component_id: component.id.clone(),
+                    student_id: student.id.clone(),
+                    raw_points: Some(7.0),
+                    comment: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        let err = delete_grade_component(&pool, &item.id, 0)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Hay 1 nota cargada en el ítem; recargá y confirmá de nuevo."
+        );
+        let err = delete_grade_category(&pool, &category.id, 1)
+            .await
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .starts_with("Hay 2 notas cargadas en la categoría"));
+        assert_eq!(scores(pool.clone()).await, 2);
+
+        assert!(delete_grade_component(&pool, &item.id, 1).await.unwrap());
+        assert_eq!(scores(pool.clone()).await, 1);
+        assert!(delete_grade_category(&pool, &category.id, 1).await.unwrap());
+        assert_eq!(scores(pool.clone()).await, 0);
+    }
+
+    #[tokio::test]
     async fn an_archived_course_rejects_a_csv_submission_at_write_time() {
         let (pool, dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;

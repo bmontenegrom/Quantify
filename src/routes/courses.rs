@@ -275,13 +275,22 @@ pub(super) async fn update_grade_category(
     Ok(Json(found(category, "la categoria no existe")?))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct DeleteGradesQuery {
+    #[serde(default)]
+    expected_scores: i64,
+}
+
 pub(super) async fn delete_grade_category(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<DeleteGradesQuery>,
 ) -> Result<Json<Health>, AppError> {
     manage_grade_category(&state, &headers, &id).await?;
-    db::delete_grade_category(&state.pool, &id).await?;
+    db::delete_grade_category(&state.pool, &id, query.expected_scores)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -317,9 +326,12 @@ pub(super) async fn delete_grade_component(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<DeleteGradesQuery>,
 ) -> Result<Json<Health>, AppError> {
     manage_grade_component(&state, &headers, &id).await?;
-    db::delete_grade_component(&state.pool, &id).await?;
+    db::delete_grade_component(&state.pool, &id, query.expected_scores)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     Ok(Json(Health { status: "ok" }))
 }
 

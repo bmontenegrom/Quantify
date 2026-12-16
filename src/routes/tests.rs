@@ -1165,13 +1165,27 @@ async fn the_grade_scheme_validates_and_cascades() {
             .await
             .unwrap()
     };
-    let (status, _) = app
+    let (status, refused) = app
         .delete(&format!("/grades/components/{}", items[0]), &teacher)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(refused["error"]
+        .as_str()
+        .unwrap()
+        .contains("recargá y confirmá de nuevo"));
+    assert_eq!(count("SELECT COUNT(*) FROM grade_scores").await, 2);
+    let (status, _) = app
+        .delete(
+            &format!("/grades/components/{}?expected_scores=1", items[0]),
+            &teacher,
+        )
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(count("SELECT COUNT(*) FROM grade_components").await, 1);
     assert_eq!(count("SELECT COUNT(*) FROM grade_scores").await, 1);
-    let (status, _) = app.delete(&category_uri, &teacher).await;
+    let (status, _) = app
+        .delete(&format!("{category_uri}?expected_scores=1"), &teacher)
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(count("SELECT COUNT(*) FROM grade_categories").await, 0);
     assert_eq!(count("SELECT COUNT(*) FROM grade_components").await, 0);
