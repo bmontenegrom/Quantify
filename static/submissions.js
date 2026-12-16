@@ -37,8 +37,8 @@ export function renderSubmissionsPage() {
 function wireSubmissionSearch(teacher) {
   const input = searchEl();
   if (!input) return;
-  input.placeholder = teacher ? "Buscar alumno, grupo o práctica…" : "Buscar práctica…";
-  input.setAttribute("aria-label", teacher ? "Buscar entregas por alumno, grupo o práctica" : "Buscar entregas por práctica");
+  input.placeholder = teacher ? "Buscar alumno, práctica, curso o grupo…" : "Buscar práctica, curso o grupo…";
+  input.setAttribute("aria-label", teacher ? "Buscar entregas por alumno, práctica, curso, grupo o subgrupo" : "Buscar entregas por práctica, curso, grupo o subgrupo");
   if (input.dataset.wired) return;
   input.dataset.wired = "1";
   input.value = state.submissionFilters.query;

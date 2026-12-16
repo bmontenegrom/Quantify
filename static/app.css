@@ -2093,6 +2093,11 @@ button.back-link {
 
 #submission-search {
   flex: 0 1 260px;
+  min-width: 0;
+}
+
+.list-head {
+  flex-wrap: wrap;
 }
 
 .submission-filters.hidden {

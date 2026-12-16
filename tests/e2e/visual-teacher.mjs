@@ -22,6 +22,11 @@ async function layoutProblems(page) {
         problems.push(`el panel "${title}" se sale de su contenedor (${Math.round(box.right - parent.right)}px)`);
       }
     }
+    for (const head of document.querySelectorAll("main .list-head")) {
+      if (visible(head) && head.scrollWidth > head.clientWidth + 1) {
+        problems.push(`el encabezado "${head.querySelector("h3")?.textContent?.trim()}" se desborda (${head.scrollWidth} > ${head.clientWidth})`);
+      }
+    }
     for (const box of document.querySelectorAll('main input[type="checkbox"], main input[type="radio"]')) {
       if (!visible(box)) continue;
       const { width, height } = box.getBoundingClientRect();
@@ -34,8 +39,8 @@ async function layoutProblems(page) {
   });
 }
 
-async function check(page, name, found) {
-  for (const width of WIDTHS) {
+async function check(page, name, found, widths = WIDTHS) {
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 900 });
     await page.waitForTimeout(150);
     await page.screenshot({ path: join(ARTIFACTS, `teacher-${name}-${width}.png`), fullPage: true });
@@ -46,6 +51,7 @@ async function check(page, name, found) {
       await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
     }
   }
+  await page.setViewportSize({ width: WIDTHS[0], height: 900 });
 }
 
 await withE2E({ port: PORT, dbName: "quantify-visual-teacher.db" }, async ({ login }) => {
@@ -96,7 +102,7 @@ await withE2E({ port: PORT, dbName: "quantify-visual-teacher.db" }, async ({ log
     step(`docente: vista ${view}`);
     await page.click(`.tab[data-view="${view}"]:visible`);
     await page.waitForTimeout(300);
-    await check(page, view, found);
+    await check(page, view, found, view === "submissions" ? [...WIDTHS, 375] : WIDTHS);
   }
 
   step("docente: detalle de una entrega (corrección)");

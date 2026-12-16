@@ -412,7 +412,7 @@ más adelante). Cada usuario puede cambiar su propia contraseña desde la pesta�
 Las tablas de **Usuarios**, **Estudiantes**, **Grupos**, **Instrumentos** y el catálogo de
 **Prácticas** tienen buscador (sin distinguir mayúsculas ni tildes: «fisica» encuentra «Física»),
 orden al tocar el encabezado de una columna y páginas de 25 filas. En **Entregas** el buscador filtra
-por alumno o práctica y se combina con los filtros de grupo y subgrupo.
+por alumno, práctica, curso, grupo o subgrupo y se combina con los filtros de grupo y subgrupo.
 
 ## Instrumentos
 
