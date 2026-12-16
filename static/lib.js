@@ -178,6 +178,17 @@ export function groupBy(items, keyFn) {
   }, {});
 }
 
+export function groupByBaseName(items, nameOf = (item) => item.name) {
+  const groups = new Map();
+  for (const item of items) {
+    const name = String(nameOf(item) ?? "");
+    const base = name.replace(/ \([^()]*\)$/, "") || name;
+    if (!groups.has(base)) groups.set(base, { base, members: [] });
+    groups.get(base).members.push(item);
+  }
+  return [...groups.values()];
+}
+
 export function renderGroupType(value) {
   return value === "recuperacion" ? "Recuperacion" : "Regular";
 }
@@ -1070,15 +1081,19 @@ export function mountTable(box, tables, key, items, options) {
     if (t.showId != null) {
       const idOf = options.id ?? ((item) => item.id);
       const all = tableView(items, { ...t, fields, sortKey, page: 1, pageSize: items.length }).items;
-      const index = all.findIndex((item) => idOf(item) === t.showId);
+      const index = all.findIndex((item) => [idOf(item)].flat().includes(t.showId));
       if (index >= 0) t.page = Math.floor(index / TABLE_PAGE_SIZE) + 1;
       t.showId = null;
     }
     const view = tableView(items, { ...t, fields, sortKey });
     t.page = view.page;
-    t.bar.querySelector("[data-table-count]").textContent = view.total === items.length
-      ? `${items.length} ${items.length === 1 ? one : many}`
-      : `${view.total} de ${items.length} ${many}`;
+    const size = options.size ?? (() => 1);
+    const count = (list) => list.reduce((n, item) => n + size(item), 0);
+    const all = count(items);
+    const shown = view.total === items.length ? all : count(tableView(items, { ...t, fields, page: 1, pageSize: items.length }).items);
+    t.bar.querySelector("[data-table-count]").textContent = shown === all
+      ? `${all} ${all === 1 ? one : many}`
+      : `${shown} de ${all} ${many}`;
     const pager = t.bar.querySelector("[data-table-pager]");
     pager.innerHTML = pagerHtml(view, many);
     body.innerHTML = tableBodyHtml(t, view, options);

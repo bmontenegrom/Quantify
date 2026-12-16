@@ -875,7 +875,7 @@ function renderPracticeDirectory() {
       <td class="directory-primary"><strong>${escapeHtml(p.name)}</strong>${instituteName(p.institute_id)}</td>
       <td>${practiceStatusChip(p.status)}</td>
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(p.analysis_kind))}</span></td>
-      <td>${escapeHtml(p.description)}</td>
+      <td><span class="line-clamp" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span></td>
       <td class="directory-actions">
         ${
           canEdit(p)
@@ -960,7 +960,7 @@ async function renderLibrary() {
     <tr>
       <td class="directory-primary"><strong>${escapeHtml(t.name)}</strong></td>
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(t.analysis_kind))}</span></td>
-      <td>${escapeHtml(t.description)}</td>
+      <td><span class="line-clamp" title="${escapeHtml(t.description)}">${escapeHtml(t.description)}</span></td>
       <td class="directory-actions">
         <button type="button" data-template-key="${escapeHtml(t.key)}"${creatingFromLibrary ? " disabled" : ""}>Usar</button>
       </td>

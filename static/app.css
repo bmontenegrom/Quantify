@@ -1637,21 +1637,84 @@ button.back-link {
   margin-top: 14px;
 }
 
-.submission-group {
+.submission-group,
+.submission-course-group,
+.submission-subgroup-group {
   display: grid;
-  gap: 10px;
-}
-
-.submission-group h4 {
-  margin: 0;
+  gap: 6px;
 }
 
 .submission-course-group {
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  padding: 8px 10px;
+}
+
+.submission-list .fold > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.submission-list .fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.submission-list .fold > summary::before {
+  color: var(--muted);
+  content: "▸ ";
+}
+
+.submission-list .fold[open] > summary::before {
+  content: "▾ ";
+}
+
+.submission-list .fold[open] > summary {
+  margin-bottom: 6px;
+}
+
+.submission-row {
+  align-items: center;
   display: grid;
-  gap: 8px;
-  padding: 10px;
+  gap: 4px 12px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto auto;
+  padding: 6px 10px;
+}
+
+.submission-row + .submission-row {
+  margin-top: 4px;
+}
+
+.submission-row > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+  .submission-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+.line-clamp {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  display: -webkit-box;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.instrument-group-row td {
+  border-bottom: 0;
+}
+
+.instrument-sub-row td.directory-primary {
+  padding-left: 24px;
+}
+
+.instrument-sub-row.table-match td {
+  background: var(--accent-soft);
 }
 
 .compact-list-head {
@@ -2283,9 +2346,8 @@ button.back-link {
 }
 
 .submission-subgroup-group {
-  padding: 6px 0 6px 12px;
+  padding: 2px 0 2px 12px;
   border-left: 2px solid var(--line);
-  margin: 4px 0;
 }
 
 .members-editor {

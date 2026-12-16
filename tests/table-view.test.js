@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { tableView } from "../static/lib.js";
+import { groupByBaseName, tableView } from "../static/lib.js";
 
 const people = [
   { name: "Física I", email: "a@x", points: 10 },
@@ -57,4 +57,23 @@ test("tableView cuenta el total filtrado, no el de la página", () => {
   const items = Array.from({ length: 40 }, (_, i) => ({ name: i % 2 ? "par" : "impar" }));
   const view = tableView(items, { query: "impar", fields: (i) => i.name, pageSize: 5, page: 2 });
   assert.deepEqual([view.total, view.pages, view.items.length], [20, 4, 5]);
+});
+
+test("groupByBaseName junta instrumentos con el mismo nombre base y deja solos a los demás", () => {
+  const items = [
+    { id: "v", name: "Osciloscopio GW Instek GDS-1052-U (voltaje)" },
+    { id: "r", name: "Regla milimetrada" },
+    { id: "t", name: "Osciloscopio GW Instek GDS-1052-U (tiempo)" },
+  ];
+  const groups = groupByBaseName(items);
+  assert.deepEqual(groups.map((g) => [g.base, g.members.map((m) => m.id)]), [
+    ["Osciloscopio GW Instek GDS-1052-U", ["v", "t"]],
+    ["Regla milimetrada", ["r"]],
+  ]);
+});
+
+test("una búsqueda que coincide con un miembro devuelve el grupo entero", () => {
+  const groups = groupByBaseName([{ name: "Tester (corriente)" }, { name: "Tester (tensión)" }, { name: "Regla" }]);
+  const view = tableView(groups, { query: "tension", fields: (g) => g.members.map((m) => m.name) });
+  assert.deepEqual(view.items.map((g) => g.members.length), [2]);
 });

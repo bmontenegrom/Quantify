@@ -4,7 +4,7 @@ import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
-import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, mountTable, resetTableSearch, tableQuery } from "./lib.js";
+import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, groupByBaseName, mountTable, resetTableSearch, tableQuery, tableView } from "./lib.js";
 import { selectView } from "./navigation.js";
 
 const managedCourses = () => {
@@ -123,11 +123,11 @@ export function renderInstrumentsPage() {
 function renderInstrumentDirectory() {
   if (!instrumentCatalog || !state.academic) return;
 
-  const row = (item) => `
-    <tr>
-      <td class="directory-primary">
-        <strong>${escapeHtml(item.name)}</strong>
-      </td>
+  const courseId = state.instrumentCourseId ?? "";
+  const tableKey = `instruments:${courseId}`;
+  const fields = (i) => [i.name, i.kind, i.quantity, i.unit, i.scales.length];
+  const cells = (item, name) => `
+      <td class="directory-primary">${name}</td>
       <td><span class="status-chip">${escapeHtml(item.kind)}</span></td>
       <td>${escapeHtml(item.quantity)}</td>
       <td>${escapeHtml(item.unit)}</td>
@@ -135,11 +135,21 @@ function renderInstrumentDirectory() {
       <td class="directory-actions">
         <button type="button" data-instrument-open data-instrument-id="${escapeHtml(item.id)}">Editar</button>
         <button type="button" class="btn-danger open-only" data-instrument-delete data-instrument-id="${escapeHtml(item.id)}">Eliminar</button>
-      </td>
-    </tr>
-  `;
+      </td>`;
+  const row = (group) => {
+    const [first] = group.members;
+    if (group.members.length === 1) return `<tr>${cells(first, `<strong>${escapeHtml(first.name)}</strong>`)}</tr>`;
+    const query = tableQuery(state.tables, tableKey).trim();
+    const matches = (item) => query && tableView([item], { query, fields }).total > 0;
+    return `
+      <tr class="instrument-group-row">
+        <td colspan="6"><strong>${escapeHtml(group.base)}</strong> <span class="submission-meta">· ${group.members.length} magnitudes</span></td>
+      </tr>
+      ${group.members.map((item) => `
+      <tr class="instrument-sub-row${matches(item) ? " table-match" : ""}">${cells(item, `<span title="${escapeHtml(item.name)}">${escapeHtml(item.name.slice(group.base.length).trim())}</span>`)}</tr>`).join("")}`;
+  };
+  const joined = (group, key) => group.members.map((i) => i[key]).join(" ");
 
-  const courseId = state.instrumentCourseId ?? "";
   const exportImportBar = `
     <div class="detail-actions instrument-toolbar">
       <button type="button" id="instrument-export-btn">Exportar JSON</button>
@@ -169,16 +179,18 @@ function renderInstrumentDirectory() {
   `;
 
   instrumentCatalog.innerHTML = `${exportImportBar}<div data-table-box></div>`;
-  mountTable(instrumentCatalog.querySelector("[data-table-box]"), state.tables, `instruments:${courseId}`, state.instruments, {
+  mountTable(instrumentCatalog.querySelector("[data-table-box]"), state.tables, tableKey, groupByBaseName(state.instruments), {
     columns: [
-      { label: "Nombre", sort: (i) => i.name },
-      { label: "Tipo", sort: (i) => i.kind },
-      { label: "Magnitud", sort: (i) => i.quantity },
-      { label: "Unidad", sort: (i) => i.unit },
-      { label: "Escalas", sort: (i) => i.scales.length },
+      { label: "Nombre", sort: (g) => g.base },
+      { label: "Tipo", sort: (g) => joined(g, "kind") },
+      { label: "Magnitud", sort: (g) => joined(g, "quantity") },
+      { label: "Unidad", sort: (g) => joined(g, "unit") },
+      { label: "Escalas", sort: (g) => g.members.reduce((n, i) => n + i.scales.length, 0) },
       { label: "Acciones" },
     ],
-    fields: (i) => [i.name, i.kind, i.quantity, i.unit, i.scales.length],
+    fields: (g) => g.members.flatMap(fields),
+    id: (g) => g.members.map((i) => i.id),
+    size: (g) => g.members.length,
     row,
     noun: ["instrumento", "instrumentos"],
     empty: "No hay instrumentos para este curso.",
