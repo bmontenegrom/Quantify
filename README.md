@@ -125,8 +125,9 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   resumen (las que tienen contenido arrancan abiertas, las vacías y «Guías» cerradas; lo que el
   usuario abre o cierra se recuerda mientras dure la sesión y los avisos y errores quedan siempre a
   la vista). Las magnitudes de entrada siguen en el orden del formulario con un chip de color por
-  tipo; «Referencias» se abre desde la fila de cada práctica habilitada; las entregas (del docente y
-  del alumno) son filas de un renglón dentro de plegables por curso, grupo y subgrupo; los
+  tipo; «Referencias» se abre desde la fila de cada práctica habilitada; las entregas son filas de un
+  renglón (el docente las ve dentro de plegables por curso, grupo y subgrupo; el alumno, en una
+  lista simple); los
   instrumentos del mismo equipo («Tester EXTECH MN35 (voltaje)», «… (resistencia)») se muestran
   agrupados; los grupos muestran «N integrantes» desplegable; y la libreta del docente es una grilla
   alumnos × ítems con subtotal por categoría y total general.

@@ -421,9 +421,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     en el orden real con un chip de color por tipo y subir/bajar como antes. Ficha del curso:
     «Duplicar», «Personal docente», «Importar inscriptos» y «Nuevo grupo» plegables cerrados (se
     abren si fallan); «Referencias» es un botón por práctica habilitada con un panel debajo (uno a la
-    vez, conserva lo tipeado). Entregas del docente y del alumno: filas compactas dentro de
-    plegables por curso (por id, con su periodo), grupo y subgrupo, abiertos por defecto y forzados
-    abiertos mientras se busca. Catálogo de prácticas: descripción recortada a 2 renglones con el
+    vez, conserva lo tipeado). Entregas: filas compactas; las del docente dentro de plegables
+    por curso (por id, con su periodo), grupo y subgrupo, abiertos por defecto y forzados abiertos
+    mientras se busca; las del alumno en una lista simple con el mismo formato de fila. Catálogo de prácticas: descripción recortada a 2 renglones con el
     texto en `title`. Instrumentos: `groupByBaseName` agrupa solo los nombres con sufijo entre
     paréntesis (un instrumento con el nombre base exacto se suma a sus variantes); la fila-grupo dice
     «N magnitudes» o «N variantes» si alguna magnitud se repite; se agrupa antes de `mountTable`

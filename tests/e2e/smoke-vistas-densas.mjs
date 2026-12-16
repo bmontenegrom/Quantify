@@ -37,6 +37,13 @@ await withE2E({ port: PORT, dbName: "quantify-vistas-densas.db" }, async ({ logi
   );
   const after = await chips(page);
   assert(JSON.stringify(after) === JSON.stringify(["Constante", "Con réplicas", "Medida única"]), `bajar no reordenó: ${JSON.stringify(after)}`);
+  await page.click(`${fold("quantity")} tr:has(code:text-is("a")) [data-move][data-dir="up"]`);
+  await page.waitForFunction(
+    (sel) => document.querySelector(sel)?.textContent === "Con réplicas",
+    `${fold("quantity")} .quantity-table tbody tr:first-child .role-chip`,
+  );
+  const restored = await chips(page);
+  assert(JSON.stringify(restored) === JSON.stringify(before), `subir no restauró el orden: ${JSON.stringify(restored)}`);
 
   step("editor: lo que el usuario abre o cierra persiste tras guardar una magnitud");
   await page.click(`${fold("files")} > summary`);
@@ -70,9 +77,15 @@ await withE2E({ port: PORT, dbName: "quantify-vistas-densas.db" }, async ({ logi
   await toggle.click();
   await refRow.locator("tr[data-ref-row]").first().waitFor();
   assert((await toggle.getAttribute("aria-expanded")) === "true", "el botón debía marcar el panel abierto");
-  assert((await page.locator("tr[data-references-row]:not([hidden])").count()) === 1, "debía haber un solo panel abierto");
-  await toggle.click();
+  const other = page.locator(`[data-references-toggle]:not([data-practice-id="${ID}"])`).first();
+  assert(await other.count(), "el curso debía tener otra práctica habilitada");
+  await other.click();
   await page.waitForFunction((id) => document.querySelector(`[data-references][data-practice-id="${id}"]`)?.closest("tr").hidden, ID);
+  assert((await toggle.getAttribute("aria-expanded")) === "false", "abrir otra práctica debía cerrar la primera");
+  assert((await other.getAttribute("aria-expanded")) === "true", "la otra práctica debía quedar abierta");
+  assert((await page.locator("tr[data-references-row]:not([hidden])").count()) === 1, "debía haber un solo panel abierto");
+  await other.click();
+  await page.waitForFunction(() => !document.querySelector("tr[data-references-row]:not([hidden])"));
 
   step("entregas: una fila por entrega dentro de plegables por curso y grupo");
   await page.click('.tab.teacher-only[data-view="submissions"]');
@@ -109,7 +122,11 @@ await withE2E({ port: PORT, dbName: "quantify-vistas-densas.db" }, async ({ logi
   assert(/^\d+ integrantes?$/.test((await members.locator("> summary").textContent()).trim()), "el resumen debía contar integrantes");
   assert(!(await members.evaluate((d) => d.open)), "la lista de integrantes debía arrancar cerrada");
   await members.locator("> summary").click();
-  const name = (await members.locator(".inline-pill").first().textContent()).trim();
+  assert(await members.evaluate((d) => d.open), "la lista de integrantes debía abrirse");
+  const pill = members.locator(".inline-pill").first();
+  await pill.waitFor({ state: "visible" });
+  const name = (await pill.innerText()).trim();
+  assert(name, "debía verse el nombre de un integrante");
   await page.locator("#group-directory [data-table-search]").fill(name.split(" ")[0]);
   await page.waitForSelector(`#group-directory .submission-meta:has-text("coincide: ")`);
 });
