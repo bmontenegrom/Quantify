@@ -277,7 +277,9 @@ pub(super) async fn update_grade_category(
 ) -> Result<Json<db::GradeCategory>, AppError> {
     manage_grade_category(&state, &headers, &id).await?;
     check_grade_category(&fields)?;
-    let category = db::update_grade_category(&state.pool, &id, fields).await?;
+    let category = db::update_grade_category(&state.pool, &id, fields)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
     Ok(Json(found(category, "la categoria no existe")?))
 }
 

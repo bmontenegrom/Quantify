@@ -8269,14 +8269,62 @@ async fn grade_writes_return_effective_values_and_keep_comments() {
     assert_eq!(book["categories"][0]["items"], updated["items"]);
 
     let student_id = app.user_id(&teacher, STUDENT.0).await;
-    let score = |comment: Value| json!({ "component_id": first["id"], "student_id": student_id, "raw_points": 7.0, "comment": comment });
-    for comment in [json!("muy bien"), Value::Null] {
-        let (status, _) = app.post("/grades/scores", &teacher, score(comment)).await;
+    let score = json!({ "component_id": first["id"], "student_id": student_id, "raw_points": 7.0 });
+    let with_comment = |comment: Value| {
+        let mut body = score.clone();
+        body["comment"] = comment;
+        body
+    };
+    for (body, expected) in [
+        (with_comment(json!("muy bien")), json!("muy bien")),
+        (score.clone(), json!("muy bien")),
+        (with_comment(Value::Null), Value::Null),
+    ] {
+        let (status, _) = app.post("/grades/scores", &teacher, body).await;
+        assert_eq!(status, StatusCode::OK);
+        let book = app.gradebook(&teacher, &course_id).await;
+        assert_eq!(
+            book["students"][0]["scores"][0]["comment"], expected,
+            "{book}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn splitting_equal_items_below_a_hundredth_is_rejected() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "pregunta", "name": "Preguntas", "equal_items": true, "total_points": 0.02 }),
+        )
+        .await;
+    let category_id = category["id"].as_str().unwrap().to_string();
+    for _ in 0..3 {
+        let (status, _) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category_id, "name": "P", "max_points": 10.0 }),
+            )
+            .await;
         assert_eq!(status, StatusCode::OK);
     }
-    let book = app.gradebook(&teacher, &course_id).await;
+    let (status, answer) = app
+        .put(
+            &format!("/grades/categories/{category_id}"),
+            &teacher,
+            json!({ "kind": "pregunta", "name": "Preguntas", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(
-        book["students"][0]["scores"][0]["comment"], "muy bien",
-        "{book}"
+        answer["error"],
+        "al separar los items cada uno aportaria menos de 0,01"
     );
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["categories"][0]["equal_items"], true);
 }

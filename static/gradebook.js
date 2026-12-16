@@ -157,7 +157,9 @@ export function renderGradeField(summary, component) {
 
 export async function saveGradeInput(input) {
   if (input.validity.badInput) {
-    gradeStatus.textContent = "La nota no es un número válido: no se guardó.";
+    input.setCustomValidity("La nota no es un número válido: no se guardó.");
+    input.reportValidity();
+    input.addEventListener("input", () => input.setCustomValidity(""), { once: true });
     return;
   }
   await withGradeError(async () => {
@@ -165,7 +167,6 @@ export async function saveGradeInput(input) {
       component_id: input.dataset.componentId,
       student_id: input.dataset.studentId,
       raw_points: input.value === "" ? null : Number(input.value),
-      comment: null,
     });
     await loadGrades();
     renderGradebookAdmin();

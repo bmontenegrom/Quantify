@@ -111,7 +111,14 @@ pub struct UpsertGradeScore {
     pub student_id: String,
     #[serde(deserialize_with = "present")]
     pub raw_points: Option<f64>,
-    pub comment: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub comment: Option<Option<String>>,
+}
+
+fn nullable<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
@@ -251,6 +258,14 @@ pub async fn update_grade_category(
         return Ok(None);
     };
     if old.equal_items && !fields.equal_items {
+        if old
+            .items
+            .first()
+            .and_then(|item| item.weight_points)
+            .is_some_and(|weight| weight < MIN_GRADE_POINTS)
+        {
+            anyhow::bail!("al separar los items cada uno aportaria menos de 0,01");
+        }
         sqlx::query(
             "UPDATE grade_components SET weight_points = ?2 / \
              (SELECT COUNT(*) FROM grade_components WHERE category_id = ?1) WHERE category_id = ?1",
@@ -423,15 +438,16 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
         VALUES (?1, ?2, ?3, ?4, ?5)
         ON CONFLICT(component_id, student_id) DO UPDATE SET
             raw_points = excluded.raw_points,
-            comment = COALESCE(excluded.comment, grade_scores.comment),
+            comment = CASE WHEN ?6 THEN grade_scores.comment ELSE excluded.comment END,
             updated_at = excluded.updated_at
         "#,
     )
     .bind(input.component_id)
     .bind(input.student_id)
     .bind(raw_points)
-    .bind(input.comment)
+    .bind(input.comment.clone().flatten())
     .bind(Utc::now())
+    .bind(input.comment.is_none())
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
