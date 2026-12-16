@@ -25,14 +25,27 @@ export function assert(condition, message) {
   if (!condition) throw new Error(`Falló la verificación: ${message}`);
 }
 
+export async function revealFolds(page, selector) {
+  await page.waitForSelector(selector, { state: "attached" });
+  const closed = await page.locator(selector).first().evaluate((el) => {
+    const out = [];
+    for (let d = el.closest("details"); d; d = d.parentElement.closest("details")) if (!d.open) out.unshift(d);
+    out.forEach((d, i) => d.setAttribute("data-e2e-reveal", i));
+    return out.length;
+  });
+  for (let i = 0; i < closed; i++) {
+    await page.locator(`details[data-e2e-reveal="${i}"] > summary`).click();
+    await page.locator(`details[data-e2e-reveal="${i}"]`).evaluate((d) => d.removeAttribute("data-e2e-reveal"));
+  }
+}
+
 export async function openAddForm(page, formSelector) {
-  await page.waitForSelector(formSelector, { state: "attached" });
-  const details = page.locator(`details:has(${formSelector})`);
-  if (!(await details.evaluate((d) => d.open))) await details.locator("summary").first().click();
+  await revealFolds(page, formSelector);
   await page.waitForSelector(formSelector);
 }
 
 export async function fillAndSubmit(page, formSelector, fields, checks = {}) {
+  await revealFolds(page, formSelector);
   const form = page.locator(formSelector);
   for (const [name, value] of Object.entries(fields)) {
     const field = form.locator(`[name="${name}"]`);

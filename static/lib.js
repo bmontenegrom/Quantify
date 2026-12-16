@@ -1107,3 +1107,57 @@ export function mountTable(box, tables, key, items, options) {
   };
   t.draw(false);
 }
+
+/**
+ * Plegables con estado en memoria (`state.folds`), por pantalla y entidad.
+ * - `foldHtml(folds, key, { summary, body, open, force, className, attrs })`: `<details data-fold="key">`.
+ *   Abierto si `force`, si no `folds[key]` (lo que eligió el usuario) y, si no eligió, `open` (el default de la pantalla).
+ *   `force` abre en este dibujo sin tocar lo recordado (p. ej. un error nuevo).
+ * - `wireFolds(root, folds)`: recuerda en `folds` cada apertura/cierre hecho desde un `<summary>` dentro de root (idempotente).
+ * - `revealFold(el, folds)`: abre el plegable `el` (si lo es) y los que lo contienen, y lo recuerda.
+ */
+export function foldOpen(folds, key, { open = false, force = false } = {}) {
+  return force || (folds[key] ?? open);
+}
+
+export function foldHtml(folds, key, { summary, body, open = false, force = false, className = "", attrs = "" }) {
+  const isOpen = foldOpen(folds, key, { open, force });
+  return `<details class="fold${className ? ` ${className}` : ""}" data-fold="${escapeHtml(key)}"${attrs ? ` ${attrs}` : ""}${isOpen ? " open" : ""}><summary>${summary}</summary>${body}</details>`;
+}
+
+const wiredFolds = new WeakSet();
+
+export function wireFolds(root, folds) {
+  if (wiredFolds.has(root)) return;
+  wiredFolds.add(root);
+  root.addEventListener("click", (event) => {
+    const details = event.target.closest?.("summary")?.parentElement;
+    if (!details?.matches("details[data-fold]") || details.querySelector(":scope > summary") !== event.target.closest("summary")) return;
+    folds[details.dataset.fold] = !details.open;
+  });
+}
+
+export function revealFold(el, folds) {
+  for (let d = el?.closest("details[data-fold]"); d; d = d.parentElement?.closest("details[data-fold]")) {
+    d.open = true;
+    folds[d.dataset.fold] = true;
+  }
+}
+
+export function groupInOrder(items, keyOf) {
+  const groups = new Map();
+  items.forEach((item, index) => {
+    const key = keyOf(item, index);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ item, index });
+  });
+  return [...groups].map(([key, entries]) => ({ key, entries }));
+}
+
+export function swapMovePlan(ids, i, j) {
+  const [a, b] = [Math.min(i, j), Math.max(i, j)];
+  return [
+    ...Array.from({ length: b - a }, () => [ids[b], true]),
+    ...Array.from({ length: Math.max(b - a - 1, 0) }, () => [ids[a], false]),
+  ];
+}

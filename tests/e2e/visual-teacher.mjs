@@ -117,7 +117,7 @@ await withE2E({ port: PORT, dbName: "quantify-visual-teacher.db" }, async ({ log
     await page.click(`[data-practice-open][data-practice-id="${practice}"]`);
     await page.waitForSelector("#practice-workspace:not(.hidden) #new-quantity-form", { state: "attached" });
     await check(page, `practice-${practice}`, found);
-    await page.$$eval("details[data-add-panel]", (all) => all.forEach((d) => (d.open = true)));
+    await page.$$eval("details[data-add-panel], details[data-fold]", (all) => all.forEach((d) => (d.open = true)));
     await check(page, `practice-${practice}-forms`, found);
   }
 

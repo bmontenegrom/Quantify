@@ -49,6 +49,7 @@ export const state = {
   invitations: [],
   submissionFilters: { groupId: "", subgroupNumber: "", query: "" },
   tables: {},
+  folds: {},
 };
 
 export function courseResultFormat(courseId) {

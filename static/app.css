@@ -1341,7 +1341,97 @@ button.back-link {
   gap: 6px;
 }
 
-.formula-help summary {
+.fold.admin-section > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.fold.admin-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold.admin-section > summary .admin-section-title {
+  margin: 0;
+  min-width: 0;
+}
+
+.fold.admin-section > summary .admin-section-title::before {
+  color: var(--muted);
+  content: "▸";
+  transition: transform 0.15s;
+}
+
+.fold.admin-section[open] > summary .admin-section-title::before {
+  transform: rotate(90deg);
+}
+
+.fold.admin-section[open] > summary {
+  margin-bottom: 8px;
+}
+
+.fold-summary {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.help {
+  margin: 0 0 10px;
+}
+
+.help > p {
+  margin: 4px 0 0;
+  max-width: 75ch;
+}
+
+.input-units-hint {
+  color: var(--muted);
+  cursor: help;
+  font-size: 0.8rem;
+  text-decoration: underline dotted;
+}
+
+.table-group-row > th {
+  background: var(--bg-soft);
+  position: static;
+}
+
+.role-chip {
+  background: var(--accent-soft);
+  border-radius: 999px;
+  color: var(--accent-strong);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.role-chip--catedra {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.role-chip--constante {
+  background: var(--accent-2-soft);
+  color: var(--accent-2-strong);
+}
+
+.role-chip--unica {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.role-chip--replicas {
+  background: var(--warn-soft);
+  color: var(--warn-strong);
+}
+
+.formula-help summary,
+.help > summary {
   color: var(--muted);
   cursor: pointer;
   font-size: 0.85rem;

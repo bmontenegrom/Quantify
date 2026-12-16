@@ -1,4 +1,4 @@
-import { STUDENT, TEACHER, assert, cancelDemoSubmission, step, withE2E } from "./lib.mjs";
+import { STUDENT, TEACHER, assert, cancelDemoSubmission, revealFolds, step, withE2E } from "./lib.mjs";
 
 const PRACTICE = "p1-estadistica";
 const NAME = "guía-p1.pdf";
@@ -11,6 +11,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8216", dbName: "quantify-archivos
   page.on("dialog", (dialog) => dialog.accept());
   await page.click('.tab.teacher-only[data-view="practices"]');
   await page.click(`[data-practice-open][data-practice-id="${PRACTICE}"]`);
+  await revealFolds(page, "#practice-files");
   await page.waitForSelector("#practice-files:has-text('Todavía no hay guías')");
   await page.waitForTimeout(500);
   await page.setInputFiles('#practice-file-form input[name="file"]', {

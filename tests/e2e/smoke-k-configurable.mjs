@@ -1,4 +1,4 @@
-import { STUDENT, TEACHER, assert, cancelDemoSubmission, step, withE2E } from "./lib.mjs";
+import { STUDENT, TEACHER, assert, cancelDemoSubmission, revealFolds, step, withE2E } from "./lib.mjs";
 
 const COURSE = "fisica-experimental-i-2026";
 const PRACTICE = "p1-estadistica";
@@ -10,6 +10,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8209", dbName: "quantify-k-config
   await page.click('.tab.teacher-only[data-view="practices"]');
   await page.click(`[data-practice-open][data-practice-id="${PRACTICE}"]`);
   const kForm = page.locator("#practice-workspace form[data-expansion-form]:not([data-part-id])");
+  await revealFolds(page, "#practice-workspace form[data-expansion-form]:not([data-part-id])");
   await kForm.locator('[name="k"]').fill("3");
   await kForm.locator('button[type="submit"]').click();
   await page.waitForFunction(() =>

@@ -96,7 +96,7 @@ await withE2E({ port: PORT, dbName: "quantify-create-practice.db" }, async ({ lo
   await page.locator(".practice-warnings [data-problem]", { hasText: 'la magnitud D: la unidad "div" no se reconoce' }).waitFor();
   const hints = await page.evaluate(() =>
     Object.fromEntries([...document.querySelectorAll("#practice-workspace tr")].map((tr) =>
-      [tr.querySelector("code")?.textContent, tr.querySelector(".input-units-hint")?.textContent ?? ""])));
+      [tr.querySelector("code")?.textContent, tr.querySelector(".input-units-hint")?.title ?? ""])));
   assert(hints.L?.includes("cm") && hints.D === "", `L debía mostrar sus unidades de carga y D ninguna: ${JSON.stringify(hints)}`);
   const displaySymbols = () =>
     page.evaluate(async (id) => (await (await fetch(`/api/practices/${id}/definition`)).json()).display_symbols, ID);
