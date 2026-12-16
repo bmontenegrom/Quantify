@@ -1419,6 +1419,17 @@ button.back-link {
   white-space: nowrap;
 }
 
+.role-chip--serie {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.role-chip--serie_replicas {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--accent-strong);
+}
+
 .role-chip--catedra {
   background: var(--info-soft);
   color: var(--info);

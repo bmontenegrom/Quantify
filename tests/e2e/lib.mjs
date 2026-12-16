@@ -27,16 +27,11 @@ export function assert(condition, message) {
 
 export async function revealFolds(page, selector) {
   await page.waitForSelector(selector, { state: "attached" });
-  const closed = await page.locator(selector).first().evaluate((el) => {
-    const out = [];
-    for (let d = el.closest("details"); d; d = d.parentElement.closest("details")) if (!d.open) out.unshift(d);
-    out.forEach((d, i) => d.setAttribute("data-e2e-reveal", i));
-    return out.length;
+  await page.locator(selector).first().evaluate((el) => {
+    const closed = [];
+    for (let d = el.closest("details"); d; d = d.parentElement.closest("details")) closed.unshift(d);
+    for (const d of closed) if (!d.open) d.querySelector(":scope > summary").click();
   });
-  for (let i = 0; i < closed; i++) {
-    await page.locator(`details[data-e2e-reveal="${i}"] > summary`).click();
-    await page.locator(`details[data-e2e-reveal="${i}"]`).evaluate((d) => d.removeAttribute("data-e2e-reveal"));
-  }
 }
 
 export async function openAddForm(page, formSelector) {

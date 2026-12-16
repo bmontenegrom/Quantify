@@ -769,10 +769,7 @@ function goToGuideStep(practiceId, step) {
 
 function openStepPanels(step) {
   for (const block of practiceWorkspace.querySelectorAll(`[data-guide-step="${step}"]`)) {
-    if (block.matches("details[data-fold]")) {
-      block.open = true;
-      state.folds[block.dataset.fold] ??= true;
-    }
+    if (block.matches("details[data-fold]")) block.open = true;
     else if (block.matches("details")) {
       block.open = true;
       continue;
@@ -1182,6 +1179,8 @@ async function renderPracticeFiles(practiceId, { refresh = false } = {}) {
     lastFiles = null;
     const box = practiceWorkspace.querySelector("#practice-files");
     if (box && practiceWorkspace.dataset.practiceId === practiceId) box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    const badge = practiceWorkspace.querySelector(`[data-fold="${foldKey("files")}"] .count-badge`);
+    if (badge && practiceWorkspace.dataset.practiceId === practiceId) badge.textContent = "—";
   }
 }
 
@@ -1234,11 +1233,12 @@ async function renderProblems(practiceId) {
   try {
     const problems = await fetchJson(`/api/practices/${practiceId}/problems`);
     if (request !== problemsRequest) return;
-    const fresh = unseenProblems(state.seenProblems, practiceId, problems);
+    const blocking = problems.filter((p) => !p.warning);
+    const fresh = unseenProblems(state.seenProblems, practiceId, blocking);
     lastProblems = { practiceId, problems };
     paintProblems(box, problems);
     const keyOf = (kind) => foldKey(problemFoldId(kind));
-    for (const key of problemFoldsToOpen(state.folds, problems, fresh, keyOf)) {
+    for (const key of problemFoldsToOpen(state.folds, blocking, fresh, keyOf)) {
       const fold = practiceWorkspace.querySelector(`[data-fold="${key}"]`);
       if (fold) fold.open = true;
     }
@@ -1532,12 +1532,14 @@ function foldKey(id) {
 
 function sectionFold({ id, step, title, count, summary = "", open, body }) {
   const problems = lastProblems?.practiceId === state.activePracticeId ? lastProblems.problems : [];
-  const flagged = problems.some((p) => problemFoldId(p.kind) === id);
+  const flagged = problems.some((p) => !p.warning && problemFoldId(p.kind) === id);
+  const guide = state.practiceGuide?.practiceId === state.activePracticeId ? state.practiceGuide.step : null;
   const badge = count === undefined ? "" : ` <span class="count-badge">${count}</span>`;
   return foldHtml(state.folds, foldKey(id), {
     className: "panel workspace-panel admin-section",
     attrs: `data-guide-step="${step}"`,
     open: (open ?? count > 0) || flagged,
+    force: guide === step,
     summary: `<h3 class="admin-section-title">${title}${badge}${summary ? ` <span class="fold-summary">${summary}</span>` : ""}</h3>`,
     body,
   });
@@ -2320,22 +2322,29 @@ function moveButtonsHtml(list, id, index, total) {
     <button type="button" ${attrs} data-dir="down" title="Bajar" ${index === total - 1 ? "disabled" : ""}>▼</button>`;
 }
 
-let moving = false;
+const moving = new Set();
 
 async function movePracticeItem(list, id, practiceId, dir) {
-  if (moving) return;
-  moving = true;
+  if (moving.has(practiceId)) return;
+  moving.add(practiceId);
   practiceWorkspace.querySelectorAll("[data-move]").forEach((btn) => { btn.disabled = true; });
   try {
     await runPracticeAction(async () => {
+      let failed = null;
       try {
         await postJson(`/api/practices/${practiceId}/${list}/${id}/move`, { up: dir === "up" });
-      } finally {
-        await reloadDefinition(practiceId);
+      } catch (error) {
+        failed = error;
       }
+      try {
+        await reloadDefinition(practiceId);
+      } catch (error) {
+        failed ??= error;
+      }
+      if (failed) throw failed;
     }, null);
   } finally {
-    moving = false;
+    moving.delete(practiceId);
   }
 }
 
