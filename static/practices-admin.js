@@ -37,6 +37,7 @@ import {
   revealFold,
   groupInOrder,
   swapMovePlan,
+  unseenProblems,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -450,7 +451,6 @@ export function renderPracticesPage() {
       step: "datos",
       title: "Guías",
       count: lastFiles?.practiceId === practice.id && lastFiles.files ? lastFiles.files.length : "…",
-      open: false,
       body: `
         ${helpHtml("Archivos para descargar desde el formulario de la práctica (pdf, imágenes, documentos, planillas, csv o txt; hasta 10 MB). No crean versión.")}
         <div id="practice-files"><p class="submission-meta">Cargando guías…</p></div>
@@ -1154,6 +1154,8 @@ function paintPracticeFiles(practiceId, files) {
   box.innerHTML = practiceFilesHtml(files, { canDelete: true }) || `<p class="submission-meta">Todavía no hay guías.</p>`;
   const badge = practiceWorkspace.querySelector(`[data-fold="${foldKey("files")}"] .count-badge`);
   if (badge) badge.textContent = files.length;
+  const fold = badge?.closest("details[data-fold]");
+  if (fold && files.length && state.folds[fold.dataset.fold] === undefined) fold.open = true;
   box.querySelectorAll("[data-file-delete]").forEach((btn) => {
     btn.addEventListener("click", () => deletePracticeFile(practiceId, btn.dataset.fileDelete));
   });
@@ -1230,10 +1232,10 @@ async function renderProblems(practiceId) {
   try {
     const problems = await fetchJson(`/api/practices/${practiceId}/problems`);
     if (request !== problemsRequest) return;
-    const known = new Set(lastProblems?.practiceId === practiceId ? lastProblems.problems.map((p) => p.message) : []);
+    const fresh = unseenProblems(state.seenProblems, practiceId, problems);
     lastProblems = { practiceId, problems };
     paintProblems(box, problems);
-    for (const { kind } of problems.filter((p) => !known.has(p.message))) {
+    for (const { kind } of fresh) {
       const fold = practiceWorkspace.querySelector(`[data-fold="${foldKey(problemFoldId(kind))}"]`);
       if (fold) fold.open = true;
     }

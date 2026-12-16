@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { foldOpen, foldHtml, groupInOrder, swapMovePlan } from "../static/lib.js";
+import { foldOpen, foldHtml, groupInOrder, swapMovePlan, unseenProblems } from "../static/lib.js";
 
 test("foldOpen: la elección del usuario gana sobre el default; force abre sin recordar", () => {
   assert.equal(foldOpen({}, "k", { open: true }), true);
@@ -42,4 +42,17 @@ test("swapMovePlan intercambia dos vecinos del mismo tipo sin mover a los demás
   assert.deepEqual(apply(ids, swapMovePlan(ids, 0, 3)), ["a2", "b1", "b2", "a1", "c1"]);
   assert.deepEqual(swapMovePlan(ids, 1, 2), [["b2", true]]);
   assert.deepEqual(apply(ids, swapMovePlan(ids, 2, 1)), ["a1", "b2", "b1", "a2", "c1"]);
+});
+
+test("unseenProblems recuerda por práctica: A, B y de nuevo A no repite el problema de A", () => {
+  const seen = new Map();
+  const a = [{ kind: "quantity", message: "falta x" }];
+  const b = [{ kind: "result", message: "falta y" }];
+  assert.deepEqual(unseenProblems(seen, "A", a), a);
+  assert.deepEqual(unseenProblems(seen, "B", b), b);
+  assert.deepEqual(unseenProblems(seen, "A", a), []);
+  const more = [...a, { kind: "axes", message: "falta eje" }];
+  assert.deepEqual(unseenProblems(seen, "A", more), [more[1]]);
+  assert.deepEqual(unseenProblems(seen, "A", []), []);
+  assert.deepEqual(unseenProblems(seen, "A", a), a, "un problema resuelto que vuelve cuenta como nuevo");
 });

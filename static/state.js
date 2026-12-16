@@ -50,6 +50,7 @@ export const state = {
   submissionFilters: { groupId: "", subgroupNumber: "", query: "" },
   tables: {},
   folds: {},
+  seenProblems: new Map(),
 };
 
 export function courseResultFormat(courseId) {

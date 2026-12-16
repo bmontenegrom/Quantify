@@ -1144,6 +1144,12 @@ export function revealFold(el, folds) {
   }
 }
 
+export function unseenProblems(seenByPractice, practiceId, problems) {
+  const seen = seenByPractice.get(practiceId) ?? new Set();
+  seenByPractice.set(practiceId, new Set(problems.map((p) => p.message)));
+  return problems.filter((p) => !seen.has(p.message));
+}
+
 export function groupInOrder(items, keyOf) {
   const groups = new Map();
   items.forEach((item, index) => {
