@@ -939,6 +939,29 @@ async fn a_teacher_grades_and_the_gradebook_shows_it() {
 }
 
 #[tokio::test]
+async fn an_enrolled_student_without_a_group_sees_the_course_grades() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    sqlx::query("DELETE FROM group_members WHERE user_id = ?1")
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app.grade_item(&teacher, &course_id).await;
+    assert_eq!(status, StatusCode::OK);
+    let student = app.login(STUDENT).await;
+    let grades = app.gradebook(&student, &course_id).await;
+    assert_eq!(
+        grades["students"][0]["student"]["id"],
+        student_id.as_str(),
+        "{grades}"
+    );
+    assert_eq!(grades["students"][0]["total_possible"], 10.0, "{grades}");
+}
+
+#[tokio::test]
 async fn only_the_course_manager_edits_the_grade_scheme() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;

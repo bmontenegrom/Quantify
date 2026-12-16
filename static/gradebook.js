@@ -4,6 +4,7 @@ import {
 } from "./dom.js";
 import { fetchJson, postJson, putJson, deleteJson } from "./api.js";
 import { escapeHtml, format, pct, canReview } from "./lib.js";
+import { showToast } from "./toast.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
@@ -328,8 +329,13 @@ export async function saveGradeInput(input) {
     renderGradebookAdmin();
     const { renderStudentsPage } = await import("./students.js");
     if (state.activeStudentId) renderStudentsPage();
-    gradeStatus.textContent = cleared ? "Nota borrada" : "Nota guardada";
+    reportGrade(cleared ? "Nota borrada" : "Nota guardada");
   });
+}
+
+function reportGrade(message, kind = "info") {
+  gradeStatus.textContent = message;
+  if (!document.querySelector("#gradebook-view")?.classList.contains("active")) showToast(message, kind);
 }
 
 export async function withGradeError(action) {
@@ -337,7 +343,7 @@ export async function withGradeError(action) {
     gradeStatus.textContent = "";
     await action();
   } catch (error) {
-    gradeStatus.textContent = error.message;
+    reportGrade(error.message, "error");
   }
 }
 
@@ -353,7 +359,8 @@ export function renderStudentGrades() {
                 <h3>${escapeHtml(book.course.name)} (${escapeHtml(book.course.term)})</h3>
                 <div class="grade-total">${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</div>
               </div>
-              ${summary.scores.length ? `${renderKindTotals(summary)}${renderStudentGradeTable(summary)}` : `<p class="submission-meta">Todavía no hay ítems evaluables.</p>`}
+              ${renderKindTotals(summary)}
+              ${summary.scores.length ? renderStudentGradeTable(summary) : `<p class="submission-meta">Todavía no hay ítems evaluables.</p>`}
             </section>
           `;
         })

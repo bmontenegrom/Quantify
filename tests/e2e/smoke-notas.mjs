@@ -47,6 +47,18 @@ await withE2E({ port: process.env.E2E_PORT ?? "8221", dbName: "quantify-notas.db
   await statusIs(page, "Nota borrada");
   assert((await card.locator(".grade-total").textContent()).includes("0 / 20"), "la nota debía borrarse");
 
+  step("docente: carga desde la ficha del estudiante y ve el aviso");
+  const studentId = await card.getAttribute("data-student-id");
+  await page.click('.tab[data-view="students"]:visible');
+  await page.click(`[data-student-open][data-student-id="${studentId}"]`);
+  await page.waitForLoadState("networkidle");
+  const field = page.locator("#student-grades-panel .grade-input").first();
+  await field.fill("5");
+  await field.blur();
+  await page.waitForSelector('.toast:has-text("Nota guardada")');
+  await page.click('.tab[data-view="gradebook"]:visible');
+  await page.waitForSelector("[data-item-delete]");
+
   step("docente: borra un ítem y la categoría");
   await page.click("[data-item-delete]");
   await statusIs(page, "Ítem borrado");

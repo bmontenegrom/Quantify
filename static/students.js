@@ -211,6 +211,7 @@ export function renderStudentGradeEditor(student) {
               <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
               <p class="submission-meta">Este curso todavía no tiene ítems evaluables.</p>
             </div>
+            ${renderKindTotals(summary)}
           </section>
         `;
       }

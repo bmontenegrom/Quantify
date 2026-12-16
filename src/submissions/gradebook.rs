@@ -502,11 +502,10 @@ pub async fn gradebook_for_user(
     } else {
         sqlx::query_as::<_, Course>(
             r#"
-            SELECT DISTINCT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation
+            SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation
             FROM courses c
-            JOIN lab_groups g ON g.course_id = c.id
-            JOIN group_members gm ON gm.group_id = g.id
-            WHERE gm.user_id = ?1
+            JOIN course_members cm ON cm.course_id = c.id
+            WHERE cm.user_id = ?1
             ORDER BY c.term DESC, c.name
             "#,
         )
