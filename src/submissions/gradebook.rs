@@ -27,6 +27,7 @@ pub struct GradeComponent {
     pub max_points: f64,
     pub weight_points: Option<f64>,
     pub position: i64,
+    pub practice_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -35,6 +36,7 @@ pub struct GradeScore {
     pub student_id: String,
     pub raw_points: f64,
     pub comment: Option<String>,
+    pub source: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,6 +49,7 @@ pub struct GradeScoreDetail {
     pub raw_points: Option<f64>,
     pub normalized_points: f64,
     pub comment: Option<String>,
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -103,6 +106,8 @@ pub struct GradeComponentFields {
     pub name: String,
     pub max_points: f64,
     pub weight_points: Option<f64>,
+    #[serde(default)]
+    pub practice_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -175,7 +180,7 @@ fn pct(points: f64, possible: f64) -> Option<f64> {
 const CATEGORY_COLUMNS: &str =
     "SELECT id, course_id, kind, name, equal_items, total_points, position FROM grade_categories";
 const COMPONENT_COLUMNS: &str =
-    "SELECT id, category_id, name, max_points, weight_points, position FROM grade_components";
+    "SELECT id, category_id, name, max_points, weight_points, position, practice_id FROM grade_components";
 
 fn apply_weights(category: &mut GradeCategory) {
     let weights: Vec<Option<f64>> = category.items.iter().map(|i| i.weight_points).collect();
@@ -287,6 +292,12 @@ pub async fn update_grade_category(
         .execute(&mut *tx)
         .await?;
     }
+    if fields.kind != "informe" {
+        sqlx::query("UPDATE grade_components SET practice_id = NULL WHERE category_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "UPDATE grade_categories SET kind = ?2, name = ?3, equal_items = ?4, total_points = ?5 WHERE id = ?1",
     )
@@ -384,6 +395,54 @@ async fn require_weight(
     Ok(())
 }
 
+async fn check_report_link(
+    conn: &mut sqlx::SqliteConnection,
+    category_id: &str,
+    component_id: &str,
+    practice_id: Option<&str>,
+    kept_link: bool,
+) -> anyhow::Result<()> {
+    let Some(practice_id) = practice_id else {
+        return Ok(());
+    };
+    let Some((kind, course_id)): Option<(String, String)> =
+        sqlx::query_as("SELECT kind, course_id FROM grade_categories WHERE id = ?1")
+            .bind(category_id)
+            .fetch_optional(&mut *conn)
+            .await?
+    else {
+        anyhow::bail!("la categoria no existe");
+    };
+    if kind != "informe" {
+        anyhow::bail!("solo los ítems de una categoría de informe se vinculan a una práctica");
+    }
+    let enabled: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM course_practices \
+         WHERE course_id = ?1 AND practice_id = ?2 AND enabled = 1)",
+    )
+    .bind(&course_id)
+    .bind(practice_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !enabled && !kept_link {
+        anyhow::bail!("la práctica no está habilitada en el curso");
+    }
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM grade_components gc \
+         JOIN grade_categories cat ON cat.id = gc.category_id \
+         WHERE cat.course_id = ?1 AND gc.practice_id = ?2 AND gc.id <> ?3)",
+    )
+    .bind(&course_id)
+    .bind(practice_id)
+    .bind(component_id)
+    .fetch_one(conn)
+    .await?;
+    if taken {
+        anyhow::bail!("esa práctica ya tiene un ítem de informe");
+    }
+    Ok(())
+}
+
 pub async fn create_grade_component(
     pool: &SqlitePool,
     input: CreateGradeComponent,
@@ -392,6 +451,14 @@ pub async fn create_grade_component(
     let mut tx = crate::db::begin_write(pool).await?;
     let fields = input.fields;
     require_weight(&mut tx, &input.category_id, fields.weight_points, 1.0).await?;
+    check_report_link(
+        &mut tx,
+        &input.category_id,
+        &id,
+        fields.practice_id.as_deref(),
+        false,
+    )
+    .await?;
     let position = next_position(
         &mut tx,
         "grade_components",
@@ -400,8 +467,8 @@ pub async fn create_grade_component(
     )
     .await?;
     sqlx::query(
-        "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, position, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, position, created_at, practice_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
     .bind(&id)
     .bind(&input.category_id)
@@ -410,6 +477,7 @@ pub async fn create_grade_component(
     .bind(fields.weight_points)
     .bind(position)
     .bind(Utc::now())
+    .bind(fields.practice_id)
     .execute(&mut *tx)
     .await?;
     let component = effective_component(&mut tx, &id).await?;
@@ -427,6 +495,14 @@ pub async fn update_grade_component(
         return Ok(None);
     };
     require_weight(&mut tx, &old.category_id, fields.weight_points, 0.0).await?;
+    check_report_link(
+        &mut tx,
+        &old.category_id,
+        id,
+        fields.practice_id.as_deref(),
+        old.practice_id == fields.practice_id,
+    )
+    .await?;
     let over: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS (SELECT 1 FROM grade_scores gs \
          JOIN grade_components gc ON gc.id = gs.component_id \
@@ -443,12 +519,13 @@ pub async fn update_grade_component(
     }
     sqlx::query(
         "UPDATE grade_components SET name = ?2, max_points = ?3, \
-         weight_points = ?4 WHERE id = ?1",
+         weight_points = ?4, practice_id = ?5 WHERE id = ?1",
     )
     .bind(id)
     .bind(fields.name.trim())
     .bind(fields.max_points)
     .bind(fields.weight_points)
+    .bind(fields.practice_id)
     .execute(&mut *tx)
     .await?;
     let component = effective_component(&mut tx, id).await?;
@@ -517,10 +594,11 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
 
     sqlx::query(
         r#"
-        INSERT INTO grade_scores (component_id, student_id, raw_points, comment, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5)
+        INSERT INTO grade_scores (component_id, student_id, raw_points, comment, updated_at, source)
+        VALUES (?1, ?2, ?3, ?4, ?5, 'manual')
         ON CONFLICT(component_id, student_id) DO UPDATE SET
             raw_points = excluded.raw_points,
+            source = 'manual',
             comment = CASE WHEN ?6 THEN grade_scores.comment ELSE excluded.comment END,
             updated_at = excluded.updated_at
         "#,
@@ -646,7 +724,7 @@ async fn student_grade_summary(
 ) -> anyhow::Result<StudentGradeSummary> {
     let scores = sqlx::query_as::<_, GradeScore>(
         r#"
-        SELECT component_id, student_id, raw_points, comment
+        SELECT component_id, student_id, raw_points, comment, source
         FROM grade_scores
         WHERE student_id = ?1
         "#,
@@ -677,6 +755,7 @@ async fn student_grade_summary(
                 raw_points,
                 normalized_points: clean_zero(normalized_points),
                 comment: score.and_then(|score| score.comment.clone()),
+                source: score.map(|score| score.source.clone()),
             });
         }
         total_points += points;

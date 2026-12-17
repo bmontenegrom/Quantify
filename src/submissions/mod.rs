@@ -1907,6 +1907,7 @@ mod tests {
                     name: "P1".into(),
                     max_points: 10.0,
                     weight_points: weight,
+                    practice_id: None,
                 },
             },
         )
@@ -2072,6 +2073,7 @@ mod tests {
             name: item.name.clone(),
             max_points: 8.0,
             weight_points: Some(5.0),
+            practice_id: None,
         };
         assert!(update_grade_component(&pool, &item.id, lower())
             .await

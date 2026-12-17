@@ -851,7 +851,21 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     create_institutes(pool).await?;
     assign_default_institute(pool).await?;
     leave_general_when_grouped(pool).await?;
-    group_grade_components(pool).await
+    group_grade_components(pool).await?;
+    add_column_if_missing(
+        pool,
+        "grade_components",
+        "practice_id",
+        "TEXT REFERENCES practices(id) ON DELETE SET NULL",
+    )
+    .await?;
+    add_column_if_missing(
+        pool,
+        "grade_scores",
+        "source",
+        "TEXT NOT NULL DEFAULT 'manual' CHECK(source IN ('manual', 'informe'))",
+    )
+    .await
 }
 
 fn grade_components_sql(table: &str) -> String {

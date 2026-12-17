@@ -1193,6 +1193,152 @@ async fn the_grade_scheme_validates_and_cascades() {
 }
 
 #[tokio::test]
+async fn report_items_link_to_one_enabled_practice_of_the_course() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let other_id = app.new_course(TEACHER.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{other_id}/practices"),
+            &teacher,
+            json!({ "practice_id": "fluidos-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let mut categories = Vec::new();
+    for kind in ["informe", "parcial"] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": kind, "name": kind, "equal_items": false }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        categories.push(category);
+    }
+    let (informes, parciales) = (&categories[0], &categories[1]);
+    let item = |category: &Value, max: f64, practice: Value| {
+        json!({ "category_id": category["id"], "name": "I", "max_points": max,
+                "weight_points": 5.0, "practice_id": practice })
+    };
+    let (status, linked) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{linked}");
+    assert_eq!(linked["practice_id"], "p1-partes");
+    let linked_uri = format!("/grades/components/{}", linked["id"].as_str().unwrap());
+    for (category, practice, error) in [
+        (
+            parciales,
+            "p1-partes",
+            "solo los ítems de una categoría de informe se vinculan a una práctica",
+        ),
+        (
+            informes,
+            "p1-partes",
+            "esa práctica ya tiene un ítem de informe",
+        ),
+        (
+            informes,
+            "fluidos-1",
+            "la práctica no está habilitada en el curso",
+        ),
+    ] {
+        let (status, answer) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                item(category, 10.0, json!(practice)),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{practice}");
+        assert_eq!(answer["error"], error);
+    }
+    let (status, free) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            item(informes, 10.0, Value::Null),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{free}");
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{}", free["id"].as_str().unwrap()),
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"], "esa práctica ya tiene un ítem de informe");
+    let (status, kept) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept["practice_id"], "p1-partes");
+
+    let score = |points: f64| json!({ "component_id": linked["id"], "student_id": student_id, "raw_points": points });
+    let (status, _) = app.post("/grades/scores", &teacher, score(8.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query("UPDATE grade_scores SET source = 'informe'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app.post("/grades/scores", &teacher, score(9.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    let book = app.gradebook(&teacher, &course_id).await;
+    let cell = book["students"][0]["scores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["component_id"] == linked["id"])
+        .unwrap()
+        .clone();
+    assert_eq!(cell["raw_points"], 9.0, "{cell}");
+    assert_eq!(cell["source"], "manual");
+    assert_eq!(
+        book["categories"][0]["items"][0]["practice_id"],
+        "p1-partes"
+    );
+
+    let (status, answer) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            item(informes, 8.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"], "hay notas que superan el nuevo máximo");
+
+    let (status, _) = app
+        .put(
+            &format!("/grades/categories/{}", informes["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "kind": "otro", "name": "Otros", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let links: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM grade_components WHERE practice_id IS NOT NULL")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(links, 0);
+}
+
+#[tokio::test]
 async fn a_teacher_manages_instruments_and_scales() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
@@ -5218,6 +5364,21 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     )
     .await;
     sqlx::query(
+        "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, \
+         position, created_at) VALUES ('informes', ?1, 'informe', 'Informes', 1, 20, 4, 'x')",
+    )
+    .bind(&source)
+    .execute(pool)
+    .await
+    .unwrap();
+    exec(
+        "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, \
+         position, created_at, practice_id) VALUES \
+         ('i1', 'informes', 'I1', 10, NULL, 1, 'x', 'p1-partes'), \
+         ('i2', 'informes', 'I2', 10, NULL, 2, 'x', 'vieja')",
+    )
+    .await;
+    sqlx::query(
         "UPDATE courses SET active = 0, submission_edit_hours = 7, \
          acceptance_window_hours = 9, u_sig_figs = '1', notation = 'decimal' WHERE id = ?1",
     )
@@ -5365,6 +5526,15 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
         )
         .await,
         1
+    );
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM grade_components c JOIN grade_categories k ON k.id = c.category_id \
+         WHERE k.course_id = ?1 AND k.kind = 'informe' AND ((c.name = 'I1' AND \
+         c.practice_id = 'p1-partes') OR (c.name = 'I2' AND c.practice_id IS NULL))"
+        )
+        .await,
+        2
     );
     assert_eq!(
         count("SELECT COUNT(*) FROM practice_subgroup_assignments WHERE course_id = ?1").await,
