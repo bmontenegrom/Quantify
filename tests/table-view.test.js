@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { tableView } from "../static/lib.js";
+import { groupByBaseName, matchingMembers, tableCount, tableView } from "../static/lib.js";
 
 const people = [
   { name: "Física I", email: "a@x", points: 10 },
@@ -57,4 +57,63 @@ test("tableView cuenta el total filtrado, no el de la página", () => {
   const items = Array.from({ length: 40 }, (_, i) => ({ name: i % 2 ? "par" : "impar" }));
   const view = tableView(items, { query: "impar", fields: (i) => i.name, pageSize: 5, page: 2 });
   assert.deepEqual([view.total, view.pages, view.items.length], [20, 4, 5]);
+});
+
+test("groupByBaseName junta instrumentos con el mismo nombre base y deja solos a los demás", () => {
+  const items = [
+    { id: "v", name: "Osciloscopio GW Instek GDS-1052-U (voltaje)" },
+    { id: "r", name: "Regla milimetrada" },
+    { id: "t", name: "Osciloscopio GW Instek GDS-1052-U (tiempo)" },
+  ];
+  const groups = groupByBaseName(items);
+  assert.deepEqual(groups.map((g) => [g.base, g.members.map((m) => m.id)]), [
+    ["Osciloscopio GW Instek GDS-1052-U", ["v", "t"]],
+    ["Regla milimetrada", ["r"]],
+  ]);
+});
+
+test("una búsqueda que coincide con un miembro devuelve el grupo entero", () => {
+  const groups = groupByBaseName([{ name: "Tester (corriente)" }, { name: "Tester (tensión)" }, { name: "Regla" }]);
+  const view = tableView(groups, { query: "tension", fields: (m) => m.name, members: (g) => g.members });
+  assert.deepEqual(view.items.map((g) => g.members.length), [2]);
+});
+
+test("un grupo no coincide si las palabras están repartidas entre miembros distintos", () => {
+  const groups = groupByBaseName([{ name: "Tester (corriente)" }, { name: "Tester (tension)" }]);
+  const view = tableView(groups, { query: "corriente tension", fields: (m) => m.name, members: (g) => g.members });
+  assert.equal(view.total, 0);
+});
+
+test("un instrumento llamado igual que el nombre base se suma al grupo de sus variantes", () => {
+  const groups = groupByBaseName([{ name: "Balanza" }, { name: "Regla" }, { name: "Balanza (precisión)" }, { name: "Balanza (carga)" }]);
+  assert.deepEqual(groups.map((g) => [g.base, g.members.map((m) => m.name)]), [
+    ["Balanza", ["Balanza", "Balanza (precisión)", "Balanza (carga)"]],
+    ["Regla", ["Regla"]],
+  ]);
+});
+
+test("tableCount ignora el orden de la tabla y cuenta las filas de los grupos que coinciden", () => {
+  const groups = groupByBaseName([{ name: "Tester (corriente)" }, { name: "Tester (tension)" }, { name: "Regla" }]);
+  const t = { query: "", sortKey: "Nombre", sortDir: "desc", page: 1 };
+  const opts = { fields: (m) => m.name, members: (g) => g.members };
+  assert.deepEqual(tableCount(groups, { ...t, ...opts }), { shown: 3, all: 3 });
+  assert.deepEqual(tableCount(groups, { ...t, ...opts, query: "tension" }), { shown: 2, all: 3 });
+  assert.deepEqual(tableCount(people, { ...t, query: "fisica", fields: (p) => p.name }), { shown: 1, all: people.length });
+});
+
+test("un instrumento con sufijo y sin hermanos queda con su nombre completo como base", () => {
+  const groups = groupByBaseName([{ name: "Termómetro (ambiente)" }, { name: "Regla" }]);
+  assert.deepEqual(groups.map((g) => [g.base, g.members.length]), [["Termómetro (ambiente)", 1], ["Regla", 1]]);
+});
+
+test("matchingMembers lista los integrantes con alguna palabra que no explica el propio grupo", () => {
+  const members = [{ display_name: "Ana Pérez" }, { display_name: "Ana Gómez" }, { display_name: "Luis Pérez" }];
+  const name = (m) => m.display_name;
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "ana", name), [members[0], members[1]]);
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "gomez luis", name), [members[1], members[2]], "palabras repartidas entre integrantes");
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "grupo perez", name), [members[0], members[2]]);
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "grupo", name), []);
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "", name), []);
+  const lara = [{ display_name: "Lara Díaz" }, { display_name: "Juan Gómez" }];
+  assert.deepEqual(matchingMembers(lara, ["Regular"], "lar", name), [lara[0]], "«lar» está en Regular pero también en Lara");
 });

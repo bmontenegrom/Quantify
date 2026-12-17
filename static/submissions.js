@@ -5,7 +5,7 @@ import {
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
-import { escapeHtml, canReview, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView } from "./lib.js";
+import { escapeHtml, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
@@ -135,6 +135,7 @@ export function renderSubmissionList() {
     return;
   }
 
+  wireFolds(submissionList, state.folds);
   submissionList.innerHTML = canReview(state.user)
     ? renderTeacherSubmissionGroups()
     : renderStudentSubmissionRows();
@@ -152,22 +153,42 @@ function filteredSubmissions() {
   return items;
 }
 
+function submissionRowHtml(item, cells) {
+  return `
+    <article class="submission-item submission-row ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
+      <strong class="submission-row-practice" title="${escapeHtml(item.practice_name)}">${escapeHtml(item.practice_name)}</strong>
+      <span class="submission-meta">${cells.filter(Boolean).join(" · ")}</span>
+      <span class="submission-meta">${escapeHtml(formatDate(item.submitted_at))}</span>
+      <span class="status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
+    </article>
+  `;
+}
+
+const subgroupCell = (item) => item.subgroup_number != null ? subgroupLabel(item.subgroup_number, item.subgroup_name) : "";
+
 function renderStudentSubmissionRows() {
   const items = searched(state.submissions);
   if (!items.length) return noMatchesHtml();
   return items
-    .map(
-      (item) => `
-        <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
-          <strong>${escapeHtml(item.practice_name)}</strong>
-          <div class="submission-meta">${escapeHtml(item.course)} - Grupo ${escapeHtml(item.group_name)}${item.subgroup_number != null ? ` · ${subgroupLabel(item.subgroup_number, item.subgroup_name)}` : ""}</div>
-          ${item.member_count > 1 ? `<div class="submission-meta">${item.member_count} integrantes</div>` : ""}
-          <div class="submission-meta">${formatDate(item.submitted_at)}</div>
-          <span class="status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
-        </article>
-      `,
-    )
+    .map((item) => submissionRowHtml(item, [
+      `Entregó ${escapeHtml(item.student_name)}`,
+      `${escapeHtml(item.course)} · Grupo ${escapeHtml(item.group_name)}`,
+      subgroupCell(item),
+      item.member_count > 1 ? `${item.member_count} integrantes` : "",
+    ]))
     .join("");
+}
+
+const countText = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function submissionFold(key, title, items, body, className) {
+  return foldHtml(state.folds, `submissions:${key}`, {
+    className,
+    open: true,
+    force: Boolean(state.submissionFilters.query.trim()),
+    summary: `${title} <span class="submission-meta">· ${countText(items.length, "entrega", "entregas")}</span>`,
+    body,
+  });
 }
 
 function renderTeacherSubmissionGroups() {
@@ -178,69 +199,54 @@ function renderTeacherSubmissionGroups() {
   const items = searched(filtered);
   if (items.length === 0) return noMatchesHtml();
 
-  const byCourse = groupBy(items, (item) => item.course);
+  const courseByGroup = new Map((state.academic?.courses ?? []).flatMap((c) => c.groups.map((g) => [g.id, c])));
+  const courseOf = (item) => courseByGroup.get(item.group_id);
+  const byCourse = groupBy(items, (item) => courseOf(item)?.id ?? item.course);
   return Object.entries(byCourse)
     .map(([course, courseItems]) => {
+      const known = courseOf(courseItems[0]);
+      const courseLabel = known ? `${known.name} (${known.term})` : courseItems[0].course;
       const byGroup = groupBy(courseItems, (item) => item.group_id ?? item.group_name);
-      return `
-        <section class="submission-group">
-          <h4>${escapeHtml(course)}</h4>
-          ${Object.values(byGroup)
-            .map((groupItems) => {
-              const group = groupItems[0].group_name || "-";
-              const hasSubgroups = groupItems.some((s) => s.subgroup_number != null);
-              const body = hasSubgroups
-                ? renderSubgroupGroups(groupItems)
-                : groupItems.map(submissionItemHtml).join("");
-              return `
-                <div class="submission-course-group">
-                  <div class="list-head compact-list-head">
-                    <strong>Grupo ${escapeHtml(group)}</strong>
-                    <span class="submission-meta">${groupItems.length} entregas</span>
-                  </div>
-                  ${body}
-                </div>
-              `;
-            })
-            .join("")}
-        </section>
-      `;
+      const groups = Object.entries(byGroup)
+        .map(([groupId, groupItems]) => {
+          const groupKey = `course:${course}:group:${groupId}`;
+          const group = groupItems[0].group_name || "-";
+          const hasSubgroups = groupItems.some((s) => s.subgroup_number != null);
+          const body = hasSubgroups
+            ? renderSubgroupGroups(groupKey, groupItems)
+            : groupItems.map(submissionItemHtml).join("");
+          return submissionFold(groupKey, `<strong>Grupo ${escapeHtml(group)}</strong>`, groupItems, body, "submission-course-group");
+        })
+        .join("");
+      return submissionFold(`course:${course}`, `<strong>${escapeHtml(courseLabel)}</strong>`, courseItems, groups, "submission-group");
     })
     .join("");
 }
 
-function renderSubgroupGroups(items) {
+function renderSubgroupGroups(groupKey, items) {
   const withSubgroup = items.filter((s) => s.subgroup_number != null);
   const withoutSubgroup = items.filter((s) => s.subgroup_number == null);
   const bySubgroup = groupBy(withSubgroup, (s) => String(s.subgroup_number));
   const subgroupBlocks = Object.entries(bySubgroup)
     .sort(([a], [b]) => Number(a) - Number(b))
-    .map(([subgroupNum, subgroupItems]) => `
-      <div class="submission-subgroup-group">
-        <div class="list-head compact-list-head">
-          <span class="submission-meta">${subgroupLabel(subgroupNum, subgroupItems[0]?.subgroup_name)} · ${subgroupItems[0]?.member_count ?? subgroupItems.length} integrante${(subgroupItems[0]?.member_count ?? subgroupItems.length) !== 1 ? "s" : ""}</span>
-        </div>
-        ${subgroupItems.map(submissionItemHtml).join("")}
-      </div>
-    `)
+    .map(([subgroupNum, subgroupItems]) => {
+      const members = subgroupItems[0]?.member_count ?? subgroupItems.length;
+      return submissionFold(
+        `${groupKey}:sub:${subgroupNum}`,
+        `${subgroupLabel(subgroupNum, subgroupItems[0]?.subgroup_name)} · ${countText(members, "integrante", "integrantes")}`,
+        subgroupItems,
+        subgroupItems.map(submissionItemHtml).join(""),
+        "submission-subgroup-group",
+      );
+    })
     .join("");
   return subgroupBlocks + withoutSubgroup.map(submissionItemHtml).join("");
 }
 
 function submissionItemHtml(item) {
-  const label = item.subgroup_number != null
-    ? escapeHtml(item.practice_name)
-    : `${escapeHtml(item.student_name)} — ${escapeHtml(item.practice_name)}`;
-  const meta = item.subgroup_number != null
-    ? `${subgroupLabel(item.subgroup_number, item.subgroup_name)} · Entregó ${escapeHtml(item.student_name)} · ${escapeHtml(formatDate(item.submitted_at))}`
-    : escapeHtml(formatDate(item.submitted_at));
-  return `
-    <article class="submission-item ${item.id === state.activeSubmissionId ? "active" : ""}" data-id="${escapeHtml(item.id)}">
-      <strong>${label}</strong>
-      <div class="submission-meta">${meta}</div>
-      <span class="status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
-    </article>
-  `;
+  return item.subgroup_number != null
+    ? submissionRowHtml(item, [`Entregó ${escapeHtml(item.student_name)}`, subgroupCell(item)])
+    : submissionRowHtml(item, [escapeHtml(item.student_name)]);
 }
 
 function reviewFormValues() {
@@ -336,6 +342,8 @@ export async function openSubmissionWorkspace(id) {
 }
 
 export function closeSubmissionWorkspace() {
+  const row = state.activeSubmissionId && submissionList.querySelector(`.submission-item[data-id="${cssEscape(state.activeSubmissionId)}"]`);
+  if (row) revealFold(row, state.folds);
   state.activeSubmissionId = null;
   state.activeSubmission = null;
   renderSubmissionsPage();

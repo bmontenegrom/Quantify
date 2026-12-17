@@ -1,4 +1,4 @@
-import { STUDENT, TEACHER, apiPost, assert, cancelDemoSubmission, step, withE2E } from "./lib.mjs";
+import { STUDENT, TEACHER, apiPost, assert, cancelDemoSubmission, revealFolds, step, withE2E } from "./lib.mjs";
 
 const PRACTICE = "fluidos-1";
 const DATA = {
@@ -18,6 +18,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8215", dbName: "quantify-regresio
   page.on("dialog", (dialog) => dialog.accept());
   await page.click('.tab.teacher-only[data-view="practices"]');
   await page.click(`[data-practice-open][data-practice-id="${PRACTICE}"]`);
+  await revealFolds(page, "#practice-workspace [data-regression-fit]:not([data-part-id])");
   await page.selectOption("#practice-workspace [data-regression-fit]:not([data-part-id])", "ponderado");
   await page.waitForFunction(() =>
     (document.querySelector("#practice-workspace .practice-status")?.textContent ?? "").includes("Ajuste ponderado"),
@@ -77,6 +78,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8215", dbName: "quantify-regresio
   await page.waitForSelector("#app-shell:not(.hidden)");
   await page.click('.tab.teacher-only[data-view="practices"]');
   await page.click(`[data-practice-open][data-practice-id="${PRACTICE}"]`);
+  await revealFolds(page, "#practice-workspace [data-regression-fit]:not([data-part-id])");
   const practiceFit = page.locator("#practice-workspace [data-regression-fit]:not([data-part-id])");
   const partFit = page.locator(`#practice-workspace [data-regression-fit][data-part-id="${part.id}"]`);
   assert((await practiceFit.inputValue()) === "ponderado", "la práctica con partes debía mostrar su ajuste");

@@ -178,6 +178,28 @@ export function groupBy(items, keyFn) {
   }, {});
 }
 
+export function groupByBaseName(items, nameOf = (item) => item.name) {
+  const groups = [];
+  const byBase = new Map();
+  const baseOf = (item) => {
+    const name = String(nameOf(item) ?? "");
+    const base = name.replace(/ \([^()]*\)$/, "");
+    return { name, base: base && base !== name ? base : null };
+  };
+  const suffixed = new Set(items.map((item) => baseOf(item).base).filter(Boolean));
+  for (const item of items) {
+    const { name, base: stripped } = baseOf(item);
+    const base = stripped ?? (suffixed.has(name) ? name : null);
+    if (!base) {
+      groups.push({ base: name, members: [item] });
+      continue;
+    }
+    if (!byBase.has(base)) groups.push(byBase.set(base, { base, members: [] }).get(base));
+    byBase.get(base).members.push(item);
+  }
+  return groups.map((g) => (g.members.length === 1 ? { ...g, base: baseOf(g.members[0]).name } : g));
+}
+
 export function renderGroupType(value) {
   return value === "recuperacion" ? "Recuperacion" : "Regular";
 }
@@ -925,14 +947,34 @@ export const TABLE_PAGE_SIZE = 25;
 const fold = (value) => String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const isEmpty = (value) => value === null || value === undefined || value === "" || Number.isNaN(value);
 
-export function tableView(items, { query = "", fields = () => [], sortKey = null, sortDir = "asc", page = 1, pageSize = TABLE_PAGE_SIZE } = {}) {
+function queryMatcher(query, fields) {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  let rows = words.length
-    ? items.filter((item) => {
-        const text = fold([fields(item)].flat().join(" "));
-        return words.every((word) => text.includes(word));
-      })
-    : [...items];
+  if (!words.length) return null;
+  return (member) => {
+    const text = fold([fields(member)].flat().join(" "));
+    return words.every((word) => text.includes(word));
+  };
+}
+
+// Integrantes con alguna palabra de la búsqueda, salvo las que solo explican los campos propios del grupo
+// (la tabla acepta palabras repartidas entre integrantes).
+export function matchingMembers(members, ownFields, query, name) {
+  const own = fold(ownFields.join(" "));
+  const names = members.map((m) => fold(name(m)));
+  const rest = fold(query).split(/\s+/).filter((word) => word && (!own.includes(word) || names.some((n) => n.includes(word))));
+  return rest.length ? members.filter((_, i) => rest.some((word) => names[i].includes(word))) : [];
+}
+
+export function tableCount(items, { query = "", fields = () => [], members = (item) => [item] } = {}) {
+  const all = items.reduce((n, item) => n + members(item).length, 0);
+  const matches = queryMatcher(query, fields);
+  const shown = matches ? items.filter((item) => members(item).some(matches)).reduce((n, item) => n + members(item).length, 0) : all;
+  return { shown, all };
+}
+
+export function tableView(items, { query = "", fields = () => [], members = (item) => [item], sortKey = null, sortDir = "asc", page = 1, pageSize = TABLE_PAGE_SIZE } = {}) {
+  const matches = queryMatcher(query, fields);
+  let rows = matches ? items.filter((item) => members(item).some(matches)) : [...items];
   if (sortKey) {
     const sign = sortDir === "desc" ? -1 : 1;
     rows = rows
@@ -1069,16 +1111,17 @@ export function mountTable(box, tables, key, items, options) {
     const sortKey = columns.find((c) => c.sort && c.label === t.sortKey)?.sort;
     if (t.showId != null) {
       const idOf = options.id ?? ((item) => item.id);
-      const all = tableView(items, { ...t, fields, sortKey, page: 1, pageSize: items.length }).items;
-      const index = all.findIndex((item) => idOf(item) === t.showId);
+      const all = tableView(items, { ...t, fields, members: options.members, sortKey, page: 1, pageSize: items.length }).items;
+      const index = all.findIndex((item) => [idOf(item)].flat().includes(t.showId));
       if (index >= 0) t.page = Math.floor(index / TABLE_PAGE_SIZE) + 1;
       t.showId = null;
     }
-    const view = tableView(items, { ...t, fields, sortKey });
+    const view = tableView(items, { ...t, fields, members: options.members, sortKey });
     t.page = view.page;
-    t.bar.querySelector("[data-table-count]").textContent = view.total === items.length
-      ? `${items.length} ${items.length === 1 ? one : many}`
-      : `${view.total} de ${items.length} ${many}`;
+    const { shown, all } = tableCount(items, { query: t.query, fields, members: options.members });
+    t.bar.querySelector("[data-table-count]").textContent = shown === all
+      ? `${all} ${all === 1 ? one : many}`
+      : `${shown} de ${all} ${many}`;
     const pager = t.bar.querySelector("[data-table-pager]");
     pager.innerHTML = pagerHtml(view, many);
     body.innerHTML = tableBodyHtml(t, view, options);
@@ -1106,4 +1149,89 @@ export function mountTable(box, tables, key, items, options) {
     keepDetailDrafts(body, () => paint(...focusSelectors));
   };
   t.draw(false);
+}
+
+/**
+ * Plegables con estado en memoria (`state.folds`), por pantalla y entidad.
+ * - `foldHtml(folds, key, { summary, body, open, force, className, attrs })`: `<details data-fold="key">`.
+ *   Abierto si `force`, si no `folds[key]` (lo que eligió el usuario) y, si no eligió, `open` (el default de la pantalla).
+ *   `force` abre en este dibujo sin tocar lo recordado (p. ej. una búsqueda activa): lo que el usuario haga con ese plegable
+ *   mientras está forzado no se recuerda.
+ * - `wireFolds(root, folds)`: recuerda en `folds` cada apertura/cierre que no hizo la app (clic, teclado, buscar en la página,
+ *   tecnologías de asistencia), escuchando `toggle`; los `toggle` del dibujo inicial y de `details.open = …` en el código se ignoran
+ *   (idempotente).
+ * - `revealFold(el, folds)`: abre el plegable `el` (si lo es) y los que lo contienen, y lo recuerda (salvo los forzados).
+ */
+export function foldOpen(folds, key, { open = false, force = false } = {}) {
+  return force || (folds[key] ?? open);
+}
+
+export function foldHtml(folds, key, { summary, body, open = false, force = false, className = "", attrs = "" }) {
+  const isOpen = foldOpen(folds, key, { open, force });
+  return `<details class="fold${className ? ` ${className}` : ""}" data-fold="${escapeHtml(key)}"${attrs ? ` ${attrs}` : ""}${isOpen ? " open data-fold-drawn" : ""}${force ? " data-fold-forced" : ""}><summary>${summary}</summary>${body}</details>`;
+}
+
+const wiredFolds = new WeakSet();
+
+const APP_OPEN = Symbol("foldAppOpen");
+let appOpensMarked = false;
+
+// ponytail: marca los cambios de `open` hechos por código envolviendo el setter, así ningún llamador tiene que avisar.
+function markAppOpens() {
+  if (appOpensMarked) return;
+  appOpensMarked = true;
+  const open = Object.getOwnPropertyDescriptor(HTMLDetailsElement.prototype, "open");
+  Object.defineProperty(HTMLDetailsElement.prototype, "open", {
+    ...open,
+    set(value) {
+      if (Boolean(value) !== this.open) this[APP_OPEN] = Boolean(value);
+      open.set.call(this, value);
+    },
+  });
+}
+
+export function foldToggleChoice(open, { app, drawn, forced }) {
+  return forced || app === open || (drawn && open) ? null : open;
+}
+
+export function wireFolds(root, folds) {
+  if (wiredFolds.has(root)) return;
+  wiredFolds.add(root);
+  markAppOpens();
+  root.addEventListener("toggle", (event) => {
+    const details = event.target;
+    if (!details.matches?.("details[data-fold]")) return;
+    const open = event.newState ? event.newState === "open" : details.open;
+    const choice = foldToggleChoice(open, {
+      app: details[APP_OPEN],
+      drawn: details.hasAttribute("data-fold-drawn"),
+      forced: details.hasAttribute("data-fold-forced"),
+    });
+    delete details[APP_OPEN];
+    details.removeAttribute("data-fold-drawn");
+    if (choice !== null) folds[details.dataset.fold] = choice;
+  }, true);
+}
+
+export function revealFold(el, folds) {
+  for (let d = el?.closest("details[data-fold]"); d; d = d.parentElement?.closest("details[data-fold]")) {
+    d.open = true;
+    if (!d.hasAttribute("data-fold-forced")) folds[d.dataset.fold] = true;
+  }
+}
+
+export function unseenProblems(seenByPractice, practiceId, problems) {
+  const seen = seenByPractice.get(practiceId) ?? new Set();
+  seenByPractice.set(practiceId, new Set(problems.map((p) => p.message)));
+  return problems.filter((p) => !seen.has(p.message));
+}
+
+export function problemFoldsToOpen(folds, problems, fresh, keyOf) {
+  const keys = problems.filter((p) => fresh.includes(p) || folds[keyOf(p)] === undefined).map(keyOf);
+  return [...new Set(keys)];
+}
+
+export function layoutProblemFold(message, hasParts) {
+  if (!hasParts) return "config";
+  return message.startsWith('la parte "') ? "part" : "quantity";
 }

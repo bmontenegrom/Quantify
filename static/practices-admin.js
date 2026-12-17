@@ -32,6 +32,12 @@ import {
   mountTable,
   resetTableSearch,
   tableQuery,
+  foldHtml,
+  wireFolds,
+  revealFold,
+  unseenProblems,
+  problemFoldsToOpen,
+  layoutProblemFold,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -39,6 +45,15 @@ import { showToast, showError } from "./toast.js";
 const importFile = document.querySelector("#practice-import-file");
 document.querySelector("#practice-import-btn")?.addEventListener("click", () => importFile.click());
 importFile?.addEventListener("change", importPractice);
+
+wireFolds(practiceWorkspace, state.folds);
+const keepFoldOf = (el) => {
+  const fold = el?.closest("details[data-fold]");
+  if (fold) state.folds[fold.dataset.fold] = fold.open;
+};
+practiceWorkspace.addEventListener("click", (e) => keepFoldOf(e.target.closest?.("button.btn-danger")), true);
+practiceWorkspace.addEventListener("submit", (e) => keepFoldOf(e.target), true);
+practiceWorkspace.addEventListener("change", (e) => keepFoldOf(e.target), true);
 
 let dropped = new Set();
 let submitted = null;
@@ -420,26 +435,38 @@ export function renderPracticesPage() {
       ${renderPracticeInfoForm(practice)}
     </details>
 
-    <section class="panel workspace-panel" data-guide-step="datos">
-      <h3 class="admin-section-title">Configuración del análisis</h3>
-      ${def?.parts?.length
-        ? `<p class="submission-meta">El análisis se elige en cada parte, en «Partes».</p>`
-        : renderAnalysisKindForm(practice, def)}
-      ${!def?.parts?.length && statistical ? determinationsFormHtml(def, null, def?.determinations) : ""}
-      ${expansionFormHtml(def, null)}
-      ${kind === "regresion_lineal" ? regressionFitHtml(def, null) : ""}
-      ${hasCompatibilityTest(def) || def?.compatibility != null ? compatibilityFormHtml(def) : ""}
-    </section>
+    ${sectionFold({
+      id: "config",
+      step: "datos",
+      title: "Configuración del análisis",
+      summary: escapeHtml(def?.parts?.length
+        ? `por parte · ${expansionText(def?.expansion)}`
+        : `${analysisKindLabel(kind)} · ${expansionText(def?.expansion)}`),
+      open: !def?.parts?.length && !kind,
+      body: `
+        ${def?.parts?.length
+          ? `<p class="submission-meta">El análisis se elige en cada parte, en «Partes».</p>`
+          : renderAnalysisKindForm(practice, def)}
+        ${!def?.parts?.length && statistical ? determinationsFormHtml(def, null, def?.determinations) : ""}
+        ${expansionFormHtml(def, null)}
+        ${kind === "regresion_lineal" ? regressionFitHtml(def, null) : ""}
+        ${hasCompatibilityTest(def) || def?.compatibility != null ? compatibilityFormHtml(def) : ""}`,
+    })}
 
-    <section class="panel workspace-panel" data-guide-step="datos">
-      <h3 class="admin-section-title">Guías</h3>
-      <p class="submission-meta">Archivos para descargar desde el formulario de la práctica (pdf, imágenes, documentos, planillas, csv o txt; hasta 10 MB). No crean versión.</p>
-      <div id="practice-files"><p class="submission-meta">Cargando guías…</p></div>
-      <form id="practice-file-form" class="practice-file-form">
-        <input type="file" name="file" accept="${FILE_ACCEPT}" required aria-label="Archivo de la guía" />
-        <button type="submit"${uploading.has(practice.id) ? " disabled" : ""}>Subir</button>
-      </form>
-    </section>
+    ${sectionFold({
+      id: "files",
+      step: "datos",
+      title: "Guías",
+      count: lastFiles?.practiceId === practice.id && lastFiles.files ? lastFiles.files.length : "…",
+      open: false,
+      body: `
+        ${helpHtml("files", "Archivos para descargar desde el formulario de la práctica (pdf, imágenes, documentos, planillas, csv o txt; hasta 10 MB). No crean versión.")}
+        <div id="practice-files"><p class="submission-meta">Cargando guías…</p></div>
+        <form id="practice-file-form" class="practice-file-form">
+          <input type="file" name="file" accept="${FILE_ACCEPT}" required aria-label="Archivo de la guía" />
+          <button type="submit"${uploading.has(practice.id) ? " disabled" : ""}>Subir</button>
+        </form>`,
+    })}
 
     ${renderLayoutSection(practice, def)}
     ${adminSection({
@@ -452,11 +479,14 @@ export function renderPracticesPage() {
       form: renderQuantityForm(null, practice.id),
     })}
     ${pointBased ? renderIntermediatesSection(practice, def) : ""}
-    ${kind === "regresion_lineal" ? `
-      <section class="panel workspace-panel" data-guide-step="serie">
-        <h3 class="admin-section-title">Ejes del ajuste</h3>
-        ${renderRegressionFormulasForm(practice, def)}
-      </section>` : ""}
+    ${kind === "regresion_lineal" ? sectionFold({
+      id: "axes",
+      step: "serie",
+      title: "Ejes del ajuste",
+      summary: def?.x_formula && def?.y_formula ? `X = <code>${escapeHtml(def.x_formula)}</code> · Y = <code>${escapeHtml(def.y_formula)}</code>` : "sin definir",
+      open: !def?.x_formula || !def?.y_formula,
+      body: renderRegressionFormulasForm(practice, def),
+    }) : ""}
     ${kind === "curva" ? renderCurvesSection(practice, def) : ""}
     ${adminSection({
       step: "mensurandos",
@@ -476,6 +506,7 @@ export function renderPracticesPage() {
   for (const details of practiceWorkspace.querySelectorAll("details[data-add-panel]")) {
     if (openPanels.has(details.dataset.addPanel)) details.open = true;
   }
+  openProblemFolds(practice.id);
   if (guide) applyGuide(guide);
 
   practiceWorkspace.classList.remove("hidden");
@@ -748,7 +779,11 @@ function goToGuideStep(practiceId, step) {
 
 function openStepPanels(step) {
   for (const block of practiceWorkspace.querySelectorAll(`[data-guide-step="${step}"]`)) {
-    if (block.matches("details")) {
+    if (block.matches("details[data-fold]")) {
+      block.open = true;
+      state.folds[block.dataset.fold] = true;
+    }
+    else if (block.matches("details")) {
       block.open = true;
       continue;
     }
@@ -848,7 +883,7 @@ function renderPracticeDirectory() {
       <td class="directory-primary"><strong>${escapeHtml(p.name)}</strong>${instituteName(p.institute_id)}</td>
       <td>${practiceStatusChip(p.status)}</td>
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(p.analysis_kind))}</span></td>
-      <td>${escapeHtml(p.description)}</td>
+      <td><span class="line-clamp" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span></td>
       <td class="directory-actions">
         ${
           canEdit(p)
@@ -933,7 +968,7 @@ async function renderLibrary() {
     <tr>
       <td class="directory-primary"><strong>${escapeHtml(t.name)}</strong></td>
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(t.analysis_kind))}</span></td>
-      <td>${escapeHtml(t.description)}</td>
+      <td><span class="line-clamp" title="${escapeHtml(t.description)}">${escapeHtml(t.description)}</span></td>
       <td class="directory-actions">
         <button type="button" data-template-key="${escapeHtml(t.key)}"${creatingFromLibrary ? " disabled" : ""}>Usar</button>
       </td>
@@ -1088,10 +1123,14 @@ function problemItemHtml({ message }, k) {
   return `<li><button type="button" class="link-button" data-problem="${k}">${escapeHtml(message)}</button></li>`;
 }
 
-function goToProblem({ kind, id }) {
+function goToProblem(problem) {
+  const { kind, id } = problem;
+  const fold = problemFoldId(problem);
+  const layoutElsewhere = kind === "layout" && fold !== "quantity";
   const guided = state.practiceGuide;
   const steps = guided ? practiceGuideSteps(state.practiceDefinition).map((s) => s.id) : [];
-  const step = steps.includes(GUIDE_STEP_OF_PROBLEM[kind]) ? GUIDE_STEP_OF_PROBLEM[kind] : null;
+  const wanted = layoutElsewhere ? { part: "partes", config: "datos" }[fold] : GUIDE_STEP_OF_PROBLEM[kind];
+  const step = steps.includes(wanted) ? wanted : null;
   const moves = step && guided.step !== step;
   const editable = id && EDITABLE_KINDS.has(kind);
   if (editable && state.editing.kind && !isEditing(kind, id) && !confirmDiscardForms(".scale-edit-cell form")) return;
@@ -1101,10 +1140,15 @@ function goToProblem({ kind, id }) {
   if (state.editing !== editing) renderPracticesPage();
   else if (moves) showGuideStep(guided.practiceId);
   const parts = '[data-add-panel="part"]';
-  let target = { axes: "#practice-regression-form", layout: '[data-add-panel="quantity"]' }[kind] ?? `[data-add-panel="${kind}"]`;
+  let target = layoutElsewhere
+    ? `[data-fold="${foldKey(fold)}"]`
+    : { axes: "#practice-regression-form", layout: '[data-add-panel="quantity"]' }[kind] ?? `[data-add-panel="${kind}"]`;
   if (editable) {
     const cell = practiceWorkspace.querySelector(".scale-edit-cell");
-    if (cell) return cell.scrollIntoView({ block: "center" });
+    if (cell) {
+      revealFold(cell, state.folds);
+      return cell.scrollIntoView({ block: "center" });
+    }
     state.editing = { kind: null, id: null };
     target = parts;
     if (guided) {
@@ -1113,8 +1157,9 @@ function goToProblem({ kind, id }) {
     }
   }
   const el = practiceWorkspace.querySelector(target) ?? practiceWorkspace.querySelector(parts);
+  revealFold(el, state.folds);
   if (el?.tagName === "DETAILS" && el.matches(`[data-add-panel="${kind}"]`)) el.open = true;
-  (el?.closest("section") ?? el)?.scrollIntoView({ block: "start" });
+  (el?.closest("details[data-fold]") ?? el)?.scrollIntoView({ block: "start" });
 }
 
 let lastFiles = null;
@@ -1125,6 +1170,8 @@ function paintPracticeFiles(practiceId, files) {
   const box = practiceWorkspace.querySelector("#practice-files");
   if (!box || practiceWorkspace.dataset.practiceId !== practiceId) return;
   box.innerHTML = practiceFilesHtml(files, { canDelete: true }) || `<p class="submission-meta">Todavía no hay guías.</p>`;
+  const badge = practiceWorkspace.querySelector(`[data-fold="${foldKey("files")}"] .count-badge`);
+  if (badge) badge.textContent = files.length;
   box.querySelectorAll("[data-file-delete]").forEach((btn) => {
     btn.addEventListener("click", () => deletePracticeFile(practiceId, btn.dataset.fileDelete));
   });
@@ -1148,7 +1195,12 @@ async function renderPracticeFiles(practiceId, { refresh = false } = {}) {
     if (request !== filesRequest) return;
     lastFiles = null;
     const box = practiceWorkspace.querySelector("#practice-files");
-    if (box && practiceWorkspace.dataset.practiceId === practiceId) box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    if (box && practiceWorkspace.dataset.practiceId === practiceId) {
+      box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+      revealFold(box, state.folds);
+    }
+    const badge = practiceWorkspace.querySelector(`[data-fold="${foldKey("files")}"] .count-badge`);
+    if (badge && practiceWorkspace.dataset.practiceId === practiceId) badge.textContent = "—";
   }
 }
 
@@ -1200,9 +1252,17 @@ async function renderProblems(practiceId) {
   const request = ++problemsRequest;
   try {
     const problems = await fetchJson(`/api/practices/${practiceId}/problems`);
-    if (request !== problemsRequest) return;
+    if (request !== problemsRequest || state.activePracticeId !== practiceId || practiceWorkspace.dataset.practiceId !== practiceId) return;
+    const blocking = problems.filter((p) => !p.warning);
+    const fresh = unseenProblems(state.seenProblems, practiceId, blocking);
     lastProblems = { practiceId, problems };
     paintProblems(box, problems);
+    const keyOf = (problem) => foldKey(problemFoldId(problem));
+    for (const key of problemFoldsToOpen(state.folds, blocking, fresh, keyOf)) {
+      const fold = practiceWorkspace.querySelector(`[data-fold="${key}"]`);
+      if (fold) fold.open = true;
+    }
+    for (const problem of fresh) state.folds[keyOf(problem)] = true;
   } catch (error) {
     if (request === problemsRequest) box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
   }
@@ -1479,17 +1539,55 @@ async function saveCompatibility(event, practiceId) {
   }, "Significación guardada");
 }
 
+function problemFoldId({ kind, message }) {
+  if (kind === "layout") return layoutProblemFold(message, Boolean(state.practiceDefinition?.parts?.length));
+  return practiceWorkspace.querySelector(`[data-fold="${foldKey(kind)}"]`) ? kind : "part";
+}
+
+function openProblemFolds(practiceId) {
+  const problems = lastProblems?.practiceId === practiceId ? lastProblems.problems : [];
+  for (const problem of problems) {
+    const key = foldKey(problemFoldId(problem));
+    if (problem.warning || key in state.folds) continue;
+    const fold = practiceWorkspace.querySelector(`[data-fold="${key}"]`);
+    if (fold) fold.open = true;
+  }
+}
+
+function foldKey(id) {
+  return `practice:${state.activePracticeId}:${id}`;
+}
+
+function sectionFold({ id, step, title, count, summary = "", open, body }) {
+  const badge = count === undefined ? "" : ` <span class="count-badge">${count}</span>`;
+  return foldHtml(state.folds, foldKey(id), {
+    className: "panel workspace-panel admin-section",
+    attrs: `data-guide-step="${step}"`,
+    open: open ?? count > 0,
+    summary: `<h3 class="admin-section-title">${title}${badge}${summary ? ` <span class="fold-summary">${summary}</span>` : ""}</h3>`,
+    body,
+  });
+}
+
+function helpHtml(id, text) {
+  if (!text) return "";
+  return foldHtml(state.folds, foldKey(`${id}:help`), { className: "help", summary: "¿Cómo funciona?", body: `<p class="submission-meta">${text}</p>` });
+}
+
 function adminSection({ step, id, title, count, help = "", list, addLabel, form }) {
-  return `
-    <section class="panel workspace-panel admin-section" data-guide-step="${step}">
-      <h3 class="admin-section-title">${title} <span class="count-badge">${count}</span></h3>
-      ${help ? `<p class="submission-meta">${help}</p>` : ""}
+  return sectionFold({
+    id,
+    step,
+    title,
+    count,
+    body: `
+      ${helpHtml(id, help)}
       ${list}
       <details class="add-panel" data-add-panel="${id}">
         <summary>${addLabel}</summary>
         ${form}
-      </details>
-    </section>`;
+      </details>`,
+  });
 }
 
 function symbolFormulaSection(kindKey, practice, def, { title, help, addLabel }) {
@@ -1690,7 +1788,8 @@ function renderQuantityForm(qty, practiceId) {
 function inputUnitsHint(def, symbol) {
   const others = (def?.resolved?.input_units?.[symbol] ?? []).slice(1);
   if (!others.length) return "";
-  return `<div class="submission-meta input-units-hint">el alumno también puede cargar en ${escapeHtml(others.map((u) => unitText(u.label)).join(", "))}</div>`;
+  const list = escapeHtml(others.map((u) => unitText(u.label)).join(", "));
+  return ` <details class="input-units-hint" title="El alumno también puede cargar en ${list}"><summary aria-label="El alumno también puede cargar en ${list}">+${others.length}</summary>${list}</details>`;
 }
 
 function renderQuantitiesList(def, practiceId) {
@@ -1698,6 +1797,7 @@ function renderQuantitiesList(def, practiceId) {
   if (quantities.length === 0) return `<p class="submission-meta">Sin magnitudes. Agregá una con «Nueva magnitud».</p>`;
 
   const rows = quantities.flatMap((q, i) => {
+    const role = QUANTITY_ROLES.find((r) => r.id === quantityRole(q, pointBasedFor(q)));
     const editing = isEditing("quantity", q.id);
     const baseRow = `
       <tr>
@@ -1705,7 +1805,7 @@ function renderQuantitiesList(def, practiceId) {
         <td>${inlineMathHtml(q.name)}</td>
         <td>${q.unit ? unitHtml(q.unit) : '<span class="submission-meta">adimensional</span>'}${inputUnitsHint(def, q.symbol)}</td>
         <td>${q.quantity ? escapeHtml(q.quantity) : "-"}</td>
-        <td>${QUANTITY_ROLES.find((r) => r.id === quantityRole(q, pointBasedFor(q))).short}${q.per_determination ? " · por determinación" : ""}${q.fixed ? " · fijo" : ""}</td>
+        <td><span class="role-chip role-chip--${role.id}">${role.short}</span>${q.per_determination ? " · por determinación" : ""}${q.fixed ? " · fijo" : ""}</td>
         <td>${sectionSelectHtml(def, "quantities", q)}</td>
         <td class="directory-actions">
           ${moveButtonsHtml("quantities", q.id, i, quantities.length)}
@@ -1721,7 +1821,7 @@ function renderQuantitiesList(def, practiceId) {
 
   return `
     <div class="data-table-wrap">
-      <table class="data-table">
+      <table class="data-table quantity-table">
         <thead>
           <tr><th>Símbolo</th><th>Nombre</th><th>Unidad</th><th>Magnitud</th><th>Cómo se ingresa</th><th>Sección</th><th>Acciones</th></tr>
         </thead>
@@ -2160,33 +2260,41 @@ function renderLayoutSection(practice, def) {
       </td>
     </tr>`);
   return `
-    <section class="panel workspace-panel admin-section" data-guide-step="partes">
-      <h3 class="admin-section-title">Partes <span class="count-badge">${parts.length}</span></h3>
-      <p class="submission-meta">Cada parte es una pestaña del formulario del alumno y elige su análisis. Solo una puede ser de regresión o curva: es la que lleva la serie de datos (sus magnitudes por punto, intermedias, curvas y ajuste).</p>
-      ${layoutTable("<th>Título</th><th>Análisis</th><th>Acciones</th>", partRows, "Sin partes: el formulario va en una sola pestaña.")}
-      <details class="add-panel" data-add-panel="part">
-        <summary>Nueva parte</summary>
-        <form id="new-part-form" class="detail-form detail-form-grid" data-layout-form="parts">
-          <label>Título <input name="title" required placeholder="Parte 1: Arquímedes" /></label>
-          <label>Ayuda <input name="help_text" placeholder="Texto de ayuda para el alumno (opcional)" /></label>
-          <div class="detail-actions"><button type="submit">Agregar</button></div>
-        </form>
-      </details>
-    </section>
-    <section class="panel workspace-panel admin-section" data-guide-step="secciones">
-      <h3 class="admin-section-title">Secciones <span class="count-badge">${sections.length}</span></h3>
-      <p class="submission-meta">Una sección agrupa magnitudes y resultados bajo un título; sin parte, se ve en todas las pestañas (datos compartidos). La sección de cada magnitud y mensurando se elige en sus tablas.</p>
-      ${layoutTable("<th>Título y parte</th><th>Elementos</th><th>Acciones</th>", sectionRows, "Sin secciones.")}
-      <details class="add-panel" data-add-panel="section">
-        <summary>Nueva sección</summary>
-        <form id="new-section-form" class="detail-form detail-form-grid" data-layout-form="sections">
-          <label>Título <input name="title" required placeholder="Datos comunes" /></label>
-          <label>Parte <select name="part_id">${partOptionsHtml(def, null)}</select></label>
-          <label>Ayuda <input name="help_text" placeholder="Texto de ayuda para el alumno (opcional)" /></label>
-          <div class="detail-actions"><button type="submit">Agregar</button></div>
-        </form>
-      </details>
-    </section>`;
+    ${sectionFold({
+      id: "part",
+      step: "partes",
+      title: "Partes",
+      count: parts.length,
+      body: `
+        ${helpHtml("part", "Cada parte es una pestaña del formulario del alumno y elige su análisis. Solo una puede ser de regresión o curva: es la que lleva la serie de datos (sus magnitudes por punto, intermedias, curvas y ajuste).")}
+        ${layoutTable("<th>Título</th><th>Análisis</th><th>Acciones</th>", partRows, "Sin partes: el formulario va en una sola pestaña.")}
+        <details class="add-panel" data-add-panel="part">
+          <summary>Nueva parte</summary>
+          <form id="new-part-form" class="detail-form detail-form-grid" data-layout-form="parts">
+            <label>Título <input name="title" required placeholder="Parte 1: Arquímedes" /></label>
+            <label>Ayuda <input name="help_text" placeholder="Texto de ayuda para el alumno (opcional)" /></label>
+            <div class="detail-actions"><button type="submit">Agregar</button></div>
+          </form>
+        </details>`,
+    })}
+    ${sectionFold({
+      id: "section",
+      step: "secciones",
+      title: "Secciones",
+      count: sections.length,
+      body: `
+        ${helpHtml("section", "Una sección agrupa magnitudes y resultados bajo un título; sin parte, se ve en todas las pestañas (datos compartidos). La sección de cada magnitud y mensurando se elige en sus tablas.")}
+        ${layoutTable("<th>Título y parte</th><th>Elementos</th><th>Acciones</th>", sectionRows, "Sin secciones.")}
+        <details class="add-panel" data-add-panel="section">
+          <summary>Nueva sección</summary>
+          <form id="new-section-form" class="detail-form detail-form-grid" data-layout-form="sections">
+            <label>Título <input name="title" required placeholder="Datos comunes" /></label>
+            <label>Parte <select name="part_id">${partOptionsHtml(def, null)}</select></label>
+            <label>Ayuda <input name="help_text" placeholder="Texto de ayuda para el alumno (opcional)" /></label>
+            <div class="detail-actions"><button type="submit">Agregar</button></div>
+          </form>
+        </details>`,
+    })}`;
 }
 
 async function saveLayoutItem(event, practiceId) {
@@ -2233,16 +2341,37 @@ async function setItemSection(list, id, sectionId, practiceId) {
 
 function moveButtonsHtml(list, id, index, total) {
   const attrs = `data-move="${list}" data-id="${escapeHtml(id)}"`;
+  const busy = moving.has(state.activePracticeId);
   return `
-    <button type="button" ${attrs} data-dir="up" title="Subir" ${index === 0 ? "disabled" : ""}>▲</button>
-    <button type="button" ${attrs} data-dir="down" title="Bajar" ${index === total - 1 ? "disabled" : ""}>▼</button>`;
+    <button type="button" ${attrs} data-dir="up" title="Subir" ${busy || index === 0 ? "disabled" : ""}>▲</button>
+    <button type="button" ${attrs} data-dir="down" title="Bajar" ${busy || index === total - 1 ? "disabled" : ""}>▼</button>`;
 }
 
+const moving = new Set();
+
 async function movePracticeItem(list, id, practiceId, dir) {
-  await runPracticeAction(async () => {
-    await postJson(`/api/practices/${practiceId}/${list}/${id}/move`, { up: dir === "up" });
-    await reloadDefinition(practiceId);
-  }, null);
+  if (moving.has(practiceId)) return;
+  moving.add(practiceId);
+  practiceWorkspace.querySelectorAll("[data-move]").forEach((btn) => { btn.disabled = true; });
+  try {
+    await runPracticeAction(async () => {
+      let failed = null;
+      try {
+        await postJson(`/api/practices/${practiceId}/${list}/${id}/move`, { up: dir === "up" });
+      } catch (error) {
+        failed = error;
+      }
+      try {
+        await reloadDefinition(practiceId);
+      } catch (error) {
+        failed ??= error;
+      }
+      moving.delete(practiceId);
+      if (failed) throw failed;
+    }, null);
+  } finally {
+    moving.delete(practiceId);
+  }
 }
 
 async function deletePracticeCurve(cid, practiceId) {

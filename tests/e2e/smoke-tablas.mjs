@@ -61,7 +61,7 @@ await withE2E({ port: PORT, dbName: "quantify-tablas.db" }, async ({ login }) =>
   assert(await sub.evaluate((el) => document.activeElement === el), "el buscador de entregas debía conservar el foco");
   const items = await tPage.locator("#submission-list .submission-item strong").allTextContents();
   assert(items.length > 0 && items.every((t) => fold(t).includes(fold(practice))), `solo debían quedar entregas de ${practice}: ${JSON.stringify(items)}`);
-  assert((await tPage.locator("#submission-list .submission-group h4").count()) > 0, "debía conservar la agrupación por curso");
+  assert((await tPage.locator("#submission-list details.submission-group > summary").count()) > 0, "debía conservar la agrupación por curso");
   const group = await tPage.locator('#submission-filter-group option:not([value=""])').first().getAttribute("value");
   await tPage.selectOption("#submission-filter-group", group);
   assert((await sub.inputValue()) === fold(practice).toUpperCase(), "filtrar por grupo no debía borrar la búsqueda");

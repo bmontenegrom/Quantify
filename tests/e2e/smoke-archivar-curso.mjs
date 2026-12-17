@@ -1,4 +1,4 @@
-import { TEACHER, assert, step, withE2E } from "./lib.mjs";
+import { TEACHER, assert, revealFolds, step, withE2E } from "./lib.mjs";
 
 const COURSE = "fisica-experimental-i-2026";
 
@@ -8,6 +8,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8206", dbName: "quantify-archivar
   page.on("dialog", (dialog) => dialog.accept());
   await page.click('.tab[data-view="courses"]:visible');
   await page.click(`[data-course-open][data-course-id="${COURSE}"]`);
+  await revealFolds(page, "#course-group-form");
+  await revealFolds(page, "#course-import-form");
   await page.click("#course-archive-toggle");
   await page.waitForFunction(() => document.querySelector("#course-archive-toggle")?.textContent === "Reactivar curso");
   assert(!(await page.locator("#course-group-form").isVisible()), "el curso archivado no debía ofrecer Nuevo grupo");

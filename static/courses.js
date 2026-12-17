@@ -2,11 +2,11 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { escapeHtml, inheritedReference, mergeDefinitions, referenceNumber, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery } from "./lib.js";
+import { escapeHtml, foldHtml, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
-import { openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
+import { groupMembersHtml, openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
 
 document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -190,6 +190,7 @@ export function renderCoursesPage() {
 
   courseWorkspace.toggleAttribute("data-can-manage", Boolean(course.can_manage));
   courseWorkspace.toggleAttribute("data-archived", course.active === false);
+  wireFolds(courseWorkspace, state.folds);
   courseWorkspace.innerHTML = `
     <div class="workspace-head">
       <div>
@@ -214,25 +215,21 @@ export function renderCoursesPage() {
       </div>
     </div>
 
-    <div class="workspace-grid manager-only">
-      <section class="panel workspace-panel">
-        <h3>Datos del curso</h3>
-        ${renderCourseProfileForm(course)}
-      </section>
-      <section class="panel workspace-panel open-only">
-        <h3>Nuevo grupo</h3>
-        ${renderCourseGroupForm(course)}
-      </section>
-    </div>
-
-    <section class="panel workspace-panel">
-      <h3>Personal docente</h3>
-      ${renderCourseStaffPanel(course)}
+    <section class="panel workspace-panel manager-only">
+      <h3>Datos del curso</h3>
+      ${renderCourseProfileForm(course)}
     </section>
 
-    <section class="panel workspace-panel manager-only open-only">
-      <h3>Importar inscriptos</h3>
-      <p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
+    ${courseFold(course, "group", "Nuevo grupo", "", renderCourseGroupForm(course), "manager-only open-only")}
+
+    ${courseFold(course, "staff", "Personal docente", `${course.staff.length} ${course.staff.length === 1 ? "docente" : "docentes"}`, renderCourseStaffPanel(course))}
+
+    ${courseFold(
+      course,
+      "import",
+      "Importar inscriptos",
+      "",
+      `<p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
       <form id="course-import-form" class="detail-form compact">
         <label>
           Archivo
@@ -242,8 +239,9 @@ export function renderCoursesPage() {
           <button type="submit">Vista previa</button>
         </div>
       </form>
-      <div id="course-import-report">${renderImportReport(state.importReport?.courseId === course.id ? state.importReport.report : null)}</div>
-    </section>
+      <div id="course-import-report">${renderImportReport(state.importReport?.courseId === course.id ? state.importReport.report : null)}</div>`,
+      "manager-only open-only",
+    )}
 
     <section class="panel workspace-panel group-profile-panel">
       <h3>Practicas habilitadas</h3>
@@ -261,12 +259,15 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));
-  courseWorkspace.querySelector("#course-duplicate")?.addEventListener("click", () => toggleDuplicateForm(course));
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("input", (event) => {
-    if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate[event.target.name] = event.target.value;
+    state.courseDuplicate = { courseId: course.id, ...Object.fromEntries(new FormData(event.currentTarget).entries()) };
   });
+  courseWorkspace.querySelector("#course-duplicate-panel")?.addEventListener("toggle", (event) => closeDuplicateForm(event.currentTarget, course));
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("submit", (event) => duplicateCourse(event, course));
   courseWorkspace.querySelector("#course-group-form")?.addEventListener("submit", saveCourseGroup);
+  courseWorkspace.querySelector(`[data-fold="course:${CSS.escape(course.id)}:group"]`)?.addEventListener("toggle", (event) => {
+    if (!event.currentTarget.open) clearGroupStatus();
+  });
   courseWorkspace.querySelector("#course-practice-form")?.addEventListener("submit", saveCoursePractice);
   courseWorkspace.querySelector("#course-import-report")?.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-unenroll]");
@@ -307,10 +308,19 @@ export function renderCoursesPage() {
   courseWorkspace.querySelectorAll("[data-disable-practice]").forEach((button) => {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
   });
+  courseWorkspace.querySelectorAll("[data-references-toggle]").forEach((button) => {
+    button.addEventListener("click", () => toggleReferences(course, button.dataset.practiceId));
+  });
+  const openReferences = courseWorkspace.querySelector("[data-references-row]:not([hidden]) [data-references]");
+  if (openReferences) loadReferences(course, openReferences);
   courseWorkspace.querySelectorAll("[data-references]").forEach((details) => {
-    details.addEventListener("toggle", () => details.open && !details.dataset.loaded && loadReferences(course, details));
     details.addEventListener("click", (event) => referenceAction(event, course, details));
-    details.addEventListener("input", (event) => event.target.closest("[data-ref-row]") && syncPlaceholders(event.target.closest("[data-ref-row]")));
+    details.addEventListener("input", (event) => {
+      const row = event.target.closest("[data-ref-row]");
+      if (!row) return;
+      syncPlaceholders(row);
+      keepReferenceDraft(row);
+    });
     details.addEventListener("change", (event) => event.target.matches("[data-show-reference]") && setShowReference(course, details, event.target.checked));
   });
   courseWorkspace.querySelectorAll("[data-group-open]").forEach((button) => {
@@ -417,7 +427,8 @@ function renderImportReport(report) {
 }
 
 async function importMembers(course, form, confirm) {
-  const box = courseWorkspace.querySelector("#course-import-report");
+  const liveBox = () => courseWorkspace.querySelector("#course-import-report");
+  let box = liveBox();
   try {
     box.textContent = confirm ? "Importando..." : "Leyendo el archivo...";
     const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, new FormData(form));
@@ -426,11 +437,14 @@ async function importMembers(course, form, confirm) {
       await refreshAcademic("Inscriptos importados");
     } else {
       state.importReport = null;
+      box = liveBox() ?? box;
       box.innerHTML = renderImportReport(report);
       box.querySelector("#course-import-confirm")?.addEventListener("click", () => importMembers(course, form, true));
     }
   } catch (error) {
+    box = liveBox() ?? box;
     box.textContent = error.message;
+    revealFold(box, state.folds);
   }
 }
 
@@ -478,17 +492,33 @@ function renderCourseProfileForm(course) {
       <div class="detail-actions">
         <button type="submit">Guardar cambios</button>
         <button type="button" id="course-archive-toggle" class="${course.active === false ? "" : "btn-danger"}">${course.active === false ? "Reactivar curso" : "Archivar curso"}</button>
-        ${canDuplicate(course) ? `<button type="button" id="course-duplicate">Duplicar curso</button>` : ""}
         <span class="submission-meta">${escapeHtml(state.courseActionStatus)}</span>
       </div>
     </form>
-    ${canDuplicate(course) ? renderCourseDuplicateForm(course) : ""}
+    ${
+      canDuplicate(course)
+        ? foldHtml(state.folds, `course:${course.id}:duplicate`, {
+            className: "add-panel",
+            attrs: 'id="course-duplicate-panel"',
+            summary: '<span id="course-duplicate">Duplicar curso</span>',
+            body: renderCourseDuplicateForm(course),
+          })
+        : ""
+    }
   `;
+}
+
+function courseFold(course, id, title, summary, body, className = "") {
+  return foldHtml(state.folds, `course:${course.id}:${id}`, {
+    className: `panel workspace-panel admin-section${className ? ` ${className}` : ""}`,
+    summary: `<h3 class="admin-section-title">${title}${summary ? ` <span class="fold-summary">${summary}</span>` : ""}</h3>`,
+    body,
+  });
 }
 
 function renderCourseDuplicateForm(course) {
   const draft = state.courseDuplicate?.courseId === course.id ? state.courseDuplicate : null;
-  return `<form id="course-duplicate-form" class="detail-form detail-form-grid${draft ? "" : " hidden"}">
+  return `<form id="course-duplicate-form" class="detail-form detail-form-grid">
       <label>
         Nombre
         <input name="name" value="${escapeHtml(draft?.name ?? `${course.name} (copia)`)}" required />
@@ -507,18 +537,25 @@ function canDuplicate(course) {
   return state.user?.role === "admin" || managedInstitutes().some((institute) => institute.id === course.institute_id);
 }
 
-function toggleDuplicateForm(course) {
-  const form = courseWorkspace.querySelector("#course-duplicate-form");
-  if (state.courseDuplicate?.courseId === course.id) {
-    if (state.courseDuplicatePending === course.id) return;
-    state.courseDuplicate = null;
-    form.elements.name.value = `${course.name} (copia)`;
-    form.elements.term.value = course.term;
-    form.classList.add("hidden");
+let duplicateError = null;
+
+function closeDuplicateForm(panel, course) {
+  if (panel.open) return;
+  if (state.courseDuplicatePending === course.id) {
+    panel.open = true;
+    state.folds[panel.dataset.fold] = true;
     return;
   }
-  state.courseDuplicate = { courseId: course.id, ...Object.fromEntries(new FormData(form).entries()) };
-  form.classList.remove("hidden");
+  if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate = null;
+  if (duplicateError && state.courseActionStatus === duplicateError) {
+    state.courseActionStatus = "";
+    const status = courseWorkspace.querySelector("#course-profile-form .detail-actions .submission-meta");
+    if (status) status.textContent = "";
+  }
+  duplicateError = null;
+  const form = panel.querySelector("#course-duplicate-form");
+  form.elements.name.value = `${course.name} (copia)`;
+  form.elements.term.value = course.term;
 }
 
 async function duplicateCourse(event, course) {
@@ -539,7 +576,8 @@ async function duplicateCourse(event, course) {
   } catch (error) {
     state.courseDuplicatePending = null;
     if (state.activeCourseId === course.id) {
-      state.courseActionStatus = error.message;
+      state.courseActionStatus = duplicateError = error.message;
+      state.folds[`course:${course.id}:duplicate`] = true;
       renderCoursesPage();
     } else {
       adminStatus.textContent = `No se pudo duplicar "${course.name}": ${error.message}`;
@@ -548,6 +586,7 @@ async function duplicateCourse(event, course) {
   }
   state.courseDuplicatePending = null;
   if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate = null;
+  delete state.folds[`course:${course.id}:duplicate`];
   const follow = state.activeCourseId === course.id;
   try {
     await refreshAcademic("Curso duplicado");
@@ -583,6 +622,24 @@ async function toggleCourseArchived(course) {
   }
 }
 
+let groupStatus = null;
+
+function clearGroupStatus() {
+  groupStatus = null;
+  courseWorkspace?.querySelector("[data-group-status]")?.remove();
+}
+
+for (const type of ["click", "submit"]) {
+  courseWorkspace?.addEventListener(
+    type,
+    (event) => {
+      const action = type === "submit" ? event.target : event.target.closest?.("button");
+      if (action && !action.closest('#course-group-form, [data-fold$=":group"]')) clearGroupStatus();
+    },
+    true,
+  );
+}
+
 function renderCourseGroupForm(course) {
   return `
     <form id="course-group-form" class="detail-form detail-form-grid">
@@ -604,6 +661,7 @@ function renderCourseGroupForm(course) {
       </label>
       <div class="detail-actions">
         <button type="submit">Crear grupo</button>
+        ${groupStatus?.courseId === course.id ? `<span class="submission-meta" data-group-status>${escapeHtml(groupStatus.message)}</span>` : ""}
       </div>
     </form>
   `;
@@ -614,27 +672,30 @@ function renderCoursePracticesPanel(course) {
   const available = state.practices.filter(
     (practice) => practice.status === "publicada" && practice.institute_id === course.institute_id && !enabled.has(practice.id),
   );
-  const rows = course.practices.map(
-    (practice) => `
+  const openId = state.folds[`course:${course.id}:references`];
+  const rows = course.practices.map((practice) => {
+    const open = practice.id === openId;
+    const id = escapeHtml(practice.id);
+    return `
       <tr>
         <td class="directory-primary">
           <strong>${escapeHtml(practice.name)}</strong>
           ${practice.status === "archivada" ? '<span class="practice-state practice-state--archivada" title="No admite entregas ni la ven los estudiantes; se restaura desde Prácticas">Archivada</span>' : ""}
         </td>
         <td class="directory-actions">
-          <button type="button" class="btn-danger manager-only open-only" data-disable-practice data-practice-id="${escapeHtml(practice.id)}">Deshabilitar</button>
+          <button type="button" class="manager-only" data-references-toggle data-practice-id="${id}" aria-expanded="${open}" title="Valores de referencia">Referencias</button>
+          <button type="button" class="btn-danger manager-only open-only" data-disable-practice data-practice-id="${id}">Deshabilitar</button>
         </td>
       </tr>
-      <tr class="manager-only">
+      <tr class="manager-only" data-references-row${open ? "" : " hidden"}>
         <td colspan="2">
-          <details data-references data-course-id="${escapeHtml(course.id)}" data-practice-id="${escapeHtml(practice.id)}">
-            <summary>Valores de referencia</summary>
+          <div data-references data-course-id="${escapeHtml(course.id)}" data-practice-id="${id}">
             <div data-references-body><p class="submission-meta">Cargando…</p></div>
-          </details>
+          </div>
         </td>
       </tr>
-    `,
-  );
+    `;
+  });
   return `
     ${
       rows.length
@@ -712,6 +773,7 @@ async function changeCourseStaff(course, action, body, done) {
     await refreshAcademic(done);
   } catch (error) {
     state.courseStaffStatus = error.message;
+    state.folds[`course:${course.id}:staff`] = true;
     renderCoursesPage();
   }
 }
@@ -727,11 +789,7 @@ function renderCourseGroupsTable(course) {
           <strong>${group.subgroup_count ?? 4}</strong>
           <div class="submission-meta">${group.group_type === "recuperacion" ? "Recuperación" : "Regular"}</div>
         </td>
-        <td>
-          <div class="directory-listing">
-            ${group.members.map((member) => `<span class="inline-pill">${escapeHtml(member.display_name)}</span>`).join("") || `<span class="submission-meta">Sin estudiantes</span>`}
-          </div>
-        </td>
+        <td>${groupMembersHtml(group, "course")}</td>
         <td class="directory-actions">
           <button type="button" data-group-open data-group-id="${escapeHtml(group.id)}">Editar</button>
         </td>
@@ -758,18 +816,22 @@ function renderCourseGroupsTable(course) {
 
 export function openCourseWorkspace(courseId) {
   if (!canLeaveBoard(null)) return;
+  groupStatus = null;
   state.activeCourseId = courseId;
   state.courseActionStatus = "";
   if (state.courseDuplicate?.courseId !== courseId) state.courseDuplicate = null;
   state.courseStaffStatus = "";
+  referenceDrafts.clear();
   renderCoursesPage();
   selectView("courses");
 }
 
 export function closeCourseWorkspace() {
+  groupStatus = null;
   state.activeCourseId = null;
   state.courseActionStatus = "";
   state.courseStaffStatus = "";
+  referenceDrafts.clear();
   renderCoursesPage();
 }
 
@@ -796,6 +858,7 @@ async function saveCourseEdit(event) {
 
 async function saveCourseGroup(event) {
   event.preventDefault();
+  clearGroupStatus();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   try {
     state.courseActionStatus = "";
@@ -805,20 +868,23 @@ async function saveCourseGroup(event) {
       subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
     });
-    state.courseActionStatus = "Grupo creado";
+    groupStatus = { courseId: payload.course_id, message: "Grupo creado" };
     try {
       await refreshAcademic("Grupo creado");
     } catch (error) {
-      state.courseActionStatus = `Grupo creado, pero no se pudo actualizar la lista: ${error.message}`;
-      adminStatus.textContent = state.courseActionStatus;
+      groupStatus = { courseId: payload.course_id, message: `Grupo creado, pero no se pudo actualizar la lista: ${error.message}` };
+      adminStatus.textContent = groupStatus.message;
       renderCoursesPage();
       return;
     }
     resetTableSearch(state.tables, "groups", created.id, query);
     renderGroupDirectory();
   } catch (error) {
-    state.courseActionStatus = error.message;
+    groupStatus = { courseId: payload.course_id, message: error.message };
+    state.folds[`course:${payload.course_id}:group`] = true;
     renderCoursesPage();
+    const form = courseWorkspace.querySelector("#course-group-form");
+    for (const [name, value] of Object.entries(payload)) if (form?.elements[name]) form.elements[name].value = value;
   }
 }
 
@@ -856,6 +922,7 @@ const rowKey = (row) => {
 };
 
 const busyRows = new Set();
+const referenceDrafts = new Map();
 const busyShow = new Set();
 
 function syncPlaceholders(row) {
@@ -873,11 +940,45 @@ function syncPlaceholders(row) {
   k.placeholder = inherit ? row.dataset.inheritK : "2";
 }
 
-async function loadReferences(course, details, skip = null) {
+function toggleReferences(course, practiceId) {
+  const key = `course:${course.id}:references`;
+  state.folds[key] = state.folds[key] === practiceId ? undefined : practiceId;
+  courseWorkspace.querySelectorAll("[data-references-toggle]").forEach((button) => {
+    const open = button.dataset.practiceId === state.folds[key];
+    button.setAttribute("aria-expanded", String(open));
+    const row = button.closest("tr").nextElementSibling;
+    row.hidden = !open;
+    const details = row.querySelector("[data-references]");
+    if (open && !details.dataset.loaded) loadReferences(course, details);
+  });
+}
+
+function keepReferenceDraft(row) {
+  const inputs = [...row.querySelectorAll("input")];
+  const kept = row.querySelector('[name="k"]')?.dataset.kept ?? "";
+  if (kept || inputs.some((input) => input.value !== input.defaultValue)) {
+    referenceDrafts.set(rowKey(row), { values: inputs.map((input) => [input.name, input.value]), kept });
+  } else referenceDrafts.delete(rowKey(row));
+}
+
+function liveReferences(course, details) {
+  const selector = `[data-references][data-course-id="${CSS.escape(course.id)}"][data-practice-id="${CSS.escape(details.dataset.practiceId)}"]`;
+  return courseWorkspace.querySelector(selector) ?? details;
+}
+
+const referenceRequests = new Map();
+const referenceCache = new Map();
+
+async function loadReferences(course, details) {
   const body = details.querySelector("[data-references-body]");
   const practiceId = details.dataset.practiceId;
+  const showKey = `${course.id}|${practiceId}`;
+  const request = (referenceRequests.get(showKey) ?? 0) + 1;
+  referenceRequests.set(showKey, request);
   const base = `/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}`;
   const definitionUrl = `/api/practices/${encodeURIComponent(practiceId)}/definition`;
+  const cached = referenceCache.get(showKey);
+  if (cached && !body.querySelector("[data-ref-row]")) paintReferences(course, details, cached.data, cached.definition);
   let data, definition;
   try {
     let draft, published;
@@ -888,29 +989,48 @@ async function loadReferences(course, details, skip = null) {
     ]);
     definition = mergeDefinitions(draft, published);
   } catch (error) {
-    if (body.querySelector("[data-ref-row]")) showError(error);
-    else body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    if (request !== referenceRequests.get(showKey)) return;
+    if (body.querySelector("[data-ref-row]")) {
+      body.querySelector("[data-references-stale]")?.remove();
+      body.insertAdjacentHTML("afterbegin", `<p class="submission-meta" data-references-stale role="status">No se pudieron actualizar los valores: los que ves pueden estar desactualizados (${escapeHtml(error.message)}).</p>`);
+    } else body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
     return;
   }
-  const typed = new Map(
-    [...body.querySelectorAll("[data-ref-row]")]
-      .filter((row) => row !== skip && [...row.querySelectorAll("input")].some((input) => input.value !== input.defaultValue))
-      .map((row) => [rowKey(row), [...row.querySelectorAll("input")].map((input) => [input.name, input.value])]),
-  );
-  const showKey = `${course.id}|${practiceId}`;
+  if (request !== referenceRequests.get(showKey)) return;
+  body.querySelector("[data-references-stale]")?.remove();
+  const unchanged = details.dataset.loaded && cached && JSON.stringify(cached) === JSON.stringify({ data, definition });
+  referenceCache.set(showKey, { data, definition });
+  if (!unchanged) paintReferences(course, details, data, definition);
+}
+
+function paintReferences(course, details, data, definition) {
+  const body = details.querySelector("[data-references-body]");
+  const showKey = `${course.id}|${details.dataset.practiceId}`;
   const shown = busyShow.has(showKey) ? body.querySelector("[data-show-reference]")?.checked : null;
+  const active = body.contains(document.activeElement) && document.activeElement.closest("[data-ref-row]") ? document.activeElement : null;
+  const focusKey = active && rowKey(active.closest("[data-ref-row]"));
   body.innerHTML = referencesMarkup(course, data, definition);
   details.dataset.loaded = "true";
   const toggle = body.querySelector("[data-show-reference]");
   if (shown != null) toggle.checked = shown;
   if (busyShow.has(showKey)) toggle.disabled = true;
   body.querySelectorAll("[data-ref-row]").forEach((row) => {
-    for (const [name, value] of typed.get(rowKey(row)) ?? []) {
+    const draft = row.querySelector("input") && !row.closest("[data-archived]") ? referenceDrafts.get(rowKey(row)) : null;
+    for (const [name, value] of draft?.values ?? []) {
       const input = row.querySelector(`[name="${name}"]`);
       if (input) input.value = value;
     }
+    const k = row.querySelector('[name="k"]');
+    if (draft?.kept && k) k.dataset.kept = draft.kept;
     syncPlaceholders(row);
   });
+  const again = focusKey && [...body.querySelectorAll("[data-ref-row]")].find((row) => rowKey(row) === focusKey)?.querySelector(`[name="${active.name}"]`);
+  if (again && !again.disabled) {
+    again.focus();
+    try {
+      again.setSelectionRange(active.selectionStart, active.selectionEnd);
+    } catch {}
+  }
 }
 
 function referencesMarkup(course, data, definition) {
@@ -1005,23 +1125,28 @@ async function referenceAction(event, course, details) {
       });
       showToast("Valor de referencia guardado", "success");
     }
-    await loadReferences(course, details, row);
+    referenceDrafts.delete(key);
+    busyRows.delete(key);
+    referenceCache.delete(`${course.id}|${details.dataset.practiceId}`);
+    await loadReferences(course, liveReferences(course, details));
   } catch (error) {
     showError(error);
   } finally {
     busyRows.delete(key);
-    const current = [...details.querySelectorAll("[data-ref-row]")].find((r) => rowKey(r) === key);
+    const current = [...liveReferences(course, details).querySelectorAll("[data-ref-row]")].find((r) => rowKey(r) === key);
     if (current) syncPlaceholders(current);
   }
 }
 
 async function setShowReference(course, details, show) {
   const key = `${course.id}|${details.dataset.practiceId}`;
-  const toggle = () => details.querySelector("[data-show-reference]");
+  const toggle = () => liveReferences(course, details).querySelector("[data-show-reference]") ?? document.createElement("input");
   busyShow.add(key);
   toggle().disabled = true;
   try {
     await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(details.dataset.practiceId)}/show-reference`, { show });
+    toggle().checked = show;
+    if (referenceCache.has(key)) referenceCache.get(key).data.show_reference = show;
     showToast(show ? "El alumno verá la referencia cuando se habiliten sus resultados" : "El alumno ya no ve la referencia", "success");
   } catch (error) {
     showError(error);

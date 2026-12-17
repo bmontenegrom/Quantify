@@ -2,14 +2,29 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
-import { escapeHtml, allGroups, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel, mountTable } from "./lib.js";
+import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
+const groupOwnFields = (g) => [g.name, g.courseName, g.courseActive ? "" : "Archivado", g.courseTerm, g.members.length, g.subgroup_count ?? 4, renderGroupType(g.group_type)];
+
+export function groupMembersHtml(group, screen, query = "") {
+  const n = group.members.length;
+  if (!n) return `<span class="submission-meta">Sin estudiantes</span>`;
+  const matches = matchingMembers(group.members, groupOwnFields(group), query, (m) => m.display_name);
+  const fold = foldHtml(state.folds, `${screen}:group:${group.id}:members`, {
+    className: "members-fold",
+    summary: `${n} ${n === 1 ? "integrante" : "integrantes"}`,
+    body: `<div class="directory-listing">${group.members.map((member) => `<span class="inline-pill">${escapeHtml(member.display_name)}</span>`).join("")}</div>`,
+  });
+  return matches.length ? `${fold}<div class="submission-meta">coincide: ${matches.map((m) => escapeHtml(m.display_name)).join(", ")}</div>` : fold;
+}
+
 export function renderGroupDirectory() {
   if (!groupDirectory || !state.academic) return;
+  wireFolds(groupDirectory, state.folds);
   const archivedCount = state.academic.courses.filter((course) => course.active === false && course.groups.length).length;
   const groups = allGroups(state.showArchivedCourses ? state.academic : { courses: openCourses(state.academic) });
   const archivedToggle = archivedCount
@@ -33,11 +48,7 @@ export function renderGroupDirectory() {
           <strong>${group.subgroup_count ?? 4}</strong>
           <div class="submission-meta">${renderGroupType(group.group_type)}</div>
         </td>
-        <td>
-          <div class="directory-listing">
-            ${group.members.map((member) => `<span class="inline-pill">${escapeHtml(member.display_name)}</span>`).join("") || `<span class="submission-meta">Sin estudiantes</span>`}
-          </div>
-        </td>
+        <td>${groupMembersHtml(group, "groups", tableQuery(state.tables, "groups"))}</td>
         <td class="directory-actions">
           <button type="button" data-group-open data-group-id="${escapeHtml(group.id)}">Editar</button>
         </td>
@@ -58,7 +69,7 @@ export function renderGroupDirectory() {
       { label: "Estudiantes" },
       { label: "Acciones" },
     ],
-    fields: (g) => [g.name, g.courseName, g.courseActive ? "" : "Archivado", g.courseTerm, g.members.length, g.subgroup_count ?? 4, renderGroupType(g.group_type), ...g.members.map((m) => m.display_name)],
+    fields: (g) => [...groupOwnFields(g), ...g.members.map((m) => m.display_name)],
     row,
     noun: ["grupo", "grupos"],
     empty: archivedCount ? "Todos los grupos son de cursos archivados." : "No hay grupos creados.",
