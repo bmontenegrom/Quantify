@@ -1287,6 +1287,40 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
         .await;
     assert_eq!(status, StatusCode::OK, "{kept}");
     assert_eq!(kept["practice_id"], "p1-partes");
+    sqlx::query(
+        "INSERT INTO course_practices (course_id, practice_id, enabled, created_at) \
+         VALUES (?1, 'fluidos-1', 1, 'x')",
+    )
+    .bind(&course_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE course_practices SET enabled = 0 WHERE course_id = ?1")
+        .bind(&course_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, kept) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept["practice_id"], "p1-partes");
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{}", free["id"].as_str().unwrap()),
+            &teacher,
+            item(informes, 10.0, json!("fluidos-1")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "la práctica no está habilitada en el curso"
+    );
 
     let score = |points: f64| json!({ "component_id": linked["id"], "student_id": student_id, "raw_points": points });
     let (status, _) = app.post("/grades/scores", &teacher, score(8.0)).await;
