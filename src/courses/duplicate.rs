@@ -173,7 +173,7 @@ pub async fn duplicate_course(
                 "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, \
                  position, created_at, practice_id) SELECT ?2, ?3, name, max_points, weight_points, \
                  position, ?4, (SELECT cp.practice_id FROM course_practices cp \
-                 WHERE cp.course_id = ?5 AND cp.practice_id = gc.practice_id) \
+                 WHERE cp.course_id = ?5 AND cp.practice_id = gc.practice_id AND cp.enabled = 1) \
                  FROM grade_components gc WHERE gc.id = ?1",
             )
             .bind(item)

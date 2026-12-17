@@ -417,14 +417,11 @@ async fn check_report_link(
     let Some(practice_id) = practice_id else {
         return Ok(());
     };
-    let Some((kind, course_id)): Option<(String, String)> =
+    let (kind, course_id): (String, String) =
         sqlx::query_as("SELECT kind, course_id FROM grade_categories WHERE id = ?1")
             .bind(category_id)
-            .fetch_optional(&mut *conn)
-            .await?
-    else {
-        anyhow::bail!("la categoria no existe");
-    };
+            .fetch_one(&mut *conn)
+            .await?;
     if kind != "informe" {
         anyhow::bail!("solo los ítems de una categoría de informe se vinculan a una práctica");
     }
@@ -539,9 +536,15 @@ pub async fn update_grade_component(
     .bind(fields.name.trim())
     .bind(fields.max_points)
     .bind(fields.weight_points)
-    .bind(practice_id)
+    .bind(&practice_id)
     .execute(&mut *tx)
     .await?;
+    if old.practice_id != practice_id {
+        sqlx::query("UPDATE grade_scores SET source = 'manual' WHERE component_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     let component = effective_component(&mut tx, id).await?;
     tx.commit().await?;
     Ok(component)

@@ -1356,6 +1356,16 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(answer["error"], "hay notas que superan el nuevo máximo");
 
+    let report_scores = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM grade_scores WHERE source = 'informe'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    };
+    sqlx::query("UPDATE grade_scores SET source = 'informe'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
     let (status, kept) = app
         .put(
             &linked_uri,
@@ -1365,11 +1375,13 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
         .await;
     assert_eq!(status, StatusCode::OK, "{kept}");
     assert_eq!(kept["practice_id"], "p1-partes");
+    assert_eq!(report_scores().await, 1);
     let (status, cleared) = app
         .put(&linked_uri, &teacher, item(informes, 10.0, Value::Null))
         .await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
     assert_eq!(cleared["practice_id"], Value::Null);
+    assert_eq!(report_scores().await, 0);
     let (status, blank) = app
         .post(
             "/grades/components",
@@ -1420,12 +1432,7 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
             .await
             .unwrap();
     assert_eq!(links, 0);
-    let from_report: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM grade_scores WHERE source = 'informe'")
-            .fetch_one(&app.pool)
-            .await
-            .unwrap();
-    assert_eq!(from_report, 0);
+    assert_eq!(report_scores().await, 0);
 }
 
 #[tokio::test]
@@ -5424,12 +5431,12 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     exec("UPDATE course_practices SET enabled = 0").await;
     exec(
         "INSERT INTO practices (id, name, description, status) \
-         VALUES ('vieja', 'Vieja', '', 'archivada')",
+         VALUES ('vieja', 'Vieja', '', 'archivada'), ('nueva', 'Nueva', '', 'publicada')",
     )
     .await;
     sqlx::query(
         "INSERT INTO course_practices (course_id, practice_id, enabled, created_at) \
-         VALUES (?1, 'vieja', 1, 'x')",
+         VALUES (?1, 'vieja', 1, 'x'), (?1, 'nueva', 1, 'x')",
     )
     .bind(&source)
     .execute(pool)
@@ -5465,7 +5472,8 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
         "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, \
          position, created_at, practice_id) VALUES \
          ('i1', 'informes', 'I1', 10, NULL, 1, 'x', 'p1-partes'), \
-         ('i2', 'informes', 'I2', 10, NULL, 2, 'x', 'vieja')",
+         ('i2', 'informes', 'I2', 10, NULL, 2, 'x', 'vieja'), \
+         ('i3', 'informes', 'I3', 10, NULL, 3, 'x', 'nueva')",
     )
     .await;
     sqlx::query(
@@ -5537,10 +5545,14 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     assert_eq!(copied, rows(groups, source.clone()).await);
     assert_eq!(copied.iter().filter(|g| g.0 == "General").count(), 1);
     assert!(copied.contains(&("Grupo 1".into(), 6, "recuperacion".into())));
-    let practices = "SELECT practice_id, enabled, '' FROM course_practices WHERE course_id = ?1";
+    let practices = "SELECT practice_id, enabled, '' FROM course_practices WHERE course_id = ?1 \
+         ORDER BY practice_id";
     assert_eq!(
         rows(practices, copy.clone()).await,
-        vec![("p1-partes".into(), 0, "".into())]
+        vec![
+            ("nueva".into(), 1, "".into()),
+            ("p1-partes".into(), 0, "".into())
+        ]
     );
     let staff =
         "SELECT user_id, manager, '' FROM course_staff WHERE course_id = ?1 ORDER BY user_id";
@@ -5620,11 +5632,11 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     assert_eq!(
         count(
             "SELECT COUNT(*) FROM grade_components c JOIN grade_categories k ON k.id = c.category_id \
-         WHERE k.course_id = ?1 AND k.kind = 'informe' AND ((c.name = 'I1' AND \
-         c.practice_id = 'p1-partes') OR (c.name = 'I2' AND c.practice_id IS NULL))"
+         WHERE k.course_id = ?1 AND k.kind = 'informe' AND ((c.name = 'I3' AND \
+         c.practice_id = 'nueva') OR (c.name IN ('I1', 'I2') AND c.practice_id IS NULL))"
         )
         .await,
-        2
+        3
     );
     assert_eq!(
         count("SELECT COUNT(*) FROM practice_subgroup_assignments WHERE course_id = ?1").await,
