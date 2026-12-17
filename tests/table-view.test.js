@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { groupByBaseName, tableCount, tableView } from "../static/lib.js";
+import { groupByBaseName, matchingMembers, tableCount, tableView } from "../static/lib.js";
 
 const people = [
   { name: "Física I", email: "a@x", points: 10 },
@@ -104,4 +104,13 @@ test("tableCount ignora el orden de la tabla y cuenta las filas de los grupos qu
 test("un instrumento con sufijo y sin hermanos queda con su nombre completo como base", () => {
   const groups = groupByBaseName([{ name: "Termómetro (ambiente)" }, { name: "Regla" }]);
   assert.deepEqual(groups.map((g) => [g.base, g.members.length]), [["Termómetro (ambiente)", 1], ["Regla", 1]]);
+});
+
+test("matchingMembers lista solo integrantes con todas las palabras que no explica el propio grupo", () => {
+  const members = [{ display_name: "Ana Pérez" }, { display_name: "Ana Gómez" }, { display_name: "Luis Pérez" }];
+  const name = (m) => m.display_name;
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "ana perez", name), [members[0]]);
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "grupo perez", name), [members[0], members[2]]);
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "grupo", name), []);
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "", name), []);
 });

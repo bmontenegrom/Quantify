@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
-import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel, mountTable, tableQuery, tableView, wireFolds } from "./lib.js";
+import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
@@ -13,8 +13,7 @@ const groupOwnFields = (g) => [g.name, g.courseName, g.courseActive ? "" : "Arch
 export function groupMembersHtml(group, screen, query = "") {
   const n = group.members.length;
   if (!n) return `<span class="submission-meta">Sin estudiantes</span>`;
-  const words = query.split(/\s+/).filter((word) => word.length >= 2);
-  const matches = group.members.filter((m) => words.some((word) => tableView([m], { query: word, fields: (x) => x.display_name }).total));
+  const matches = matchingMembers(group.members, groupOwnFields(group), query, (m) => m.display_name);
   const fold = foldHtml(state.folds, `${screen}:group:${group.id}:members`, {
     className: "members-fold",
     summary: `${n} ${n === 1 ? "integrante" : "integrantes"}`,

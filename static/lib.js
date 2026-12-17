@@ -956,6 +956,13 @@ function queryMatcher(query, fields) {
   };
 }
 
+// Integrantes con cada palabra de la búsqueda que no esté ya en los campos propios del grupo: los que explican el filtro.
+export function matchingMembers(members, ownFields, query, name) {
+  const own = fold(ownFields.join(" "));
+  const rest = fold(query).split(/\s+/).filter((word) => word && !own.includes(word));
+  return rest.length ? members.filter((m) => rest.every((word) => fold(name(m)).includes(word))) : [];
+}
+
 export function tableCount(items, { query = "", fields = () => [], members = (item) => [item] } = {}) {
   const all = items.reduce((n, item) => n + members(item).length, 0);
   const matches = queryMatcher(query, fields);
@@ -1146,7 +1153,8 @@ export function mountTable(box, tables, key, items, options) {
  * Plegables con estado en memoria (`state.folds`), por pantalla y entidad.
  * - `foldHtml(folds, key, { summary, body, open, force, className, attrs })`: `<details data-fold="key">`.
  *   Abierto si `force`, si no `folds[key]` (lo que eligió el usuario) y, si no eligió, `open` (el default de la pantalla).
- *   `force` abre en este dibujo sin tocar lo recordado (p. ej. un error nuevo).
+ *   `force` abre en este dibujo sin tocar lo recordado (p. ej. una búsqueda activa): lo que el usuario haga con ese plegable
+ *   mientras está forzado no se recuerda.
  * - `wireFolds(root, folds)`: recuerda en `folds` cada apertura/cierre que no hizo la app (clic, teclado, buscar en la página,
  *   tecnologías de asistencia), escuchando `toggle`; los `toggle` del dibujo inicial y de `details.open = …` en el código se ignoran
  *   (idempotente).
@@ -1158,7 +1166,7 @@ export function foldOpen(folds, key, { open = false, force = false } = {}) {
 
 export function foldHtml(folds, key, { summary, body, open = false, force = false, className = "", attrs = "" }) {
   const isOpen = foldOpen(folds, key, { open, force });
-  return `<details class="fold${className ? ` ${className}` : ""}" data-fold="${escapeHtml(key)}"${attrs ? ` ${attrs}` : ""}${isOpen ? " open data-fold-drawn" : ""}><summary>${summary}</summary>${body}</details>`;
+  return `<details class="fold${className ? ` ${className}` : ""}" data-fold="${escapeHtml(key)}"${attrs ? ` ${attrs}` : ""}${isOpen ? " open data-fold-drawn" : ""}${force ? " data-fold-forced" : ""}><summary>${summary}</summary>${body}</details>`;
 }
 
 const wiredFolds = new WeakSet();
@@ -1180,8 +1188,8 @@ function markAppOpens() {
   });
 }
 
-export function foldToggleChoice(open, { app, drawn }) {
-  return app === open || (drawn && open) ? null : open;
+export function foldToggleChoice(open, { app, drawn, forced }) {
+  return forced || app === open || (drawn && open) ? null : open;
 }
 
 export function wireFolds(root, folds) {
@@ -1192,7 +1200,11 @@ export function wireFolds(root, folds) {
     const details = event.target;
     if (!details.matches?.("details[data-fold]")) return;
     const open = event.newState ? event.newState === "open" : details.open;
-    const choice = foldToggleChoice(open, { app: details[APP_OPEN], drawn: details.hasAttribute("data-fold-drawn") });
+    const choice = foldToggleChoice(open, {
+      app: details[APP_OPEN],
+      drawn: details.hasAttribute("data-fold-drawn"),
+      forced: details.hasAttribute("data-fold-forced"),
+    });
     delete details[APP_OPEN];
     details.removeAttribute("data-fold-drawn");
     if (choice !== null) folds[details.dataset.fold] = choice;

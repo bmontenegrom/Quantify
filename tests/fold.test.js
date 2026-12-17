@@ -16,6 +16,7 @@ test("foldHtml arma un details con su clave y resumen", () => {
   const html = foldHtml({}, "practice:1:quantity", { summary: "Magnitudes", body: "<p>x</p>", open: true, className: "panel" });
   assert.match(html, /^<details class="fold panel" data-fold="practice:1:quantity" open data-fold-drawn><summary>Magnitudes<\/summary><p>x<\/p><\/details>$/);
   assert.doesNotMatch(foldHtml({}, "k", { summary: "", body: "" }), / open/);
+  assert.match(foldHtml({ k: false }, "k", { summary: "", body: "", force: true }), / open data-fold-drawn data-fold-forced>/);
 });
 
 test("unseenProblems recuerda por práctica: A, B y de nuevo A no repite el problema de A", () => {
@@ -57,4 +58,5 @@ test("foldToggleChoice: guarda lo que hace el usuario e ignora el dibujo inicial
   assert.equal(foldToggleChoice(true, { app: true }), null, "details.open = true desde el código");
   assert.equal(foldToggleChoice(false, { app: false }), null, "details.open = false desde el código");
   assert.equal(foldToggleChoice(false, { drawn: true }), false, "el usuario cierra uno dibujado abierto");
+  assert.equal(foldToggleChoice(false, { drawn: true, forced: true }), null, "cerrar uno forzado por la búsqueda no se recuerda");
 });

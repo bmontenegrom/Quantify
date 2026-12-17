@@ -1538,7 +1538,8 @@ async function saveCompatibility(event, practiceId) {
   }, "Significación guardada");
 }
 
-const FOLD_IDS = new Set(["config", "files", "part", "section", "quantity", "intermediate", "axes", "curve", "result", "pointResult", "aggregate"]);
+// ponytail: se llena al dibujar cada sección; los problemas llegan después del dibujo, así que ya están todas.
+const FOLD_IDS = new Set();
 
 function problemFoldId({ kind, message }) {
   if (kind === "layout") return layoutProblemFold(message, Boolean(state.practiceDefinition?.parts?.length));
@@ -1550,6 +1551,7 @@ function foldKey(id) {
 }
 
 function sectionFold({ id, step, title, count, summary = "", open, body }) {
+  FOLD_IDS.add(id);
   const problems = lastProblems?.practiceId === state.activePracticeId ? lastProblems.problems : [];
   const flagged = problems.some((p) => !p.warning && problemFoldId(p) === id);
   const badge = count === undefined ? "" : ` <span class="count-badge">${count}</span>`;
