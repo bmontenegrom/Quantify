@@ -1727,7 +1727,7 @@ button.back-link {
 }
 
 @media (max-width: 700px) {
-  .submission-row {
+  .submission-item.submission-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 }

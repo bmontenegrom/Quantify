@@ -1194,7 +1194,10 @@ async function renderPracticeFiles(practiceId, { refresh = false } = {}) {
     if (request !== filesRequest) return;
     lastFiles = null;
     const box = practiceWorkspace.querySelector("#practice-files");
-    if (box && practiceWorkspace.dataset.practiceId === practiceId) box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    if (box && practiceWorkspace.dataset.practiceId === practiceId) {
+      box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+      revealFold(box, state.folds);
+    }
     const badge = practiceWorkspace.querySelector(`[data-fold="${foldKey("files")}"] .count-badge`);
     if (badge && practiceWorkspace.dataset.practiceId === practiceId) badge.textContent = "—";
   }

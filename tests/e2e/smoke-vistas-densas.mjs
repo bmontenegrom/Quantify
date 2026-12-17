@@ -114,6 +114,11 @@ await withE2E({ port: PORT, dbName: "quantify-vistas-densas.db" }, async ({ logi
   await courseFold.locator("> summary").click();
   assert(!(await courseFold.evaluate((d) => d.open)), "el curso debía cerrarse");
   await courseFold.locator("> summary").click();
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 800 });
+  const mobileCols = await row.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+  assert(mobileCols === 2, `a 375 px la entrega debía pasar a dos columnas (tiene ${mobileCols})`);
+  await page.setViewportSize(viewport);
   await row.click();
   await page.locator("#submission-detail-body h2, #submission-detail-body h3").first().waitFor();
 
