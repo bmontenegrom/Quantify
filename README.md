@@ -477,6 +477,21 @@ cargada.
 La pestaña **Notas** muestra al estudiante, por categoría, los puntos sobre lo posible y el
 porcentaje, y el total del curso.
 
+### Informes calificados desde la revisión
+
+Un ítem de una categoría `informe` se puede vincular a una práctica habilitada del curso (una
+práctica, a lo sumo un ítem). Al revisar una entrega de esa práctica, el docente pone los
+**puntos** sobre el máximo del ítem; cuando la revisión queda **aprobada**, la nota se copia a la
+libreta de cada integrante aceptado y la celda lleva la marca «del informe». El alumno ve
+«Nota: 7 / 10» en su entrega. Si la práctica no tiene ítem vinculado, la revisión no pide puntos
+y avisa que hay que vincularlo.
+
+- Cambiar a mano una nota que vino del informe la deja manual: reeditar la revisión no la pisa.
+  Vaciar la celda vuelve a traer la nota del informe.
+- Agregar o quitar integrantes, o borrar la entrega, actualiza sus notas del informe.
+- Desvincular el ítem deja sus notas como manuales; pasarlo a otra práctica reemplaza todas sus
+  notas por las de la nueva (la app pide confirmar).
+
 ## Deploy simple en Ubuntu
 
 Con Docker y Docker Compose:

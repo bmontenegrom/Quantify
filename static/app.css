@@ -1855,7 +1855,23 @@ button.back-link {
 .review-row {
   display: grid;
   gap: 12px;
-  grid-template-columns: 180px 120px;
+  grid-template-columns: 180px minmax(0, 1fr);
+}
+
+.review-score {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.review-score input {
+  width: 6rem;
+}
+
+.grade-source:not([hidden]) {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--muted);
 }
 
 .detail-empty {

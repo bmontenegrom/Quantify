@@ -5,7 +5,7 @@ import {
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
-import { escapeHtml, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
+import { escapeHtml, format, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
@@ -372,14 +372,15 @@ export function submissionHeader(submission) {
 
 export function teacherCommentMarkup(submission) {
   const comment = (submission.teacher_comment ?? "").trim();
-  if (!comment) return "";
+  if (!comment && submission.score == null) return "";
+  const max = submission.report_item ? ` / ${format(submission.report_item.max_points)}` : "";
   const score = submission.score != null
-    ? ` <span class="teacher-comment-score">Nota: ${escapeHtml(String(submission.score))}</span>`
+    ? ` <span class="teacher-comment-score">Nota: ${format(submission.score)}${max}</span>`
     : "";
   return `
     <div class="teacher-comment">
       <div class="teacher-comment-head">Comentario del docente${score}</div>
-      <p class="teacher-comment-body">${escapeHtml(comment)}</p>
+      ${comment ? `<p class="teacher-comment-body">${escapeHtml(comment)}</p>` : ""}
     </div>`;
 }
 
@@ -412,6 +413,22 @@ export function editBannerMarkup(submission) {
   </div>`;
 }
 
+function reportScoreField(submission) {
+  const item = submission.report_item;
+  if (!item) {
+    return `<p class="submission-meta review-no-item">Esta práctica no tiene un ítem de informe en el esquema de calificación; vinculalo para calificar el informe.</p>`;
+  }
+  return `
+    <label>
+      Puntos
+      <span class="review-score">
+        <input name="score" type="number" min="0" max="${item.max_points}" step="0.1" value="${submission.score ?? ""}" />
+        de ${format(item.max_points)}
+      </span>
+      <small class="submission-meta">Pasa a la libreta cuando la revisión está aprobada</small>
+    </label>`;
+}
+
 export function renderReviewForm(submission) {
   return `
     <form class="review-form">
@@ -427,10 +444,7 @@ export function renderReviewForm(submission) {
               .join("")}
           </select>
         </label>
-        <label>
-          Nota
-          <input name="score" type="number" min="0" max="100" step="0.1" value="${submission.score ?? ""}" />
-        </label>
+        ${reportScoreField(submission)}
       </div>
       <label>
         Comentario docente
@@ -453,7 +467,7 @@ export async function saveReview(event, id, definition = null) {
   event.preventDefault();
   const form = event.currentTarget;
   const payload = Object.fromEntries(new FormData(form).entries());
-  payload.score = payload.score === "" ? null : Number(payload.score);
+  payload.score = payload.score == null || payload.score === "" ? null : Number(payload.score);
   payload.results_visible = form.querySelector('[name="results_visible"]').checked;
 
   let updated;

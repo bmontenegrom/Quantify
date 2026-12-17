@@ -1,0 +1,143 @@
+import { STUDENT, TEACHER, assert, cancelDemoSubmission, step, withE2E } from "./lib.mjs";
+
+const COURSE = "fisica-experimental-i-2026";
+const PRACTICE = "p1-estadistica";
+const WARNING = "Esta práctica no tiene un ítem de informe en el esquema de calificación; vinculalo para calificar el informe.";
+const statusIs = (page, text) =>
+  page.waitForFunction((t) => document.querySelector("#grade-status")?.textContent === t, text);
+
+await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes-calificados.db" }, async ({ login }) => {
+  step("estudiante: entrega la práctica");
+  const { page: sPage } = await login(STUDENT, "estudiante");
+  await cancelDemoSubmission(sPage, PRACTICE);
+  const created = await sPage.evaluate(
+    async ({ courseId, practiceId }) => {
+      const me = await (await fetch("/api/auth/me")).json();
+      const { courses } = await (await fetch("/api/academic/context")).json();
+      const course = courses.find((c) => c.id === courseId);
+      const headers = { "content-type": "application/json", "x-csrf-token": me.csrf_token };
+      const table = await fetch(`/api/academic/groups/${course.groups[0].id}/practice-subgroup`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ practice_id: practiceId, subgroup_number: 1 }),
+      });
+      if (!table.ok) return { error: `practice-subgroup: ${await table.text()}` };
+      const def = await (await fetch(`/api/practices/${practiceId}/definition`)).json();
+      const count = def.determinations?.count ?? def.parts?.find((p) => p.determinations)?.determinations.count;
+      const measurements = def.quantities.map((q) => {
+        const base = q.default_value ?? 1.234;
+        const series = q.is_given ? [base] : [base * 0.97, base, base * 1.04, base * 1.01];
+        return {
+          quantity_id: q.id,
+          instrument_id: null,
+          scale_id: null,
+          values: q.per_determination ? [] : series,
+          operator_replicas: q.per_determination ? Array.from({ length: count }, () => series) : null,
+          given_u: q.is_given && q.has_uncertainty ? base / 100 : null,
+        };
+      });
+      const response = await fetch("/api/submissions/form", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ course_id: course.id, group_id: course.groups[0].id, practice_id: practiceId, subgroup_number: 1, measurements }),
+      });
+      return response.ok ? { id: (await response.json()).id, studentId: me.user.id } : { error: await response.text() };
+    },
+    { courseId: COURSE, practiceId: PRACTICE },
+  );
+  assert(!created.error, `no se pudo crear la entrega: ${created.error}`);
+
+  const { page } = await login(TEACHER, "docente");
+  page.on("dialog", (dialog) => dialog.accept());
+  const openReview = async () => {
+    await page.click('.tab.teacher-only[data-view="submissions"]');
+    await page.click(`.submission-item[data-id="${created.id}"]`);
+    await page.waitForSelector(".review-form");
+  };
+  const review = async (status, points) => {
+    await page.selectOption('.review-form select[name="status"]', status);
+    await page.fill('.review-form input[name="score"]', points);
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith(`/api/submissions/${created.id}/review`)),
+      page.click('.review-form button[type="submit"]'),
+    ]);
+    assert(response.ok(), `la revisión debía guardarse: ${await response.text()}`);
+  };
+  const informeScore = () =>
+    page.evaluate(async ({ courseId, studentId }) => {
+      const books = await (await fetch("/api/grades")).json();
+      const book = books.find((b) => b.course.id === courseId);
+      const item = book.categories.flatMap((c) => c.items).find((i) => i.practice_id);
+      return book.students.find((s) => s.student.id === studentId).scores.find((s) => s.component_id === item.id);
+    }, { courseId: COURSE, studentId: created.studentId });
+
+  step("docente: sin ítem vinculado la revisión avisa y no pide puntos");
+  await openReview();
+  const form = (await page.locator(".review-form").textContent()) ?? "";
+  assert(form.includes(WARNING), `debía aparecer el aviso: ${form}`);
+  assert(!(await page.locator('.review-form input[name="score"]').count()), "sin ítem no debía haber campo de puntos");
+
+  step("docente: crea un ítem de informe vinculado a la práctica");
+  await page.click('.tab[data-view="gradebook"]:visible');
+  await page.selectOption("#gradebook-course-filter", COURSE);
+  await page.waitForSelector("#grade-category-form");
+  await page.selectOption('#grade-category-form select[name="kind"]', "informe");
+  await page.fill('#grade-category-form input[name="name"]', "Informes");
+  await page.click('#grade-category-form button[type="submit"]');
+  await statusIs(page, "Categoría creada");
+  const newItem = page.locator("[data-item-create]").last();
+  await newItem.locator('input[name="name"]').fill("Informe P1");
+  await newItem.locator('input[name="max_points"]').fill("10");
+  await newItem.locator('input[name="weight_points"]').fill("10");
+  await newItem.locator('select[name="practice_id"]').selectOption(PRACTICE);
+  await newItem.locator('button[type="submit"]').click();
+  await statusIs(page, "Ítem creado");
+  const linked = page.locator("[data-item-edit]").filter({ has: page.locator('input[value="Informe P1"]') }).locator('select[name="practice_id"]');
+  assert((await linked.inputValue()) === PRACTICE, "el ítem debía quedar vinculado a la práctica");
+
+  step("docente: revisa como observada con 7 y no llega a la libreta");
+  await openReview();
+  assert((await page.locator('.review-form input[name="score"]').getAttribute("max")) === "10", "el máximo debía ser el del ítem");
+  assert(((await page.locator(".review-form").textContent()) ?? "").includes("de 10"), "debía decir «de 10»");
+  await review("observada", "7");
+  assert((await informeScore())?.raw_points == null, "con la revisión observada la nota no debía llegar a la libreta");
+
+  step("docente: aprueba con 7 y la libreta lo muestra del informe");
+  await review("aprobada", "7");
+  await page.click('.tab[data-view="gradebook"]:visible');
+  const card = page.locator("#teacher-gradebook tr[data-grade-card]").filter({ hasText: STUDENT.email });
+  const cell = card.locator(".grade-input").first();
+  await page.waitForFunction(() => document.querySelector("#teacher-gradebook .grade-input"));
+  assert((await cell.inputValue()) === "7", `la celda debía tener 7: ${await cell.inputValue()}`);
+  assert(await card.locator(".grade-source").first().isVisible(), "debía verse la marca «del informe»");
+
+  step("docente: cambia a mano a 8 y re-revisar con 9 no la pisa");
+  await cell.fill("8");
+  await cell.blur();
+  await statusIs(page, "Nota guardada");
+  assert(!(await card.locator(".grade-source").first().isVisible()), "la nota manual no debía llevar la marca");
+  await openReview();
+  await review("aprobada", "9");
+  const kept = await informeScore();
+  assert(kept.raw_points === 8 && kept.source === "manual", `la nota manual debía seguir en 8: ${JSON.stringify(kept)}`);
+
+  step("docente: vaciar la celda trae de vuelta la nota del informe");
+  await page.click('.tab[data-view="gradebook"]:visible');
+  await page.waitForFunction(() => document.querySelector("#teacher-gradebook .grade-input"));
+  await cell.fill("");
+  await cell.blur();
+  await statusIs(page, "Nota borrada");
+  await page.waitForFunction((email) => {
+    const row = [...document.querySelectorAll("#teacher-gradebook tr[data-grade-card]")].find((r) => r.textContent.includes(email));
+    return row?.querySelector(".grade-input").value === "9";
+  }, STUDENT.email);
+  assert(await card.locator(".grade-source").first().isVisible(), "la nota vuelta debía llevar la marca");
+
+  step("estudiante: ve la nota sobre el máximo del ítem");
+  await sPage.reload();
+  await sPage.click('.tab.student-only[data-view="submissions"]');
+  await sPage.click(`.submission-item[data-id="${created.id}"]`);
+  await sPage.waitForSelector(".teacher-comment-score");
+  const note = await sPage.locator(".teacher-comment-score").textContent();
+  assert(note.includes("Nota: 9 / 10"), `el alumno debía ver «Nota: 9 / 10»: ${note}`);
+});

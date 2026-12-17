@@ -98,17 +98,28 @@ function categoryFields(category) {
   `;
 }
 
-function itemFields(category, item) {
+function practiceOptions(course, selected) {
+  const practices = (course?.practices ?? []).filter((practice) => practice.status === "publicada" || practice.id === selected);
+  if (selected && !practices.some((practice) => practice.id === selected)) {
+    practices.push({ id: selected, name: state.practices.find((practice) => practice.id === selected)?.name ?? "Práctica deshabilitada" });
+  }
+  return [`<option value="" ${selected ? "" : "selected"}>Sin práctica</option>`, ...practices.map(
+    (practice) => `<option value="${escapeHtml(practice.id)}" ${practice.id === selected ? "selected" : ""}>${escapeHtml(practice.name)}</option>`,
+  )].join("");
+}
+
+function itemFields(category, item, course) {
   return `
     <label>Nombre <input name="name" required value="${escapeHtml(item?.name ?? "")}" placeholder="Pregunta 1" /></label>
     <label>Sobre <input name="max_points" type="number" required min="0.01" step="any" value="${item?.max_points ?? ""}" placeholder="10" /></label>
     ${category.equal_items
       ? `<p class="submission-meta">Aporta ${format(item ? item.weight_points : category.total_points / (category.items.length + 1))}</p>`
       : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item ? Number(item.weight_points.toFixed(9)) : ""}" data-exact="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
+    ${category.kind === "informe" ? `<label>Práctica <select name="practice_id">${practiceOptions(course, item?.practice_id)}</select></label>` : ""}
   `;
 }
 
-function renderSchemaCategory(category) {
+function renderSchemaCategory(category, course) {
   return `
     <article class="grade-category" data-category-id="${escapeHtml(category.id)}">
       <form class="grade-schema-row" data-category-edit="${escapeHtml(category.id)}">
@@ -123,7 +134,7 @@ function renderSchemaCategory(category) {
         .map(
           (item) => `
             <form class="grade-schema-row grade-schema-item" data-item-edit="${escapeHtml(item.id)}" data-category-id="${escapeHtml(category.id)}">
-              ${itemFields(category, item)}
+              ${itemFields(category, item, course)}
               <div class="detail-actions">
                 <button type="submit">Guardar</button>
                 <button type="button" class="btn-danger" data-item-delete="${escapeHtml(item.id)}">Borrar</button>
@@ -133,7 +144,7 @@ function renderSchemaCategory(category) {
         )
         .join("")}
       <form class="grade-schema-row grade-schema-item" data-item-create data-category-id="${escapeHtml(category.id)}">
-        ${itemFields(category)}
+        ${itemFields(category, null, course)}
         <div class="detail-actions"><button type="submit">Agregar ítem</button></div>
       </form>
     </article>
@@ -195,7 +206,7 @@ function renderSchema(book, submitted) {
   gradeSchema.classList.remove("hidden");
   gradeSchema.innerHTML = `
     <h3>Esquema de calificación</h3>
-    ${book.categories.map(renderSchemaCategory).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
+    ${book.categories.map((category) => renderSchemaCategory(category, course)).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
     <h4>Nueva categoría</h4>
     <form id="grade-category-form" class="grade-schema-row" data-course-id="${escapeHtml(book.course.id)}">
       ${categoryFields(null)}
@@ -224,12 +235,14 @@ function renderSchema(book, submitted) {
       name: data.get("name"),
       max_points: Number(data.get("max_points")),
       weight_points: data.has("weight_points") ? schemaNumber(form.elements.weight_points) : null,
+      ...(data.has("practice_id") && { practice_id: data.get("practice_id") || null }),
     };
   };
   const onSubmit = (selector, action, message) => {
     gradeSchema.querySelectorAll(selector).forEach((form) => {
       form.addEventListener("submit", (event) => {
         event.preventDefault();
+        if (!confirmRelink(book, form)) return;
         schemaAction(() => action(form), message, form);
       });
     });
@@ -252,6 +265,14 @@ function renderSchema(book, submitted) {
       deleteSchema(`/api/grades/components/${encodeURIComponent(item.id)}`, `el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]), "Ítem borrado");
     });
   });
+}
+
+function confirmRelink(book, form) {
+  const item = form.dataset.itemEdit && gradeItems(book).find((entry) => entry.id === form.dataset.itemEdit);
+  const practice = form.elements.practice_id?.value;
+  if (!item?.practice_id || !practice || practice === item.practice_id) return true;
+  const notes = scoreCount(currentBook(book), [item.id]);
+  return notes === 0 || window.confirm(`¿Cambiar la práctica de "${item.name}"? Se reemplazan sus ${notes} ${notes === 1 ? "nota" : "notas"} por las del informe de la nueva práctica.`);
 }
 
 function deleteSchema(url, what, notes, message) {
@@ -401,7 +422,7 @@ function gradeInput(summary, item, score, hint = "") {
   return `<input class="grade-input" type="number" min="0" max="${item.max_points}" step="0.01"
         value="${score?.raw_points ?? ""}" ${hint ? `data-grade-hint="${escapeHtml(hint)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${summary.student.display_name}, ${hint}`)}"` : ""}
         data-component-id="${escapeHtml(item.id)}"
-        data-student-id="${escapeHtml(summary.student.id)}" />`;
+        data-student-id="${escapeHtml(summary.student.id)}" /><small class="grade-source" title="Nota copiada de la revisión aprobada del informe" ${score?.source === "informe" ? "" : "hidden"}>del informe</small>`;
 }
 
 export function renderGradeFields(book, summary) {
@@ -436,7 +457,7 @@ export function studentPointsText(totals) {
   return totals ? `${format(totals.points)} / ${format(totals.possible)}` : "-";
 }
 
-function refreshGradeTotals(courseId, studentId) {
+function refreshGradeTotals(courseId, studentId, saved) {
   const book = state.gradebooks.find((item) => item.course.id === courseId);
   const summary = book?.students.find((item) => item.student.id === studentId);
   if (!summary) return;
@@ -451,6 +472,8 @@ function refreshGradeTotals(courseId, studentId) {
       const score = summary.scores.find((entry) => entry.component_id === input.dataset.componentId);
       if (!score) return;
       input.defaultValue = String(score.raw_points ?? "");
+      if (input === saved) input.value = input.defaultValue;
+      input.nextElementSibling.hidden = score.source !== "informe";
       const meta = input.closest(".grade-field")?.querySelector(".submission-meta");
       if (meta) meta.textContent = earnedText(score.normalized_points, score.weight_points);
       if (input.dataset.gradeHint) input.title = gradeTitle(input.dataset.gradeHint, score.normalized_points, score.weight_points);
@@ -486,7 +509,7 @@ export async function saveGradeInput(input) {
     }
     input.defaultValue = input.value;
     await loadGrades();
-    refreshGradeTotals(courseId, input.dataset.studentId);
+    refreshGradeTotals(courseId, input.dataset.studentId, input);
     reportGrade(cleared ? "Nota borrada" : "Nota guardada");
   });
 }
