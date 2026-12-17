@@ -1835,7 +1835,11 @@ pub async fn update_review(
         (practice_id, Some(course_id)) => report_item(&mut tx, practice_id, course_id).await?,
         _ => None,
     };
-    check_report_score(review.score, item.map(|item| item.max_points))?;
+    let stored: Option<f64> = sqlx::query_scalar("SELECT score FROM submissions WHERE id = ?1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    check_report_score(review.score, stored, item.map(|item| item.max_points))?;
     sqlx::query(
         r#"
         UPDATE submissions

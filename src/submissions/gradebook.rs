@@ -503,9 +503,12 @@ pub async fn create_grade_component(
     .bind(fields.weight_points)
     .bind(position)
     .bind(Utc::now())
-    .bind(practice_id)
+    .bind(&practice_id)
     .execute(&mut *tx)
     .await?;
+    if let Some(practice_id) = &practice_id {
+        sync_practice_grades(&mut tx, practice_id, &input.category_id).await?;
+    }
     let component = effective_component(&mut tx, &id).await?;
     tx.commit().await?;
     Ok(component.expect("item recien creado"))
@@ -531,6 +534,13 @@ pub async fn update_grade_component(
         fields.max_points,
     )
     .await?;
+    let relinked = old.practice_id != practice_id;
+    if relinked {
+        sqlx::query("DELETE FROM grade_scores WHERE component_id = ?1 AND source = 'informe'")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     let over: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS (SELECT 1 FROM grade_scores gs \
          JOIN grade_components gc ON gc.id = gs.component_id \
@@ -556,11 +566,8 @@ pub async fn update_grade_component(
     .bind(&practice_id)
     .execute(&mut *tx)
     .await?;
-    if old.practice_id != practice_id {
-        sqlx::query("UPDATE grade_scores SET source = 'manual' WHERE component_id = ?1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+    if let Some(practice_id) = practice_id.as_deref().filter(|_| relinked) {
+        sync_practice_grades(&mut tx, practice_id, &old.category_id).await?;
     }
     let component = effective_component(&mut tx, id).await?;
     tx.commit().await?;
@@ -672,24 +679,68 @@ pub async fn report_item(
     .await?)
 }
 
-/// Rechaza puntos de revisión sin ítem de informe vinculado o fuera de 0..=máximo.
+#[derive(Debug, PartialEq)]
+pub struct ReportScoreRejected(pub String);
+
+impl std::fmt::Display for ReportScoreRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ReportScoreRejected {}
+
+/// Rechaza puntos de revisión nuevos sin ítem de informe vinculado o fuera de 0..=máximo.
 ///
 /// ```
 /// use quantify::db::check_report_score;
-/// assert!(check_report_score(None, None).is_ok());
-/// assert!(check_report_score(Some(7.0), Some(10.0)).is_ok());
-/// assert!(check_report_score(Some(11.0), Some(10.0)).is_err());
-/// assert!(check_report_score(Some(-1.0), Some(10.0)).is_err());
-/// assert!(check_report_score(Some(7.0), None).is_err());
+/// assert!(check_report_score(None, None, None).is_ok());
+/// assert!(check_report_score(Some(7.0), None, Some(10.0)).is_ok());
+/// assert!(check_report_score(Some(11.0), None, Some(10.0)).is_err());
+/// assert!(check_report_score(Some(-1.0), None, Some(10.0)).is_err());
+/// assert!(check_report_score(Some(7.0), None, None).is_err());
+/// assert!(check_report_score(Some(7.0), Some(7.0), None).is_ok());
+/// assert!(check_report_score(Some(8.0), Some(7.0), None).is_err());
 /// ```
-pub fn check_report_score(score: Option<f64>, max_points: Option<f64>) -> anyhow::Result<()> {
+pub fn check_report_score(
+    score: Option<f64>,
+    stored: Option<f64>,
+    max_points: Option<f64>,
+) -> Result<(), ReportScoreRejected> {
     match (score, max_points) {
-        (Some(_), None) => anyhow::bail!("la práctica no tiene un ítem de informe vinculado"),
-        (Some(score), Some(max)) if !(0.0..=max).contains(&score) => {
-            anyhow::bail!("los puntos tienen que estar entre 0 y {max}")
-        }
+        (Some(_), None) if score != stored => Err(ReportScoreRejected(
+            "la práctica no tiene un ítem de informe vinculado".into(),
+        )),
+        (Some(score), Some(max)) if !(0.0..=max).contains(&score) => Err(ReportScoreRejected(
+            format!("los puntos tienen que estar entre 0 y {max}"),
+        )),
         _ => Ok(()),
     }
+}
+
+async fn sync_practice_grades(
+    conn: &mut sqlx::SqliteConnection,
+    practice_id: &str,
+    category_id: &str,
+) -> anyhow::Result<()> {
+    let course_id: String =
+        sqlx::query_scalar("SELECT course_id FROM grade_categories WHERE id = ?1")
+            .bind(category_id)
+            .fetch_one(&mut *conn)
+            .await?;
+    let members: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT rm.user_id FROM report_members rm \
+         JOIN submissions s ON s.id = rm.submission_id \
+         WHERE s.practice_id = ?1 AND s.course_id = ?2 AND rm.status = 'accepted'",
+    )
+    .bind(practice_id)
+    .bind(&course_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for user in members {
+        sync_report_grade(&mut *conn, practice_id, &course_id, &user).await?;
+    }
+    Ok(())
 }
 
 pub async fn sync_report_grade(
@@ -712,13 +763,14 @@ pub async fn sync_report_grade(
     if manual {
         return Ok(());
     }
-    let score: Option<f64> = sqlx::query_scalar(
+    let score: Option<f64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT s.score FROM submissions s \
          JOIN report_members rm ON rm.submission_id = s.id \
          WHERE s.practice_id = ?1 AND s.course_id = ?2 AND rm.user_id = ?3 \
          AND rm.status = 'accepted' AND s.score IS NOT NULL \
-         ORDER BY s.reviewed_at DESC LIMIT 1",
-    )
+         AND rm.user_id IN (SELECT u.id {COURSE_STUDENTS} AND cm.course_id = ?2) \
+         ORDER BY s.reviewed_at DESC LIMIT 1"
+    )))
     .bind(practice_id)
     .bind(course_id)
     .bind(user_id)
