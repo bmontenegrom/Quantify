@@ -859,6 +859,11 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         "TEXT REFERENCES practices(id) ON DELETE SET NULL",
     )
     .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_grade_components_practice ON grade_components(practice_id)",
+    )
+    .execute(pool)
+    .await?;
     add_column_if_missing(
         pool,
         "grade_scores",

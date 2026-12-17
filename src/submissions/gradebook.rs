@@ -301,7 +301,7 @@ pub async fn update_grade_category(
         .execute(&mut *tx)
         .await?;
     }
-    if fields.kind != "informe" {
+    if old.kind == "informe" && fields.kind != "informe" {
         for sql in [
             "UPDATE grade_scores SET source = 'manual' WHERE component_id IN \
              (SELECT id FROM grade_components WHERE category_id = ?1)",
@@ -426,8 +426,10 @@ async fn check_report_link(
         anyhow::bail!("solo los ítems de una categoría de informe se vinculan a una práctica");
     }
     let enabled: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM course_practices \
-         WHERE course_id = ?1 AND practice_id = ?2 AND enabled = 1)",
+        "SELECT EXISTS (SELECT 1 FROM course_practices cp \
+         JOIN practices p ON p.id = cp.practice_id \
+         WHERE cp.course_id = ?1 AND cp.practice_id = ?2 AND cp.enabled = 1 \
+         AND p.status = 'publicada')",
     )
     .bind(&course_id)
     .bind(practice_id)

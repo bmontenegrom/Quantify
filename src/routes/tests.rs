@@ -1321,6 +1321,20 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
         answer["error"],
         "la práctica no está habilitada en el curso"
     );
+    for sql in [
+        "UPDATE course_practices SET enabled = 1 WHERE practice_id = 'fluidos-1'",
+        "UPDATE practices SET status = 'archivada' WHERE id = 'fluidos-1'",
+    ] {
+        sqlx::query(sql).execute(&app.pool).await.unwrap();
+    }
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{}", free["id"].as_str().unwrap()),
+            &teacher,
+            item(informes, 10.0, json!("fluidos-1")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
 
     let score = |points: f64| json!({ "component_id": linked["id"], "student_id": student_id, "raw_points": points });
     let (status, _) = app.post("/grades/scores", &teacher, score(8.0)).await;
