@@ -200,11 +200,7 @@ function renderTeacherSubmissionGroups() {
   if (items.length === 0) return noMatchesHtml();
 
   const courseByGroup = new Map((state.academic?.courses ?? []).flatMap((c) => c.groups.map((g) => [g.id, c])));
-  const courses = state.academic?.courses ?? [];
-  const courseOf = (item) => {
-    const byName = courses.filter((c) => c.name === item.course);
-    return courseByGroup.get(item.group_id) ?? (byName.length === 1 ? byName[0] : undefined);
-  };
+  const courseOf = (item) => courseByGroup.get(item.group_id);
   const byCourse = groupBy(items, (item) => courseOf(item)?.id ?? item.course);
   return Object.entries(byCourse)
     .map(([course, courseItems]) => {

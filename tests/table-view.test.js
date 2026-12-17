@@ -106,10 +106,11 @@ test("un instrumento con sufijo y sin hermanos queda con su nombre completo como
   assert.deepEqual(groups.map((g) => [g.base, g.members.length]), [["Termómetro (ambiente)", 1], ["Regla", 1]]);
 });
 
-test("matchingMembers lista solo integrantes con todas las palabras que no explica el propio grupo", () => {
+test("matchingMembers lista los integrantes con alguna palabra que no explica el propio grupo", () => {
   const members = [{ display_name: "Ana Pérez" }, { display_name: "Ana Gómez" }, { display_name: "Luis Pérez" }];
   const name = (m) => m.display_name;
-  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "ana perez", name), [members[0]]);
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "ana", name), [members[0], members[1]]);
+  assert.deepEqual(matchingMembers(members, ["Grupo 1"], "gomez luis", name), [members[1], members[2]], "palabras repartidas entre integrantes");
   assert.deepEqual(matchingMembers(members, ["Grupo 1"], "grupo perez", name), [members[0], members[2]]);
   assert.deepEqual(matchingMembers(members, ["Grupo 1"], "grupo", name), []);
   assert.deepEqual(matchingMembers(members, ["Grupo 1"], "", name), []);

@@ -956,12 +956,13 @@ function queryMatcher(query, fields) {
   };
 }
 
-// Integrantes con cada palabra de la búsqueda, salvo las que solo explican los campos propios del grupo.
+// Integrantes con alguna palabra de la búsqueda, salvo las que solo explican los campos propios del grupo
+// (la tabla acepta palabras repartidas entre integrantes).
 export function matchingMembers(members, ownFields, query, name) {
   const own = fold(ownFields.join(" "));
   const names = members.map((m) => fold(name(m)));
   const rest = fold(query).split(/\s+/).filter((word) => word && (!own.includes(word) || names.some((n) => n.includes(word))));
-  return rest.length ? members.filter((_, i) => rest.every((word) => names[i].includes(word))) : [];
+  return rest.length ? members.filter((_, i) => rest.some((word) => names[i].includes(word))) : [];
 }
 
 export function tableCount(items, { query = "", fields = () => [], members = (item) => [item] } = {}) {

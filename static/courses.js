@@ -427,7 +427,8 @@ function renderImportReport(report) {
 }
 
 async function importMembers(course, form, confirm) {
-  const box = courseWorkspace.querySelector("#course-import-report");
+  const liveBox = () => courseWorkspace.querySelector("#course-import-report");
+  let box = liveBox();
   try {
     box.textContent = confirm ? "Importando..." : "Leyendo el archivo...";
     const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, new FormData(form));
@@ -436,10 +437,12 @@ async function importMembers(course, form, confirm) {
       await refreshAcademic("Inscriptos importados");
     } else {
       state.importReport = null;
+      box = liveBox() ?? box;
       box.innerHTML = renderImportReport(report);
       box.querySelector("#course-import-confirm")?.addEventListener("click", () => importMembers(course, form, true));
     }
   } catch (error) {
+    box = liveBox() ?? box;
     box.textContent = error.message;
     revealFold(box, state.folds);
   }
@@ -880,6 +883,8 @@ async function saveCourseGroup(event) {
     groupStatus = { courseId: payload.course_id, message: error.message };
     state.folds[`course:${payload.course_id}:group`] = true;
     renderCoursesPage();
+    const form = courseWorkspace.querySelector("#course-group-form");
+    for (const [name, value] of Object.entries(payload)) if (form?.elements[name]) form.elements[name].value = value;
   }
 }
 
@@ -1122,6 +1127,7 @@ async function referenceAction(event, course, details) {
     }
     referenceDrafts.delete(key);
     busyRows.delete(key);
+    referenceCache.delete(`${course.id}|${details.dataset.practiceId}`);
     await loadReferences(course, liveReferences(course, details));
   } catch (error) {
     showError(error);

@@ -662,8 +662,13 @@ textarea {
   z-index: 1;
 }
 
-.data-table tbody tr:nth-child(even) {
+.data-table tbody tr:nth-child(even of :not([hidden])) {
   background: color-mix(in srgb, var(--bg-soft) 55%, transparent);
+}
+
+.data-table tbody tr.instrument-group-row,
+.data-table tbody tr.instrument-sub-row {
+  background: none;
 }
 
 .data-table tbody tr:hover {
