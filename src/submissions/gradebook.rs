@@ -413,6 +413,7 @@ async fn check_report_link(
     component_id: &str,
     practice_id: Option<&str>,
     kept_link: bool,
+    max_points: f64,
 ) -> anyhow::Result<()> {
     let Some(practice_id) = practice_id else {
         return Ok(());
@@ -446,10 +447,22 @@ async fn check_report_link(
     .bind(&course_id)
     .bind(practice_id)
     .bind(component_id)
-    .fetch_one(conn)
+    .fetch_one(&mut *conn)
     .await?;
     if taken {
         anyhow::bail!("esa práctica ya tiene un ítem de informe");
+    }
+    let over: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM submissions \
+         WHERE course_id = ?1 AND practice_id = ?2 AND score > ?3)",
+    )
+    .bind(&course_id)
+    .bind(practice_id)
+    .bind(max_points)
+    .fetch_one(conn)
+    .await?;
+    if over {
+        anyhow::bail!("hay revisiones de informe con puntos que superan el máximo del ítem");
     }
     Ok(())
 }
@@ -469,6 +482,7 @@ pub async fn create_grade_component(
         &id,
         practice_id.as_deref(),
         false,
+        fields.max_points,
     )
     .await?;
     let position = next_position(
@@ -514,6 +528,7 @@ pub async fn update_grade_component(
         id,
         practice_id.as_deref(),
         old.practice_id == practice_id,
+        fields.max_points,
     )
     .await?;
     let over: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

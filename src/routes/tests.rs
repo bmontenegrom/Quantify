@@ -1556,6 +1556,31 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     assert_eq!(points(&student_id).await, report(9.0));
 
     let (status, _) = app
+        .post("/grades/scores", &teacher, manual(json!(4.0)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let mut lower = item(json!("p1-partes"));
+    lower["max_points"] = json!(5.0);
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{component_id}"),
+            &teacher,
+            lower,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "hay revisiones de informe con puntos que superan el máximo del ítem"
+    );
+    let (status, _) = app
+        .post("/grades/scores", &teacher, manual(Value::Null))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    review(&id, json!(9.0)).await;
+    assert_eq!(points(&student_id).await, report(9.0));
+
+    let (status, _) = app
         .post(&format!("/submissions/{id}/accept"), &partner, json!({}))
         .await;
     assert_eq!(status, StatusCode::OK);
