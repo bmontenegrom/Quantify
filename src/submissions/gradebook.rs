@@ -634,6 +634,107 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
     Ok(())
 }
 
+#[derive(Debug, Serialize, FromRow)]
+pub struct ReportItem {
+    pub component_id: String,
+    pub name: String,
+    pub max_points: f64,
+}
+
+pub async fn report_item(
+    conn: &mut sqlx::SqliteConnection,
+    practice_id: &str,
+    course_id: &str,
+) -> anyhow::Result<Option<ReportItem>> {
+    Ok(sqlx::query_as(
+        "SELECT gc.id AS component_id, gc.name, gc.max_points FROM grade_components gc \
+         JOIN grade_categories cat ON cat.id = gc.category_id \
+         WHERE cat.course_id = ?1 AND gc.practice_id = ?2",
+    )
+    .bind(course_id)
+    .bind(practice_id)
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// Rechaza puntos de revisión sin ítem de informe vinculado o fuera de 0..=máximo.
+///
+/// ```
+/// use quantify::db::check_report_score;
+/// assert!(check_report_score(None, None).is_ok());
+/// assert!(check_report_score(Some(7.0), Some(10.0)).is_ok());
+/// assert!(check_report_score(Some(11.0), Some(10.0)).is_err());
+/// assert!(check_report_score(Some(-1.0), Some(10.0)).is_err());
+/// assert!(check_report_score(Some(7.0), None).is_err());
+/// ```
+pub fn check_report_score(score: Option<f64>, max_points: Option<f64>) -> anyhow::Result<()> {
+    match (score, max_points) {
+        (Some(_), None) => anyhow::bail!("la práctica no tiene un ítem de informe vinculado"),
+        (Some(score), Some(max)) if !(0.0..=max).contains(&score) => {
+            anyhow::bail!("los puntos tienen que estar entre 0 y {max}")
+        }
+        _ => Ok(()),
+    }
+}
+
+pub async fn sync_report_grade(
+    tx: &mut sqlx::SqliteConnection,
+    practice_id: &str,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let Some(item) = report_item(&mut *tx, practice_id, course_id).await? else {
+        return Ok(());
+    };
+    let manual: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM grade_scores \
+         WHERE component_id = ?1 AND student_id = ?2 AND source = 'manual')",
+    )
+    .bind(&item.component_id)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if manual {
+        return Ok(());
+    }
+    let score: Option<f64> = sqlx::query_scalar(
+        "SELECT s.score FROM submissions s \
+         JOIN report_members rm ON rm.submission_id = s.id \
+         WHERE s.practice_id = ?1 AND s.course_id = ?2 AND rm.user_id = ?3 \
+         AND rm.status = 'accepted' AND s.score IS NOT NULL \
+         ORDER BY s.reviewed_at DESC LIMIT 1",
+    )
+    .bind(practice_id)
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(score) = score else {
+        sqlx::query(
+            "DELETE FROM grade_scores WHERE component_id = ?1 AND student_id = ?2 \
+             AND source = 'informe'",
+        )
+        .bind(&item.component_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO grade_scores (component_id, student_id, raw_points, updated_at, source) \
+         VALUES (?1, ?2, ?3, ?4, 'informe') \
+         ON CONFLICT(component_id, student_id) DO UPDATE SET \
+         raw_points = excluded.raw_points, updated_at = excluded.updated_at",
+    )
+    .bind(&item.component_id)
+    .bind(user_id)
+    .bind(score)
+    .bind(Utc::now())
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn gradebook_for_user(
     pool: &SqlitePool,
     user: &AuthUser,

@@ -132,6 +132,7 @@ pub struct SubmissionDetail {
     pub subgroup_number: Option<i64>,
     pub subgroup_name: Option<String>,
     pub members: Vec<ReportMember>,
+    pub report_item: Option<ReportItem>,
     pub result_tolerances: HashMap<String, f64>,
     pub result_tolerances_u: HashMap<String, f64>,
     pub display_symbols: std::collections::BTreeMap<String, String>,
@@ -677,6 +678,7 @@ pub async fn accept_report_invitation(
     .execute(&mut *tx)
     .await?;
     join_report(&mut tx, submission_id, user_id).await?;
+    sync_member_grade(&mut tx, submission_id, user_id).await?;
     tx.commit().await?;
 
     Ok(AcceptOutcome::Accepted)
@@ -967,6 +969,7 @@ pub async fn add_report_member(
     .await?;
     if force_accept {
         join_report(&mut tx, submission_id, user_id).await?;
+        sync_member_grade(&mut tx, submission_id, user_id).await?;
     }
     tx.commit().await?;
 
@@ -989,6 +992,7 @@ pub async fn remove_report_member(
     if removed.rows_affected() == 0 {
         return Ok(false);
     }
+    sync_member_grade(&mut tx, submission_id, user_id).await?;
     sqlx::query("DELETE FROM practice_subgroup_assignments WHERE report_id = ?1 AND user_id = ?2")
         .bind(submission_id)
         .bind(user_id)
@@ -1277,6 +1281,7 @@ pub async fn submission_detail(
     let display_symbols = crate::practices::submission_display_symbols(pool, &row.id).await?;
     let comparisons = crate::practices::submission_comparisons(pool, &row.id).await?;
     let references = submission_references(pool, &row, &analysis, &student_results).await?;
+    let report_item = report_item_for(pool, &row.id).await?;
     Ok(Some(SubmissionDetail {
         show_reference: row.show_reference,
         references,
@@ -1311,6 +1316,7 @@ pub async fn submission_detail(
         subgroup_number: row.subgroup_number,
         subgroup_name: row.subgroup_name,
         members,
+        report_item,
         result_tolerances,
         result_tolerances_u,
         student_comment: row.student_comment,
@@ -1718,6 +1724,8 @@ pub async fn delete_submission(
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     ensure_editable(&mut tx, id, "cancelar").await?;
+    let report = report_course(&mut tx, id).await?;
+    let members = accepted_members(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
         .execute(&mut *tx)
@@ -1747,6 +1755,7 @@ pub async fn delete_submission(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    sync_report_grades(&mut tx, report, &members).await?;
     tx.commit().await?;
     for file in files {
         crate::files::remove_from_disk(upload_dir, &file).await;
@@ -1754,11 +1763,79 @@ pub async fn delete_submission(
     Ok(())
 }
 
+async fn report_course(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+) -> anyhow::Result<Option<(String, Option<String>)>> {
+    Ok(
+        sqlx::query_as("SELECT practice_id, course_id FROM submissions WHERE id = ?1")
+            .bind(submission_id)
+            .fetch_optional(conn)
+            .await?,
+    )
+}
+
+async fn accepted_members(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT user_id FROM report_members WHERE submission_id = ?1 AND status = 'accepted'",
+    )
+    .bind(submission_id)
+    .fetch_all(conn)
+    .await?)
+}
+
+async fn sync_report_grades(
+    conn: &mut SqliteConnection,
+    report: Option<(String, Option<String>)>,
+    users: &[String],
+) -> anyhow::Result<()> {
+    let Some((practice_id, Some(course_id))) = report else {
+        return Ok(());
+    };
+    for user in users {
+        sync_report_grade(&mut *conn, &practice_id, &course_id, user).await?;
+    }
+    Ok(())
+}
+
+async fn sync_member_grade(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let report = report_course(&mut *conn, submission_id).await?;
+    sync_report_grades(conn, report, &[user_id.to_string()]).await
+}
+
+async fn report_item_for(
+    pool: &SqlitePool,
+    submission_id: &str,
+) -> anyhow::Result<Option<ReportItem>> {
+    let mut conn = pool.acquire().await?;
+    let Some((practice_id, Some(course_id))) = report_course(&mut conn, submission_id).await?
+    else {
+        return Ok(None);
+    };
+    report_item(&mut conn, &practice_id, &course_id).await
+}
+
 pub async fn update_review(
     pool: &SqlitePool,
     id: &str,
     review: ReviewSubmission,
 ) -> anyhow::Result<Option<SubmissionDetail>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let Some(report) = report_course(&mut tx, id).await? else {
+        return Ok(None);
+    };
+    let item = match &report {
+        (practice_id, Some(course_id)) => report_item(&mut tx, practice_id, course_id).await?,
+        _ => None,
+    };
+    check_report_score(review.score, item.map(|item| item.max_points))?;
     sqlx::query(
         r#"
         UPDATE submissions
@@ -1776,8 +1853,11 @@ pub async fn update_review(
     .bind(review.score)
     .bind(Utc::now())
     .bind(review.results_visible)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    let members = accepted_members(&mut tx, id).await?;
+    sync_report_grades(&mut tx, Some(report), &members).await?;
+    tx.commit().await?;
 
     submission_detail(pool, id).await
 }
@@ -2241,7 +2321,7 @@ mod tests {
             ReviewSubmission {
                 status: "aprobada".into(),
                 teacher_comment: Some("ok".into()),
-                score: Some(10.0),
+                score: None,
                 results_visible: Some(true),
             },
         )
@@ -2249,7 +2329,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(reviewed.status, "aprobada");
-        assert_eq!(reviewed.score, Some(10.0));
+        assert_eq!(reviewed.score, None);
         assert!(reviewed.results_visible_to_student);
 
         let again = update_review(

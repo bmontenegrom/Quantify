@@ -309,7 +309,8 @@ pub(super) async fn review_submission(
     }
 
     let updated = db::update_review(&state.pool, &id, review)
-        .await?
+        .await
+        .map_err(AppError::from_domain_or_db)?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     Ok(Json(gate_analysis(updated, &user)))
 }
