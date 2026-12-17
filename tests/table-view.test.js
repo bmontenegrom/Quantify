@@ -113,4 +113,6 @@ test("matchingMembers lista solo integrantes con todas las palabras que no expli
   assert.deepEqual(matchingMembers(members, ["Grupo 1"], "grupo perez", name), [members[0], members[2]]);
   assert.deepEqual(matchingMembers(members, ["Grupo 1"], "grupo", name), []);
   assert.deepEqual(matchingMembers(members, ["Grupo 1"], "", name), []);
+  const lara = [{ display_name: "Lara Díaz" }, { display_name: "Juan Gómez" }];
+  assert.deepEqual(matchingMembers(lara, ["Regular"], "lar", name), [lara[0]], "«lar» está en Regular pero también en Lara");
 });

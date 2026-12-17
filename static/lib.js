@@ -956,11 +956,12 @@ function queryMatcher(query, fields) {
   };
 }
 
-// Integrantes con cada palabra de la búsqueda que no esté ya en los campos propios del grupo: los que explican el filtro.
+// Integrantes con cada palabra de la búsqueda, salvo las que solo explican los campos propios del grupo.
 export function matchingMembers(members, ownFields, query, name) {
   const own = fold(ownFields.join(" "));
-  const rest = fold(query).split(/\s+/).filter((word) => word && !own.includes(word));
-  return rest.length ? members.filter((m) => rest.every((word) => fold(name(m)).includes(word))) : [];
+  const names = members.map((m) => fold(name(m)));
+  const rest = fold(query).split(/\s+/).filter((word) => word && (!own.includes(word) || names.some((n) => n.includes(word))));
+  return rest.length ? members.filter((_, i) => rest.every((word) => names[i].includes(word))) : [];
 }
 
 export function tableCount(items, { query = "", fields = () => [], members = (item) => [item] } = {}) {
@@ -1158,7 +1159,7 @@ export function mountTable(box, tables, key, items, options) {
  * - `wireFolds(root, folds)`: recuerda en `folds` cada apertura/cierre que no hizo la app (clic, teclado, buscar en la página,
  *   tecnologías de asistencia), escuchando `toggle`; los `toggle` del dibujo inicial y de `details.open = …` en el código se ignoran
  *   (idempotente).
- * - `revealFold(el, folds)`: abre el plegable `el` (si lo es) y los que lo contienen, y lo recuerda.
+ * - `revealFold(el, folds)`: abre el plegable `el` (si lo es) y los que lo contienen, y lo recuerda (salvo los forzados).
  */
 export function foldOpen(folds, key, { open = false, force = false } = {}) {
   return force || (folds[key] ?? open);
@@ -1214,7 +1215,7 @@ export function wireFolds(root, folds) {
 export function revealFold(el, folds) {
   for (let d = el?.closest("details[data-fold]"); d; d = d.parentElement?.closest("details[data-fold]")) {
     d.open = true;
-    folds[d.dataset.fold] = true;
+    if (!d.hasAttribute("data-fold-forced")) folds[d.dataset.fold] = true;
   }
 }
 

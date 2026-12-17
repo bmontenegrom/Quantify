@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { foldOpen, foldHtml, foldToggleChoice, unseenProblems, problemFoldsToOpen, layoutProblemFold } from "../static/lib.js";
+import { foldOpen, foldHtml, foldToggleChoice, revealFold, unseenProblems, problemFoldsToOpen, layoutProblemFold } from "../static/lib.js";
 
 test("foldOpen: la elección del usuario gana sobre el default; force abre sin recordar", () => {
   assert.equal(foldOpen({}, "k", { open: true }), true);
@@ -59,4 +59,20 @@ test("foldToggleChoice: guarda lo que hace el usuario e ignora el dibujo inicial
   assert.equal(foldToggleChoice(false, { app: false }), null, "details.open = false desde el código");
   assert.equal(foldToggleChoice(false, { drawn: true }), false, "el usuario cierra uno dibujado abierto");
   assert.equal(foldToggleChoice(false, { drawn: true, forced: true }), null, "cerrar uno forzado por la búsqueda no se recuerda");
+});
+
+test("revealFold abre los plegables que contienen al elemento y no recuerda los forzados por la búsqueda", () => {
+  const details = (key, parent, forced = false) => {
+    const d = { open: false, dataset: { fold: key }, parentElement: parent, hasAttribute: (a) => forced && a === "data-fold-forced" };
+    d.closest = () => d;
+    return d;
+  };
+  const root = { closest: () => null };
+  const course = details("course", root, true);
+  const group = details("group", { closest: () => course });
+  const row = { closest: () => group };
+  const folds = {};
+  revealFold(row, folds);
+  assert.ok(course.open && group.open);
+  assert.deepEqual(folds, { group: true });
 });

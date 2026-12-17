@@ -506,6 +506,7 @@ export function renderPracticesPage() {
   for (const details of practiceWorkspace.querySelectorAll("details[data-add-panel]")) {
     if (openPanels.has(details.dataset.addPanel)) details.open = true;
   }
+  openProblemFolds(practice.id);
   if (guide) applyGuide(guide);
 
   practiceWorkspace.classList.remove("hidden");
@@ -1538,12 +1539,19 @@ async function saveCompatibility(event, practiceId) {
   }, "Significación guardada");
 }
 
-// ponytail: se llena al dibujar cada sección; los problemas llegan después del dibujo, así que ya están todas.
-const FOLD_IDS = new Set();
-
 function problemFoldId({ kind, message }) {
   if (kind === "layout") return layoutProblemFold(message, Boolean(state.practiceDefinition?.parts?.length));
-  return FOLD_IDS.has(kind) ? kind : "part";
+  return practiceWorkspace.querySelector(`[data-fold="${foldKey(kind)}"]`) ? kind : "part";
+}
+
+function openProblemFolds(practiceId) {
+  const problems = lastProblems?.practiceId === practiceId ? lastProblems.problems : [];
+  for (const problem of problems) {
+    const key = foldKey(problemFoldId(problem));
+    if (problem.warning || key in state.folds) continue;
+    const fold = practiceWorkspace.querySelector(`[data-fold="${key}"]`);
+    if (fold) fold.open = true;
+  }
 }
 
 function foldKey(id) {
@@ -1551,14 +1559,11 @@ function foldKey(id) {
 }
 
 function sectionFold({ id, step, title, count, summary = "", open, body }) {
-  FOLD_IDS.add(id);
-  const problems = lastProblems?.practiceId === state.activePracticeId ? lastProblems.problems : [];
-  const flagged = problems.some((p) => !p.warning && problemFoldId(p) === id);
   const badge = count === undefined ? "" : ` <span class="count-badge">${count}</span>`;
   return foldHtml(state.folds, foldKey(id), {
     className: "panel workspace-panel admin-section",
     attrs: `data-guide-step="${step}"`,
-    open: (open ?? count > 0) || flagged,
+    open: open ?? count > 0,
     summary: `<h3 class="admin-section-title">${title}${badge}${summary ? ` <span class="fold-summary">${summary}</span>` : ""}</h3>`,
     body,
   });

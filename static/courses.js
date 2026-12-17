@@ -985,11 +985,14 @@ async function loadReferences(course, details) {
     definition = mergeDefinitions(draft, published);
   } catch (error) {
     if (request !== referenceRequests.get(showKey)) return;
-    if (body.querySelector("[data-ref-row]")) showError(error);
-    else body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    if (body.querySelector("[data-ref-row]")) {
+      body.querySelector("[data-references-stale]")?.remove();
+      body.insertAdjacentHTML("afterbegin", `<p class="submission-meta" data-references-stale role="status">No se pudieron actualizar los valores: los que ves pueden estar desactualizados (${escapeHtml(error.message)}).</p>`);
+    } else body.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
     return;
   }
   if (request !== referenceRequests.get(showKey)) return;
+  body.querySelector("[data-references-stale]")?.remove();
   const unchanged = details.dataset.loaded && cached && JSON.stringify(cached) === JSON.stringify({ data, definition });
   referenceCache.set(showKey, { data, definition });
   if (!unchanged) paintReferences(course, details, data, definition);
