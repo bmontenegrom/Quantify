@@ -48,6 +48,10 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   assert(!created.error, `no se pudo crear la entrega: ${created.error}`);
 
   const { page } = await login(TEACHER, "docente");
+  const gradesLoaded = async (action) => {
+    const [response] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/grades")), action()]);
+    await response.finished();
+  };
   page.on("dialog", (dialog) => dialog.accept());
   const openReview = async () => {
     await page.click('.tab.teacher-only[data-view="submissions"]');
@@ -104,10 +108,13 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
 
   step("docente: aprueba con 7 y la libreta lo muestra del informe");
   await review("aprobada", "7");
-  await page.click('.tab[data-view="gradebook"]:visible');
+  await gradesLoaded(() => page.click('.tab[data-view="gradebook"]:visible'));
   const card = page.locator("#teacher-gradebook tr[data-grade-card]").filter({ hasText: STUDENT.email });
   const cell = card.locator(".grade-input").first();
-  await page.waitForFunction(() => document.querySelector("#teacher-gradebook .grade-input"));
+  await page.waitForFunction((email) => {
+    const row = [...document.querySelectorAll("#teacher-gradebook tr[data-grade-card]")].find((r) => r.textContent.includes(email));
+    return row?.querySelector(".grade-input").value === "7";
+  }, STUDENT.email);
   assert((await cell.inputValue()) === "7", `la celda debía tener 7: ${await cell.inputValue()}`);
   assert(await card.locator(".grade-source").first().isVisible(), "debía verse la marca «del informe»");
 
@@ -122,8 +129,11 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   assert(kept.raw_points === 8 && kept.source === "manual", `la nota manual debía seguir en 8: ${JSON.stringify(kept)}`);
 
   step("docente: vaciar la celda trae de vuelta la nota del informe");
-  await page.click('.tab[data-view="gradebook"]:visible');
-  await page.waitForFunction(() => document.querySelector("#teacher-gradebook .grade-input"));
+  await gradesLoaded(() => page.click('.tab[data-view="gradebook"]:visible'));
+  await page.waitForFunction((email) => {
+    const row = [...document.querySelectorAll("#teacher-gradebook tr[data-grade-card]")].find((r) => r.textContent.includes(email));
+    return row?.querySelector(".grade-input").value === "8";
+  }, STUDENT.email);
   await cell.fill("");
   await cell.blur();
   await statusIs(page, "Nota borrada");
@@ -140,4 +150,20 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   await sPage.waitForSelector(".teacher-comment-score");
   const note = await sPage.locator(".teacher-comment-score").textContent();
   assert(note.includes("Nota: 9 / 10"), `el alumno debía ver «Nota: 9 / 10»: ${note}`);
+
+  step("docente: sin ítem vinculado, guardar solo el comentario conserva los puntos");
+  await page.evaluate(async (courseId) => {
+    const { putJson } = await import("/api.js");
+    const books = await (await fetch("/api/grades")).json();
+    const item = books.find((b) => b.course.id === courseId).categories.flatMap((c) => c.items).find((i) => i.practice_id);
+    await putJson(`/api/grades/components/${item.id}`, { name: item.name, max_points: item.max_points, weight_points: item.weight_points, practice_id: null });
+  }, COURSE);
+  await openReview();
+  assert(!(await page.locator('.review-form input[name="score"]').count()), "desvinculado no debía haber campo de puntos");
+  await page.fill('.review-form textarea[name="teacher_comment"]', "Bien");
+  const [saved] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith(`/api/submissions/${created.id}/review`)),
+    page.click('.review-form button[type="submit"]'),
+  ]);
+  assert(saved.ok() && (await saved.json()).score === 9, "los puntos guardados debían conservarse");
 });

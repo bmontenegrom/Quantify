@@ -457,7 +457,7 @@ export function studentPointsText(totals) {
   return totals ? `${format(totals.points)} / ${format(totals.possible)}` : "-";
 }
 
-function refreshGradeTotals(courseId, studentId, saved) {
+function refreshGradeTotals(courseId, studentId, saved, submitted) {
   const book = state.gradebooks.find((item) => item.course.id === courseId);
   const summary = book?.students.find((item) => item.student.id === studentId);
   if (!summary) return;
@@ -472,7 +472,7 @@ function refreshGradeTotals(courseId, studentId, saved) {
       const score = summary.scores.find((entry) => entry.component_id === input.dataset.componentId);
       if (!score) return;
       input.defaultValue = String(score.raw_points ?? "");
-      if (input === saved) input.value = input.defaultValue;
+      if (input === saved && input.value === submitted) input.value = input.defaultValue;
       input.nextElementSibling.hidden = score.source !== "informe";
       const meta = input.closest(".grade-field")?.querySelector(".submission-meta");
       if (meta) meta.textContent = earnedText(score.normalized_points, score.weight_points);
@@ -492,14 +492,15 @@ export async function saveGradeInput(input) {
     input.addEventListener("input", () => input.setCustomValidity(""), { once: true });
     return;
   }
-  const cleared = input.value === "";
+  const submitted = input.value;
+  const cleared = submitted === "";
   const courseId = state.gradebooks.find((book) => gradeItems(book).some((item) => item.id === input.dataset.componentId))?.course.id;
   await withGradeError(async () => {
     try {
       await postJson("/api/grades/scores", {
         component_id: input.dataset.componentId,
         student_id: input.dataset.studentId,
-        raw_points: cleared ? null : Number(input.value),
+        raw_points: cleared ? null : Number(submitted),
       });
     } catch (error) {
       input.value = input.defaultValue;
@@ -507,9 +508,9 @@ export async function saveGradeInput(input) {
       error.toasted = true;
       throw error;
     }
-    input.defaultValue = input.value;
+    input.defaultValue = submitted;
     await loadGrades();
-    refreshGradeTotals(courseId, input.dataset.studentId, input);
+    refreshGradeTotals(courseId, input.dataset.studentId, input, submitted);
     reportGrade(cleared ? "Nota borrada" : "Nota guardada");
   });
 }

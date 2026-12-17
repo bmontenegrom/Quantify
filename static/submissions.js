@@ -431,7 +431,7 @@ function reportScoreField(submission) {
 
 export function renderReviewForm(submission) {
   return `
-    <form class="review-form">
+    <form class="review-form" data-stored-score="${submission.score ?? ""}">
       <div class="review-row">
         <label>
           Estado
@@ -467,7 +467,8 @@ export async function saveReview(event, id, definition = null) {
   event.preventDefault();
   const form = event.currentTarget;
   const payload = Object.fromEntries(new FormData(form).entries());
-  payload.score = payload.score == null || payload.score === "" ? null : Number(payload.score);
+  const score = form.elements.score ? payload.score : form.dataset.storedScore;
+  payload.score = score === "" ? null : Number(score);
   payload.results_visible = form.querySelector('[name="results_visible"]').checked;
 
   let updated;
