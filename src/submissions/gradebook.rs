@@ -536,10 +536,12 @@ pub async fn update_grade_component(
     .await?;
     let relinked = old.practice_id != practice_id;
     if relinked {
-        sqlx::query("DELETE FROM grade_scores WHERE component_id = ?1 AND source = 'informe'")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        let sql = if practice_id.is_some() {
+            "DELETE FROM grade_scores WHERE component_id = ?1 AND source = 'informe'"
+        } else {
+            "UPDATE grade_scores SET source = 'manual' WHERE component_id = ?1"
+        };
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
     }
     let over: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS (SELECT 1 FROM grade_scores gs \
@@ -639,7 +641,8 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
         VALUES (?1, ?2, ?3, ?4, ?5, 'manual')
         ON CONFLICT(component_id, student_id) DO UPDATE SET
             raw_points = excluded.raw_points,
-            source = 'manual',
+            source = CASE WHEN grade_scores.source = 'informe'
+                AND grade_scores.raw_points = excluded.raw_points THEN 'informe' ELSE 'manual' END,
             comment = CASE WHEN ?6 THEN grade_scores.comment ELSE excluded.comment END,
             updated_at = excluded.updated_at
         "#,

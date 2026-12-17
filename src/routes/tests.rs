@@ -1402,7 +1402,7 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
             .await
             .unwrap()
     };
-    assert_eq!(all_scores().await, 0);
+    assert_eq!(all_scores().await, 1);
     let (status, blank) = app
         .post(
             "/grades/components",
@@ -1531,7 +1531,10 @@ async fn linking_an_item_copies_reviews_already_graded() {
     assert_eq!(points(&first, &teacher_id).await, None);
     let (status, _) = app.put(&first_uri, &teacher, item(Value::Null)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(points(&first, &student_id).await, None);
+    assert_eq!(
+        points(&first, &student_id).await,
+        Some((7.0, "manual".into()))
+    );
 
     let (status, reviewed) = review("aprobada", 7.0).await;
     assert_eq!(status, StatusCode::OK, "{reviewed}");
@@ -1697,6 +1700,14 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     assert_eq!(status, StatusCode::OK);
     review(&id, json!(9.0)).await;
     assert_eq!(points(&student_id).await, report(9.0));
+    let (status, _) = app
+        .post("/grades/scores", &teacher, manual(json!(9.0)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&student_id).await, report(9.0));
+    review(&id, json!(8.0)).await;
+    assert_eq!(points(&student_id).await, report(8.0));
+    review(&id, json!(9.0)).await;
 
     let (status, _) = app
         .post(&format!("/submissions/{id}/accept"), &partner, json!({}))
