@@ -1356,6 +1356,56 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(answer["error"], "hay notas que superan el nuevo máximo");
 
+    let (status, kept) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            json!({ "name": "I", "max_points": 10.0, "weight_points": 5.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept["practice_id"], "p1-partes");
+    let (status, cleared) = app
+        .put(&linked_uri, &teacher, item(informes, 10.0, Value::Null))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["practice_id"], Value::Null);
+    let (status, blank) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            item(informes, 10.0, json!(" ")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{blank}");
+    assert_eq!(blank["practice_id"], Value::Null);
+    let (status, blank) = app
+        .put(
+            &format!("/grades/components/{}", free["id"].as_str().unwrap()),
+            &teacher,
+            item(informes, 10.0, json!("")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{blank}");
+    assert_eq!(blank["practice_id"], Value::Null);
+    sqlx::query("UPDATE course_practices SET enabled = 1 WHERE practice_id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, relinked) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{relinked}");
+    assert_eq!(relinked["practice_id"], "p1-partes");
+    sqlx::query("UPDATE grade_scores SET source = 'informe'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
     let (status, _) = app
         .put(
             &format!("/grades/categories/{}", informes["id"].as_str().unwrap()),
@@ -1370,6 +1420,12 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
             .await
             .unwrap();
     assert_eq!(links, 0);
+    let from_report: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM grade_scores WHERE source = 'informe'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(from_report, 0);
 }
 
 #[tokio::test]

@@ -106,8 +106,17 @@ pub struct GradeComponentFields {
     pub name: String,
     pub max_points: f64,
     pub weight_points: Option<f64>,
-    #[serde(default)]
-    pub practice_id: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub practice_id: Option<Option<String>>,
+}
+
+fn chosen_practice(requested: Option<Option<String>>, current: Option<String>) -> Option<String> {
+    match requested {
+        None => current,
+        Some(practice) => practice
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty()),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -293,10 +302,13 @@ pub async fn update_grade_category(
         .await?;
     }
     if fields.kind != "informe" {
-        sqlx::query("UPDATE grade_components SET practice_id = NULL WHERE category_id = ?1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        for sql in [
+            "UPDATE grade_scores SET source = 'manual' WHERE component_id IN \
+             (SELECT id FROM grade_components WHERE category_id = ?1)",
+            "UPDATE grade_components SET practice_id = NULL WHERE category_id = ?1",
+        ] {
+            sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+        }
     }
     sqlx::query(
         "UPDATE grade_categories SET kind = ?2, name = ?3, equal_items = ?4, total_points = ?5 WHERE id = ?1",
@@ -451,11 +463,12 @@ pub async fn create_grade_component(
     let mut tx = crate::db::begin_write(pool).await?;
     let fields = input.fields;
     require_weight(&mut tx, &input.category_id, fields.weight_points, 1.0).await?;
+    let practice_id = chosen_practice(fields.practice_id, None);
     check_report_link(
         &mut tx,
         &input.category_id,
         &id,
-        fields.practice_id.as_deref(),
+        practice_id.as_deref(),
         false,
     )
     .await?;
@@ -477,7 +490,7 @@ pub async fn create_grade_component(
     .bind(fields.weight_points)
     .bind(position)
     .bind(Utc::now())
-    .bind(fields.practice_id)
+    .bind(practice_id)
     .execute(&mut *tx)
     .await?;
     let component = effective_component(&mut tx, &id).await?;
@@ -495,12 +508,13 @@ pub async fn update_grade_component(
         return Ok(None);
     };
     require_weight(&mut tx, &old.category_id, fields.weight_points, 0.0).await?;
+    let practice_id = chosen_practice(fields.practice_id, old.practice_id.clone());
     check_report_link(
         &mut tx,
         &old.category_id,
         id,
-        fields.practice_id.as_deref(),
-        old.practice_id == fields.practice_id,
+        practice_id.as_deref(),
+        old.practice_id == practice_id,
     )
     .await?;
     let over: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -525,7 +539,7 @@ pub async fn update_grade_component(
     .bind(fields.name.trim())
     .bind(fields.max_points)
     .bind(fields.weight_points)
-    .bind(fields.practice_id)
+    .bind(practice_id)
     .execute(&mut *tx)
     .await?;
     let component = effective_component(&mut tx, id).await?;
@@ -816,6 +830,18 @@ mod tests {
             0.3
         );
         assert_eq!(tidy(0.1 + 0.2), 0.3);
+    }
+
+    #[test]
+    fn a_missing_practice_keeps_the_link_and_a_blank_one_clears_it() {
+        let current = || Some("p1".to_string());
+        assert_eq!(chosen_practice(None, current()), current());
+        assert_eq!(chosen_practice(Some(None), current()), None);
+        assert_eq!(chosen_practice(Some(Some("  ".into())), current()), None);
+        assert_eq!(
+            chosen_practice(Some(Some(" p2 ".into())), current()),
+            Some("p2".into())
+        );
     }
 
     #[test]
