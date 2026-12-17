@@ -1525,7 +1525,7 @@ async fn linking_an_item_copies_reviews_already_graded() {
         .post("/grades/components", &teacher, item(json!("p1-partes")))
         .await;
     let first_uri = format!("/grades/components/{}", first["id"].as_str().unwrap());
-    let (status, _) = review("pendiente", 7.0).await;
+    let (status, _) = review("aprobada", 7.0).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(points(&first, &student_id).await, report(7.0));
     assert_eq!(points(&first, &teacher_id).await, None);
@@ -1554,6 +1554,18 @@ async fn linking_an_item_copies_reviews_already_graded() {
     assert_eq!(points(&second, &student_id).await, report(7.0));
     assert_eq!(points(&second, &teacher_id).await, None);
 
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": second["id"], "student_id": student_id, "raw_points": 3.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        points(&second, &student_id).await,
+        Some((3.0, "manual".into()))
+    );
     sqlx::query("UPDATE submissions SET practice_id = 'fluidos-1', score = 6 WHERE id = ?1")
         .bind(&id)
         .execute(&app.pool)
@@ -1600,7 +1612,7 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
 
     let review = |submission: &str, score: Value| {
         let uri = format!("/submissions/{submission}/review");
-        let body = json!({ "status": "pendiente", "teacher_comment": "", "score": score });
+        let body = json!({ "status": "aprobada", "teacher_comment": "", "score": score });
         let (app, teacher) = (&app, &teacher);
         async move { app.post(&uri, teacher, body).await }
     };
@@ -1649,6 +1661,17 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(answer["error"], "los puntos tienen que estar entre 0 y 10");
     }
+    let observed = || {
+        let uri = format!("/submissions/{id}/review");
+        let body = json!({ "status": "observada", "teacher_comment": "", "score": 4.0 });
+        let (app, teacher) = (&app, &teacher);
+        async move { app.post(&uri, teacher, body).await }
+    };
+    let (status, _) = observed().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&student_id).await, None);
+    review(&id, json!(4.0)).await;
+    assert_eq!(points(&student_id).await, report(4.0));
     let (status, reviewed) = review(&id, json!(7.0)).await;
     assert_eq!(status, StatusCode::OK, "{reviewed}");
     assert_eq!(
@@ -1661,6 +1684,20 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     assert_eq!(points(&partner_id).await, None);
     review(&id, json!(8.0)).await;
     assert_eq!(points(&student_id).await, report(8.0));
+    sqlx::query("UPDATE grade_scores SET comment = 'bien' WHERE student_id = ?1")
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    observed().await;
+    assert_eq!(points(&student_id).await, Some((8.0, "manual".into())));
+    let comment: Option<String> =
+        sqlx::query_scalar("SELECT comment FROM grade_scores WHERE student_id = ?1")
+            .bind(&student_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(comment.as_deref(), Some("bien"));
 
     let manual = |raw: Value| json!({ "component_id": component_id, "student_id": student_id, "raw_points": raw });
     let (status, _) = app
@@ -1673,6 +1710,7 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
         .post("/grades/scores", &teacher, manual(Value::Null))
         .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&student_id).await, report(9.0));
     review(&id, json!(9.0)).await;
     assert_eq!(points(&student_id).await, report(9.0));
 
@@ -1741,6 +1779,13 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(points(&student_id).await, report(9.0));
 
+    sqlx::query(
+        "UPDATE submissions SET status = 'pendiente', results_visible_to_student = 0 WHERE id = ?1",
+    )
+    .bind(&id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
     assert_eq!(
         app.delete(&format!("/submissions/{id}"), &student).await.0,
         StatusCode::OK

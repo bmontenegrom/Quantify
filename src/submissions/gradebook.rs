@@ -536,10 +536,12 @@ pub async fn update_grade_component(
     .await?;
     let relinked = old.practice_id != practice_id;
     if relinked {
-        let sql = if practice_id.is_some() {
-            "DELETE FROM grade_scores WHERE component_id = ?1 AND source = 'informe'"
-        } else {
-            "UPDATE grade_scores SET source = 'manual' WHERE component_id = ?1"
+        let sql = match (&old.practice_id, &practice_id) {
+            (_, None) => "UPDATE grade_scores SET source = 'manual' WHERE component_id = ?1",
+            (Some(_), Some(_)) => "DELETE FROM grade_scores WHERE component_id = ?1",
+            (None, Some(_)) => {
+                "DELETE FROM grade_scores WHERE component_id = ?1 AND source = 'informe'"
+            }
         };
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
     }
@@ -594,13 +596,15 @@ pub async fn delete_grade_component(
 
 pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
-    let component: Option<(f64,)> =
-        sqlx::query_as("SELECT max_points FROM grade_components WHERE id = ?1")
-            .bind(&input.component_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let component: Option<(f64, Option<String>, String)> = sqlx::query_as(
+        "SELECT gc.max_points, gc.practice_id, cat.course_id FROM grade_components gc \
+         JOIN grade_categories cat ON cat.id = gc.category_id WHERE gc.id = ?1",
+    )
+    .bind(&input.component_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
-    let Some((max_points,)) = component else {
+    let Some((max_points, practice_id, course_id)) = component else {
         return Err(anyhow::anyhow!("el componente de nota no existe"));
     };
     let Some(raw_points) = input.raw_points else {
@@ -609,6 +613,9 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
             .bind(&input.student_id)
             .execute(&mut *tx)
             .await?;
+        if let Some(practice_id) = practice_id {
+            sync_report_grade(&mut tx, &practice_id, &course_id, &input.student_id).await?;
+        }
         tx.commit().await?;
         return Ok(());
     };
@@ -770,7 +777,7 @@ pub async fn sync_report_grade(
         "SELECT s.score FROM submissions s \
          JOIN report_members rm ON rm.submission_id = s.id \
          WHERE s.practice_id = ?1 AND s.course_id = ?2 AND rm.user_id = ?3 \
-         AND rm.status = 'accepted' AND s.score IS NOT NULL \
+         AND rm.status = 'accepted' AND s.score IS NOT NULL AND s.status = 'aprobada' \
          AND rm.user_id IN (SELECT u.id {COURSE_STUDENTS} AND cm.course_id = ?2) \
          ORDER BY s.reviewed_at DESC LIMIT 1"
     )))
@@ -780,14 +787,18 @@ pub async fn sync_report_grade(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(score) = score else {
-        sqlx::query(
+        for sql in [
+            "UPDATE grade_scores SET source = 'manual' WHERE component_id = ?1 \
+             AND student_id = ?2 AND source = 'informe' AND comment IS NOT NULL",
             "DELETE FROM grade_scores WHERE component_id = ?1 AND student_id = ?2 \
              AND source = 'informe'",
-        )
-        .bind(&item.component_id)
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
+        ] {
+            sqlx::query(sql)
+                .bind(&item.component_id)
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         return Ok(());
     };
     sqlx::query(
