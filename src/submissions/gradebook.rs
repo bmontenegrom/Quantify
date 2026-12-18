@@ -1104,7 +1104,16 @@ async fn student_grade_summary(
     .bind(&student.id)
     .fetch_all(pool)
     .await?;
+    Ok(summarize(student, &scores, categories, scale, outcomes))
+}
 
+fn summarize(
+    student: AuthUser,
+    scores: &[GradeScore],
+    categories: &[GradeCategory],
+    scale: &[ScaleStep],
+    outcomes: &[CourseOutcome],
+) -> StudentGradeSummary {
     let mut details = Vec::new();
     let mut totals_by_category = Vec::with_capacity(categories.len());
     let mut total_points = 0.0;
@@ -1151,7 +1160,7 @@ async fn student_grade_summary(
     let total_pct = pct(total_points, total_possible);
     let step = scale_step(total_pct, scale);
     let missing = missing_minimums(&totals_by_category);
-    Ok(StudentGradeSummary {
+    StudentGradeSummary {
         student,
         scores: details,
         total_points: tidy(total_points),
@@ -1162,7 +1171,7 @@ async fn student_grade_summary(
         outcome: course_outcome(total_pct, &missing, outcomes).map(str::to_string),
         missing_minimums: missing,
         totals_by_category,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -1293,31 +1302,75 @@ mod tests {
         assert_eq!(course_outcome(None, &[], &outcomes), None);
     }
 
-    #[tokio::test]
-    async fn a_course_without_items_has_no_grade_or_outcome() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        crate::db::migrate(&pool).await.unwrap();
-        let student = AuthUser {
+    fn student() -> AuthUser {
+        AuthUser {
             id: "u1".into(),
             username: "u1".into(),
             email: None,
             display_name: "Alumno".into(),
             role: crate::users::Role::Estudiante,
             document: None,
+        }
+    }
+
+    fn summary_for(
+        equal_items: bool,
+        total_points: Option<f64>,
+        items: &[(f64, Option<f64>, f64)],
+    ) -> StudentGradeSummary {
+        let mut category = GradeCategory {
+            id: "c1".into(),
+            course_id: "k".into(),
+            kind: "parcial".into(),
+            name: "Parciales".into(),
+            equal_items,
+            total_points,
+            position: 0,
+            min_pct: Some(90.0),
+            items: items
+                .iter()
+                .enumerate()
+                .map(|(i, &(max_points, weight_points, _))| GradeComponent {
+                    id: format!("i{i}"),
+                    category_id: "c1".into(),
+                    name: format!("Ítem {i}"),
+                    max_points,
+                    weight_points,
+                    position: i as i64,
+                    practice_id: None,
+                })
+                .collect(),
         };
-        let summary = student_grade_summary(
-            &pool,
-            student,
-            &[],
+        apply_weights(&mut category);
+        let scores: Vec<GradeScore> = items
+            .iter()
+            .enumerate()
+            .map(|(i, &(_, _, raw_points))| GradeScore {
+                component_id: format!("i{i}"),
+                student_id: "u1".into(),
+                raw_points,
+                comment: None,
+                source: "manual".into(),
+            })
+            .collect();
+        summarize(
+            student(),
+            &scores,
+            &[category],
             &crate::db::default_scale(),
             &outcomes(),
         )
-        .await
-        .unwrap();
+    }
+
+    #[test]
+    fn a_course_without_items_has_no_grade_or_outcome() {
+        let summary = summarize(
+            student(),
+            &[],
+            &[],
+            &crate::db::default_scale(),
+            &outcomes(),
+        );
         assert_eq!(summary.total_pct, None);
         assert_eq!(summary.scale_label, None);
         assert_eq!(summary.passing, None);
@@ -1326,20 +1379,33 @@ mod tests {
     }
 
     #[test]
-    fn the_pct_drops_float_noise_before_meeting_a_cut() {
-        let (weights, possible) = category_weights(true, Some(30.0), &[None; 7]);
-        let points: f64 = [3.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
-            .iter()
-            .zip(&weights)
-            .map(|(raw, weight)| raw / 10.0 * weight)
+    fn a_true_ninety_percent_reaches_the_cut_and_a_lower_one_does_not() {
+        let seven = |first: f64| {
+            let mut items = vec![(10.0, None, 10.0); 7];
+            items[0].2 = first;
+            summary_for(true, Some(30.0), &items)
+        };
+        let raw: f64 = (0..7)
+            .map(|i| (if i == 0 { 3.0 } else { 10.0 }) / 10.0 * (30.0 / 7.0))
             .sum();
-        assert_ne!(points / possible * 100.0, 90.0);
-        assert_eq!(pct(points, possible), Some(90.0));
-        let scale = crate::db::default_scale();
-        assert_eq!(
-            scale_step(pct(points, possible), &scale).unwrap().label,
-            "Excelente"
-        );
+        assert_ne!(raw / 30.0 * 100.0, 90.0);
+
+        let exact = seven(3.0);
+        assert_eq!(exact.total_pct, Some(90.0));
+        assert_eq!(exact.scale_label.as_deref(), Some("Excelente"));
+        assert_eq!(exact.outcome.as_deref(), Some("Exonera"));
+        assert!(exact.missing_minimums.is_empty());
+
+        let lower = seven(2.99);
+        assert!(lower.total_pct.unwrap() < 90.0);
+        assert_eq!(lower.scale_label.as_deref(), Some("Muy bueno"));
+        assert_eq!(lower.missing_minimums.len(), 1);
+        assert_eq!(lower.outcome.as_deref(), Some("Reprueba"));
+
+        let single = summary_for(false, None, &[(100.0, Some(100.0), 89.99)]);
+        assert_eq!(single.total_pct, Some(89.99));
+        assert_eq!(single.scale_label.as_deref(), Some("Muy bueno"));
+        assert_eq!(single.missing_minimums.len(), 1);
     }
 
     #[test]
