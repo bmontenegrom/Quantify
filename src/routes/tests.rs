@@ -1766,6 +1766,11 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
         own["report_grade"],
         json!({ "raw_points": 5.0, "max_points": 10.0 })
     );
+    observed().await;
+    let (_, own) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(points(&student_id).await, Some((5.0, "manual".into())));
+    assert_eq!(own["report_grade"], Value::Null, "{own}");
+    review(&id, json!(9.0)).await;
     let (status, _) = app
         .post("/grades/scores", &teacher, manual(Value::Null))
         .await;

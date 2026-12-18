@@ -81,7 +81,11 @@ async fn gate_analysis(
         if submission.status != "aprobada" || submission.report_item.is_none() {
             submission.score = None;
         }
-        if let Some(item) = &submission.report_item {
+        if let Some(item) = submission
+            .report_item
+            .as_ref()
+            .filter(|_| submission.status == "aprobada")
+        {
             submission.report_grade = db::student_report_grade(pool, item, &user.id).await?;
         }
         if !(submission.show_reference && submission.results_visible_to_student) {

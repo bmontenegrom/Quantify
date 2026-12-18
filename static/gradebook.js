@@ -64,7 +64,7 @@ export function renderStudentGradeTable(summary) {
                 <tr>
                   <td>${escapeHtml(summary.totals_by_category.find((total) => total.category_id === score.category_id)?.name ?? "")}</td>
                   <td>${escapeHtml(score.name)}</td>
-                  <td>${score.raw_points == null ? "-" : format(score.raw_points)} / ${format(score.max_points)}</td>
+                  <td>${score.raw_points == null ? "-" : format(score.raw_points)} / ${format(score.max_points)}${score.source === "informe" ? ` <small class="grade-source" title="Nota copiada de la revisión aprobada del informe">del informe</small>` : ""}</td>
                   <td>${format(score.normalized_points)} / ${format(score.weight_points)}</td>
                   <td>${escapeHtml(score.comment ?? "")}</td>
                 </tr>
@@ -529,7 +529,7 @@ export async function saveGradeInput(input) {
         raw_points: cleared ? null : Number(submitted),
       });
     } catch (error) {
-      input.value = input.defaultValue;
+      if (input.value === submitted) input.value = input.defaultValue;
       showToast(error.message, "error");
       error.toasted = true;
       throw error;
