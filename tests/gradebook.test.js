@@ -164,3 +164,17 @@ test("courseListDrafts: el borrador de la escala de un curso no pasa a otro curs
   assert.deepEqual([...same.keys()], ["scale"]);
   assert.deepEqual(same.get("scale"), [{ label: "A", min_pct: "0", passing: false }]);
 });
+
+test("missingText trunca el % a dos decimales para no mostrar que alcanzó el mínimo", async () => {
+  const { missingText } = await import("../static/gradebook.js");
+  const text = (pct) => missingText({ missing_minimums: [{ name: "P", min_pct: 50, pct }] });
+  assert.equal(text(49.9996), "Falta mínimo en P (49,99 % de 50 %)");
+  assert.equal(text(0.29), "Falta mínimo en P (0,29 % de 50 %)");
+});
+
+test("judgmentHtml: sin estados configurados no muestra «Estado»", async () => {
+  const { judgmentHtml } = await import("../static/gradebook.js");
+  const summary = { scale_label: "Bueno", passing: true, outcome: null, missing_minimums: [] };
+  assert.match(judgmentHtml(summary), /Estado: <strong>-<\/strong>/);
+  assert.equal(judgmentHtml(summary, false), "Nota: <strong>Bueno (aprobatoria)</strong>");
+});

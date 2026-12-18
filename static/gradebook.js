@@ -58,19 +58,23 @@ export function outcomeText(summary) {
 export function missingText(summary) {
   const missing = summary.missing_minimums ?? [];
   return missing.length
-    ? `Falta mínimo en ${missing.map((entry) => `${entry.name} (${format(entry.pct)} % de ${format(entry.min_pct)} %)`).join(", ")}`
+    ? `Falta mínimo en ${missing.map((entry) => `${entry.name} (${format(Math.floor(entry.pct * 100 + 1e-9) / 100)} % de ${format(entry.min_pct)} %)`).join(", ")}`
     : "";
 }
 
-export function judgmentHtml(summary) {
+export function judgmentHtml(summary, withOutcome = true) {
   const missing = missingText(summary);
-  return `Nota: <strong>${escapeHtml(scaleText(summary))}</strong> · Estado: <strong>${escapeHtml(outcomeText(summary))}</strong>${missing ? ` · <span class="grade-missing">${escapeHtml(missing)}</span>` : ""}`;
+  return `Nota: <strong>${escapeHtml(scaleText(summary))}</strong>${withOutcome ? ` · Estado: <strong>${escapeHtml(outcomeText(summary))}</strong>` : ""}${missing ? ` · <span class="grade-missing">${escapeHtml(missing)}</span>` : ""}`;
 }
 
-function outcomeCell(summary) {
+const missingSmall = (summary) => {
   const missing = missingText(summary);
-  return `${escapeHtml(outcomeText(summary))}${missing ? `<small class="grade-missing">${escapeHtml(missing)}</small>` : ""}`;
-}
+  return missing ? `<small class="grade-missing">${escapeHtml(missing)}</small>` : "";
+};
+
+const scaleCell = (summary, withMissing) => `${escapeHtml(scaleText(summary))}${withMissing ? missingSmall(summary) : ""}`;
+
+const outcomeCell = (summary) => `${escapeHtml(outcomeText(summary))}${missingSmall(summary)}`;
 
 const publishedNotice = (book) => (book.course.results_published ? `<p class="warnings" data-published-notice>${PUBLISHED_NOTICE}</p>` : "");
 
@@ -97,8 +101,8 @@ function listRow(kind, row = {}) {
       <td><input name="min_pct" type="number" required min="0" max="100" step="any" value="${row.min_pct ?? ""}" aria-label="Desde %" /></td>
       ${kind === "scale" ? `<td><input name="passing" type="checkbox" ${row.passing ? "checked" : ""} aria-label="Aprueba" /></td>` : ""}
       <td class="detail-actions">
-        <button type="button" data-row-up title="Subir">↑</button>
-        <button type="button" data-row-down title="Bajar">↓</button>
+        ${kind === "scale" ? "" : `<button type="button" data-row-up title="Subir">↑</button>
+        <button type="button" data-row-down title="Bajar">↓</button>`}
         <button type="button" class="btn-danger" data-row-remove>Quitar</button>
       </td>
     </tr>
@@ -503,6 +507,7 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
           ? `Armá el esquema de calificación de ${escapeHtml(book.course.name)} antes de cargar notas.`
           : `${escapeHtml(book.course.name)} todavía no tiene esquema de calificación: lo arma quien administra el curso.`}
       </section>
+      ${publishedNotice(book)}
     `;
     return;
   }
@@ -549,7 +554,7 @@ function renderGradeGrid(book) {
             ${categories.map((category) => `<th colspan="${category.items.length + 1}" class="grade-category-head">${escapeHtml(category.name)}</th>`).join("")}
             <th rowspan="2" class="grade-total-col">Total</th>
             <th rowspan="2">Nota</th>
-            <th rowspan="2">Estado</th>
+            ${book.outcomes.length ? `<th rowspan="2">Estado</th>` : ""}
           </tr>
           <tr>
             ${categories
@@ -588,8 +593,8 @@ function renderGradeRow(book, categories, summary) {
         )
         .join("")}
       <td class="grade-total" data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</td>
-      <td data-grade-scale>${escapeHtml(scaleText(summary))}</td>
-      <td data-grade-outcome>${outcomeCell(summary)}</td>
+      <td data-grade-scale>${scaleCell(summary, !book.outcomes.length)}</td>
+      ${book.outcomes.length ? `<td data-grade-outcome>${outcomeCell(summary)}</td>` : ""}
     </tr>
   `;
 }
@@ -650,14 +655,15 @@ function refreshGradeTotals(courseId, studentId, saved, submitted) {
     card.querySelector("[data-grade-total]").textContent = totalText(summary.total_points, summary.total_possible, summary.total_pct);
     const metrics = card.querySelector(".metrics");
     if (metrics) metrics.outerHTML = renderKindTotals(summary);
+    const withOutcome = book.outcomes.length > 0;
     card.querySelectorAll("[data-grade-scale]").forEach((cell) => {
-      cell.textContent = scaleText(summary);
+      cell.innerHTML = scaleCell(summary, !withOutcome);
     });
     card.querySelectorAll("[data-grade-outcome]").forEach((cell) => {
       cell.innerHTML = outcomeCell(summary);
     });
     card.querySelectorAll("[data-grade-judgment]").forEach((element) => {
-      element.innerHTML = judgmentHtml(summary);
+      element.innerHTML = judgmentHtml(summary, withOutcome);
     });
     card.querySelectorAll("[data-category-total]").forEach((cell) => {
       cell.textContent = categoryTotalText(summary, cell.dataset.categoryTotal);
@@ -739,7 +745,7 @@ export function renderStudentGrades() {
                 <h3>${escapeHtml(book.course.name)} (${escapeHtml(book.course.term)})</h3>
                 <div class="grade-total">${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</div>
               </div>
-              ${book.course.results_published ? `<p class="grade-judgment">${judgmentHtml(summary)}</p>` : ""}
+              ${book.course.results_published ? `<p class="grade-judgment">${judgmentHtml(summary, book.outcomes.length > 0)}</p>` : ""}
               ${renderKindTotals(summary)}
               ${summary.scores.length ? renderStudentGradeTable(summary) : `<p class="submission-meta">Todavía no hay ítems evaluables.</p>`}
             </section>

@@ -220,7 +220,7 @@ export function renderStudentGradeEditor(student) {
           <div>
             <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
             <p class="submission-meta">Total: <span data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</span></p>
-            <p class="grade-judgment" data-grade-judgment>${judgmentHtml(summary)}</p>
+            <p class="grade-judgment" data-grade-judgment>${judgmentHtml(summary, book.outcomes.length > 0)}</p>
           </div>
           ${renderKindTotals(summary)}
           ${renderGradeFields(book, summary)}

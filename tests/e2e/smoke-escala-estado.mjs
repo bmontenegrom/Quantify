@@ -46,6 +46,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8227", dbName: "quantify-escala-e
   assert((await scale.locator("tr[data-row]").count()) === 13, "la plantilla 0–12 tiene 13 cortes");
   await scale.locator('[data-template="udelar"]').click();
   assert((await scale.locator("tr[data-row]").count()) === 6, "la plantilla UdelaR tiene 6 cortes");
+  assert(!(await scale.locator("[data-row-up], [data-row-down]").count()), "la escala se ordena por el %, sin subir/bajar");
   const [scalePut] = await Promise.all([
     page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/scale")),
     scale.locator('button[type="submit"]').click(),
