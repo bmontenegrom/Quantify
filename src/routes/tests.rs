@@ -3398,6 +3398,76 @@ async fn moving_a_report_moves_its_members() {
 }
 
 #[tokio::test]
+async fn a_legacy_report_without_course_counts_for_its_group_course() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let partner_id = app.new_student(&teacher, "socio@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let student = app.login(STUDENT).await;
+    let (_, legacy) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let legacy = legacy["id"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+         VALUES (?1, ?2, 'member', 'accepted', ?3)",
+    )
+    .bind(&legacy)
+    .bind(&partner_id)
+    .bind(chrono::Utc::now())
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let partner = app.login(("socio@quantify.local", "clave-segura")).await;
+    let (status, body) = app.submit_form(&partner, &course_id, &group_id, 2).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
+        .bind(&legacy)
+        .bind(&partner_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, own) = app
+        .form_submission(&partner, &course_id, &group_id, 2)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    let own = own["id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{legacy}/members"),
+            &teacher,
+            json!({ "user_id": partner_id, "force_accept": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "Ya está en otro informe de esta práctica en el curso."
+    );
+    let student_id: String = sqlx::query_scalar("SELECT id FROM users WHERE email = ?1")
+        .bind(STUDENT.0)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{own}/members"),
+            &teacher,
+            json!({ "user_id": student_id, "force_accept": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
 async fn a_student_is_in_one_report_per_practice() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;

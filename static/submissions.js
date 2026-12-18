@@ -427,7 +427,7 @@ function reportScoreField(submission) {
     <label>
       Puntos
       <span class="review-score">
-        <input name="score" type="number" min="0" max="${item.max_points}" step="any" value="${submission.score ?? ""}" />
+        <input name="score" type="number" min="0" max="${item.max_points}" step="0.01" value="${submission.score ?? ""}" />
         de ${format(item.max_points)}
       </span>
       <small class="submission-meta">Pasa a la libreta cuando la revisión está aprobada</small>
@@ -472,14 +472,20 @@ export function renderReviewForm(submission) {
 export function wireReviewForm(form, submission, definition = null) {
   if (!form) return;
   form.addEventListener("submit", (event) => saveReview(event, submission.id, definition));
-  form.querySelector("[data-clear-score]")?.addEventListener("click", () => {
+  form.querySelector("[data-clear-score]")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
     const stored = {
       status: submission.status,
-      teacher_comment: submission.teacher_comment ?? "",
+      teacher_comment: submission.teacher_comment,
       results_visible: submission.results_visible_to_student,
       score: null,
     };
-    sendReview(form, submission.id, stored, definition, reviewFormValues());
+    button.disabled = true;
+    try {
+      await sendReview(form, submission.id, stored, definition, reviewFormValues());
+    } finally {
+      button.disabled = false;
+    }
   });
 }
 

@@ -10,6 +10,7 @@ const element = () => ({
   querySelectorAll: () => [],
   classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
   dataset: {},
+  elements: [],
   style: {},
 });
 globalThis.requestAnimationFrame = () => {};
@@ -50,4 +51,25 @@ test("teacherCommentMarkup: sin comentario, la nota no queda bajo «Comentario d
   assert.doesNotMatch(bare, /Comentario del docente/);
   assert.match(bare, /Informe <span class="teacher-comment-score">Nota: 7 \/ 10<\/span>/);
   assert.match(teacherCommentMarkup({ ...graded, teacher_comment: "Bien" }), /Comentario del docente <span/);
+});
+
+test("Quitar puntos: se deshabilita mientras se guarda y no cambia un comentario nulo", async (t) => {
+  const { wireReviewForm } = await import("../static/submissions.js");
+  let click;
+  const button = { disabled: false, addEventListener: (_, handler) => (click = handler) };
+  const form = { addEventListener() {}, querySelector: (selector) => (selector === "[data-clear-score]" ? button : null) };
+  let body;
+  let reject;
+  t.mock.method(globalThis, "fetch", (_, options) => {
+    body = JSON.parse(options.body);
+    return new Promise((_, r) => (reject = r));
+  });
+  wireReviewForm(form, { id: "s1", status: "aprobada", teacher_comment: null, results_visible_to_student: false });
+  const pending = click({ currentTarget: button });
+  assert.equal(button.disabled, true);
+  assert.equal(body.teacher_comment, null);
+  assert.equal(body.score, null);
+  reject(new Error("caído"));
+  await pending;
+  assert.equal(button.disabled, false);
 });

@@ -533,8 +533,11 @@ pub async fn invite_subgroup_members(
               SELECT 1 FROM report_members rm
               JOIN submissions other ON other.id = rm.submission_id
               JOIN submissions this ON this.id = ?5
+              LEFT JOIN lab_groups og ON og.id = other.group_id
+              LEFT JOIN lab_groups tg ON tg.id = this.group_id
               WHERE rm.user_id = gm.user_id AND rm.status = 'accepted' AND other.id != ?5
-                AND other.practice_id = ?2 AND other.course_id = this.course_id
+                AND other.practice_id = ?2
+                AND COALESCE(other.course_id, og.course_id) = COALESCE(this.course_id, tg.course_id)
           )
         ON CONFLICT(submission_id, user_id) DO NOTHING
         "#,
@@ -713,8 +716,11 @@ async fn in_another_report(
         JOIN submissions os ON os.id = o.submission_id
         JOIN submissions s ON s.id = ?1
         JOIN users u ON u.id = o.user_id AND u.role = 'estudiante'
+        LEFT JOIN lab_groups og ON og.id = os.group_id
+        LEFT JOIN lab_groups g ON g.id = s.group_id
         WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
-          AND os.practice_id = s.practice_id AND os.course_id = s.course_id
+          AND os.practice_id = s.practice_id
+          AND COALESCE(os.course_id, og.course_id) = COALESCE(s.course_id, g.course_id)
         "#,
     )
     .bind(submission_id)
@@ -753,7 +759,10 @@ pub async fn drop_other_invitations(
         WHERE user_id = ?2 AND status = 'pending' AND submission_id != ?1
           AND submission_id IN (
               SELECT o.id FROM submissions o JOIN submissions s ON s.id = ?1
-              WHERE o.practice_id = s.practice_id AND o.course_id = s.course_id
+              LEFT JOIN lab_groups og ON og.id = o.group_id
+              LEFT JOIN lab_groups g ON g.id = s.group_id
+              WHERE o.practice_id = s.practice_id
+                AND COALESCE(o.course_id, og.course_id) = COALESCE(s.course_id, g.course_id)
           )
         "#,
     )
@@ -775,7 +784,9 @@ pub async fn has_report_for_practice(
         SELECT 1 FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
-        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2 AND s.course_id = ?3
+        LEFT JOIN lab_groups g ON g.id = s.group_id
+        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2
+          AND COALESCE(s.course_id, g.course_id) = ?3
         "#,
     )
     .bind(user_id)
@@ -1160,8 +1171,13 @@ async fn move_report_members(
         JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
         JOIN report_members other ON other.user_id = rm.user_id AND other.status = 'accepted'
         JOIN submissions s ON s.id = other.submission_id
+        LEFT JOIN lab_groups sg ON sg.id = s.group_id
         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND s.id != ?1
-          AND s.practice_id = ?2 AND s.course_id = (SELECT course_id FROM submissions WHERE id = ?1)
+          AND s.practice_id = ?2
+          AND COALESCE(s.course_id, sg.course_id) = (
+              SELECT COALESCE(t.course_id, tg.course_id) FROM submissions t
+              LEFT JOIN lab_groups tg ON tg.id = t.group_id WHERE t.id = ?1
+          )
         ORDER BY u.display_name
         "#,
     )
