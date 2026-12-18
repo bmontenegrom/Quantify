@@ -1890,6 +1890,12 @@ pub async fn update_review(
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
+    if report.1.is_none() && review.score.is_some() && review.score != stored {
+        return Err(ReportScoreRejected(
+            "la entrega no pertenece a un curso: no se le pueden poner puntos".into(),
+        )
+        .into());
+    }
     check_report_score(review.score, stored, item.map(|item| item.max_points))?;
     sqlx::query(
         r#"

@@ -24,11 +24,7 @@ pub(super) async fn submissions(
     let mut list = db::submission_list_for_user(&state.pool, &user).await?;
     if !user.role.is_staff() {
         for item in list.iter_mut() {
-            if item.status != "aprobada"
-                || db::report_item_for(&state.pool, &item.id).await?.is_none()
-            {
-                item.score = None;
-            }
+            item.score = None;
         }
     }
     Ok(Json(list))
@@ -78,9 +74,7 @@ async fn gate_analysis(
         submission.can_attach = false;
     } else {
         submission.manual_report_members.clear();
-        if submission.status != "aprobada" || submission.report_item.is_none() {
-            submission.score = None;
-        }
+        submission.score = None;
         if let Some(item) = submission
             .report_item
             .as_ref()

@@ -381,7 +381,7 @@ export function teacherCommentMarkup(submission) {
   const score = grade ? ` <span class="teacher-comment-score">Nota: ${grade}</span>` : "";
   return `
     <div class="teacher-comment">
-      <div class="teacher-comment-head">Comentario del docente${score}</div>
+      <div class="teacher-comment-head">${comment ? "Comentario del docente" : "Informe"}${score}</div>
       ${comment ? `<p class="teacher-comment-body">${escapeHtml(comment)}</p>` : ""}
     </div>`;
 }

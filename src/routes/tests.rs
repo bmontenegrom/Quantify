@@ -1719,7 +1719,7 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     let (_, staff) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
     assert_eq!(staff["score"], 4.0);
     review(&id, json!(4.0)).await;
-    assert_eq!(seen().await, (json!(4.0), json!(4.0)));
+    assert_eq!(seen().await, (Value::Null, Value::Null));
     assert_eq!(points(&student_id).await, report(4.0));
     let (status, reviewed) = review(&id, json!(7.0)).await;
     assert_eq!(status, StatusCode::OK, "{reviewed}");
@@ -1761,7 +1761,7 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     assert_eq!(blocked["report_grade"], Value::Null);
     let (_, own) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
     assert_eq!(own["manual_report_members"], json!([]));
-    assert_eq!(own["score"], 9.0);
+    assert_eq!(own["score"], Value::Null);
     assert_eq!(
         own["report_grade"],
         json!({ "raw_points": 5.0, "max_points": 10.0 })
@@ -4156,6 +4156,18 @@ async fn the_admin_reaches_a_submission_without_course() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    let (status, answer) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &admin,
+            json!({ "status": "aprobada", "teacher_comment": "", "score": 7.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "la entrega no pertenece a un curso: no se le pueden poner puntos"
+    );
     let (status, _) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
