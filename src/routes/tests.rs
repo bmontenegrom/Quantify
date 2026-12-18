@@ -1157,6 +1157,10 @@ async fn the_course_manager_replaces_the_scale_and_the_outcomes() {
             { "label": "A", "min_pct": 50.0, "passing": true },
             { "label": "a", "min_pct": 0.0, "passing": false },
         ]),
+        json!([
+            { "label": "A", "min_pct": 5e-10, "passing": false },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
     ] {
         let (status, answer) = app
             .put(&scale_uri, &teacher, json!({ "items": items }))
@@ -1167,6 +1171,7 @@ async fn the_course_manager_replaces_the_scale_and_the_outcomes() {
         json!([{ "label": "A", "min_pct": 0.0 }, { "label": "B", "min_pct": 50.0 }]),
         json!([{ "label": "A", "min_pct": 50.0 }, { "label": "B", "min_pct": 50.0 }, { "label": "C", "min_pct": 0.0 }]),
         json!([{ "label": "A", "min_pct": 50.0 }, { "label": "B", "min_pct": 10.0 }]),
+        json!([{ "label": "A", "min_pct": 5e-10 }, { "label": "B", "min_pct": 0.0 }]),
     ] {
         let (status, answer) = app
             .put(&outcomes_uri, &teacher, json!({ "items": items }))
@@ -1197,6 +1202,16 @@ async fn the_course_manager_replaces_the_scale_and_the_outcomes() {
         app.gradebook(&teacher, &course_id).await["outcomes"],
         json!([])
     );
+
+    let (status, saved) = app
+        .put(
+            &scale_uri,
+            &teacher,
+            json!({ "items": [{ "label": "Todo", "min_pct": 0.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved[0]["passing"], false, "{saved}");
 
     let negative_zero = |value: &Value| value["min_pct"].as_f64().unwrap().is_sign_negative();
     let (status, saved) = app

@@ -9,6 +9,7 @@ use crate::db::clean_zero;
 pub struct ScaleStep {
     pub label: String,
     pub min_pct: f64,
+    #[serde(default)]
     pub passing: bool,
 }
 
@@ -44,6 +45,55 @@ pub fn default_scale() -> Vec<ScaleStep> {
         passing,
     })
     .collect()
+}
+
+fn round_pct(min_pct: f64) -> f64 {
+    clean_zero((min_pct * 100.0).round() / 100.0)
+}
+
+/// Limpia una escala antes de validarla: etiquetas sin espacios de borde, % con dos
+/// decimales y cortes de mayor a menor.
+///
+/// ```
+/// use quantify::db::{normalize_scale, ScaleStep};
+/// let step = |label: &str, min_pct| ScaleStep { label: label.into(), min_pct, passing: false };
+/// let scale = normalize_scale(vec![step(" B ", -0.0), step("A", 33.3333)]);
+/// assert_eq!(scale, vec![step("A", 33.33), step("B", 0.0)]);
+/// assert!(scale[1].min_pct.is_sign_positive());
+/// ```
+pub fn normalize_scale(steps: Vec<ScaleStep>) -> Vec<ScaleStep> {
+    let mut steps: Vec<ScaleStep> = steps
+        .into_iter()
+        .map(|step| ScaleStep {
+            label: step.label.trim().to_string(),
+            min_pct: round_pct(step.min_pct),
+            passing: step.passing,
+        })
+        .collect();
+    steps.sort_by(|a, b| b.min_pct.total_cmp(&a.min_pct));
+    steps
+}
+
+/// Limpia los estados antes de validarlos, sin cambiar su orden.
+///
+/// ```
+/// use quantify::db::{normalize_outcomes, CourseOutcome};
+/// let outcome = |label: &str, min_pct| CourseOutcome { label: label.into(), min_pct };
+/// let outcomes = normalize_outcomes(vec![outcome(" A ", 5e-10), outcome("B", 50.004)]);
+/// assert_eq!(outcomes, vec![outcome("A", 0.0), outcome("B", 50.0)]);
+/// ```
+pub fn normalize_outcomes(outcomes: Vec<CourseOutcome>) -> Vec<CourseOutcome> {
+    outcomes
+        .into_iter()
+        .map(|outcome| CourseOutcome {
+            label: outcome.label.trim().to_string(),
+            min_pct: round_pct(outcome.min_pct),
+        })
+        .collect()
+}
+
+fn pct_text(min_pct: f64) -> String {
+    round_pct(min_pct).to_string().replace('.', ",")
 }
 
 const MAX_LABEL_CHARS: usize = 60;
@@ -100,7 +150,7 @@ pub fn validate_scale(steps: &[ScaleStep]) -> Result<(), String> {
         if cuts.contains(&step.min_pct) {
             return Err(format!(
                 "Hay dos cortes que empiezan en {} %.",
-                step.min_pct
+                pct_text(step.min_pct)
             ));
         }
         cuts.push(step.min_pct);
@@ -171,16 +221,12 @@ pub async fn replace_scale(
     course_id: &str,
     steps: &[ScaleStep],
 ) -> anyhow::Result<Vec<ScaleStep>> {
-    let mut sorted = steps.to_vec();
-    sorted.sort_by(|a, b| b.min_pct.total_cmp(&a.min_pct));
     let mut tx = crate::db::begin_write(pool).await?;
     sqlx::query("DELETE FROM grade_scale WHERE course_id = ?1")
         .bind(course_id)
         .execute(&mut *tx)
         .await?;
-    for (position, step) in sorted.iter_mut().enumerate() {
-        step.label = step.label.trim().to_string();
-        step.min_pct = clean_zero(step.min_pct);
+    for (position, step) in steps.iter().enumerate() {
         sqlx::query(
             "INSERT INTO grade_scale (id, course_id, label, min_pct, passing, position) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -195,7 +241,7 @@ pub async fn replace_scale(
         .await?;
     }
     tx.commit().await?;
-    Ok(sorted)
+    Ok(steps.to_vec())
 }
 
 pub async fn replace_outcomes(
@@ -203,15 +249,12 @@ pub async fn replace_outcomes(
     course_id: &str,
     outcomes: &[CourseOutcome],
 ) -> anyhow::Result<Vec<CourseOutcome>> {
-    let mut saved = outcomes.to_vec();
     let mut tx = crate::db::begin_write(pool).await?;
     sqlx::query("DELETE FROM course_outcomes WHERE course_id = ?1")
         .bind(course_id)
         .execute(&mut *tx)
         .await?;
-    for (position, outcome) in saved.iter_mut().enumerate() {
-        outcome.label = outcome.label.trim().to_string();
-        outcome.min_pct = clean_zero(outcome.min_pct);
+    for (position, outcome) in outcomes.iter().enumerate() {
         sqlx::query(
             "INSERT INTO course_outcomes (id, course_id, label, min_pct, position) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -225,7 +268,7 @@ pub async fn replace_outcomes(
         .await?;
     }
     tx.commit().await?;
-    Ok(saved)
+    Ok(outcomes.to_vec())
 }
 
 #[cfg(test)]
@@ -283,6 +326,26 @@ mod tests {
             "La escala necesita un corte en 0 %."
         );
         assert!(err(&[step("A", 50.0), step("B", 50.0), step("C", 0.0)]).contains("50 %"));
+        assert_eq!(
+            err(&[
+                step("A", 100.0 / 3.0),
+                step("B", 100.0 / 3.0),
+                step("C", 0.0)
+            ]),
+            "Hay dos cortes que empiezan en 33,33 %."
+        );
+        assert_eq!(
+            err(&normalize_scale(vec![step("A", 5e-10), step("B", 0.0)])),
+            "Hay dos cortes que empiezan en 0 %."
+        );
+        assert_eq!(
+            err(&normalize_scale(vec![
+                step("A", 12.341),
+                step("B", 12.339),
+                step("C", 0.0)
+            ])),
+            "Hay dos cortes que empiezan en 12,34 %."
+        );
         for bad in [-1.0, 100.5, f64::NAN, f64::INFINITY] {
             assert_eq!(
                 err(&[step("A", bad), step("B", 0.0)]),
@@ -382,5 +445,12 @@ mod tests {
             .collect();
         assert_eq!(err(&many), "La lista admite hasta 30 filas.");
         assert!(validate_outcomes(&many[1..]).is_ok());
+        assert_eq!(
+            err(&normalize_outcomes(vec![
+                outcome("A", 5e-10),
+                outcome("B", 0.0)
+            ])),
+            "Cada estado tiene que empezar en un % menor que el anterior."
+        );
     }
 }

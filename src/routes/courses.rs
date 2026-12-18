@@ -210,9 +210,10 @@ pub(super) async fn replace_grade_scale(
     Json(body): Json<ListBody<db::ScaleStep>>,
 ) -> Result<Json<Vec<db::ScaleStep>>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
-    db::validate_scale(&body.items).map_err(AppError::bad_request)?;
+    let items = db::normalize_scale(body.items);
+    db::validate_scale(&items).map_err(AppError::bad_request)?;
     Ok(Json(
-        db::replace_scale(&state.pool, &course_id, &body.items).await?,
+        db::replace_scale(&state.pool, &course_id, &items).await?,
     ))
 }
 
@@ -223,9 +224,10 @@ pub(super) async fn replace_course_outcomes(
     Json(body): Json<ListBody<db::CourseOutcome>>,
 ) -> Result<Json<Vec<db::CourseOutcome>>, AppError> {
     require_course_manager(&state, &headers, &course_id).await?;
-    db::validate_outcomes(&body.items).map_err(AppError::bad_request)?;
+    let items = db::normalize_outcomes(body.items);
+    db::validate_outcomes(&items).map_err(AppError::bad_request)?;
     Ok(Json(
-        db::replace_outcomes(&state.pool, &course_id, &body.items).await?,
+        db::replace_outcomes(&state.pool, &course_id, &items).await?,
     ))
 }
 
