@@ -206,7 +206,7 @@ fn tidy(value: f64) -> f64 {
 }
 
 fn pct(points: f64, possible: f64) -> Option<f64> {
-    (possible > 0.0).then(|| clean_zero(points / possible * 100.0))
+    (possible > 0.0).then(|| tidy(points / possible * 100.0))
 }
 
 const CATEGORY_COLUMNS: &str =
@@ -1020,8 +1020,6 @@ fn hide_result(summary: &mut StudentGradeSummary) {
         .for_each(|t| t.min_pct = None);
 }
 
-const PCT_TOLERANCE: f64 = 1e-9;
-
 /// Corte de la escala que alcanza el % total: el de mayor `min_pct` que no lo supera.
 ///
 /// ```
@@ -1035,7 +1033,7 @@ pub fn scale_step(total_pct: Option<f64>, scale: &[ScaleStep]) -> Option<&ScaleS
     let total = total_pct?;
     scale
         .iter()
-        .filter(|step| step.min_pct <= total + PCT_TOLERANCE)
+        .filter(|step| step.min_pct <= total)
         .max_by(|a, b| a.min_pct.total_cmp(&b.min_pct))
 }
 
@@ -1054,7 +1052,7 @@ pub fn missing_minimums(totals: &[GradeCategoryTotal]) -> Vec<MissingMinimum> {
     totals
         .iter()
         .filter_map(|t| match (t.pct, t.min_pct) {
-            (Some(pct), Some(min_pct)) if pct + PCT_TOLERANCE < min_pct => Some(MissingMinimum {
+            (Some(pct), Some(min_pct)) if pct < min_pct => Some(MissingMinimum {
                 category_id: t.category_id.clone(),
                 name: t.name.clone(),
                 min_pct,
@@ -1084,7 +1082,7 @@ pub fn course_outcome<'a>(
     let total = total_pct?;
     outcomes
         .iter()
-        .find(|o| missing.is_empty() && o.min_pct <= total + PCT_TOLERANCE)
+        .find(|o| missing.is_empty() && o.min_pct <= total)
         .or(outcomes.last())
         .map(|o| o.label.as_str())
 }
@@ -1243,6 +1241,8 @@ mod tests {
         let scale = crate::db::default_scale();
         let label = |pct| scale_step(pct, &scale).map(|s| s.label.as_str());
         assert_eq!(label(Some(89.99)), Some("Muy bueno"));
+        assert_eq!(label(Some(89.9999999995)), Some("Muy bueno"));
+        assert_eq!(label(Some(49.9999999995)), Some("Insuficiente"));
         assert_eq!(label(Some(90.0)), Some("Excelente"));
         assert_eq!(label(Some(100.0)), Some("Excelente"));
         assert_eq!(label(Some(0.0)), Some("Muy insuficiente"));
@@ -1255,6 +1255,11 @@ mod tests {
     fn a_category_without_items_never_misses_its_minimum() {
         assert!(missing_minimums(&[total(None, Some(50.0))]).is_empty());
         assert!(missing_minimums(&[total(Some(10.0), None)]).is_empty());
+        assert!(missing_minimums(&[total(Some(50.0), Some(50.0))]).is_empty());
+        assert_eq!(
+            missing_minimums(&[total(Some(49.9999999995), Some(50.0))]).len(),
+            1
+        );
         assert_eq!(
             missing_minimums(&[total(Some(0.0), Some(50.0))]),
             vec![MissingMinimum {
@@ -1276,6 +1281,10 @@ mod tests {
             Some("Gana el curso")
         );
         assert_eq!(course_outcome(Some(10.0), &[], &outcomes), Some("Reprueba"));
+        assert_eq!(
+            course_outcome(Some(79.9999999995), &[], &outcomes),
+            Some("Gana el curso")
+        );
         assert_eq!(
             course_outcome(Some(95.0), &missing, &outcomes),
             Some("Reprueba")
@@ -1314,6 +1323,23 @@ mod tests {
         assert_eq!(summary.passing, None);
         assert_eq!(summary.outcome, None);
         assert!(summary.missing_minimums.is_empty());
+    }
+
+    #[test]
+    fn the_pct_drops_float_noise_before_meeting_a_cut() {
+        let (weights, possible) = category_weights(true, Some(30.0), &[None; 7]);
+        let points: f64 = [3.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
+            .iter()
+            .zip(&weights)
+            .map(|(raw, weight)| raw / 10.0 * weight)
+            .sum();
+        assert_ne!(points / possible * 100.0, 90.0);
+        assert_eq!(pct(points, possible), Some(90.0));
+        let scale = crate::db::default_scale();
+        assert_eq!(
+            scale_step(pct(points, possible), &scale).unwrap().label,
+            "Excelente"
+        );
     }
 
     #[test]
