@@ -337,7 +337,6 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
             label TEXT NOT NULL,
             min_pct REAL NOT NULL CHECK(min_pct >= 0 AND min_pct <= 100),
             passing INTEGER NOT NULL DEFAULT 0,
-            position INTEGER NOT NULL DEFAULT 0,
             UNIQUE(course_id, min_pct)
         )
         "#,

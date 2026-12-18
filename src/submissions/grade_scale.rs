@@ -226,17 +226,16 @@ pub async fn replace_scale(
         .bind(course_id)
         .execute(&mut *tx)
         .await?;
-    for (position, step) in steps.iter().enumerate() {
+    for step in steps {
         sqlx::query(
-            "INSERT INTO grade_scale (id, course_id, label, min_pct, passing, position) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO grade_scale (id, course_id, label, min_pct, passing) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
         )
         .bind(Uuid::new_v4().to_string())
         .bind(course_id)
         .bind(&step.label)
         .bind(step.min_pct)
         .bind(step.passing)
-        .bind(position as i64)
         .execute(&mut *tx)
         .await?;
     }

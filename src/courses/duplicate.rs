@@ -191,8 +191,8 @@ pub async fn duplicate_course(
     for (rows, sql) in [
         (
             "SELECT id FROM grade_scale WHERE course_id = ?1",
-            "INSERT INTO grade_scale (id, course_id, label, min_pct, passing, position) \
-             SELECT ?2, ?3, label, min_pct, passing, position FROM grade_scale WHERE id = ?1",
+            "INSERT INTO grade_scale (id, course_id, label, min_pct, passing) \
+             SELECT ?2, ?3, label, min_pct, passing FROM grade_scale WHERE id = ?1",
         ),
         (
             "SELECT id FROM course_outcomes WHERE course_id = ?1",

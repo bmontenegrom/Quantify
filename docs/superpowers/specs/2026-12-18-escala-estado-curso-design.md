@@ -69,7 +69,7 @@ mínimos por categoría.
 
 ### Datos
 
-- `grade_scale(id, course_id → courses ON DELETE CASCADE, label, min_pct, passing, position)`.
+- `grade_scale(id, course_id → courses ON DELETE CASCADE, label, min_pct, passing)`; el orden sale de `min_pct` descendente.
 - `course_outcomes(id, course_id → courses ON DELETE CASCADE, label, min_pct, position)`.
 - `grade_categories.min_pct REAL NULL` (0–100).
 - `courses.results_published INTEGER NOT NULL DEFAULT 0`.
