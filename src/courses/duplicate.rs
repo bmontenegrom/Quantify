@@ -171,13 +171,18 @@ pub async fn duplicate_course(
         {
             sqlx::query(
                 "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, \
-                 position, created_at) SELECT ?2, ?3, name, max_points, weight_points, position, ?4 \
-                 FROM grade_components WHERE id = ?1",
+                 position, created_at, practice_id) SELECT ?2, ?3, name, max_points, weight_points, \
+                 position, ?4, (SELECT cp.practice_id FROM course_practices cp \
+                 JOIN practices p ON p.id = cp.practice_id \
+                 WHERE cp.course_id = ?5 AND cp.practice_id = gc.practice_id AND cp.enabled = 1 \
+                 AND p.status = 'publicada') \
+                 FROM grade_components gc WHERE gc.id = ?1",
             )
             .bind(item)
             .bind(Uuid::new_v4().to_string())
             .bind(&new_category)
             .bind(now)
+            .bind(&id)
             .execute(&mut *tx)
             .await?;
         }

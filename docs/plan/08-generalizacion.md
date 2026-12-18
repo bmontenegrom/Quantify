@@ -525,6 +525,15 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       práctica (reemplaza el 0–100). Al guardar, se copia a los integrantes aceptados
       (`grade_scores.source = 'informe'`); un ajuste en la libreta queda `manual` y no se pisa.
     - Agregar o quitar integrantes actualiza sus notas de informe.
+    **Hecho:** `grade_components.practice_id` (solo ítems de categorías `informe`, práctica
+    publicada y habilitada, una por curso) y `grade_scores.source` (`manual` | `informe`).
+    `sync_report_grade` recalcula la nota de (práctica, alumno) desde la entrega aprobada más
+    reciente con puntos y se llama al revisar, al cambiar integrantes, al borrar la entrega, al
+    vincular el ítem y al vaciar la celda; una nota `manual` no se pisa. `submissions.score`
+    guarda los puntos sobre el máximo del ítem (400 si se pasan o si no hay ítem). Front: selector
+    «Práctica» en el esquema (confirma antes de reemplazar notas), «Puntos … de N» con aviso de
+    que pasa a la libreta al aprobar o el aviso de ítem faltante, marca «del informe» en la
+    libreta y «Nota: X / N» para el alumno. Smoke `smoke-informes-calificados.mjs`.
 27. **`feat(notas): escala de notas y estado del curso`**.
     - `grade_scale(course_id, label, min_pct, passing, position)` con plantillas: UdelaR simbólica
       (cortes editables, a confirmar con la cátedra) y numérica; o a mano.

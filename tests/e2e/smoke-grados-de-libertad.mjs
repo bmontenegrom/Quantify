@@ -57,7 +57,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8211", dbName: "quantify-grados-d
   const teacherText = (await page.locator("#submission-detail-body").textContent()) ?? "";
   assert(/ν_eff = (\d+|∞)/.test(teacherText), "el docente debía ver ν_eff junto a algún resultado");
   assert(!teacherText.includes("undefined"), "no debía aparecer undefined");
-  await apiPost(page, `/api/submissions/${created.id}/review`, { status: "aprobada", score: 9, teacher_comment: "", results_visible: true });
+  await apiPost(page, `/api/submissions/${created.id}/review`, { status: "aprobada", teacher_comment: "", results_visible: true });
   await context.close();
 
   step("estudiante: ve los resultados sin ν ni ν_eff");

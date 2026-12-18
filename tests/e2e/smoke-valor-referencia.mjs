@@ -118,7 +118,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8214", dbName: "quantify-valor-re
   const text = (await table.textContent()) ?? "";
   assert(text.includes("2,02 ± 0,02") && text.includes("subgrupo"), `debía usar la referencia del subgrupo: ${text}`);
   assert((await table.locator("td.verdict-pass, td.verdict-fail").count()) === 2, "debía haber veredicto para la app y el alumno");
-  await apiPost(tPage, `/api/submissions/${created.id}/review`, { status: "aprobada", score: 9, teacher_comment: "", results_visible: true });
+  await apiPost(tPage, `/api/submissions/${created.id}/review`, { status: "aprobada", teacher_comment: "", results_visible: true });
   await tContext.close();
 
   step("estudiante: con show_reference apagado no ve la referencia");

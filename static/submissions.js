@@ -5,7 +5,7 @@ import {
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
-import { escapeHtml, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
+import { escapeHtml, format, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
@@ -372,14 +372,17 @@ export function submissionHeader(submission) {
 
 export function teacherCommentMarkup(submission) {
   const comment = (submission.teacher_comment ?? "").trim();
-  if (!comment) return "";
-  const score = submission.score != null
-    ? ` <span class="teacher-comment-score">Nota: ${escapeHtml(String(submission.score))}</span>`
-    : "";
+  const staff = canReview(state.user);
+  const max = submission.report_item ? ` / ${format(submission.report_item.max_points)}` : "";
+  const grade = staff
+    ? submission.score != null && `${format(submission.score)}${max}`
+    : submission.report_grade && `${format(submission.report_grade.raw_points)} / ${format(submission.report_grade.max_points)}`;
+  if (!comment && !grade) return "";
+  const score = grade ? ` <span class="teacher-comment-score">Nota: ${grade}</span>` : "";
   return `
     <div class="teacher-comment">
-      <div class="teacher-comment-head">Comentario del docente${score}</div>
-      <p class="teacher-comment-body">${escapeHtml(comment)}</p>
+      <div class="teacher-comment-head">${comment ? "Comentario del docente" : "Informe"}${score}</div>
+      ${comment ? `<p class="teacher-comment-body">${escapeHtml(comment)}</p>` : ""}
     </div>`;
 }
 
@@ -412,9 +415,29 @@ export function editBannerMarkup(submission) {
   </div>`;
 }
 
+function reportScoreField(submission) {
+  const item = submission.report_item;
+  if (!item) {
+    const stored = submission.score == null ? "" : `
+      <p class="review-stored-score">Puntos guardados: ${format(submission.score)}
+        <button type="button" data-clear-score class="btn-danger">Quitar puntos</button></p>`;
+    return `<div><p class="submission-meta review-no-item">Esta práctica no tiene un ítem de informe en el esquema de calificación; vinculalo para calificar el informe.</p>${stored}</div>`;
+  }
+  return `
+    <label>
+      Puntos
+      <span class="review-score">
+        <input name="score" type="number" min="0" max="${item.max_points}" step="any" value="${submission.score ?? ""}" />
+        de ${format(item.max_points)}
+      </span>
+      <small class="submission-meta">Pasa a la libreta cuando la revisión está aprobada</small>
+      ${(submission.manual_report_members ?? []).map((name) => `<small class="submission-meta review-manual-member">${escapeHtml(name)} tiene una nota manual en la libreta; no se reemplaza</small>`).join("")}
+    </label>`;
+}
+
 export function renderReviewForm(submission) {
   return `
-    <form class="review-form">
+    <form class="review-form" data-stored-score="${submission.score ?? ""}">
       <div class="review-row">
         <label>
           Estado
@@ -427,10 +450,7 @@ export function renderReviewForm(submission) {
               .join("")}
           </select>
         </label>
-        <label>
-          Nota
-          <input name="score" type="number" min="0" max="100" step="0.1" value="${submission.score ?? ""}" />
-        </label>
+        ${reportScoreField(submission)}
       </div>
       <label>
         Comentario docente
@@ -449,13 +469,37 @@ export function renderReviewForm(submission) {
   `;
 }
 
-export async function saveReview(event, id, definition = null) {
+export function wireReviewForm(form, submission, definition = null) {
+  if (!form) return;
+  form.addEventListener("submit", (event) => saveReview(event, submission.id, definition));
+  form.querySelector("[data-clear-score]")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const stored = {
+      status: submission.status,
+      teacher_comment: submission.teacher_comment,
+      results_visible: submission.results_visible_to_student,
+      score: null,
+    };
+    button.disabled = true;
+    try {
+      await sendReview(form, submission.id, stored, definition);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+function saveReview(event, id, definition = null) {
   event.preventDefault();
   const form = event.currentTarget;
   const payload = Object.fromEntries(new FormData(form).entries());
-  payload.score = payload.score === "" ? null : Number(payload.score);
+  const score = form.elements.score ? payload.score : form.dataset.storedScore;
+  payload.score = score === "" ? null : Number(score);
   payload.results_visible = form.querySelector('[name="results_visible"]').checked;
+  return sendReview(form, id, payload, definition);
+}
 
+async function sendReview(form, id, payload, definition) {
   let updated;
   try {
     updated = await postJson(`/api/submissions/${id}/review`, payload);

@@ -1767,6 +1767,35 @@ async fn practice_lifecycle_create_duplicate_status_and_delete() {
 }
 
 #[tokio::test]
+async fn deleting_a_linked_draft_deletes_its_report_scores() {
+    let (pool, _dir) = crate::computation::tests::setup().await;
+    db::seed_academic(&pool).await.unwrap();
+    let copy = duplicate_practice(&pool, "p2-cc", "Copia CC", "u1")
+        .await
+        .unwrap()
+        .unwrap();
+    for sql in [
+        "INSERT INTO grade_categories (id, course_id, kind, name, created_at) \
+         SELECT 'informes', id, 'informe', 'Informes', 'x' FROM courses LIMIT 1",
+        "INSERT INTO grade_components (id, category_id, name, max_points, created_at, practice_id) \
+         VALUES ('i1', 'informes', 'I1', 10, 'x', ?1)",
+        "INSERT INTO grade_scores (component_id, student_id, raw_points, updated_at, source) \
+         SELECT 'i1', id, 7, 'x', 'informe' FROM users LIMIT 1",
+    ] {
+        sqlx::query(sql).bind(&copy.id).execute(&pool).await.unwrap();
+    }
+    assert_eq!(
+        delete_practice(&pool, &copy.id).await.unwrap(),
+        DeletePractice::Deleted(Vec::new())
+    );
+    let scores: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grade_scores")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(scores, 0);
+}
+
+#[tokio::test]
 async fn only_published_practices_reach_courses_and_students() {
     let (pool, _dir) = crate::computation::tests::setup().await;
     db::seed_academic(&pool).await.unwrap();

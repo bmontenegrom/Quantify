@@ -132,6 +132,9 @@ pub struct SubmissionDetail {
     pub subgroup_number: Option<i64>,
     pub subgroup_name: Option<String>,
     pub members: Vec<ReportMember>,
+    pub report_item: Option<ReportItem>,
+    pub manual_report_members: Vec<String>,
+    pub report_grade: Option<ReportGrade>,
     pub result_tolerances: HashMap<String, f64>,
     pub result_tolerances_u: HashMap<String, f64>,
     pub display_symbols: std::collections::BTreeMap<String, String>,
@@ -530,8 +533,11 @@ pub async fn invite_subgroup_members(
               SELECT 1 FROM report_members rm
               JOIN submissions other ON other.id = rm.submission_id
               JOIN submissions this ON this.id = ?5
+              LEFT JOIN lab_groups og ON og.id = other.group_id
+              LEFT JOIN lab_groups tg ON tg.id = this.group_id
               WHERE rm.user_id = gm.user_id AND rm.status = 'accepted' AND other.id != ?5
-                AND other.practice_id = ?2 AND other.course_id = this.course_id
+                AND other.practice_id = ?2
+                AND COALESCE(other.course_id, og.course_id) = COALESCE(this.course_id, tg.course_id)
           )
         ON CONFLICT(submission_id, user_id) DO NOTHING
         "#,
@@ -677,6 +683,7 @@ pub async fn accept_report_invitation(
     .execute(&mut *tx)
     .await?;
     join_report(&mut tx, submission_id, user_id).await?;
+    sync_member_grade(&mut tx, submission_id, user_id).await?;
     tx.commit().await?;
 
     Ok(AcceptOutcome::Accepted)
@@ -709,8 +716,11 @@ async fn in_another_report(
         JOIN submissions os ON os.id = o.submission_id
         JOIN submissions s ON s.id = ?1
         JOIN users u ON u.id = o.user_id AND u.role = 'estudiante'
+        LEFT JOIN lab_groups og ON og.id = os.group_id
+        LEFT JOIN lab_groups g ON g.id = s.group_id
         WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
-          AND os.practice_id = s.practice_id AND os.course_id = s.course_id
+          AND os.practice_id = s.practice_id
+          AND COALESCE(os.course_id, og.course_id) = COALESCE(s.course_id, g.course_id)
         "#,
     )
     .bind(submission_id)
@@ -749,7 +759,10 @@ pub async fn drop_other_invitations(
         WHERE user_id = ?2 AND status = 'pending' AND submission_id != ?1
           AND submission_id IN (
               SELECT o.id FROM submissions o JOIN submissions s ON s.id = ?1
-              WHERE o.practice_id = s.practice_id AND o.course_id = s.course_id
+              LEFT JOIN lab_groups og ON og.id = o.group_id
+              LEFT JOIN lab_groups g ON g.id = s.group_id
+              WHERE o.practice_id = s.practice_id
+                AND COALESCE(o.course_id, og.course_id) = COALESCE(s.course_id, g.course_id)
           )
         "#,
     )
@@ -771,7 +784,9 @@ pub async fn has_report_for_practice(
         SELECT 1 FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
-        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2 AND s.course_id = ?3
+        LEFT JOIN lab_groups g ON g.id = s.group_id
+        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2
+          AND COALESCE(s.course_id, g.course_id) = ?3
         "#,
     )
     .bind(user_id)
@@ -967,6 +982,7 @@ pub async fn add_report_member(
     .await?;
     if force_accept {
         join_report(&mut tx, submission_id, user_id).await?;
+        sync_member_grade(&mut tx, submission_id, user_id).await?;
     }
     tx.commit().await?;
 
@@ -989,6 +1005,7 @@ pub async fn remove_report_member(
     if removed.rows_affected() == 0 {
         return Ok(false);
     }
+    sync_member_grade(&mut tx, submission_id, user_id).await?;
     sqlx::query("DELETE FROM practice_subgroup_assignments WHERE report_id = ?1 AND user_id = ?2")
         .bind(submission_id)
         .bind(user_id)
@@ -1081,18 +1098,7 @@ pub async fn update_report_meta(
         }
     }
 
-    if group_changed || new_subgroup != current_subgroup {
-        move_report_members(
-            &mut tx,
-            submission_id,
-            &practice_id,
-            new_group,
-            new_subgroup,
-            current_group.as_deref().filter(|_| group_changed),
-            group_changed,
-        )
-        .await?;
-    }
+    let old_report = report_course(&mut tx, submission_id).await?;
     sqlx::query(
         r#"
         UPDATE submissions
@@ -1107,6 +1113,24 @@ pub async fn update_report_meta(
     .bind(new_subgroup)
     .execute(&mut *tx)
     .await?;
+    if group_changed || new_subgroup != current_subgroup {
+        move_report_members(
+            &mut tx,
+            submission_id,
+            &practice_id,
+            new_group,
+            new_subgroup,
+            current_group.as_deref().filter(|_| group_changed),
+            group_changed,
+        )
+        .await?;
+    }
+    let new_report = report_course(&mut tx, submission_id).await?;
+    if old_report != new_report {
+        let members = accepted_members(&mut tx, submission_id).await?;
+        sync_report_grades(&mut tx, old_report, &members).await?;
+        sync_report_grades(&mut tx, new_report, &members).await?;
+    }
     tx.commit().await?;
 
     submission_detail(pool, submission_id).await
@@ -1154,8 +1178,13 @@ async fn move_report_members(
         JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
         JOIN report_members other ON other.user_id = rm.user_id AND other.status = 'accepted'
         JOIN submissions s ON s.id = other.submission_id
+        LEFT JOIN lab_groups sg ON sg.id = s.group_id
         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND s.id != ?1
-          AND s.practice_id = ?2 AND s.course_id = (SELECT course_id FROM submissions WHERE id = ?1)
+          AND s.practice_id = ?2
+          AND COALESCE(s.course_id, sg.course_id) = (
+              SELECT COALESCE(t.course_id, tg.course_id) FROM submissions t
+              LEFT JOIN lab_groups tg ON tg.id = t.group_id WHERE t.id = ?1
+          )
         ORDER BY u.display_name
         "#,
     )
@@ -1277,6 +1306,11 @@ pub async fn submission_detail(
     let display_symbols = crate::practices::submission_display_symbols(pool, &row.id).await?;
     let comparisons = crate::practices::submission_comparisons(pool, &row.id).await?;
     let references = submission_references(pool, &row, &analysis, &student_results).await?;
+    let report_item = report_item_for(pool, &row.id).await?;
+    let manual_report_members = match &report_item {
+        Some(item) => manual_members(pool, &row.id, &item.component_id).await?,
+        None => Vec::new(),
+    };
     Ok(Some(SubmissionDetail {
         show_reference: row.show_reference,
         references,
@@ -1311,6 +1345,9 @@ pub async fn submission_detail(
         subgroup_number: row.subgroup_number,
         subgroup_name: row.subgroup_name,
         members,
+        report_item,
+        manual_report_members,
+        report_grade: None,
         result_tolerances,
         result_tolerances_u,
         student_comment: row.student_comment,
@@ -1718,6 +1755,8 @@ pub async fn delete_submission(
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     ensure_editable(&mut tx, id, "cancelar").await?;
+    let report = report_course(&mut tx, id).await?;
+    let members = accepted_members(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
         .execute(&mut *tx)
@@ -1747,6 +1786,7 @@ pub async fn delete_submission(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    sync_report_grades(&mut tx, report, &members).await?;
     tx.commit().await?;
     for file in files {
         crate::files::remove_from_disk(upload_dir, &file).await;
@@ -1754,11 +1794,132 @@ pub async fn delete_submission(
     Ok(())
 }
 
+async fn report_course(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+) -> anyhow::Result<Option<(String, Option<String>)>> {
+    Ok(sqlx::query_as(
+        "SELECT s.practice_id, COALESCE(s.course_id, g.course_id) FROM submissions s \
+             LEFT JOIN lab_groups g ON g.id = s.group_id WHERE s.id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(conn)
+    .await?)
+}
+
+async fn accepted_members(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT user_id FROM report_members WHERE submission_id = ?1 AND status = 'accepted'",
+    )
+    .bind(submission_id)
+    .fetch_all(conn)
+    .await?)
+}
+
+async fn sync_report_grades(
+    conn: &mut SqliteConnection,
+    report: Option<(String, Option<String>)>,
+    users: &[String],
+) -> anyhow::Result<()> {
+    let Some((practice_id, Some(course_id))) = report else {
+        return Ok(());
+    };
+    for user in users {
+        sync_report_grade(&mut *conn, &practice_id, &course_id, user).await?;
+    }
+    Ok(())
+}
+
+async fn sync_member_grade(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let report = report_course(&mut *conn, submission_id).await?;
+    sync_report_grades(conn, report, &[user_id.to_string()]).await
+}
+
+async fn manual_members(
+    pool: &SqlitePool,
+    submission_id: &str,
+    component_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT u.display_name FROM report_members rm \
+         JOIN users u ON u.id = rm.user_id \
+         JOIN grade_scores gs ON gs.student_id = rm.user_id \
+         AND gs.component_id = ?2 AND gs.source = 'manual' \
+         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' ORDER BY u.display_name",
+    )
+    .bind(submission_id)
+    .bind(component_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReportGrade {
+    pub raw_points: f64,
+    pub max_points: f64,
+}
+
+pub async fn student_report_grade(
+    pool: &SqlitePool,
+    item: &ReportItem,
+    user_id: &str,
+) -> anyhow::Result<Option<ReportGrade>> {
+    let raw: Option<f64> = sqlx::query_scalar(
+        "SELECT raw_points FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+    )
+    .bind(&item.component_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(raw.map(|raw_points| ReportGrade {
+        raw_points,
+        max_points: item.max_points,
+    }))
+}
+
+pub async fn report_item_for(
+    pool: &SqlitePool,
+    submission_id: &str,
+) -> anyhow::Result<Option<ReportItem>> {
+    let mut conn = pool.acquire().await?;
+    let Some((practice_id, Some(course_id))) = report_course(&mut conn, submission_id).await?
+    else {
+        return Ok(None);
+    };
+    report_item(&mut conn, &practice_id, &course_id).await
+}
+
 pub async fn update_review(
     pool: &SqlitePool,
     id: &str,
     review: ReviewSubmission,
 ) -> anyhow::Result<Option<SubmissionDetail>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let Some(report) = report_course(&mut tx, id).await? else {
+        return Ok(None);
+    };
+    let item = match &report {
+        (practice_id, Some(course_id)) => report_item(&mut tx, practice_id, course_id).await?,
+        _ => None,
+    };
+    let stored: Option<f64> = sqlx::query_scalar("SELECT score FROM submissions WHERE id = ?1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if report.1.is_none() && review.score.is_some() && review.score != stored {
+        return Err(ReportScoreRejected(
+            "la entrega no pertenece a un curso: no se le pueden poner puntos".into(),
+        )
+        .into());
+    }
+    check_report_score(review.score, stored, item.map(|item| item.max_points))?;
     sqlx::query(
         r#"
         UPDATE submissions
@@ -1776,8 +1937,11 @@ pub async fn update_review(
     .bind(review.score)
     .bind(Utc::now())
     .bind(review.results_visible)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    let members = accepted_members(&mut tx, id).await?;
+    sync_report_grades(&mut tx, Some(report), &members).await?;
+    tx.commit().await?;
 
     submission_detail(pool, id).await
 }
@@ -1887,6 +2051,7 @@ mod tests {
                     name: "Preguntas".into(),
                     equal_items,
                     total_points: Some(10.0),
+                    expected_scores: 0,
                 },
             },
         )
@@ -1907,6 +2072,8 @@ mod tests {
                     name: "P1".into(),
                     max_points: 10.0,
                     weight_points: weight,
+                    practice_id: None,
+                    expected_scores: 0,
                 },
             },
         )
@@ -2072,6 +2239,8 @@ mod tests {
             name: item.name.clone(),
             max_points: 8.0,
             weight_points: Some(5.0),
+            practice_id: None,
+            expected_scores: 0,
         };
         assert!(update_grade_component(&pool, &item.id, lower())
             .await
@@ -2239,7 +2408,7 @@ mod tests {
             ReviewSubmission {
                 status: "aprobada".into(),
                 teacher_comment: Some("ok".into()),
-                score: Some(10.0),
+                score: None,
                 results_visible: Some(true),
             },
         )
@@ -2247,7 +2416,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(reviewed.status, "aprobada");
-        assert_eq!(reviewed.score, Some(10.0));
+        assert_eq!(reviewed.score, None);
         assert!(reviewed.results_visible_to_student);
 
         let again = update_review(

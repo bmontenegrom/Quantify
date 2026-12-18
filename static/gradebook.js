@@ -64,7 +64,7 @@ export function renderStudentGradeTable(summary) {
                 <tr>
                   <td>${escapeHtml(summary.totals_by_category.find((total) => total.category_id === score.category_id)?.name ?? "")}</td>
                   <td>${escapeHtml(score.name)}</td>
-                  <td>${score.raw_points == null ? "-" : format(score.raw_points)} / ${format(score.max_points)}</td>
+                  <td>${score.raw_points == null ? "-" : format(score.raw_points)} / ${format(score.max_points)}${score.source === "informe" ? ` <small class="grade-source" title="Nota copiada de la revisión aprobada del informe">del informe</small>` : ""}</td>
                   <td>${format(score.normalized_points)} / ${format(score.weight_points)}</td>
                   <td>${escapeHtml(score.comment ?? "")}</td>
                 </tr>
@@ -98,17 +98,30 @@ function categoryFields(category) {
   `;
 }
 
-function itemFields(category, item) {
+function practiceOptions({ course, linked }, selected) {
+  const practices = (course?.practices ?? []).filter(
+    (practice) => practice.id === selected || (practice.status === "publicada" && !linked.has(practice.id)),
+  );
+  if (selected && !practices.some((practice) => practice.id === selected)) {
+    practices.push({ id: selected, name: state.practices.find((practice) => practice.id === selected)?.name ?? "Práctica deshabilitada" });
+  }
+  return [`<option value="" ${selected ? "" : "selected"}>Sin práctica</option>`, ...practices.map(
+    (practice) => `<option value="${escapeHtml(practice.id)}" ${practice.id === selected ? "selected" : ""}>${escapeHtml(practice.name)}</option>`,
+  )].join("");
+}
+
+function itemFields(category, item, schema) {
   return `
     <label>Nombre <input name="name" required value="${escapeHtml(item?.name ?? "")}" placeholder="Pregunta 1" /></label>
     <label>Sobre <input name="max_points" type="number" required min="0.01" step="any" value="${item?.max_points ?? ""}" placeholder="10" /></label>
     ${category.equal_items
       ? `<p class="submission-meta">Aporta ${format(item ? item.weight_points : category.total_points / (category.items.length + 1))}</p>`
       : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item ? Number(item.weight_points.toFixed(9)) : ""}" data-exact="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
+    ${category.kind === "informe" ? `<label>Práctica <select name="practice_id">${practiceOptions(schema, item?.practice_id)}</select></label>` : ""}
   `;
 }
 
-function renderSchemaCategory(category) {
+function renderSchemaCategory(category, schema) {
   return `
     <article class="grade-category" data-category-id="${escapeHtml(category.id)}">
       <form class="grade-schema-row" data-category-edit="${escapeHtml(category.id)}">
@@ -123,7 +136,7 @@ function renderSchemaCategory(category) {
         .map(
           (item) => `
             <form class="grade-schema-row grade-schema-item" data-item-edit="${escapeHtml(item.id)}" data-category-id="${escapeHtml(category.id)}">
-              ${itemFields(category, item)}
+              ${itemFields(category, item, schema)}
               <div class="detail-actions">
                 <button type="submit">Guardar</button>
                 <button type="button" class="btn-danger" data-item-delete="${escapeHtml(item.id)}">Borrar</button>
@@ -133,7 +146,7 @@ function renderSchemaCategory(category) {
         )
         .join("")}
       <form class="grade-schema-row grade-schema-item" data-item-create data-category-id="${escapeHtml(category.id)}">
-        ${itemFields(category)}
+        ${itemFields(category, null, schema)}
         <div class="detail-actions"><button type="submit">Agregar ítem</button></div>
       </form>
     </article>
@@ -187,6 +200,7 @@ function currentBook(book) {
 function renderSchema(book, submitted) {
   const drafts = schemaDrafts(submitted);
   const course = state.academic.courses.find((item) => item.id === book.course.id);
+  const schema = { course, linked: new Set(gradeItems(book).map((item) => item.practice_id).filter(Boolean)) };
   if (!course?.can_manage) {
     gradeSchema.innerHTML = "";
     gradeSchema.classList.add("hidden");
@@ -195,7 +209,7 @@ function renderSchema(book, submitted) {
   gradeSchema.classList.remove("hidden");
   gradeSchema.innerHTML = `
     <h3>Esquema de calificación</h3>
-    ${book.categories.map(renderSchemaCategory).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
+    ${book.categories.map((category) => renderSchemaCategory(category, schema)).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
     <h4>Nueva categoría</h4>
     <form id="grade-category-form" class="grade-schema-row" data-course-id="${escapeHtml(book.course.id)}">
       ${categoryFields(null)}
@@ -224,20 +238,24 @@ function renderSchema(book, submitted) {
       name: data.get("name"),
       max_points: Number(data.get("max_points")),
       weight_points: data.has("weight_points") ? schemaNumber(form.elements.weight_points) : null,
+      ...(data.has("practice_id") && { practice_id: data.get("practice_id") || null }),
     };
   };
   const onSubmit = (selector, action, message) => {
     gradeSchema.querySelectorAll(selector).forEach((form) => {
       form.addEventListener("submit", (event) => {
         event.preventDefault();
-        schemaAction(() => action(form), message, form);
+        const relinked = confirmRelink(book, form);
+        const retyped = relinked == null ? null : confirmKindChange(book, form);
+        if (retyped == null) return;
+        schemaAction(() => action(form, relinked + retyped), message, form);
       });
     });
   };
   onSubmit("#grade-category-form", (form) => postJson("/api/grades/categories", { course_id: book.course.id, ...categoryPayload(form) }), "Categoría creada");
-  onSubmit("[data-category-edit]", (form) => putJson(`/api/grades/categories/${encodeURIComponent(form.dataset.categoryEdit)}`, categoryPayload(form)), "Categoría guardada");
+  onSubmit("[data-category-edit]", (form, expected) => putJson(`/api/grades/categories/${encodeURIComponent(form.dataset.categoryEdit)}`, { ...categoryPayload(form), expected_scores: expected }), "Categoría guardada");
   onSubmit("[data-item-create]", (form) => postJson("/api/grades/components", { category_id: form.dataset.categoryId, ...itemPayload(form) }), "Ítem creado");
-  onSubmit("[data-item-edit]", (form) => putJson(`/api/grades/components/${encodeURIComponent(form.dataset.itemEdit)}`, itemPayload(form)), "Ítem guardado");
+  onSubmit("[data-item-edit]", (form, expected) => putJson(`/api/grades/components/${encodeURIComponent(form.dataset.itemEdit)}`, { ...itemPayload(form), expected_scores: expected }), "Ítem guardado");
 
   gradeSchema.querySelectorAll("[data-category-delete]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -252,6 +270,39 @@ function renderSchema(book, submitted) {
       deleteSchema(`/api/grades/components/${encodeURIComponent(item.id)}`, `el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]), "Ítem borrado");
     });
   });
+}
+
+function reportNoteCount(book, itemIds) {
+  const ids = new Set(itemIds);
+  return currentBook(book).students.reduce(
+    (acc, summary) => acc + summary.scores.filter((score) => ids.has(score.component_id) && score.source === "informe").length,
+    0,
+  );
+}
+
+const confirmed = (notes, question) => (notes === 0 || window.confirm(question) ? notes : null);
+
+export function confirmRelink(book, form) {
+  const item = form.dataset.itemEdit && gradeItems(book).find((entry) => entry.id === form.dataset.itemEdit);
+  const practice = form.elements.practice_id?.value;
+  if (!item?.practice_id || practice === item.practice_id) return 0;
+  if (!practice) {
+    const report = reportNoteCount(book, [item.id]);
+    return confirmed(report, `¿Desvincular "${item.name}" de su práctica? Se ${report === 1 ? "borra 1 nota" : `borran ${report} notas`} del informe.`);
+  }
+  const notes = scoreCount(currentBook(book), [item.id]);
+  return confirmed(notes, `¿Cambiar la práctica de "${item.name}"? Se reemplazan sus ${notes} ${notes === 1 ? "nota" : "notas"} por las del informe de la nueva práctica.`);
+}
+
+export function confirmKindChange(book, form) {
+  const category = form.dataset.categoryEdit && book.categories.find((entry) => entry.id === form.dataset.categoryEdit);
+  if (category?.kind !== "informe" || form.elements.kind.value === "informe") return 0;
+  const linked = category.items.filter((item) => item.practice_id).length;
+  const notes = reportNoteCount(book, category.items.map((item) => item.id));
+  if (linked === 0 && notes === 0) return 0;
+  return window.confirm(
+    `¿Cambiar el tipo de "${category.name}"? ${linked === 1 ? "1 ítem deja de estar vinculado" : `${linked} ítems dejan de estar vinculados`} a su práctica y se ${notes === 1 ? "borra 1 nota" : `borran ${notes} notas`} del informe.`,
+  ) ? notes : null;
 }
 
 function deleteSchema(url, what, notes, message) {
@@ -398,10 +449,10 @@ function gradeTitle(hint, normalized, weight) {
 
 function gradeInput(summary, item, score, hint = "") {
   const title = hint && gradeTitle(hint, score?.normalized_points, item.weight_points);
-  return `<input class="grade-input" type="number" min="0" max="${item.max_points}" step="0.01"
+  return `<input class="grade-input" type="number" min="0" max="${item.max_points}" step="any"
         value="${score?.raw_points ?? ""}" ${hint ? `data-grade-hint="${escapeHtml(hint)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${summary.student.display_name}, ${hint}`)}"` : ""}
         data-component-id="${escapeHtml(item.id)}"
-        data-student-id="${escapeHtml(summary.student.id)}" />`;
+        data-student-id="${escapeHtml(summary.student.id)}" /><small class="grade-source" title="Nota copiada de la revisión aprobada del informe" ${score?.source === "informe" ? "" : "hidden"}>del informe</small>`;
 }
 
 export function renderGradeFields(book, summary) {
@@ -436,7 +487,7 @@ export function studentPointsText(totals) {
   return totals ? `${format(totals.points)} / ${format(totals.possible)}` : "-";
 }
 
-function refreshGradeTotals(courseId, studentId) {
+function refreshGradeTotals(courseId, studentId, saved, submitted) {
   const book = state.gradebooks.find((item) => item.course.id === courseId);
   const summary = book?.students.find((item) => item.student.id === studentId);
   if (!summary) return;
@@ -451,6 +502,8 @@ function refreshGradeTotals(courseId, studentId) {
       const score = summary.scores.find((entry) => entry.component_id === input.dataset.componentId);
       if (!score) return;
       input.defaultValue = String(score.raw_points ?? "");
+      if (input === saved && input.value === submitted) input.value = input.defaultValue;
+      input.nextElementSibling.hidden = score.source !== "informe";
       const meta = input.closest(".grade-field")?.querySelector(".submission-meta");
       if (meta) meta.textContent = earnedText(score.normalized_points, score.weight_points);
       if (input.dataset.gradeHint) input.title = gradeTitle(input.dataset.gradeHint, score.normalized_points, score.weight_points);
@@ -469,25 +522,30 @@ export async function saveGradeInput(input) {
     input.addEventListener("input", () => input.setCustomValidity(""), { once: true });
     return;
   }
-  const cleared = input.value === "";
+  const submitted = input.value;
+  const cleared = submitted === "";
   const courseId = state.gradebooks.find((book) => gradeItems(book).some((item) => item.id === input.dataset.componentId))?.course.id;
   await withGradeError(async () => {
     try {
       await postJson("/api/grades/scores", {
         component_id: input.dataset.componentId,
         student_id: input.dataset.studentId,
-        raw_points: cleared ? null : Number(input.value),
+        raw_points: cleared ? null : Number(submitted),
       });
     } catch (error) {
-      input.value = input.defaultValue;
+      if (input.value === submitted) input.value = input.defaultValue;
       showToast(error.message, "error");
       error.toasted = true;
       throw error;
     }
-    input.defaultValue = input.value;
+    input.defaultValue = submitted;
     await loadGrades();
-    refreshGradeTotals(courseId, input.dataset.studentId);
-    reportGrade(cleared ? "Nota borrada" : "Nota guardada");
+    refreshGradeTotals(courseId, input.dataset.studentId, input, submitted);
+    const restored = cleared && state.gradebooks
+      .find((book) => book.course.id === courseId)
+      ?.students.find((summary) => summary.student.id === input.dataset.studentId)
+      ?.scores.find((score) => score.component_id === input.dataset.componentId)?.source === "informe";
+    reportGrade(restored ? "Se restauró la nota del informe" : cleared ? "Nota borrada" : "Nota guardada");
   });
 }
 

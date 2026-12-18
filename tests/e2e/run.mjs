@@ -110,7 +110,6 @@ async function teacherReviews(page) {
 
   step("docente: guarda la corrección y habilita la visibilidad");
   await page.selectOption('.review-form select[name="status"]', "aprobada");
-  await page.fill('.review-form input[name="score"]', "9");
   await page.fill('.review-form textarea[name="teacher_comment"]', REVIEW_COMMENT);
   await page.check('.review-form input[name="results_visible"]');
   await page.click('.review-form button[type="submit"]');
