@@ -489,6 +489,10 @@ function renderCourseProfileForm(course) {
         Notación
         <select name="notation">${optionsHtml(NOTATION_OPTIONS, course.notation)}</select>
       </label>
+      <label>
+        <input name="results_published" type="checkbox" ${course.results_published ? "checked" : ""} />
+        Publicar resultado final
+      </label>
       <div class="detail-actions">
         <button type="submit">Guardar cambios</button>
         <button type="button" id="course-archive-toggle" class="${course.active === false ? "" : "btn-danger"}">${course.active === false ? "Reactivar curso" : "Archivar curso"}</button>
@@ -847,6 +851,7 @@ async function saveCourseEdit(event) {
         payload.submission_edit_hours === "" ? null : Number(payload.submission_edit_hours),
       u_sig_figs: payload.u_sig_figs,
       notation: payload.notation,
+      results_published: payload.results_published === "on",
     });
     state.courseActionStatus = "Cambios guardados";
     await refreshAcademic("Curso actualizado");

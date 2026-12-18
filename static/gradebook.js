@@ -27,6 +27,136 @@ export function totalText(points, possible, percent) {
   return `${format(points)} / ${format(possible)}${percent == null ? "" : ` (${pct(percent)})`}`;
 }
 
+export const PUBLISHED_NOTICE = "Resultado publicado: los alumnos ven los cambios.";
+
+export function templateScale(kind) {
+  if (kind === "0-12") {
+    return [95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 35, 20, 0].map((min_pct, index) => ({
+      label: String(12 - index),
+      min_pct,
+      passing: 12 - index >= 3,
+    }));
+  }
+  return [
+    ["Excelente", 90, true],
+    ["Muy bueno", 75, true],
+    ["Bueno", 60, true],
+    ["Aceptable", 50, true],
+    ["Insuficiente", 30, false],
+    ["Muy insuficiente", 0, false],
+  ].map(([label, min_pct, passing]) => ({ label, min_pct, passing }));
+}
+
+export function scaleText(summary) {
+  return summary.scale_label ? `${summary.scale_label} (${summary.passing ? "aprobatoria" : "no aprobatoria"})` : "-";
+}
+
+export function outcomeText(summary) {
+  return summary.outcome ?? "-";
+}
+
+export function missingText(summary) {
+  const missing = summary.missing_minimums ?? [];
+  return missing.length
+    ? `Falta mínimo en ${missing.map((entry) => `${entry.name} (${format(entry.pct)} % de ${format(entry.min_pct)} %)`).join(", ")}`
+    : "";
+}
+
+export function judgmentHtml(summary) {
+  const missing = missingText(summary);
+  return `Nota: <strong>${escapeHtml(scaleText(summary))}</strong> · Estado: <strong>${escapeHtml(outcomeText(summary))}</strong>${missing ? ` · <span class="grade-missing">${escapeHtml(missing)}</span>` : ""}`;
+}
+
+function outcomeCell(summary) {
+  const missing = missingText(summary);
+  return `${escapeHtml(outcomeText(summary))}${missing ? `<small class="grade-missing">${escapeHtml(missing)}</small>` : ""}`;
+}
+
+const publishedNotice = (book) => (book.course.results_published ? `<p class="warnings" data-published-notice>${PUBLISHED_NOTICE}</p>` : "");
+
+export function listPayload(kind, rows) {
+  return rows.map((row) => ({
+    label: row.label.trim(),
+    min_pct: Number(row.min_pct),
+    ...(kind === "scale" && { passing: Boolean(row.passing) }),
+  }));
+}
+
+export function readListRows(form) {
+  return [...form.querySelectorAll("tr[data-row]")].map((row) => ({
+    label: row.querySelector('[name="label"]').value,
+    min_pct: row.querySelector('[name="min_pct"]').value,
+    passing: row.querySelector('[name="passing"]')?.checked ?? false,
+  }));
+}
+
+function listRow(kind, row = {}) {
+  return `
+    <tr data-row>
+      <td><input name="label" required maxlength="60" value="${escapeHtml(row.label ?? "")}" aria-label="${kind === "scale" ? "Nota" : "Estado"}" /></td>
+      <td><input name="min_pct" type="number" required min="0" max="100" step="any" value="${row.min_pct ?? ""}" aria-label="Desde %" /></td>
+      ${kind === "scale" ? `<td><input name="passing" type="checkbox" ${row.passing ? "checked" : ""} aria-label="Aprueba" /></td>` : ""}
+      <td class="detail-actions">
+        <button type="button" data-row-up title="Subir">↑</button>
+        <button type="button" data-row-down title="Bajar">↓</button>
+        <button type="button" class="btn-danger" data-row-remove>Quitar</button>
+      </td>
+    </tr>
+  `;
+}
+
+function listEditor(kind, rows) {
+  const scale = kind === "scale";
+  return `
+    <h4>${scale ? "Escala" : "Estados del curso"}</h4>
+    <p class="submission-meta">${scale
+      ? "La nota es el corte con mayor «Desde %» que alcanza el % total del alumno."
+      : "Al alumno le toca el primer estado que alcanza su % total con todos los mínimos cumplidos; si ninguno, el último. Sin estados, no se muestra estado."}</p>
+    <form class="grade-list-form" data-list-form="${kind}">
+      ${scale ? `<div class="detail-actions"><button type="button" data-template="udelar">Plantilla UdelaR</button><button type="button" data-template="0-12">Plantilla 0–12</button></div>` : ""}
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead><tr><th>${scale ? "Nota" : "Estado"}</th><th>Desde %</th>${scale ? "<th>Aprueba</th>" : ""}<th></th></tr></thead>
+          <tbody>${rows.map((row) => listRow(kind, row)).join("")}</tbody>
+        </table>
+      </div>
+      <div class="detail-actions">
+        <button type="button" data-row-add>Agregar fila</button>
+        <button type="submit">${scale ? "Guardar escala" : "Guardar estados"}</button>
+      </div>
+    </form>
+  `;
+}
+
+function wireListForm(book, form) {
+  const kind = form.dataset.listForm;
+  const tbody = form.querySelector("tbody");
+  const fill = (rows) => {
+    tbody.innerHTML = rows.map((row) => listRow(kind, row)).join("");
+  };
+  form.addEventListener("input", () => {
+    form.dataset.dirty = "1";
+  });
+  form.addEventListener("click", (event) => {
+    const button = event.target.closest("button[type=button]");
+    if (!button) return;
+    const row = button.closest("tr");
+    if (button.dataset.template) fill(templateScale(button.dataset.template));
+    else if (button.hasAttribute("data-row-add")) tbody.insertAdjacentHTML("beforeend", listRow(kind));
+    else if (button.hasAttribute("data-row-remove")) row.remove();
+    else if (button.hasAttribute("data-row-up")) row.previousElementSibling?.before(row);
+    else if (button.hasAttribute("data-row-down")) row.nextElementSibling?.after(row);
+    form.dataset.dirty = "1";
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const what = kind === "scale" ? "la escala" : "los estados";
+    if (book.course.results_published && !window.confirm(`${PUBLISHED_NOTICE} ¿Guardar ${what}?`)) return;
+    const url = `/api/grades/courses/${encodeURIComponent(book.course.id)}/${kind === "scale" ? "scale" : "outcomes"}`;
+    schemaAction(() => putJson(url, { items: listPayload(kind, readListRows(form)) }), kind === "scale" ? "Escala guardada" : "Estados guardados", form);
+  });
+}
+
 export function renderKindTotals(summary) {
   return `
     <div class="metrics">
@@ -95,6 +225,7 @@ function categoryFields(category) {
     <label>Nombre <input name="name" required value="${escapeHtml(category?.name ?? "")}" placeholder="Preguntas" /></label>
     <label class="equal-only">Total <input name="total_points" type="number" min="0.01" step="any" value="${category ? Number(category.total_points.toFixed(9)) : ""}" data-exact="${category?.total_points ?? ""}" placeholder="30" ${category?.equal_items ? "" : "disabled"} /></label>
     <label><input name="equal_items" type="checkbox" ${category?.equal_items ? "checked" : ""} data-equal-toggle /> Ítems iguales</label>
+    <label>Mínimo % <input name="min_pct" type="number" min="0" max="100" step="any" value="${category?.min_pct ?? ""}" placeholder="Sin mínimo" /></label>
   `;
 }
 
@@ -173,7 +304,7 @@ export function schemaNumber(field) {
 function schemaDrafts(submitted) {
   return new Map(
     [...gradeSchema.querySelectorAll("form")]
-      .filter((form) => form !== submitted)
+      .filter((form) => form !== submitted && !form.dataset.listForm)
       .map((form) => [
         schemaFormKey(form),
         [...form.elements].filter((field) => field.name && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),
@@ -199,6 +330,11 @@ function currentBook(book) {
 
 function renderSchema(book, submitted) {
   const drafts = schemaDrafts(submitted);
+  const listDrafts = new Map(
+    [...gradeSchema.querySelectorAll("form[data-dirty]")]
+      .filter((form) => form !== submitted)
+      .map((form) => [form.dataset.listForm, readListRows(form)]),
+  );
   const course = state.academic.courses.find((item) => item.id === book.course.id);
   const schema = { course, linked: new Set(gradeItems(book).map((item) => item.practice_id).filter(Boolean)) };
   if (!course?.can_manage) {
@@ -209,14 +345,21 @@ function renderSchema(book, submitted) {
   gradeSchema.classList.remove("hidden");
   gradeSchema.innerHTML = `
     <h3>Esquema de calificación</h3>
+    ${publishedNotice(book)}
     ${book.categories.map((category) => renderSchemaCategory(category, schema)).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
     <h4>Nueva categoría</h4>
     <form id="grade-category-form" class="grade-schema-row" data-course-id="${escapeHtml(book.course.id)}">
       ${categoryFields(null)}
       <div class="detail-actions"><button type="submit">Crear categoría</button></div>
     </form>
+    ${listEditor("scale", listDrafts.get("scale") ?? book.scale)}
+    ${listEditor("outcomes", listDrafts.get("outcomes") ?? book.outcomes)}
   `;
   restoreSchemaDrafts(drafts);
+  gradeSchema.querySelectorAll("[data-list-form]").forEach((form) => {
+    if (listDrafts.has(form.dataset.listForm)) form.dataset.dirty = "1";
+    wireListForm(book, form);
+  });
   gradeSchema.querySelectorAll("[data-equal-toggle]").forEach((toggle) => {
     toggle.addEventListener("change", () => {
       toggle.form.elements.total_points.disabled = !toggle.checked;
@@ -230,6 +373,7 @@ function renderSchema(book, submitted) {
       name: data.get("name"),
       equal_items: equal,
       total_points: equal && data.get("total_points") !== "" ? schemaNumber(form.elements.total_points) : null,
+      min_pct: data.get("min_pct") === "" ? null : Number(data.get("min_pct")),
     };
   };
   const itemPayload = (form) => {
@@ -248,6 +392,8 @@ function renderSchema(book, submitted) {
         const relinked = confirmRelink(book, form);
         const retyped = relinked == null ? null : confirmKindChange(book, form);
         if (retyped == null) return;
+        const minimum = form.elements.min_pct;
+        if (book.course.results_published && minimum && edited(minimum) && !window.confirm(`${PUBLISHED_NOTICE} ¿Guardar el mínimo de la categoría?`)) return;
         schemaAction(() => action(form, relinked + retyped), message, form);
       });
     });
@@ -363,6 +509,7 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
         <h3>${escapeHtml(book.course.name)} (${escapeHtml(book.course.term)})</h3>
         <p class="submission-meta">${items.length} ítems - ${book.students.length} estudiantes</p>
       </div>
+      ${publishedNotice(book)}
       ${renderGradeGrid(book)}
     </section>
   `;
@@ -397,6 +544,8 @@ function renderGradeGrid(book) {
             <th rowspan="2" class="grade-student-col">Estudiante</th>
             ${categories.map((category) => `<th colspan="${category.items.length + 1}" class="grade-category-head">${escapeHtml(category.name)}</th>`).join("")}
             <th rowspan="2" class="grade-total-col">Total</th>
+            <th rowspan="2">Nota</th>
+            <th rowspan="2">Estado</th>
           </tr>
           <tr>
             ${categories
@@ -435,6 +584,8 @@ function renderGradeRow(book, categories, summary) {
         )
         .join("")}
       <td class="grade-total" data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</td>
+      <td data-grade-scale>${escapeHtml(scaleText(summary))}</td>
+      <td data-grade-outcome>${outcomeCell(summary)}</td>
     </tr>
   `;
 }
@@ -495,6 +646,15 @@ function refreshGradeTotals(courseId, studentId, saved, submitted) {
     card.querySelector("[data-grade-total]").textContent = totalText(summary.total_points, summary.total_possible, summary.total_pct);
     const metrics = card.querySelector(".metrics");
     if (metrics) metrics.outerHTML = renderKindTotals(summary);
+    card.querySelectorAll("[data-grade-scale]").forEach((cell) => {
+      cell.textContent = scaleText(summary);
+    });
+    card.querySelectorAll("[data-grade-outcome]").forEach((cell) => {
+      cell.innerHTML = outcomeCell(summary);
+    });
+    card.querySelectorAll("[data-grade-judgment]").forEach((element) => {
+      element.innerHTML = judgmentHtml(summary);
+    });
     card.querySelectorAll("[data-category-total]").forEach((cell) => {
       cell.textContent = categoryTotalText(summary, cell.dataset.categoryTotal);
     });
@@ -575,6 +735,7 @@ export function renderStudentGrades() {
                 <h3>${escapeHtml(book.course.name)} (${escapeHtml(book.course.term)})</h3>
                 <div class="grade-total">${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</div>
               </div>
+              ${book.course.results_published ? `<p class="grade-judgment">${judgmentHtml(summary)}</p>` : ""}
               ${renderKindTotals(summary)}
               ${summary.scores.length ? renderStudentGradeTable(summary) : `<p class="submission-meta">Todavía no hay ítems evaluables.</p>`}
             </section>

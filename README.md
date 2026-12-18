@@ -477,6 +477,30 @@ cargada.
 La pestaña **Notas** muestra al estudiante, por categoría, los puntos sobre lo posible y el
 porcentaje, y el total del curso.
 
+### Escala de notas y estado del curso
+
+En el esquema de calificación, quien administra el curso edita:
+
+- **Escala**: cortes (nota, desde %, aprueba). La nota del alumno es el corte con mayor «Desde %»
+  que alcanza su % total. Debe haber un corte en 0 %, sin etiquetas ni % repetidos, y un corte
+  que aprueba no puede quedar por debajo de uno que no aprueba. Un curso sin escala guardada usa
+  la UdelaR (Excelente 90, Muy bueno 75, Bueno 60, Aceptable 50 aprueban; Insuficiente 30 y Muy
+  insuficiente 0 no). Los botones «Plantilla UdelaR» y «Plantilla 0–12» (aprueba desde 3) solo
+  rellenan la tabla; se guarda con «Guardar escala».
+- **Estados del curso** (p. ej. Exonera 80, Gana el curso 50, Reprueba 0): en orden, con «Desde %»
+  estrictamente decreciente y el último en 0 %. Al alumno le toca el primero que alcanza su %
+  total con todos los mínimos cumplidos; si ninguno, el último. Sin estados no se muestra estado.
+- **Mínimo %** por categoría (opcional). Falta el mínimo si la categoría tiene ítems y el % del
+  alumno queda por debajo.
+
+La libreta y la ficha del alumno muestran siempre la **Nota** (aprobatoria o no) y el **Estado**,
+con «Falta mínimo en …». Son independientes: un alumno puede tener Excelente y Reprobar por un
+mínimo. El estudiante los ve en **Notas** solo cuando el curso tiene marcado **Publicar resultado
+final** en los datos del curso; antes, el servidor no le manda ni la escala, ni los estados, ni los
+mínimos. Con el resultado publicado se puede seguir editando todo, pero la libreta y el esquema
+avisan «Resultado publicado: los alumnos ven los cambios.» y guardar la escala, los estados o un
+mínimo pide confirmar. Duplicar un curso copia escala, estados y mínimos, sin publicar.
+
 ### Informes calificados desde la revisión
 
 Un ítem de una categoría `informe` se puede vincular a una práctica habilitada del curso (una

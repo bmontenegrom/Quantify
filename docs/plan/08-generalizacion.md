@@ -535,12 +535,25 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     que pasa a la libreta al aprobar o el aviso de ítem faltante, marca «del informe» en la
     libreta y «Nota: X / N» para el alumno. Smoke `smoke-informes-calificados.mjs`.
 27. **`feat(notas): escala de notas y estado del curso`**.
-    - `grade_scale(course_id, label, min_pct, passing, position)` con plantillas: UdelaR simbólica
+    - `grade_scale(course_id, label, min_pct, passing)` con plantillas: UdelaR simbólica
       (cortes editables, a confirmar con la cátedra) y numérica; o a mano.
     - `course_outcomes(course_id, label, min_pct, position)` (Exonera, Gana el curso, …). El estado
       es el primero cuyo umbral se cumple **y** con todos los mínimos por categoría cumplidos; si no,
       el último (Reprueba). Mínimos por estado distintos: solo si aparece el caso.
     - Libreta y vista del alumno con nota simbólica, estado y qué mínimo falta.
+
+    **Hecho:** `grade_scale(course_id, label, min_pct, passing)` ordenada por `min_pct`
+    descendente (sin `position`); sin filas, el curso usa la UdelaR en memoria (el arranque no
+    siembra nada). `course_outcomes(course_id, label, min_pct, position)`,
+    `grade_categories.min_pct` y `courses.results_published`. `PUT
+    /grades/courses/{id}/scale` y `/outcomes` reemplazan la lista entera en una transacción y
+    validan el conjunto. `StudentGradeSummary` suma `scale_label`, `passing` (solo la nota),
+    `outcome` (estado, también mira mínimos) y `missing_minimums`; al alumno sin publicar no le
+    llega nada de eso, ni la escala, los estados o los `min_pct`. Duplicar copia todo y nace sin
+    publicar. Front: «Mínimo %» por categoría, tablas editables «Escala» (plantillas UdelaR y
+    0–12) y «Estados del curso», columnas Nota y Estado en la libreta y la ficha, casilla
+    «Publicar resultado final» en los datos del curso, aviso fijo con confirmación al guardar
+    escala, estados o mínimos con el resultado publicado. Smoke `smoke-escala-estado.mjs`.
 28. **`feat(cursos): asistencia a las prácticas`** (después de la 26).
     - Asistió a una práctica si es integrante aceptado de una entrega de esa práctica en el curso,
       o si tiene nota en una pregunta de esa práctica (`grade_components.practice_id`). Se calcula

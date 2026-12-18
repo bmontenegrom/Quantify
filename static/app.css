@@ -618,6 +618,20 @@ textarea {
   margin: 0 0 8px;
 }
 
+.grade-list-form {
+  display: grid;
+  gap: 10px;
+}
+
+.grade-missing {
+  color: var(--warn-strong);
+  display: block;
+}
+
+.grade-judgment .grade-missing {
+  display: inline;
+}
+
 .gradebook-list {
   display: grid;
   gap: 14px;

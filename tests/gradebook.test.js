@@ -100,3 +100,55 @@ test("confirmRelink y confirmKindChange devuelven las notas que el docente confi
   assert.equal(confirmRelink(book, relink("p2")), null);
   assert.equal(confirmKindChange(book, retype), null);
 });
+
+test("templateScale: plantilla UdelaR y 0–12 con sus cortes y desde dónde aprueban", async () => {
+  const { templateScale } = await import("../static/gradebook.js");
+  const udelar = templateScale("udelar");
+  assert.deepEqual(udelar.map((s) => [s.label, s.min_pct, s.passing]), [
+    ["Excelente", 90, true], ["Muy bueno", 75, true], ["Bueno", 60, true],
+    ["Aceptable", 50, true], ["Insuficiente", 30, false], ["Muy insuficiente", 0, false],
+  ]);
+  const numeric = templateScale("0-12");
+  assert.equal(numeric.length, 13);
+  assert.deepEqual(numeric[0], { label: "12", min_pct: 95, passing: true });
+  assert.deepEqual(numeric.find((s) => s.label === "3"), { label: "3", min_pct: 50, passing: true });
+  assert.deepEqual(numeric.find((s) => s.label === "2"), { label: "2", min_pct: 35, passing: false });
+  assert.deepEqual(numeric.at(-1), { label: "0", min_pct: 0, passing: false });
+});
+
+test("scaleText, outcomeText y missingText separan la nota del estado", async () => {
+  const { scaleText, outcomeText, missingText } = await import("../static/gradebook.js");
+  const summary = {
+    scale_label: "Excelente", passing: true, outcome: "Reprueba",
+    missing_minimums: [{ category_id: "p", name: "Parciales", min_pct: 50, pct: 40 }],
+  };
+  assert.equal(scaleText(summary), "Excelente (aprobatoria)");
+  assert.equal(scaleText({ ...summary, scale_label: "Insuficiente", passing: false }), "Insuficiente (no aprobatoria)");
+  assert.equal(outcomeText(summary), "Reprueba");
+  assert.equal(missingText(summary), "Falta mínimo en Parciales (40 % de 50 %)");
+  const hidden = { scale_label: null, passing: null, outcome: null, missing_minimums: [] };
+  assert.equal(scaleText(hidden), "-");
+  assert.equal(outcomeText(hidden), "-");
+  assert.equal(missingText(hidden), "");
+});
+
+test("readListRows y listPayload: la tabla editable se manda en el orden de las filas", async () => {
+  const { readListRows, listPayload } = await import("../static/gradebook.js");
+  const row = (label, min_pct, passing) => ({
+    querySelector: (selector) => ({
+      '[name="label"]': { value: label },
+      '[name="min_pct"]': { value: min_pct },
+      '[name="passing"]': passing == null ? null : { checked: passing },
+    })[selector],
+  });
+  const form = { querySelectorAll: () => [row(" Exonera ", "80"), row("Reprueba", "0")] };
+  assert.deepEqual(listPayload("outcomes", readListRows(form)), [
+    { label: "Exonera", min_pct: 80 },
+    { label: "Reprueba", min_pct: 0 },
+  ]);
+  const scale = { querySelectorAll: () => [row("Bueno", "60", true), row("Malo", "0", false)] };
+  assert.deepEqual(listPayload("scale", readListRows(scale)), [
+    { label: "Bueno", min_pct: 60, passing: true },
+    { label: "Malo", min_pct: 0, passing: false },
+  ]);
+});
