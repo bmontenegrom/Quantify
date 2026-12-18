@@ -1719,7 +1719,13 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     assert_eq!(reviewed["report_item"]["max_points"], 10.0);
     assert_eq!(points(&student_id).await, report(7.0));
     assert_eq!(points(&partner_id).await, None);
-    review(&id, json!(8.0)).await;
+    sqlx::query("UPDATE submissions SET course_id = NULL")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, legacy) = review(&id, json!(8.0)).await;
+    assert_eq!(status, StatusCode::OK, "{legacy}");
+    assert_eq!(legacy["report_item"]["component_id"], component_id.as_str());
     assert_eq!(points(&student_id).await, report(8.0));
     sqlx::query("UPDATE grade_scores SET comment = 'bien' WHERE student_id = ?1")
         .bind(&student_id)
@@ -1734,8 +1740,14 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
         .post("/grades/scores", &teacher, manual(json!(5.0)))
         .await;
     assert_eq!(status, StatusCode::OK);
-    review(&id, json!(9.0)).await;
+    let (_, blocked) = review(&id, json!(9.0)).await;
     assert_eq!(points(&student_id).await, Some((5.0, "manual".into())));
+    assert_eq!(
+        blocked["manual_report_members"],
+        json!(["Estudiante de prueba"])
+    );
+    let (_, own) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(own["manual_report_members"], json!([]));
     let (status, _) = app
         .post("/grades/scores", &teacher, manual(Value::Null))
         .await;

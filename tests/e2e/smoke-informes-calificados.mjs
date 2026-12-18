@@ -98,6 +98,10 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   await statusIs(page, "Ítem creado");
   const linked = page.locator("[data-item-edit]").filter({ has: page.locator('input[value="Informe P1"]') }).locator('select[name="practice_id"]');
   assert((await linked.inputValue()) === PRACTICE, "el ítem debía quedar vinculado a la práctica");
+  assert(
+    !(await page.locator(`[data-item-create] select[name="practice_id"] option[value="${PRACTICE}"]`).count()),
+    "una práctica ya vinculada no debía ofrecerse para otro ítem",
+  );
 
   step("docente: revisa como observada con 7 y no llega a la libreta");
   await openReview();
@@ -132,6 +136,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   await review("aprobada", "9");
   const kept = await informeScore();
   assert(kept.raw_points === 8 && kept.source === "manual", `la nota manual debía seguir en 8: ${JSON.stringify(kept)}`);
+  await page.waitForSelector('.review-form:has-text("tiene una nota manual en la libreta; no se reemplaza")');
 
   step("docente: vaciar la celda trae de vuelta la nota del informe");
   await gradesLoaded(() => page.click('.tab[data-view="gradebook"]:visible'));
@@ -147,6 +152,17 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
     return row?.querySelector(".grade-input").value === "9";
   }, STUDENT.email);
   assert(await card.locator(".grade-source").first().isVisible(), "la nota vuelta debía llevar la marca");
+
+  step("docente: cambiar el tipo de la categoría de informe pide confirmar");
+  page.removeAllListeners("dialog");
+  const asked = new Promise((resolve) => page.once("dialog", (dialog) => dialog.dismiss().then(() => resolve(dialog.message()))));
+  const informes = page.locator("[data-category-edit]").filter({ has: page.locator('input[value="Informes"]') });
+  await informes.locator('select[name="kind"]').selectOption("otro");
+  await informes.locator('button[type="submit"]').click();
+  const question = await asked;
+  assert(question.includes("1 ítem deja de estar vinculado") && question.includes("1 nota"), `confirmación inesperada: ${question}`);
+  page.on("dialog", (dialog) => dialog.accept());
+  assert((await informeScore())?.source === "informe", "cancelar no debía cambiar nada");
 
   step("estudiante: ve la nota sobre el máximo del ítem");
   await sPage.reload();

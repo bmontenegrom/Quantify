@@ -453,8 +453,10 @@ async fn check_report_link(
         anyhow::bail!("esa práctica ya tiene un ítem de informe");
     }
     let over: Vec<(String, String, Option<i64>, f64)> = sqlx::query_as(
-        "SELECT student_name, group_name, subgroup_number, score FROM submissions \
-         WHERE course_id = ?1 AND practice_id = ?2 AND score > ?3 ORDER BY submitted_at",
+        "SELECT s.student_name, s.group_name, s.subgroup_number, s.score FROM submissions s \
+         LEFT JOIN lab_groups g ON g.id = s.group_id \
+         WHERE COALESCE(s.course_id, g.course_id) = ?1 AND s.practice_id = ?2 AND s.score > ?3 \
+         ORDER BY s.submitted_at",
     )
     .bind(&course_id)
     .bind(practice_id)
@@ -750,7 +752,9 @@ async fn sync_practice_grades(
     let members: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT rm.user_id FROM report_members rm \
          JOIN submissions s ON s.id = rm.submission_id \
-         WHERE s.practice_id = ?1 AND s.course_id = ?2 AND rm.status = 'accepted'",
+         LEFT JOIN lab_groups g ON g.id = s.group_id \
+         WHERE s.practice_id = ?1 AND COALESCE(s.course_id, g.course_id) = ?2 \
+         AND rm.status = 'accepted'",
     )
     .bind(practice_id)
     .bind(&course_id)
@@ -785,7 +789,8 @@ pub async fn sync_report_grade(
     let score: Option<f64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT s.score FROM submissions s \
          JOIN report_members rm ON rm.submission_id = s.id \
-         WHERE s.practice_id = ?1 AND s.course_id = ?2 AND rm.user_id = ?3 \
+         LEFT JOIN lab_groups g ON g.id = s.group_id \
+         WHERE s.practice_id = ?1 AND COALESCE(s.course_id, g.course_id) = ?2 AND rm.user_id = ?3 \
          AND rm.status = 'accepted' AND s.score IS NOT NULL AND s.status = 'aprobada' \
          AND rm.user_id IN (SELECT u.id {COURSE_STUDENTS} AND cm.course_id = ?2) \
          ORDER BY s.reviewed_at DESC LIMIT 1"

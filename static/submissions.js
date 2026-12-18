@@ -430,6 +430,7 @@ function reportScoreField(submission) {
         de ${format(item.max_points)}
       </span>
       <small class="submission-meta">Pasa a la libreta cuando la revisión está aprobada</small>
+      ${(submission.manual_report_members ?? []).map((name) => `<small class="submission-meta review-manual-member">${escapeHtml(name)} tiene una nota manual en la libreta; no se reemplaza</small>`).join("")}
     </label>`;
 }
 

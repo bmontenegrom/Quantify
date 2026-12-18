@@ -98,8 +98,10 @@ function categoryFields(category) {
   `;
 }
 
-function practiceOptions(course, selected) {
-  const practices = (course?.practices ?? []).filter((practice) => practice.status === "publicada" || practice.id === selected);
+function practiceOptions({ course, linked }, selected) {
+  const practices = (course?.practices ?? []).filter(
+    (practice) => practice.id === selected || (practice.status === "publicada" && !linked.has(practice.id)),
+  );
   if (selected && !practices.some((practice) => practice.id === selected)) {
     practices.push({ id: selected, name: state.practices.find((practice) => practice.id === selected)?.name ?? "Práctica deshabilitada" });
   }
@@ -108,18 +110,18 @@ function practiceOptions(course, selected) {
   )].join("");
 }
 
-function itemFields(category, item, course) {
+function itemFields(category, item, schema) {
   return `
     <label>Nombre <input name="name" required value="${escapeHtml(item?.name ?? "")}" placeholder="Pregunta 1" /></label>
     <label>Sobre <input name="max_points" type="number" required min="0.01" step="any" value="${item?.max_points ?? ""}" placeholder="10" /></label>
     ${category.equal_items
       ? `<p class="submission-meta">Aporta ${format(item ? item.weight_points : category.total_points / (category.items.length + 1))}</p>`
       : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item ? Number(item.weight_points.toFixed(9)) : ""}" data-exact="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
-    ${category.kind === "informe" ? `<label>Práctica <select name="practice_id">${practiceOptions(course, item?.practice_id)}</select></label>` : ""}
+    ${category.kind === "informe" ? `<label>Práctica <select name="practice_id">${practiceOptions(schema, item?.practice_id)}</select></label>` : ""}
   `;
 }
 
-function renderSchemaCategory(category, course) {
+function renderSchemaCategory(category, schema) {
   return `
     <article class="grade-category" data-category-id="${escapeHtml(category.id)}">
       <form class="grade-schema-row" data-category-edit="${escapeHtml(category.id)}">
@@ -134,7 +136,7 @@ function renderSchemaCategory(category, course) {
         .map(
           (item) => `
             <form class="grade-schema-row grade-schema-item" data-item-edit="${escapeHtml(item.id)}" data-category-id="${escapeHtml(category.id)}">
-              ${itemFields(category, item, course)}
+              ${itemFields(category, item, schema)}
               <div class="detail-actions">
                 <button type="submit">Guardar</button>
                 <button type="button" class="btn-danger" data-item-delete="${escapeHtml(item.id)}">Borrar</button>
@@ -144,7 +146,7 @@ function renderSchemaCategory(category, course) {
         )
         .join("")}
       <form class="grade-schema-row grade-schema-item" data-item-create data-category-id="${escapeHtml(category.id)}">
-        ${itemFields(category, null, course)}
+        ${itemFields(category, null, schema)}
         <div class="detail-actions"><button type="submit">Agregar ítem</button></div>
       </form>
     </article>
@@ -198,6 +200,7 @@ function currentBook(book) {
 function renderSchema(book, submitted) {
   const drafts = schemaDrafts(submitted);
   const course = state.academic.courses.find((item) => item.id === book.course.id);
+  const schema = { course, linked: new Set(gradeItems(book).map((item) => item.practice_id).filter(Boolean)) };
   if (!course?.can_manage) {
     gradeSchema.innerHTML = "";
     gradeSchema.classList.add("hidden");
@@ -206,7 +209,7 @@ function renderSchema(book, submitted) {
   gradeSchema.classList.remove("hidden");
   gradeSchema.innerHTML = `
     <h3>Esquema de calificación</h3>
-    ${book.categories.map((category) => renderSchemaCategory(category, course)).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
+    ${book.categories.map((category) => renderSchemaCategory(category, schema)).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
     <h4>Nueva categoría</h4>
     <form id="grade-category-form" class="grade-schema-row" data-course-id="${escapeHtml(book.course.id)}">
       ${categoryFields(null)}
@@ -242,7 +245,7 @@ function renderSchema(book, submitted) {
     gradeSchema.querySelectorAll(selector).forEach((form) => {
       form.addEventListener("submit", (event) => {
         event.preventDefault();
-        if (!confirmRelink(book, form)) return;
+        if (!confirmRelink(book, form) || !confirmKindChange(book, form)) return;
         schemaAction(() => action(form), message, form);
       });
     });
@@ -273,6 +276,21 @@ function confirmRelink(book, form) {
   if (!item?.practice_id || !practice || practice === item.practice_id) return true;
   const notes = scoreCount(currentBook(book), [item.id]);
   return notes === 0 || window.confirm(`¿Cambiar la práctica de "${item.name}"? Se reemplazan sus ${notes} ${notes === 1 ? "nota" : "notas"} por las del informe de la nueva práctica.`);
+}
+
+function confirmKindChange(book, form) {
+  const category = form.dataset.categoryEdit && book.categories.find((entry) => entry.id === form.dataset.categoryEdit);
+  if (category?.kind !== "informe" || form.elements.kind.value === "informe") return true;
+  const linked = category.items.filter((item) => item.practice_id).length;
+  const ids = new Set(category.items.map((item) => item.id));
+  const notes = currentBook(book).students.reduce(
+    (acc, summary) => acc + summary.scores.filter((score) => ids.has(score.component_id) && score.source === "informe").length,
+    0,
+  );
+  if (linked === 0 && notes === 0) return true;
+  return window.confirm(
+    `¿Cambiar el tipo de "${category.name}"? ${linked === 1 ? "1 ítem deja de estar vinculado" : `${linked} ítems dejan de estar vinculados`} a su práctica y se ${notes === 1 ? "borra 1 nota" : `borran ${notes} notas`} del informe.`,
+  );
 }
 
 function deleteSchema(url, what, notes, message) {

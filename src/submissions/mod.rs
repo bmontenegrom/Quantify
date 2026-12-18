@@ -133,6 +133,7 @@ pub struct SubmissionDetail {
     pub subgroup_name: Option<String>,
     pub members: Vec<ReportMember>,
     pub report_item: Option<ReportItem>,
+    pub manual_report_members: Vec<String>,
     pub result_tolerances: HashMap<String, f64>,
     pub result_tolerances_u: HashMap<String, f64>,
     pub display_symbols: std::collections::BTreeMap<String, String>,
@@ -1282,6 +1283,10 @@ pub async fn submission_detail(
     let comparisons = crate::practices::submission_comparisons(pool, &row.id).await?;
     let references = submission_references(pool, &row, &analysis, &student_results).await?;
     let report_item = report_item_for(pool, &row.id).await?;
+    let manual_report_members = match &report_item {
+        Some(item) => manual_members(pool, &row.id, &item.component_id).await?,
+        None => Vec::new(),
+    };
     Ok(Some(SubmissionDetail {
         show_reference: row.show_reference,
         references,
@@ -1317,6 +1322,7 @@ pub async fn submission_detail(
         subgroup_name: row.subgroup_name,
         members,
         report_item,
+        manual_report_members,
         result_tolerances,
         result_tolerances_u,
         student_comment: row.student_comment,
@@ -1767,12 +1773,13 @@ async fn report_course(
     conn: &mut SqliteConnection,
     submission_id: &str,
 ) -> anyhow::Result<Option<(String, Option<String>)>> {
-    Ok(
-        sqlx::query_as("SELECT practice_id, course_id FROM submissions WHERE id = ?1")
-            .bind(submission_id)
-            .fetch_optional(conn)
-            .await?,
+    Ok(sqlx::query_as(
+        "SELECT s.practice_id, COALESCE(s.course_id, g.course_id) FROM submissions s \
+             LEFT JOIN lab_groups g ON g.id = s.group_id WHERE s.id = ?1",
     )
+    .bind(submission_id)
+    .fetch_optional(conn)
+    .await?)
 }
 
 async fn accepted_members(
@@ -1808,6 +1815,24 @@ async fn sync_member_grade(
 ) -> anyhow::Result<()> {
     let report = report_course(&mut *conn, submission_id).await?;
     sync_report_grades(conn, report, &[user_id.to_string()]).await
+}
+
+async fn manual_members(
+    pool: &SqlitePool,
+    submission_id: &str,
+    component_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT u.display_name FROM report_members rm \
+         JOIN users u ON u.id = rm.user_id \
+         JOIN grade_scores gs ON gs.student_id = rm.user_id \
+         AND gs.component_id = ?2 AND gs.source = 'manual' \
+         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' ORDER BY u.display_name",
+    )
+    .bind(submission_id)
+    .bind(component_id)
+    .fetch_all(pool)
+    .await?)
 }
 
 async fn report_item_for(

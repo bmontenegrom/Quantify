@@ -72,6 +72,7 @@ fn gate_analysis(
     if user.role.is_staff() {
         submission.can_attach = false;
     } else {
+        submission.manual_report_members.clear();
         if submission.status != "aprobada" {
             submission.score = None;
         }
