@@ -2053,6 +2053,7 @@ mod tests {
                     name: "Preguntas".into(),
                     equal_items,
                     total_points: Some(10.0),
+                    min_pct: None,
                     expected_scores: 0,
                 },
             },

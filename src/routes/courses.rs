@@ -246,6 +246,14 @@ fn check_grade_category(fields: &db::GradeCategoryFields) -> Result<(), AppError
             "con items iguales el total tiene que ser al menos 0,01",
         ));
     }
+    if fields
+        .min_pct
+        .is_some_and(|min| !(0.0..=100.0).contains(&min))
+    {
+        return Err(AppError::bad_request(
+            "El mínimo de la categoría tiene que estar entre 0 y 100 %.",
+        ));
+    }
     Ok(())
 }
 

@@ -1,3 +1,4 @@
+use super::{CourseOutcome, ScaleStep};
 use crate::courses::Course;
 use crate::db::{clean_zero, next_position};
 use crate::users::AuthUser;
@@ -15,6 +16,7 @@ pub struct GradeCategory {
     pub equal_items: bool,
     pub total_points: Option<f64>,
     pub position: i64,
+    pub min_pct: Option<f64>,
     #[sqlx(skip)]
     pub items: Vec<GradeComponent>,
 }
@@ -60,6 +62,18 @@ pub struct StudentGradeSummary {
     pub total_points: f64,
     pub total_possible: f64,
     pub total_pct: Option<f64>,
+    pub scale_label: Option<String>,
+    pub passing: Option<bool>,
+    pub outcome: Option<String>,
+    pub missing_minimums: Vec<MissingMinimum>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MissingMinimum {
+    pub category_id: String,
+    pub name: String,
+    pub min_pct: f64,
+    pub pct: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -70,6 +84,7 @@ pub struct GradeCategoryTotal {
     pub points: f64,
     pub possible: f64,
     pub pct: Option<f64>,
+    pub min_pct: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,6 +109,8 @@ pub struct GradeCategoryFields {
     pub name: String,
     pub equal_items: bool,
     pub total_points: Option<f64>,
+    #[serde(default)]
+    pub min_pct: Option<f64>,
     #[serde(default)]
     pub expected_scores: i64,
 }
@@ -193,7 +210,7 @@ fn pct(points: f64, possible: f64) -> Option<f64> {
 }
 
 const CATEGORY_COLUMNS: &str =
-    "SELECT id, course_id, kind, name, equal_items, total_points, position FROM grade_categories";
+    "SELECT id, course_id, kind, name, equal_items, total_points, position, min_pct FROM grade_categories";
 const COMPONENT_COLUMNS: &str =
     "SELECT id, category_id, name, max_points, weight_points, position, practice_id FROM grade_components";
 
@@ -263,8 +280,8 @@ pub async fn create_grade_category(
         next_position(&mut tx, "grade_categories", "course_id", &input.course_id).await?;
     let fields = input.fields;
     sqlx::query(
-        "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, position, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, position, created_at, min_pct) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )
     .bind(&id)
     .bind(&input.course_id)
@@ -274,6 +291,7 @@ pub async fn create_grade_category(
     .bind(fields.total_points.filter(|_| fields.equal_items))
     .bind(position)
     .bind(Utc::now())
+    .bind(fields.min_pct)
     .execute(&mut *tx)
     .await?;
     let category = category_by_id(&mut tx, &id).await?;
@@ -325,13 +343,15 @@ pub async fn update_grade_category(
         }
     }
     sqlx::query(
-        "UPDATE grade_categories SET kind = ?2, name = ?3, equal_items = ?4, total_points = ?5 WHERE id = ?1",
+        "UPDATE grade_categories SET kind = ?2, name = ?3, equal_items = ?4, total_points = ?5, \
+         min_pct = ?6 WHERE id = ?1",
     )
     .bind(id)
     .bind(fields.kind)
     .bind(fields.name.trim())
     .bind(fields.equal_items)
     .bind(fields.total_points.filter(|_| fields.equal_items))
+    .bind(fields.min_pct)
     .execute(&mut *tx)
     .await?;
     let category = category_by_id(&mut tx, id).await?;
@@ -883,7 +903,7 @@ pub async fn gradebook_for_user(
     let courses = if user.role.is_staff() {
         sqlx::query_as::<_, Course>(
             r#"
-            SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation
+            SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published
             FROM courses c
             WHERE ?1 = 'admin'
                OR EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = c.id AND cs.user_id = ?2)
@@ -901,7 +921,7 @@ pub async fn gradebook_for_user(
     } else {
         sqlx::query_as::<_, Course>(
             r#"
-            SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation
+            SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation, c.results_published
             FROM courses c
             JOIN course_members cm ON cm.course_id = c.id
             WHERE cm.user_id = ?1
@@ -915,20 +935,27 @@ pub async fn gradebook_for_user(
 
     let mut gradebooks = Vec::with_capacity(courses.len());
     for course in courses {
-        let categories = grade_categories(pool, &course.id).await?;
+        let mut categories = grade_categories(pool, &course.id).await?;
         let students = if user.role.is_staff() {
             students_for_course(pool, &course.id).await?
         } else {
             vec![user.clone()]
         };
+        let mut scale = super::course_scale(pool, &course.id).await?;
+        let mut outcomes = super::course_outcomes(pool, &course.id).await?;
 
         let mut summaries = Vec::with_capacity(students.len());
         for student in students {
-            summaries.push(student_grade_summary(pool, student, &categories).await?);
+            summaries
+                .push(student_grade_summary(pool, student, &categories, &scale, &outcomes).await?);
         }
 
-        let scale = super::course_scale(pool, &course.id).await?;
-        let outcomes = super::course_outcomes(pool, &course.id).await?;
+        if !user.role.is_staff() && !course.results_published {
+            scale.clear();
+            outcomes.clear();
+            categories.iter_mut().for_each(|c| c.min_pct = None);
+            summaries.iter_mut().for_each(hide_result);
+        }
         gradebooks.push(CourseGradebook {
             course,
             categories,
@@ -982,10 +1009,92 @@ async fn students_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
     .await?)
 }
 
+fn hide_result(summary: &mut StudentGradeSummary) {
+    summary.scale_label = None;
+    summary.passing = None;
+    summary.outcome = None;
+    summary.missing_minimums.clear();
+    summary
+        .totals_by_category
+        .iter_mut()
+        .for_each(|t| t.min_pct = None);
+}
+
+const PCT_TOLERANCE: f64 = 1e-9;
+
+/// Corte de la escala que alcanza el % total: el de mayor `min_pct` que no lo supera.
+///
+/// ```
+/// use quantify::db::{default_scale, scale_step};
+/// let scale = default_scale();
+/// assert_eq!(scale_step(Some(89.99), &scale).unwrap().label, "Muy bueno");
+/// assert_eq!(scale_step(Some(90.0), &scale).unwrap().label, "Excelente");
+/// assert!(scale_step(None, &scale).is_none());
+/// ```
+pub fn scale_step(total_pct: Option<f64>, scale: &[ScaleStep]) -> Option<&ScaleStep> {
+    let total = total_pct?;
+    scale
+        .iter()
+        .filter(|step| step.min_pct <= total + PCT_TOLERANCE)
+        .max_by(|a, b| a.min_pct.total_cmp(&b.min_pct))
+}
+
+/// Categorías con mínimo cuyo % queda por debajo; sin ítems (`pct` vacío) no falta.
+///
+/// ```
+/// use quantify::db::{missing_minimums, GradeCategoryTotal};
+/// let total = |pct, min_pct| GradeCategoryTotal {
+///     category_id: "c".into(), name: "Parciales".into(), kind: "parcial".into(),
+///     points: 0.0, possible: 0.0, pct, min_pct,
+/// };
+/// assert_eq!(missing_minimums(&[total(Some(40.0), Some(50.0))]).len(), 1);
+/// assert!(missing_minimums(&[total(None, Some(50.0)), total(Some(50.0), Some(50.0))]).is_empty());
+/// ```
+pub fn missing_minimums(totals: &[GradeCategoryTotal]) -> Vec<MissingMinimum> {
+    totals
+        .iter()
+        .filter_map(|t| match (t.pct, t.min_pct) {
+            (Some(pct), Some(min_pct)) if pct + PCT_TOLERANCE < min_pct => Some(MissingMinimum {
+                category_id: t.category_id.clone(),
+                name: t.name.clone(),
+                min_pct,
+                pct,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Estado del curso: el primero que alcanza el % total sin mínimos faltantes, si no el último.
+///
+/// ```
+/// use quantify::db::{course_outcome, CourseOutcome};
+/// let outcome = |label: &str, min_pct| CourseOutcome { label: label.into(), min_pct };
+/// let outcomes = [outcome("Exonera", 80.0), outcome("Gana el curso", 50.0), outcome("Reprueba", 0.0)];
+/// assert_eq!(course_outcome(Some(85.0), &[], &outcomes), Some("Exonera"));
+/// assert_eq!(course_outcome(Some(60.0), &[], &outcomes), Some("Gana el curso"));
+/// assert_eq!(course_outcome(None, &[], &outcomes), None);
+/// assert_eq!(course_outcome(Some(85.0), &[], &[]), None);
+/// ```
+pub fn course_outcome<'a>(
+    total_pct: Option<f64>,
+    missing: &[MissingMinimum],
+    outcomes: &'a [CourseOutcome],
+) -> Option<&'a str> {
+    let total = total_pct?;
+    outcomes
+        .iter()
+        .find(|o| missing.is_empty() && o.min_pct <= total + PCT_TOLERANCE)
+        .or(outcomes.last())
+        .map(|o| o.label.as_str())
+}
+
 async fn student_grade_summary(
     pool: &SqlitePool,
     student: AuthUser,
     categories: &[GradeCategory],
+    scale: &[ScaleStep],
+    outcomes: &[CourseOutcome],
 ) -> anyhow::Result<StudentGradeSummary> {
     let scores = sqlx::query_as::<_, GradeScore>(
         r#"
@@ -1036,17 +1145,25 @@ async fn student_grade_summary(
             points: tidy(points),
             possible,
             pct: pct(points, possible),
+            min_pct: category.min_pct,
         });
     }
 
     let total_possible = tidy(totals_by_category.iter().map(|t| t.possible).sum());
+    let total_pct = pct(total_points, total_possible);
+    let step = scale_step(total_pct, scale);
+    let missing = missing_minimums(&totals_by_category);
     Ok(StudentGradeSummary {
         student,
         scores: details,
-        totals_by_category,
         total_points: tidy(total_points),
         total_possible,
-        total_pct: pct(total_points, total_possible),
+        total_pct,
+        scale_label: step.map(|s| s.label.clone()),
+        passing: step.map(|s| s.passing),
+        outcome: course_outcome(total_pct, &missing, outcomes).map(str::to_string),
+        missing_minimums: missing,
+        totals_by_category,
     })
 }
 
@@ -1093,6 +1210,110 @@ mod tests {
             chosen_practice(Some(Some(" p2 ".into())), current()),
             Some("p2".into())
         );
+    }
+
+    fn total(pct: Option<f64>, min_pct: Option<f64>) -> GradeCategoryTotal {
+        GradeCategoryTotal {
+            category_id: "c1".into(),
+            name: "Parciales".into(),
+            kind: "parcial".into(),
+            points: 0.0,
+            possible: 0.0,
+            pct,
+            min_pct,
+        }
+    }
+
+    fn outcomes() -> Vec<CourseOutcome> {
+        [
+            ("Exonera", 80.0),
+            ("Gana el curso", 50.0),
+            ("Reprueba", 0.0),
+        ]
+        .into_iter()
+        .map(|(label, min_pct)| CourseOutcome {
+            label: label.into(),
+            min_pct,
+        })
+        .collect()
+    }
+
+    #[test]
+    fn the_scale_picks_the_highest_cut_reached() {
+        let scale = crate::db::default_scale();
+        let label = |pct| scale_step(pct, &scale).map(|s| s.label.as_str());
+        assert_eq!(label(Some(89.99)), Some("Muy bueno"));
+        assert_eq!(label(Some(90.0)), Some("Excelente"));
+        assert_eq!(label(Some(100.0)), Some("Excelente"));
+        assert_eq!(label(Some(0.0)), Some("Muy insuficiente"));
+        assert_eq!(label(None), None);
+        assert!(scale_step(Some(50.0), &scale).unwrap().passing);
+        assert!(!scale_step(Some(49.99), &scale).unwrap().passing);
+    }
+
+    #[test]
+    fn a_category_without_items_never_misses_its_minimum() {
+        assert!(missing_minimums(&[total(None, Some(50.0))]).is_empty());
+        assert!(missing_minimums(&[total(Some(10.0), None)]).is_empty());
+        assert_eq!(
+            missing_minimums(&[total(Some(0.0), Some(50.0))]),
+            vec![MissingMinimum {
+                category_id: "c1".into(),
+                name: "Parciales".into(),
+                min_pct: 50.0,
+                pct: 0.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_missing_minimum_drops_the_outcome_to_the_last() {
+        let outcomes = outcomes();
+        let missing = missing_minimums(&[total(Some(40.0), Some(50.0))]);
+        assert_eq!(course_outcome(Some(95.0), &[], &outcomes), Some("Exonera"));
+        assert_eq!(
+            course_outcome(Some(79.99), &[], &outcomes),
+            Some("Gana el curso")
+        );
+        assert_eq!(course_outcome(Some(10.0), &[], &outcomes), Some("Reprueba"));
+        assert_eq!(
+            course_outcome(Some(95.0), &missing, &outcomes),
+            Some("Reprueba")
+        );
+        assert_eq!(course_outcome(Some(95.0), &[], &[]), None);
+        assert_eq!(course_outcome(None, &[], &outcomes), None);
+    }
+
+    #[tokio::test]
+    async fn a_course_without_items_has_no_grade_or_outcome() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::db::migrate(&pool).await.unwrap();
+        let student = AuthUser {
+            id: "u1".into(),
+            username: "u1".into(),
+            email: None,
+            display_name: "Alumno".into(),
+            role: crate::users::Role::Estudiante,
+            document: None,
+        };
+        let summary = student_grade_summary(
+            &pool,
+            student,
+            &[],
+            &crate::db::default_scale(),
+            &outcomes(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(summary.total_pct, None);
+        assert_eq!(summary.scale_label, None);
+        assert_eq!(summary.passing, None);
+        assert_eq!(summary.outcome, None);
+        assert!(summary.missing_minimums.is_empty());
     }
 
     #[test]
