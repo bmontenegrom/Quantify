@@ -23,8 +23,12 @@ pub(super) async fn submissions(
     let user = current_user(&state, &headers).await?;
     let mut list = db::submission_list_for_user(&state.pool, &user).await?;
     if !user.role.is_staff() {
-        for item in list.iter_mut().filter(|item| item.status != "aprobada") {
-            item.score = None;
+        for item in list.iter_mut() {
+            if item.status != "aprobada"
+                || db::report_item_for(&state.pool, &item.id).await?.is_none()
+            {
+                item.score = None;
+            }
         }
     }
     Ok(Json(list))
@@ -40,7 +44,7 @@ pub(super) async fn submission_detail(
     let submission = db::submission_detail(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    Ok(Json(gate_analysis(submission, &user)))
+    Ok(Json(gate_analysis(&state.pool, submission, &user).await?))
 }
 
 pub(super) async fn submission_definition(
@@ -60,10 +64,11 @@ fn analysis_hidden_for(role: db::Role, results_visible: bool) -> bool {
     !role.is_staff() && !results_visible
 }
 
-fn gate_analysis(
+async fn gate_analysis(
+    pool: &sqlx::SqlitePool,
     mut submission: db::SubmissionDetail,
     user: &db::AuthUser,
-) -> db::SubmissionDetail {
+) -> Result<db::SubmissionDetail, AppError> {
     if analysis_hidden_for(user.role, submission.results_visible_to_student) {
         submission.analysis = serde_json::Value::Null;
         submission.result_tolerances.clear();
@@ -73,8 +78,11 @@ fn gate_analysis(
         submission.can_attach = false;
     } else {
         submission.manual_report_members.clear();
-        if submission.status != "aprobada" {
+        if submission.status != "aprobada" || submission.report_item.is_none() {
             submission.score = None;
+        }
+        if let Some(item) = &submission.report_item {
+            submission.report_grade = db::student_report_grade(pool, item, &user.id).await?;
         }
         if !(submission.show_reference && submission.results_visible_to_student) {
             submission.references.clear();
@@ -93,7 +101,7 @@ fn gate_analysis(
             }
         }
     }
-    submission
+    Ok(submission)
 }
 
 pub(super) async fn create_submission(
@@ -175,7 +183,7 @@ pub(super) async fn create_submission(
                 "La práctica todavía no tiene una versión publicada: publicala para recibir entregas.",
             )
         })?;
-    Ok(Json(gate_analysis(created, &user)))
+    Ok(Json(gate_analysis(&state.pool, created, &user).await?))
 }
 
 pub(super) async fn create_form_submission(
@@ -200,7 +208,7 @@ pub(super) async fn create_form_submission(
     let detail = computation::create_form_submission(&state.pool, &user, input)
         .await
         .map_err(AppError::from_domain_or_db)?;
-    Ok(Json(gate_analysis(detail, &user)))
+    Ok(Json(gate_analysis(&state.pool, detail, &user).await?))
 }
 
 #[derive(serde::Deserialize)]
@@ -251,7 +259,7 @@ pub(super) async fn edit_form_submission(
     )
     .await
     .map_err(submission_write_error)?;
-    Ok(Json(gate_analysis(updated, &user)))
+    Ok(Json(gate_analysis(&state.pool, updated, &user).await?))
 }
 
 pub(super) fn submission_write_error(err: anyhow::Error) -> AppError {
@@ -323,7 +331,7 @@ pub(super) async fn review_submission(
             None => AppError::from(err),
         })?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    Ok(Json(gate_analysis(updated, &user)))
+    Ok(Json(gate_analysis(&state.pool, updated, &user).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -364,7 +372,7 @@ pub(super) async fn set_student_results(
     let updated = db::submission_detail(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    Ok(Json(gate_analysis(updated, &user)))
+    Ok(Json(gate_analysis(&state.pool, updated, &user).await?))
 }
 
 pub(super) async fn submission_invitations(
@@ -461,7 +469,7 @@ pub(super) async fn accept_invitation(
     let submission = db::submission_detail(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    Ok(Json(gate_analysis(submission, &user)))
+    Ok(Json(gate_analysis(&state.pool, submission, &user).await?))
 }
 
 pub(super) async fn decline_invitation(
@@ -573,7 +581,7 @@ pub(super) async fn update_report_meta(
     .await
     .map_err(AppError::from_domain_or_db)?
     .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
-    Ok(Json(gate_analysis(updated, &user)))
+    Ok(Json(gate_analysis(&state.pool, updated, &user).await?))
 }
 
 #[cfg(test)]

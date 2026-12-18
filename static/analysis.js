@@ -83,7 +83,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
         const banner = event.currentTarget.closest(".edit-banner");
         import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner));
       });
-    wireReviewForm(target.querySelector(".review-form"), submission.id, definition);
+    wireReviewForm(target.querySelector(".review-form"), submission, definition);
     const studentForm = target.querySelector(".student-results-form");
     const studentLocked = submission.results_visible_to_student || submission.course_active === false;
     if (studentForm && (isTeacher || !studentLocked)) {
@@ -106,7 +106,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
   `;
   renderSubmissionFiles(target.querySelector(".submission-files-box"), submission);
 
-  wireReviewForm(target.querySelector(".review-form"), submission.id);
+  wireReviewForm(target.querySelector(".review-form"), submission);
 }
 
 function csvAnalysisMarkup(analysis) {

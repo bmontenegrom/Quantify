@@ -372,12 +372,13 @@ export function submissionHeader(submission) {
 
 export function teacherCommentMarkup(submission) {
   const comment = (submission.teacher_comment ?? "").trim();
-  const shown = submission.score != null && (submission.status === "aprobada" || canReview(state.user));
-  if (!comment && !shown) return "";
+  const staff = canReview(state.user);
   const max = submission.report_item ? ` / ${format(submission.report_item.max_points)}` : "";
-  const score = shown
-    ? ` <span class="teacher-comment-score">Nota: ${format(submission.score)}${max}</span>`
-    : "";
+  const grade = staff
+    ? submission.score != null && `${format(submission.score)}${max}`
+    : submission.report_grade && `${format(submission.report_grade.raw_points)} / ${format(submission.report_grade.max_points)}`;
+  if (!comment && !grade) return "";
+  const score = grade ? ` <span class="teacher-comment-score">Nota: ${grade}</span>` : "";
   return `
     <div class="teacher-comment">
       <div class="teacher-comment-head">Comentario del docente${score}</div>
@@ -468,25 +469,31 @@ export function renderReviewForm(submission) {
   `;
 }
 
-export function wireReviewForm(form, id, definition = null) {
+export function wireReviewForm(form, submission, definition = null) {
   if (!form) return;
-  form.addEventListener("submit", (event) => saveReview(event, id, definition));
+  form.addEventListener("submit", (event) => saveReview(event, submission.id, definition));
   form.querySelector("[data-clear-score]")?.addEventListener("click", () => {
-    const stored = form.dataset.storedScore;
-    form.dataset.storedScore = "";
-    form.requestSubmit();
-    form.dataset.storedScore = stored;
+    const stored = {
+      status: submission.status,
+      teacher_comment: submission.teacher_comment ?? "",
+      results_visible: submission.results_visible_to_student,
+      score: null,
+    };
+    sendReview(form, submission.id, stored, definition, reviewFormValues());
   });
 }
 
-async function saveReview(event, id, definition = null) {
+function saveReview(event, id, definition = null) {
   event.preventDefault();
   const form = event.currentTarget;
   const payload = Object.fromEntries(new FormData(form).entries());
   const score = form.elements.score ? payload.score : form.dataset.storedScore;
   payload.score = score === "" ? null : Number(score);
   payload.results_visible = form.querySelector('[name="results_visible"]').checked;
+  return sendReview(form, id, payload, definition);
+}
 
+async function sendReview(form, id, payload, definition, drafts = []) {
   let updated;
   try {
     updated = await postJson(`/api/submissions/${id}/review`, payload);
@@ -505,6 +512,7 @@ async function saveReview(event, id, definition = null) {
   if (detailBody) {
     const { renderAnalysis } = await import("./analysis.js");
     renderAnalysis(detailBody, updated, true, definition);
+    restoreReviewForm(drafts);
   }
   await loadSubmissions();
 }

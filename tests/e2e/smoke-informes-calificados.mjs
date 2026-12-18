@@ -164,6 +164,21 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   page.on("dialog", (dialog) => dialog.accept());
   assert((await informeScore())?.source === "informe", "cancelar no debía cambiar nada");
 
+  step("docente: desvincular un ítem con notas del informe pide confirmar");
+  page.removeAllListeners("dialog");
+  const unlinkAsked = new Promise((resolve) => page.once("dialog", (dialog) => dialog.dismiss().then(() => resolve(dialog.message()))));
+  const linkedItem = page.locator("[data-item-edit]").filter({ has: page.locator('input[value="Informe P1"]') });
+  await linkedItem.locator('select[name="practice_id"]').selectOption("");
+  await linkedItem.locator('button[type="submit"]').click();
+  const unlinkQuestion = await unlinkAsked;
+  assert(unlinkQuestion.includes("Desvincular") && unlinkQuestion.includes("1 nota"), `confirmación inesperada: ${unlinkQuestion}`);
+  page.on("dialog", (dialog) => dialog.accept());
+  const stillLinked = await page.evaluate(async (courseId) => {
+    const books = await (await fetch("/api/grades")).json();
+    return books.find((b) => b.course.id === courseId).categories.flatMap((c) => c.items).some((i) => i.practice_id);
+  }, COURSE);
+  assert(stillLinked && (await informeScore())?.source === "informe", "cancelar debía conservar el vínculo y la nota");
+
   step("estudiante: ve la nota sobre el máximo del ítem");
   await sPage.reload();
   await sPage.click('.tab.student-only[data-view="submissions"]');
@@ -171,6 +186,23 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   await sPage.waitForSelector(".teacher-comment-score");
   const note = await sPage.locator(".teacher-comment-score").textContent();
   assert(note.includes("Nota: 9 / 10"), `el alumno debía ver «Nota: 9 / 10»: ${note}`);
+
+  step("estudiante: ve la nota de su libreta, no la de la revisión");
+  const setCell = (raw) =>
+    page.evaluate(async ({ courseId, studentId, raw }) => {
+      const { postJson } = await import("/api.js");
+      const books = await (await fetch("/api/grades")).json();
+      const item = books.find((b) => b.course.id === courseId).categories.flatMap((c) => c.items).find((i) => i.practice_id);
+      await postJson("/api/grades/scores", { component_id: item.id, student_id: studentId, raw_points: raw });
+    }, { courseId: COURSE, studentId: created.studentId, raw });
+  await setCell(6);
+  await sPage.reload();
+  await sPage.click('.tab.student-only[data-view="submissions"]');
+  await sPage.click(`.submission-item[data-id="${created.id}"]`);
+  await sPage.waitForSelector(".teacher-comment-score");
+  const own = await sPage.locator(".teacher-comment-score").textContent();
+  assert(own.includes("Nota: 6 / 10"), `el alumno debía ver la nota de la libreta: ${own}`);
+  await setCell(null);
 
   step("docente: sin ítem vinculado, guardar solo el comentario conserva los puntos");
   await page.evaluate(async (courseId) => {
@@ -190,10 +222,17 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
 
   step("docente: sin ítem vinculado, «Quitar puntos» borra los puntos guardados");
   await page.waitForSelector('.review-form:has-text("Puntos guardados: 9")');
+  await page.fill('.review-form textarea[name="teacher_comment"]', "Borrador sin guardar");
   const [clearedReview] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith(`/api/submissions/${created.id}/review`)),
     page.click('.review-form button:has-text("Quitar puntos")'),
   ]);
-  assert(clearedReview.ok() && (await clearedReview.json()).score === null, "los puntos debían quitarse");
+  const clearedBody = await clearedReview.json();
+  assert(clearedReview.ok() && clearedBody.score === null, "los puntos debían quitarse");
+  assert(clearedBody.teacher_comment === "Bien", `no debía guardar el comentario sin guardar: ${clearedBody.teacher_comment}`);
   await page.waitForFunction(() => !document.querySelector(".review-form")?.textContent.includes("Puntos guardados"));
+  assert(
+    (await page.locator('.review-form textarea[name="teacher_comment"]').inputValue()) === "Borrador sin guardar",
+    "el comentario sin guardar debía seguir en el formulario",
+  );
 });

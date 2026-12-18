@@ -1545,6 +1545,18 @@ async fn linking_an_item_copies_reviews_already_graded() {
     assert_eq!(status, StatusCode::OK, "{reviewed}");
     assert_eq!(reviewed["status"], "aprobada");
     assert_eq!(reviewed["report_item"], Value::Null);
+    assert_eq!(reviewed["score"], 7.0);
+    let (_, own) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(own["score"], Value::Null, "{own}");
+    assert_eq!(own["report_grade"], Value::Null);
+    let (_, list) = app.get("/submissions", Some(&student)).await;
+    let listed = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(listed["score"], Value::Null);
     let (status, answer) = review("aprobada", 8.0).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
@@ -1746,8 +1758,14 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
         blocked["manual_report_members"],
         json!(["Estudiante de prueba"])
     );
+    assert_eq!(blocked["report_grade"], Value::Null);
     let (_, own) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
     assert_eq!(own["manual_report_members"], json!([]));
+    assert_eq!(own["score"], 9.0);
+    assert_eq!(
+        own["report_grade"],
+        json!({ "raw_points": 5.0, "max_points": 10.0 })
+    );
     let (status, _) = app
         .post("/grades/scores", &teacher, manual(Value::Null))
         .await;

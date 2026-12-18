@@ -134,6 +134,7 @@ pub struct SubmissionDetail {
     pub members: Vec<ReportMember>,
     pub report_item: Option<ReportItem>,
     pub manual_report_members: Vec<String>,
+    pub report_grade: Option<ReportGrade>,
     pub result_tolerances: HashMap<String, f64>,
     pub result_tolerances_u: HashMap<String, f64>,
     pub display_symbols: std::collections::BTreeMap<String, String>,
@@ -1323,6 +1324,7 @@ pub async fn submission_detail(
         members,
         report_item,
         manual_report_members,
+        report_grade: None,
         result_tolerances,
         result_tolerances_u,
         student_comment: row.student_comment,
@@ -1835,7 +1837,31 @@ async fn manual_members(
     .await?)
 }
 
-async fn report_item_for(
+#[derive(Debug, Serialize)]
+pub struct ReportGrade {
+    pub raw_points: f64,
+    pub max_points: f64,
+}
+
+pub async fn student_report_grade(
+    pool: &SqlitePool,
+    item: &ReportItem,
+    user_id: &str,
+) -> anyhow::Result<Option<ReportGrade>> {
+    let raw: Option<f64> = sqlx::query_scalar(
+        "SELECT raw_points FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+    )
+    .bind(&item.component_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(raw.map(|raw_points| ReportGrade {
+        raw_points,
+        max_points: item.max_points,
+    }))
+}
+
+pub async fn report_item_for(
     pool: &SqlitePool,
     submission_id: &str,
 ) -> anyhow::Result<Option<ReportItem>> {

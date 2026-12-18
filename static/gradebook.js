@@ -270,10 +270,22 @@ function renderSchema(book, submitted) {
   });
 }
 
+function reportNoteCount(book, itemIds) {
+  const ids = new Set(itemIds);
+  return currentBook(book).students.reduce(
+    (acc, summary) => acc + summary.scores.filter((score) => ids.has(score.component_id) && score.source === "informe").length,
+    0,
+  );
+}
+
 function confirmRelink(book, form) {
   const item = form.dataset.itemEdit && gradeItems(book).find((entry) => entry.id === form.dataset.itemEdit);
   const practice = form.elements.practice_id?.value;
-  if (!item?.practice_id || !practice || practice === item.practice_id) return true;
+  if (!item?.practice_id || practice === item.practice_id) return true;
+  if (!practice) {
+    const report = reportNoteCount(book, [item.id]);
+    return report === 0 || window.confirm(`¿Desvincular "${item.name}" de su práctica? Se ${report === 1 ? "borra 1 nota" : `borran ${report} notas`} del informe.`);
+  }
   const notes = scoreCount(currentBook(book), [item.id]);
   return notes === 0 || window.confirm(`¿Cambiar la práctica de "${item.name}"? Se reemplazan sus ${notes} ${notes === 1 ? "nota" : "notas"} por las del informe de la nueva práctica.`);
 }
@@ -282,11 +294,7 @@ function confirmKindChange(book, form) {
   const category = form.dataset.categoryEdit && book.categories.find((entry) => entry.id === form.dataset.categoryEdit);
   if (category?.kind !== "informe" || form.elements.kind.value === "informe") return true;
   const linked = category.items.filter((item) => item.practice_id).length;
-  const ids = new Set(category.items.map((item) => item.id));
-  const notes = currentBook(book).students.reduce(
-    (acc, summary) => acc + summary.scores.filter((score) => ids.has(score.component_id) && score.source === "informe").length,
-    0,
-  );
+  const notes = reportNoteCount(book, category.items.map((item) => item.id));
   if (linked === 0 && notes === 0) return true;
   return window.confirm(
     `¿Cambiar el tipo de "${category.name}"? ${linked === 1 ? "1 ítem deja de estar vinculado" : `${linked} ítems dejan de estar vinculados`} a su práctica y se ${notes === 1 ? "borra 1 nota" : `borran ${notes} notas`} del informe.`,

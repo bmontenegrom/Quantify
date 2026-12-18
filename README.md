@@ -482,8 +482,8 @@ porcentaje, y el total del curso.
 Un ítem de una categoría `informe` se puede vincular a una práctica habilitada del curso (una
 práctica, a lo sumo un ítem). Al revisar una entrega de esa práctica, el docente pone los
 **puntos** sobre el máximo del ítem; cuando la revisión queda **aprobada**, la nota se copia a la
-libreta de cada integrante aceptado y la celda lleva la marca «del informe». El alumno ve
-«Nota: 7 / 10» en su entrega cuando la revisión está aprobada. Si la práctica no tiene ítem
+libreta de cada integrante aceptado y la celda lleva la marca «del informe». En su entrega
+el alumno ve «Nota: 7 / 10» con la nota que tiene en la libreta para ese ítem (la que cuenta). Si la práctica no tiene ítem
 vinculado, la revisión no pide puntos y avisa que hay que vincularlo; si la entrega tenía puntos
 guardados los muestra con un botón «Quitar puntos». Vincular un ítem cuyo máximo es menor que
 los puntos de alguna revisión se rechaza nombrando esas revisiones.
