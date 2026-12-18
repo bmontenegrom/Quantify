@@ -1098,18 +1098,7 @@ pub async fn update_report_meta(
         }
     }
 
-    if group_changed || new_subgroup != current_subgroup {
-        move_report_members(
-            &mut tx,
-            submission_id,
-            &practice_id,
-            new_group,
-            new_subgroup,
-            current_group.as_deref().filter(|_| group_changed),
-            group_changed,
-        )
-        .await?;
-    }
+    let old_report = report_course(&mut tx, submission_id).await?;
     sqlx::query(
         r#"
         UPDATE submissions
@@ -1124,6 +1113,24 @@ pub async fn update_report_meta(
     .bind(new_subgroup)
     .execute(&mut *tx)
     .await?;
+    if group_changed || new_subgroup != current_subgroup {
+        move_report_members(
+            &mut tx,
+            submission_id,
+            &practice_id,
+            new_group,
+            new_subgroup,
+            current_group.as_deref().filter(|_| group_changed),
+            group_changed,
+        )
+        .await?;
+    }
+    let new_report = report_course(&mut tx, submission_id).await?;
+    if old_report != new_report {
+        let members = accepted_members(&mut tx, submission_id).await?;
+        sync_report_grades(&mut tx, old_report, &members).await?;
+        sync_report_grades(&mut tx, new_report, &members).await?;
+    }
     tx.commit().await?;
 
     submission_detail(pool, submission_id).await
@@ -2044,6 +2051,7 @@ mod tests {
                     name: "Preguntas".into(),
                     equal_items,
                     total_points: Some(10.0),
+                    expected_scores: 0,
                 },
             },
         )
@@ -2065,6 +2073,7 @@ mod tests {
                     max_points: 10.0,
                     weight_points: weight,
                     practice_id: None,
+                    expected_scores: 0,
                 },
             },
         )
@@ -2231,6 +2240,7 @@ mod tests {
             max_points: 8.0,
             weight_points: Some(5.0),
             practice_id: None,
+            expected_scores: 0,
         };
         assert!(update_grade_component(&pool, &item.id, lower())
             .await

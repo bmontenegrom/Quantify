@@ -245,15 +245,17 @@ function renderSchema(book, submitted) {
     gradeSchema.querySelectorAll(selector).forEach((form) => {
       form.addEventListener("submit", (event) => {
         event.preventDefault();
-        if (!confirmRelink(book, form) || !confirmKindChange(book, form)) return;
-        schemaAction(() => action(form), message, form);
+        const relinked = confirmRelink(book, form);
+        const retyped = relinked == null ? null : confirmKindChange(book, form);
+        if (retyped == null) return;
+        schemaAction(() => action(form, relinked + retyped), message, form);
       });
     });
   };
   onSubmit("#grade-category-form", (form) => postJson("/api/grades/categories", { course_id: book.course.id, ...categoryPayload(form) }), "Categoría creada");
-  onSubmit("[data-category-edit]", (form) => putJson(`/api/grades/categories/${encodeURIComponent(form.dataset.categoryEdit)}`, categoryPayload(form)), "Categoría guardada");
+  onSubmit("[data-category-edit]", (form, expected) => putJson(`/api/grades/categories/${encodeURIComponent(form.dataset.categoryEdit)}`, { ...categoryPayload(form), expected_scores: expected }), "Categoría guardada");
   onSubmit("[data-item-create]", (form) => postJson("/api/grades/components", { category_id: form.dataset.categoryId, ...itemPayload(form) }), "Ítem creado");
-  onSubmit("[data-item-edit]", (form) => putJson(`/api/grades/components/${encodeURIComponent(form.dataset.itemEdit)}`, itemPayload(form)), "Ítem guardado");
+  onSubmit("[data-item-edit]", (form, expected) => putJson(`/api/grades/components/${encodeURIComponent(form.dataset.itemEdit)}`, { ...itemPayload(form), expected_scores: expected }), "Ítem guardado");
 
   gradeSchema.querySelectorAll("[data-category-delete]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -278,27 +280,29 @@ function reportNoteCount(book, itemIds) {
   );
 }
 
-function confirmRelink(book, form) {
+const confirmed = (notes, question) => (notes === 0 || window.confirm(question) ? notes : null);
+
+export function confirmRelink(book, form) {
   const item = form.dataset.itemEdit && gradeItems(book).find((entry) => entry.id === form.dataset.itemEdit);
   const practice = form.elements.practice_id?.value;
-  if (!item?.practice_id || practice === item.practice_id) return true;
+  if (!item?.practice_id || practice === item.practice_id) return 0;
   if (!practice) {
     const report = reportNoteCount(book, [item.id]);
-    return report === 0 || window.confirm(`¿Desvincular "${item.name}" de su práctica? Se ${report === 1 ? "borra 1 nota" : `borran ${report} notas`} del informe.`);
+    return confirmed(report, `¿Desvincular "${item.name}" de su práctica? Se ${report === 1 ? "borra 1 nota" : `borran ${report} notas`} del informe.`);
   }
   const notes = scoreCount(currentBook(book), [item.id]);
-  return notes === 0 || window.confirm(`¿Cambiar la práctica de "${item.name}"? Se reemplazan sus ${notes} ${notes === 1 ? "nota" : "notas"} por las del informe de la nueva práctica.`);
+  return confirmed(notes, `¿Cambiar la práctica de "${item.name}"? Se reemplazan sus ${notes} ${notes === 1 ? "nota" : "notas"} por las del informe de la nueva práctica.`);
 }
 
-function confirmKindChange(book, form) {
+export function confirmKindChange(book, form) {
   const category = form.dataset.categoryEdit && book.categories.find((entry) => entry.id === form.dataset.categoryEdit);
-  if (category?.kind !== "informe" || form.elements.kind.value === "informe") return true;
+  if (category?.kind !== "informe" || form.elements.kind.value === "informe") return 0;
   const linked = category.items.filter((item) => item.practice_id).length;
   const notes = reportNoteCount(book, category.items.map((item) => item.id));
-  if (linked === 0 && notes === 0) return true;
+  if (linked === 0 && notes === 0) return 0;
   return window.confirm(
     `¿Cambiar el tipo de "${category.name}"? ${linked === 1 ? "1 ítem deja de estar vinculado" : `${linked} ítems dejan de estar vinculados`} a su práctica y se ${notes === 1 ? "borra 1 nota" : `borran ${notes} notas`} del informe.`,
-  );
+  ) ? notes : null;
 }
 
 function deleteSchema(url, what, notes, message) {
@@ -445,7 +449,7 @@ function gradeTitle(hint, normalized, weight) {
 
 function gradeInput(summary, item, score, hint = "") {
   const title = hint && gradeTitle(hint, score?.normalized_points, item.weight_points);
-  return `<input class="grade-input" type="number" min="0" max="${item.max_points}" step="0.01"
+  return `<input class="grade-input" type="number" min="0" max="${item.max_points}" step="any"
         value="${score?.raw_points ?? ""}" ${hint ? `data-grade-hint="${escapeHtml(hint)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${summary.student.display_name}, ${hint}`)}"` : ""}
         data-component-id="${escapeHtml(item.id)}"
         data-student-id="${escapeHtml(summary.student.id)}" /><small class="grade-source" title="Nota copiada de la revisión aprobada del informe" ${score?.source === "informe" ? "" : "hidden"}>del informe</small>`;

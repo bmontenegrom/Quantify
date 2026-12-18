@@ -1390,9 +1390,18 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
     assert_eq!(status, StatusCode::OK, "{kept}");
     assert_eq!(kept["practice_id"], "p1-partes");
     assert_eq!(report_scores().await, 1);
-    let (status, cleared) = app
+    let (status, stale) = app
         .put(&linked_uri, &teacher, item(informes, 10.0, Value::Null))
         .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        stale["error"],
+        "Hay 1 nota cargada en el ítem; recargá y confirmá de nuevo."
+    );
+    assert_eq!(report_scores().await, 1);
+    let mut unlink = item(informes, 10.0, Value::Null);
+    unlink["expected_scores"] = json!(1);
+    let (status, cleared) = app.put(&linked_uri, &teacher, unlink).await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
     assert_eq!(cleared["practice_id"], Value::Null);
     assert_eq!(report_scores().await, 0);
@@ -1441,13 +1450,16 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
         .await
         .unwrap();
 
-    let (status, _) = app
-        .put(
-            &format!("/grades/categories/{}", informes["id"].as_str().unwrap()),
-            &teacher,
-            json!({ "kind": "otro", "name": "Otros", "equal_items": false }),
-        )
-        .await;
+    let category_uri = format!("/grades/categories/{}", informes["id"].as_str().unwrap());
+    let retype = |expected: i64| json!({ "kind": "otro", "name": "Otros", "equal_items": false, "expected_scores": expected });
+    let (status, stale) = app.put(&category_uri, &teacher, retype(0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        stale["error"],
+        "Hay 1 nota cargada en la categoría; recargá y confirmá de nuevo."
+    );
+    assert_eq!(report_scores().await, 1);
+    let (status, _) = app.put(&category_uri, &teacher, retype(1)).await;
     assert_eq!(status, StatusCode::OK);
     let links: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM grade_components WHERE practice_id IS NOT NULL")
@@ -1498,7 +1510,7 @@ async fn linking_an_item_copies_reviews_already_graded() {
     assert_eq!(status, StatusCode::OK, "{category}");
     let item = |practice: Value| {
         json!({ "category_id": category["id"], "name": "Informe", "max_points": 10.0,
-                "weight_points": 5.0, "practice_id": practice })
+                "weight_points": 5.0, "practice_id": practice, "expected_scores": 1 })
     };
     let points = |component: &Value, user: &str| {
         let (pool, component, user) = (&app.pool, component["id"].clone(), user.to_string());
@@ -1771,11 +1783,23 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     assert_eq!(points(&student_id).await, Some((5.0, "manual".into())));
     assert_eq!(own["report_grade"], Value::Null, "{own}");
     review(&id, json!(9.0)).await;
+    sqlx::query("UPDATE grade_scores SET comment = 'revisar' WHERE student_id = ?1")
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
     let (status, _) = app
         .post("/grades/scores", &teacher, manual(Value::Null))
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(points(&student_id).await, report(9.0));
+    let comment: Option<String> =
+        sqlx::query_scalar("SELECT comment FROM grade_scores WHERE student_id = ?1")
+            .bind(&student_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(comment.as_deref(), Some("revisar"));
     review(&id, json!(9.0)).await;
     assert_eq!(points(&student_id).await, report(9.0));
 
@@ -1859,11 +1883,20 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     assert_eq!(points(&student_id).await, None);
     assert_eq!(points(&third_id).await, report(6.0));
 
+    let seen: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM grade_scores WHERE component_id = ?1 AND source = 'informe'",
+    )
+    .bind(&component_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let mut unlink = item(Value::Null);
+    unlink["expected_scores"] = json!(seen);
     let (status, unlinked) = app
         .put(
             &format!("/grades/components/{component_id}"),
             &teacher,
-            item(Value::Null),
+            unlink,
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{unlinked}");
@@ -3395,6 +3428,113 @@ async fn moving_a_report_moves_its_members() {
         .filter(|a| a["group_id"] == json!(group_id) && a["practice_id"] == "p1-partes")
         .collect();
     assert!(left_behind.is_empty(), "{left_behind:?}");
+}
+
+#[tokio::test]
+async fn moving_a_legacy_report_to_another_course_moves_its_grade() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_a, group_a) = app.course_with_student(&teacher).await;
+    let (course_b, group_b) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let mut items = Vec::new();
+    for course in [&course_a, &course_b] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course, "kind": "informe", "name": "Informes", "equal_items": false }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        let (status, item) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category["id"], "name": "Informe P1", "max_points": 10.0,
+                        "weight_points": 5.0, "practice_id": "p1-partes" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+        items.push(item["id"].as_str().unwrap().to_string());
+    }
+    let points = |item: &str| {
+        let (pool, item, user) = (&app.pool, item.to_string(), student_id.clone());
+        async move {
+            sqlx::query_as::<_, (f64, String)>(
+                "SELECT raw_points, source FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+            )
+            .bind(item)
+            .bind(user)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    let student = app.login(STUDENT).await;
+    let (_, legacy) = app.form_submission(&student, &course_a, &group_a, 1).await;
+    let legacy = legacy["id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{legacy}/review"),
+            &teacher,
+            json!({ "status": "aprobada", "teacher_comment": "", "score": 8.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(points(&items[0]).await, Some((8.0, "informe".into())));
+    sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let partner_id = app.new_student(&teacher, "socio@quantify.local").await;
+    app.enroll(&teacher, &course_b, &group_b, &partner_id).await;
+    let partner = app.login(("socio@quantify.local", "clave-segura")).await;
+    let (_, other) = app.form_submission(&partner, &course_b, &group_b, 1).await;
+    let other = other["id"].as_str().unwrap().to_string();
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+         VALUES (?1, ?2, 'member', 'accepted', ?3)",
+    )
+    .bind(&other)
+    .bind(&student_id)
+    .bind(chrono::Utc::now())
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let report_uri = format!("/submissions/{legacy}/report");
+    let to_b = json!({ "group_id": group_b, "subgroup_number": 2 });
+    let (status, body) = app.post(&report_uri, &teacher, to_b.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "el grupo no es del curso de la entrega");
+    assert_eq!(points(&items[0]).await, Some((8.0, "informe".into())));
+
+    sqlx::query("UPDATE submissions SET group_id = NULL WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let admin = app.login(ADMIN).await;
+    let (status, body) = app.post(&report_uri, &admin, to_b.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "Ya están en otro informe de esta práctica en el curso: Estudiante de prueba."
+    );
+    assert_eq!(points(&items[1]).await, None);
+
+    sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
+        .bind(&other)
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app.post(&report_uri, &admin, to_b).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(points(&items[1]).await, Some((8.0, "informe".into())));
 }
 
 #[tokio::test]

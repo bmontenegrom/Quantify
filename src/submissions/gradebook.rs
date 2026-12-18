@@ -92,6 +92,8 @@ pub struct GradeCategoryFields {
     pub name: String,
     pub equal_items: bool,
     pub total_points: Option<f64>,
+    #[serde(default)]
+    pub expected_scores: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +110,8 @@ pub struct GradeComponentFields {
     pub weight_points: Option<f64>,
     #[serde(default, deserialize_with = "nullable")]
     pub practice_id: Option<Option<String>>,
+    #[serde(default)]
+    pub expected_scores: i64,
 }
 
 fn chosen_practice(requested: Option<Option<String>>, current: Option<String>) -> Option<String> {
@@ -302,6 +306,14 @@ pub async fn update_grade_category(
         .await?;
     }
     if old.kind == "informe" && fields.kind != "informe" {
+        check_scores_seen(
+            &mut tx,
+            "cat.id = ?1 AND gs.source = 'informe'",
+            id,
+            fields.expected_scores,
+            "la categoría",
+        )
+        .await?;
         for sql in [
             "DELETE FROM grade_scores WHERE source = 'informe' AND component_id IN \
              (SELECT id FROM grade_components WHERE category_id = ?1)",
@@ -325,24 +337,22 @@ pub async fn update_grade_category(
     Ok(category)
 }
 
-async fn delete_if_scores_seen(
-    pool: &SqlitePool,
-    table: &str,
-    scores_sql: &str,
+async fn check_scores_seen(
+    conn: &mut sqlx::SqliteConnection,
+    filter_sql: &str,
     id: &str,
     expected_scores: i64,
     place: &str,
-) -> anyhow::Result<bool> {
-    let mut tx = crate::db::begin_write(pool).await?;
+) -> anyhow::Result<()> {
     let scores: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM grade_scores gs \
          JOIN grade_components gc ON gc.id = gs.component_id \
          JOIN grade_categories cat ON cat.id = gc.category_id \
-         WHERE {scores_sql} = ?1 AND gs.raw_points IS NOT NULL \
+         WHERE {filter_sql} AND gs.raw_points IS NOT NULL \
          AND gs.student_id IN (SELECT u.id {COURSE_STUDENTS} AND cm.course_id = cat.course_id)"
     )))
     .bind(id)
-    .fetch_one(&mut *tx)
+    .fetch_one(conn)
     .await?;
     if scores > expected_scores {
         anyhow::bail!(
@@ -354,6 +364,26 @@ async fn delete_if_scores_seen(
             }
         );
     }
+    Ok(())
+}
+
+async fn delete_if_scores_seen(
+    pool: &SqlitePool,
+    table: &str,
+    scores_sql: &str,
+    id: &str,
+    expected_scores: i64,
+    place: &str,
+) -> anyhow::Result<bool> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    check_scores_seen(
+        &mut tx,
+        &format!("{scores_sql} = ?1"),
+        id,
+        expected_scores,
+        place,
+    )
+    .await?;
     let done = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM {table} WHERE id = ?1"
     )))
@@ -550,10 +580,17 @@ pub async fn update_grade_component(
     .await?;
     let relinked = old.practice_id != practice_id;
     if relinked {
-        let sql = match (&old.practice_id, &practice_id) {
-            (Some(_), Some(_)) => "DELETE FROM grade_scores WHERE component_id = ?1",
-            _ => "DELETE FROM grade_scores WHERE component_id = ?1 AND source = 'informe'",
+        let (seen, sql) = match (&old.practice_id, &practice_id) {
+            (Some(_), Some(_)) => (
+                "gc.id = ?1",
+                "DELETE FROM grade_scores WHERE component_id = ?1",
+            ),
+            _ => (
+                "gc.id = ?1 AND gs.source = 'informe'",
+                "DELETE FROM grade_scores WHERE component_id = ?1 AND source = 'informe'",
+            ),
         };
+        check_scores_seen(&mut tx, seen, id, fields.expected_scores, "el ítem").await?;
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
     }
     let over: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -619,13 +656,24 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
         return Err(anyhow::anyhow!("el componente de nota no existe"));
     };
     let Some(raw_points) = input.raw_points else {
-        sqlx::query("DELETE FROM grade_scores WHERE component_id = ?1 AND student_id = ?2")
-            .bind(&input.component_id)
-            .bind(&input.student_id)
-            .execute(&mut *tx)
-            .await?;
+        let comment: Option<String> = sqlx::query_scalar(
+            "DELETE FROM grade_scores WHERE component_id = ?1 AND student_id = ?2 RETURNING comment",
+        )
+        .bind(&input.component_id)
+        .bind(&input.student_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
         if let Some(practice_id) = practice_id {
             sync_report_grade(&mut tx, &practice_id, &course_id, &input.student_id).await?;
+            sqlx::query(
+                "UPDATE grade_scores SET comment = ?3 WHERE component_id = ?1 AND student_id = ?2",
+            )
+            .bind(&input.component_id)
+            .bind(&input.student_id)
+            .bind(input.comment.unwrap_or(comment))
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         return Ok(());

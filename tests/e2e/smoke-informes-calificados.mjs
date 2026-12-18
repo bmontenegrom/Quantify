@@ -209,7 +209,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
     const { putJson } = await import("/api.js");
     const books = await (await fetch("/api/grades")).json();
     const item = books.find((b) => b.course.id === courseId).categories.flatMap((c) => c.items).find((i) => i.practice_id);
-    await putJson(`/api/grades/components/${item.id}`, { name: item.name, max_points: item.max_points, weight_points: item.weight_points, practice_id: null });
+    await putJson(`/api/grades/components/${item.id}`, { name: item.name, max_points: item.max_points, weight_points: item.weight_points, practice_id: null, expected_scores: 1 });
   }, COURSE);
   await openReview();
   assert(!(await page.locator('.review-form input[name="score"]').count()), "desvinculado no debía haber campo de puntos");
@@ -232,7 +232,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   assert(clearedBody.teacher_comment === "Bien", `no debía guardar el comentario sin guardar: ${clearedBody.teacher_comment}`);
   await page.waitForFunction(() => !document.querySelector(".review-form")?.textContent.includes("Puntos guardados"));
   assert(
-    (await page.locator('.review-form textarea[name="teacher_comment"]').inputValue()) === "Borrador sin guardar",
-    "el comentario sin guardar debía seguir en el formulario",
+    (await page.locator('.review-form textarea[name="teacher_comment"]').inputValue()) === "Bien",
+    "tras «Quitar puntos» el formulario debía mostrar lo guardado, no el borrador",
   );
 });

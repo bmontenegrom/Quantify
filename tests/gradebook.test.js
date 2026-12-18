@@ -73,3 +73,30 @@ test("Quitar puntos: se deshabilita mientras se guarda y no cambia un comentario
   await pending;
   assert.equal(button.disabled, false);
 });
+
+test("renderReviewForm: los puntos aceptan el máximo del ítem aunque tenga más de dos decimales", async () => {
+  const { renderReviewForm } = await import("../static/submissions.js");
+  const html = renderReviewForm({ status: "aprobada", score: null, report_item: { name: "Informe", max_points: 7.333 } });
+  assert.match(html, /<input name="score" type="number" min="0" max="7.333" step="any"/);
+});
+
+test("confirmRelink y confirmKindChange devuelven las notas que el docente confirmó, o null si cancela", async (t) => {
+  const { confirmRelink, confirmKindChange } = await import("../static/gradebook.js");
+  const book = {
+    course: { id: "c" },
+    categories: [{ id: "cat", kind: "informe", name: "Informes", items: [{ id: "i", name: "Informe", practice_id: "p1" }] }],
+    students: [{ scores: [{ component_id: "i", raw_points: 5, source: "manual" }, { component_id: "x", raw_points: 3, source: "informe" }] }],
+  };
+  const relink = (practice) => ({ dataset: { itemEdit: "i" }, elements: { practice_id: { value: practice } } });
+  let answer = true;
+  globalThis.confirm = () => answer;
+  t.after(() => delete globalThis.confirm);
+  assert.equal(confirmRelink(book, relink("p1")), 0);
+  assert.equal(confirmRelink(book, relink("p2")), 1);
+  assert.equal(confirmRelink(book, relink("")), 0);
+  const retype = { dataset: { categoryEdit: "cat" }, elements: { kind: { value: "otro" } } };
+  assert.equal(confirmKindChange(book, retype), 0);
+  answer = false;
+  assert.equal(confirmRelink(book, relink("p2")), null);
+  assert.equal(confirmKindChange(book, retype), null);
+});

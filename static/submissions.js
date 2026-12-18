@@ -427,7 +427,7 @@ function reportScoreField(submission) {
     <label>
       Puntos
       <span class="review-score">
-        <input name="score" type="number" min="0" max="${item.max_points}" step="0.01" value="${submission.score ?? ""}" />
+        <input name="score" type="number" min="0" max="${item.max_points}" step="any" value="${submission.score ?? ""}" />
         de ${format(item.max_points)}
       </span>
       <small class="submission-meta">Pasa a la libreta cuando la revisión está aprobada</small>
@@ -482,7 +482,7 @@ export function wireReviewForm(form, submission, definition = null) {
     };
     button.disabled = true;
     try {
-      await sendReview(form, submission.id, stored, definition, reviewFormValues());
+      await sendReview(form, submission.id, stored, definition);
     } finally {
       button.disabled = false;
     }
@@ -499,7 +499,7 @@ function saveReview(event, id, definition = null) {
   return sendReview(form, id, payload, definition);
 }
 
-async function sendReview(form, id, payload, definition, drafts = []) {
+async function sendReview(form, id, payload, definition) {
   let updated;
   try {
     updated = await postJson(`/api/submissions/${id}/review`, payload);
@@ -518,7 +518,6 @@ async function sendReview(form, id, payload, definition, drafts = []) {
   if (detailBody) {
     const { renderAnalysis } = await import("./analysis.js");
     renderAnalysis(detailBody, updated, true, definition);
-    restoreReviewForm(drafts);
   }
   await loadSubmissions();
 }
