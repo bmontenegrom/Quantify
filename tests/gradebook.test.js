@@ -178,3 +178,11 @@ test("judgmentHtml: sin estados configurados no muestra «Estado»", async () =>
   assert.match(judgmentHtml(summary), /Estado: <strong>-<\/strong>/);
   assert.equal(judgmentHtml(summary, false), "Nota: <strong>Bueno (aprobatoria)</strong>");
 });
+
+test("totalText trunca el % a dos decimales, igual que los mínimos", async () => {
+  const { totalText, gradePct } = await import("../static/gradebook.js");
+  assert.equal(totalText(18, 20, 89.9996), "18 / 20 (89,99 %)");
+  assert.equal(totalText(7, 20, 35), "7 / 20 (35 %)");
+  assert.equal(totalText(0, 0, null), "0 / 0");
+  assert.equal(gradePct(49.9996), "49,99 %");
+});

@@ -3,7 +3,7 @@ import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
 import { fetchJson, postJson, putJson, deleteJson } from "./api.js";
-import { escapeHtml, format, pct, canReview, studentTotals } from "./lib.js";
+import { escapeHtml, format, canReview, studentTotals } from "./lib.js";
 import { showToast } from "./toast.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
@@ -23,8 +23,12 @@ export function gradeItems(book) {
   return book.categories.flatMap((category) => category.items);
 }
 
+export function gradePct(value) {
+  return `${format(Math.floor(value * 100 + 1e-9) / 100)} %`;
+}
+
 export function totalText(points, possible, percent) {
-  return `${format(points)} / ${format(possible)}${percent == null ? "" : ` (${pct(percent)})`}`;
+  return `${format(points)} / ${format(possible)}${percent == null ? "" : ` (${gradePct(percent)})`}`;
 }
 
 export const PUBLISHED_NOTICE = "Resultado publicado: los alumnos ven los cambios.";
@@ -58,7 +62,7 @@ export function outcomeText(summary) {
 export function missingText(summary) {
   const missing = summary.missing_minimums ?? [];
   return missing.length
-    ? `Falta mínimo en ${missing.map((entry) => `${entry.name} (${format(Math.floor(entry.pct * 100 + 1e-9) / 100)} % de ${format(entry.min_pct)} %)`).join(", ")}`
+    ? `Falta mínimo en ${missing.map((entry) => `${entry.name} (${gradePct(entry.pct)} de ${format(entry.min_pct)} %)`).join(", ")}`
     : "";
 }
 

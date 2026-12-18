@@ -150,6 +150,10 @@ export function definitionExpansion(definition, partId = null) {
   return expansion?.mode === "t" ? { k: 2, confidence: expansion.confidence } : { k: kOf(expansion?.k) };
 }
 
+export function changedCheckbox(field) {
+  return field.checked === field.defaultChecked ? undefined : field.checked;
+}
+
 export function format(value) {
   return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5, useGrouping: false });
 }

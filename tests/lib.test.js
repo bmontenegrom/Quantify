@@ -1375,3 +1375,11 @@ test("submissionFilesHtml: subir y borrar solo con can_attach, nada vacío sin �
   assert.doesNotMatch(full, /<form/);
   assert.match(full, /borrá alguno/);
 });
+
+test("changedCheckbox solo devuelve el valor si la casilla cambió", async () => {
+  const { changedCheckbox } = await import("../static/lib.js");
+  assert.equal(changedCheckbox({ checked: true, defaultChecked: true }), undefined);
+  assert.equal(changedCheckbox({ checked: false, defaultChecked: false }), undefined);
+  assert.equal(changedCheckbox({ checked: true, defaultChecked: false }), true);
+  assert.equal(changedCheckbox({ checked: false, defaultChecked: true }), false);
+});

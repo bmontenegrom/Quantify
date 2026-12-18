@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { escapeHtml, foldHtml, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
+import { changedCheckbox, escapeHtml, foldHtml, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -851,7 +851,7 @@ async function saveCourseEdit(event) {
         payload.submission_edit_hours === "" ? null : Number(payload.submission_edit_hours),
       u_sig_figs: payload.u_sig_figs,
       notation: payload.notation,
-      results_published: payload.results_published === "on",
+      results_published: changedCheckbox(event.currentTarget.elements.results_published),
     });
     state.courseActionStatus = "Cambios guardados";
     await refreshAcademic("Curso actualizado");

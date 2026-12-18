@@ -73,8 +73,10 @@ mínimos por categoría.
 - `course_outcomes(id, course_id → courses ON DELETE CASCADE, label, min_pct, position)`.
 - `grade_categories.min_pct REAL NULL` (0–100).
 - `courses.results_published INTEGER NOT NULL DEFAULT 0`.
-- Cursos existentes y nuevos arrancan con la escala UdelaR (la migración la inserta en cursos sin
-  escala; crear curso también). Estados: sin filas por defecto; sin estados, no se muestra estado.
+- La escala UdelaR por defecto vive en memoria (`default_scale()`): no se insertan filas ni al
+  migrar ni al crear un curso (el arranque no modifica datos). Un curso sin filas en
+  `grade_scale` usa la UdelaR; al guardar una escala, sus filas la reemplazan. Estados: sin filas
+  por defecto; sin estados, no se muestra estado.
 - Duplicar curso copia escala, estados y `min_pct`; `results_published` vuelve a 0.
 
 ### Validación (al guardar la lista completa)
@@ -113,9 +115,13 @@ En `StudentGradeSummary` (cálculo puro, testeado):
 ### Pantalla
 
 - **Esquema de calificación:** campo «Mínimo %» en cada categoría; sección «Escala» y sección
-  «Estados del curso», cada una como tabla editable (agregar, quitar, subir/bajar fila) con
-  «Guardar»; la escala con botones «Plantilla UdelaR» y «Plantilla 0–12».
-- **Libreta y ficha:** columnas/filas Nota, Estado y «Falta mínimo en …».
+  «Estados del curso», cada una como tabla editable (agregar, quitar) con «Guardar». La escala no
+  tiene subir/bajar: se ordena por `min_pct`; trae los botones «Plantilla UdelaR» y
+  «Plantilla 0–12». Los estados sí tienen subir/bajar: se guardan en el orden de la tabla.
+- **Libreta y ficha:** columnas/filas Nota (aprobatoria o no), Estado y «Falta mínimo en …». Sin
+  estados configurados no se muestra Estado (ni la columna); los mínimos faltantes van junto a la
+  Nota. Los % junto al juicio (subtotales, total, mínimos) se truncan a dos decimales para no
+  mostrar como alcanzado un mínimo o un corte que no se alcanzó.
 - **Datos del curso:** interruptor «Publicar resultado final».
 - **Con resultado publicado:** aviso fijo en la libreta y en el esquema («Resultado publicado: los
   alumnos ven los cambios»). Guardar escala, estados o un mínimo de categoría pide confirmación;
