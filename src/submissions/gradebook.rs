@@ -109,8 +109,8 @@ pub struct GradeCategoryFields {
     pub name: String,
     pub equal_items: bool,
     pub total_points: Option<f64>,
-    #[serde(default)]
-    pub min_pct: Option<f64>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub min_pct: Option<Option<f64>>,
     #[serde(default)]
     pub expected_scores: i64,
 }
@@ -152,9 +152,9 @@ pub struct UpsertGradeScore {
     pub comment: Option<Option<String>>,
 }
 
-fn nullable<'de, D: serde::Deserializer<'de>>(
+fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<Option<String>>, D::Error> {
+) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(deserializer).map(Some)
 }
 
@@ -291,7 +291,7 @@ pub async fn create_grade_category(
     .bind(fields.total_points.filter(|_| fields.equal_items))
     .bind(position)
     .bind(Utc::now())
-    .bind(fields.min_pct)
+    .bind(fields.min_pct.flatten())
     .execute(&mut *tx)
     .await?;
     let category = category_by_id(&mut tx, &id).await?;
@@ -351,7 +351,7 @@ pub async fn update_grade_category(
     .bind(fields.name.trim())
     .bind(fields.equal_items)
     .bind(fields.total_points.filter(|_| fields.equal_items))
-    .bind(fields.min_pct)
+    .bind(fields.min_pct.unwrap_or(old.min_pct))
     .execute(&mut *tx)
     .await?;
     let category = category_by_id(&mut tx, id).await?;

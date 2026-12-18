@@ -47,7 +47,7 @@ pub fn default_scale() -> Vec<ScaleStep> {
     .collect()
 }
 
-fn round_pct(min_pct: f64) -> f64 {
+pub(crate) fn round_pct(min_pct: f64) -> f64 {
     clean_zero((min_pct * 100.0).round() / 100.0)
 }
 

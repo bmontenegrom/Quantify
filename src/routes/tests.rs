@@ -1282,6 +1282,38 @@ async fn the_student_sees_grade_and_outcome_only_once_published() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let category_uri = format!("/grades/categories/{category_id}");
+    let rename = |extra: Value| {
+        let mut body = json!({ "kind": "parcial", "name": "Parciales", "equal_items": false });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    for (extra, expected) in [
+        (json!({}), json!(50.0)),
+        (json!({ "min_pct": 33.333 }), json!(33.33)),
+        (json!({ "min_pct": -0.004 }), json!(0.0)),
+        (json!({ "min_pct": null }), Value::Null),
+        (json!({}), Value::Null),
+        (json!({ "min_pct": 50.0 }), json!(50.0)),
+    ] {
+        let (status, updated) = app.put(&category_uri, &teacher, rename(extra)).await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        assert_eq!(updated["min_pct"], expected, "{updated}");
+    }
+    let (status, rounded) = app
+        .post("/grades/categories", &teacher, category(json!(12.345678)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rounded}");
+    assert_eq!(rounded["min_pct"], 12.35);
+    let (status, _) = app
+        .delete(
+            &format!("/grades/categories/{}", rounded["id"].as_str().unwrap()),
+            &teacher,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
     let (status, item) = app
         .post(
             "/grades/components",
@@ -6522,6 +6554,22 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     };
     assert_eq!(min_pcts(&copied_book), min_pcts(&source_book));
     assert!(min_pcts(&copied_book).contains(&(json!("Parciales"), json!(45.0))));
+    for table in ["grade_scale", "course_outcomes"] {
+        let copied_ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT id FROM {table} WHERE course_id = ?1"
+        )))
+        .bind(&copy)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(copied_ids.len(), 2, "{table}");
+        assert!(
+            copied_ids.iter().all(
+                |id| uuid::Uuid::parse_str(id).is_ok_and(|u| u.hyphenated().to_string() == *id)
+            ),
+            "{table} {copied_ids:?}"
+        );
+    }
 
     let rows = |sql: &'static str, course: String| async move {
         sqlx::query_as::<_, (String, i64, String)>(sql)

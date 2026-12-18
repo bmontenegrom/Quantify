@@ -231,7 +231,8 @@ pub(super) async fn replace_course_outcomes(
     ))
 }
 
-fn check_grade_category(fields: &db::GradeCategoryFields) -> Result<(), AppError> {
+fn check_grade_category(fields: &mut db::GradeCategoryFields) -> Result<(), AppError> {
+    fields.min_pct = fields.min_pct.map(|min| min.map(db::round_pct));
     if fields.name.trim().is_empty() || !db::GRADE_KINDS.contains(&fields.kind.as_str()) {
         return Err(AppError::bad_request(
             "la categoria necesita nombre y un tipo valido",
@@ -248,6 +249,7 @@ fn check_grade_category(fields: &db::GradeCategoryFields) -> Result<(), AppError
     }
     if fields
         .min_pct
+        .flatten()
         .is_some_and(|min| !(0.0..=100.0).contains(&min))
     {
         return Err(AppError::bad_request(
@@ -295,10 +297,10 @@ async fn manage_grade_component(
 pub(super) async fn create_grade_category(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    Json(input): Json<db::CreateGradeCategory>,
+    Json(mut input): Json<db::CreateGradeCategory>,
 ) -> Result<Json<db::GradeCategory>, AppError> {
     require_course_manager(&state, &headers, &input.course_id).await?;
-    check_grade_category(&input.fields)?;
+    check_grade_category(&mut input.fields)?;
     Ok(Json(db::create_grade_category(&state.pool, input).await?))
 }
 
@@ -306,10 +308,10 @@ pub(super) async fn update_grade_category(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(fields): Json<db::GradeCategoryFields>,
+    Json(mut fields): Json<db::GradeCategoryFields>,
 ) -> Result<Json<db::GradeCategory>, AppError> {
     manage_grade_category(&state, &headers, &id).await?;
-    check_grade_category(&fields)?;
+    check_grade_category(&mut fields)?;
     let category = db::update_grade_category(&state.pool, &id, fields)
         .await
         .map_err(AppError::from_domain_or_db)?;

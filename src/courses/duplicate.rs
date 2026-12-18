@@ -188,19 +188,26 @@ pub async fn duplicate_course(
         }
     }
 
-    for sql in [
-        "INSERT INTO grade_scale (id, course_id, label, min_pct, passing, position) \
-         SELECT lower(hex(randomblob(16))), ?2, label, min_pct, passing, position \
-         FROM grade_scale WHERE course_id = ?1",
-        "INSERT INTO course_outcomes (id, course_id, label, min_pct, position) \
-         SELECT lower(hex(randomblob(16))), ?2, label, min_pct, position \
-         FROM course_outcomes WHERE course_id = ?1",
+    for (rows, sql) in [
+        (
+            "SELECT id FROM grade_scale WHERE course_id = ?1",
+            "INSERT INTO grade_scale (id, course_id, label, min_pct, passing, position) \
+             SELECT ?2, ?3, label, min_pct, passing, position FROM grade_scale WHERE id = ?1",
+        ),
+        (
+            "SELECT id FROM course_outcomes WHERE course_id = ?1",
+            "INSERT INTO course_outcomes (id, course_id, label, min_pct, position) \
+             SELECT ?2, ?3, label, min_pct, position FROM course_outcomes WHERE id = ?1",
+        ),
     ] {
-        sqlx::query(sql)
-            .bind(source_id)
-            .bind(&id)
-            .execute(&mut *tx)
-            .await?;
+        for row in ids(&mut tx, rows, source_id).await? {
+            sqlx::query(sql)
+                .bind(row)
+                .bind(Uuid::new_v4().to_string())
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
 
     let course = sqlx::query_as::<_, Course>(
