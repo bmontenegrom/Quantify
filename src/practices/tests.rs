@@ -1767,7 +1767,7 @@ async fn practice_lifecycle_create_duplicate_status_and_delete() {
 }
 
 #[tokio::test]
-async fn deleting_a_linked_draft_turns_its_report_scores_manual() {
+async fn deleting_a_linked_draft_deletes_its_report_scores() {
     let (pool, _dir) = crate::computation::tests::setup().await;
     db::seed_academic(&pool).await.unwrap();
     let copy = duplicate_practice(&pool, "p2-cc", "Copia CC", "u1")
@@ -1788,14 +1788,11 @@ async fn deleting_a_linked_draft_turns_its_report_scores_manual() {
         delete_practice(&pool, &copy.id).await.unwrap(),
         DeletePractice::Deleted(Vec::new())
     );
-    let row: (Option<String>, String) = sqlx::query_as(
-        "SELECT gc.practice_id, gs.source FROM grade_scores gs \
-         JOIN grade_components gc ON gc.id = gs.component_id",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(row, (None, "manual".into()));
+    let scores: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grade_scores")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(scores, 0);
 }
 
 #[tokio::test]

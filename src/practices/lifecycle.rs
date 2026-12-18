@@ -297,7 +297,7 @@ pub async fn delete_practice(
     }
     let mut tx = crate::db::begin_write(pool).await?;
     sqlx::query(
-        "UPDATE grade_scores SET source = 'manual' WHERE component_id IN \
+        "DELETE FROM grade_scores WHERE source = 'informe' AND component_id IN \
          (SELECT id FROM grade_components WHERE practice_id = ?1)",
     )
     .bind(practice_id)

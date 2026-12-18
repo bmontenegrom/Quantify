@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
 import { postJson } from "./api.js";
-import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview, renderSubmissionFiles } from "./submissions.js";
+import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
 import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
@@ -83,8 +83,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
         const banner = event.currentTarget.closest(".edit-banner");
         import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner));
       });
-    const reviewForm = target.querySelector(".review-form");
-    if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id, definition));
+    wireReviewForm(target.querySelector(".review-form"), submission.id, definition);
     const studentForm = target.querySelector(".student-results-form");
     const studentLocked = submission.results_visible_to_student || submission.course_active === false;
     if (studentForm && (isTeacher || !studentLocked)) {
@@ -107,8 +106,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
   `;
   renderSubmissionFiles(target.querySelector(".submission-files-box"), submission);
 
-  const reviewForm = target.querySelector(".review-form");
-  if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id));
+  wireReviewForm(target.querySelector(".review-form"), submission.id);
 }
 
 function csvAnalysisMarkup(analysis) {

@@ -511,7 +511,11 @@ export async function saveGradeInput(input) {
     input.defaultValue = submitted;
     await loadGrades();
     refreshGradeTotals(courseId, input.dataset.studentId, input, submitted);
-    reportGrade(cleared ? "Nota borrada" : "Nota guardada");
+    const restored = cleared && state.gradebooks
+      .find((book) => book.course.id === courseId)
+      ?.students.find((summary) => summary.student.id === input.dataset.studentId)
+      ?.scores.find((score) => score.component_id === input.dataset.componentId)?.source === "informe";
+    reportGrade(restored ? "Se restauró la nota del informe" : cleared ? "Nota borrada" : "Nota guardada");
   });
 }
 

@@ -21,9 +21,13 @@ pub(super) async fn submissions(
     headers: HeaderMap,
 ) -> Result<Json<Vec<db::SubmissionListItem>>, AppError> {
     let user = current_user(&state, &headers).await?;
-    Ok(Json(
-        db::submission_list_for_user(&state.pool, &user).await?,
-    ))
+    let mut list = db::submission_list_for_user(&state.pool, &user).await?;
+    if !user.role.is_staff() {
+        for item in list.iter_mut().filter(|item| item.status != "aprobada") {
+            item.score = None;
+        }
+    }
+    Ok(Json(list))
 }
 
 pub(super) async fn submission_detail(
@@ -68,6 +72,9 @@ fn gate_analysis(
     if user.role.is_staff() {
         submission.can_attach = false;
     } else {
+        if submission.status != "aprobada" {
+            submission.score = None;
+        }
         if !(submission.show_reference && submission.results_visible_to_student) {
             submission.references.clear();
         }

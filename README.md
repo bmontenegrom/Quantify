@@ -483,14 +483,19 @@ Un ítem de una categoría `informe` se puede vincular a una práctica habilitad
 práctica, a lo sumo un ítem). Al revisar una entrega de esa práctica, el docente pone los
 **puntos** sobre el máximo del ítem; cuando la revisión queda **aprobada**, la nota se copia a la
 libreta de cada integrante aceptado y la celda lleva la marca «del informe». El alumno ve
-«Nota: 7 / 10» en su entrega. Si la práctica no tiene ítem vinculado, la revisión no pide puntos
-y avisa que hay que vincularlo.
+«Nota: 7 / 10» en su entrega cuando la revisión está aprobada. Si la práctica no tiene ítem
+vinculado, la revisión no pide puntos y avisa que hay que vincularlo; si la entrega tenía puntos
+guardados los muestra con un botón «Quitar puntos». Vincular un ítem cuyo máximo es menor que
+los puntos de alguna revisión se rechaza nombrando esas revisiones.
 
 - Cambiar a mano una nota que vino del informe la deja manual: reeditar la revisión no la pisa.
   Vaciar la celda vuelve a traer la nota del informe.
-- Agregar o quitar integrantes, o borrar la entrega, actualiza sus notas del informe.
-- Desvincular el ítem deja sus notas como manuales; pasarlo a otra práctica reemplaza todas sus
-  notas por las de la nueva (la app pide confirmar).
+- Solo es manual lo que el docente escribe en la libreta. Una nota del informe que pierde su
+  respaldo se borra: al desvincular el ítem, cuando la categoría deja de ser de informe, al borrar
+  la práctica, si la revisión deja de estar aprobada o pierde los puntos, si el alumno sale del
+  informe o se borra la entrega. Volver a vincular el ítem las trae de nuevo.
+- Pasar el ítem a otra práctica reemplaza todas sus notas (también las manuales) por las de la
+  nueva (la app pide confirmar).
 
 ## Deploy simple en Ubuntu
 

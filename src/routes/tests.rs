@@ -1402,7 +1402,7 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
             .await
             .unwrap()
     };
-    assert_eq!(all_scores().await, 1);
+    assert_eq!(all_scores().await, 0);
     let (status, blank) = app
         .post(
             "/grades/components",
@@ -1456,7 +1456,7 @@ async fn report_items_link_to_one_enabled_practice_of_the_course() {
             .unwrap();
     assert_eq!(links, 0);
     assert_eq!(report_scores().await, 0);
-    assert_eq!(all_scores().await, 1);
+    assert_eq!(all_scores().await, 0);
 }
 
 #[tokio::test]
@@ -1531,10 +1531,15 @@ async fn linking_an_item_copies_reviews_already_graded() {
     assert_eq!(points(&first, &teacher_id).await, None);
     let (status, _) = app.put(&first_uri, &teacher, item(Value::Null)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        points(&first, &student_id).await,
-        Some((7.0, "manual".into()))
-    );
+    assert_eq!(points(&first, &student_id).await, None);
+    let (status, _) = app
+        .put(&first_uri, &teacher, item(json!("p1-partes")))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&first, &student_id).await, report(7.0));
+    let (status, _) = app.put(&first_uri, &teacher, item(Value::Null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&first, &student_id).await, None);
 
     let (status, reviewed) = review("aprobada", 7.0).await;
     assert_eq!(status, StatusCode::OK, "{reviewed}");
@@ -1546,6 +1551,22 @@ async fn linking_an_item_copies_reviews_already_graded() {
         answer["error"],
         "la práctica no tiene un ítem de informe vinculado"
     );
+    let (status, cleared) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &teacher,
+            json!({ "status": "aprobada", "teacher_comment": "", "score": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["score"], Value::Null);
+    let (status, _) = review("aprobada", 7.0).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    sqlx::query("UPDATE submissions SET score = 7 WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
 
     let (status, second) = app
         .post("/grades/components", &teacher, item(json!("p1-partes")))
@@ -1670,7 +1691,23 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     let (status, _) = observed().await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(points(&student_id).await, None);
+    let seen = || async {
+        let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+        let (_, list) = app.get("/submissions", Some(&student)).await;
+        let listed = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id.as_str())
+            .unwrap()["score"]
+            .clone();
+        (detail["score"].clone(), listed)
+    };
+    assert_eq!(seen().await, (Value::Null, Value::Null));
+    let (_, staff) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    assert_eq!(staff["score"], 4.0);
     review(&id, json!(4.0)).await;
+    assert_eq!(seen().await, (json!(4.0), json!(4.0)));
     assert_eq!(points(&student_id).await, report(4.0));
     let (status, reviewed) = review(&id, json!(7.0)).await;
     assert_eq!(status, StatusCode::OK, "{reviewed}");
@@ -1690,14 +1727,7 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
         .await
         .unwrap();
     observed().await;
-    assert_eq!(points(&student_id).await, Some((8.0, "manual".into())));
-    let comment: Option<String> =
-        sqlx::query_scalar("SELECT comment FROM grade_scores WHERE student_id = ?1")
-            .bind(&student_id)
-            .fetch_one(&app.pool)
-            .await
-            .unwrap();
-    assert_eq!(comment.as_deref(), Some("bien"));
+    assert_eq!(points(&student_id).await, None);
 
     let manual = |raw: Value| json!({ "component_id": component_id, "student_id": student_id, "raw_points": raw });
     let (status, _) = app
@@ -1730,7 +1760,8 @@ async fn the_review_grades_the_report_of_each_accepted_member() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         answer["error"],
-        "hay revisiones de informe con puntos que superan el máximo del ítem"
+        "hay revisiones de informe con puntos que superan el máximo del ítem: \
+         Estudiante de prueba (Grupo 1, subgrupo 2): 9 puntos"
     );
     let (status, _) = app
         .post("/grades/scores", &teacher, manual(Value::Null))

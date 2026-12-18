@@ -372,9 +372,10 @@ export function submissionHeader(submission) {
 
 export function teacherCommentMarkup(submission) {
   const comment = (submission.teacher_comment ?? "").trim();
-  if (!comment && submission.score == null) return "";
+  const shown = submission.score != null && (submission.status === "aprobada" || canReview(state.user));
+  if (!comment && !shown) return "";
   const max = submission.report_item ? ` / ${format(submission.report_item.max_points)}` : "";
-  const score = submission.score != null
+  const score = shown
     ? ` <span class="teacher-comment-score">Nota: ${format(submission.score)}${max}</span>`
     : "";
   return `
@@ -416,13 +417,16 @@ export function editBannerMarkup(submission) {
 function reportScoreField(submission) {
   const item = submission.report_item;
   if (!item) {
-    return `<p class="submission-meta review-no-item">Esta práctica no tiene un ítem de informe en el esquema de calificación; vinculalo para calificar el informe.</p>`;
+    const stored = submission.score == null ? "" : `
+      <p class="review-stored-score">Puntos guardados: ${format(submission.score)}
+        <button type="button" data-clear-score class="btn-danger">Quitar puntos</button></p>`;
+    return `<div><p class="submission-meta review-no-item">Esta práctica no tiene un ítem de informe en el esquema de calificación; vinculalo para calificar el informe.</p>${stored}</div>`;
   }
   return `
     <label>
       Puntos
       <span class="review-score">
-        <input name="score" type="number" min="0" max="${item.max_points}" step="0.1" value="${submission.score ?? ""}" />
+        <input name="score" type="number" min="0" max="${item.max_points}" step="any" value="${submission.score ?? ""}" />
         de ${format(item.max_points)}
       </span>
       <small class="submission-meta">Pasa a la libreta cuando la revisión está aprobada</small>
@@ -463,7 +467,18 @@ export function renderReviewForm(submission) {
   `;
 }
 
-export async function saveReview(event, id, definition = null) {
+export function wireReviewForm(form, id, definition = null) {
+  if (!form) return;
+  form.addEventListener("submit", (event) => saveReview(event, id, definition));
+  form.querySelector("[data-clear-score]")?.addEventListener("click", () => {
+    const stored = form.dataset.storedScore;
+    form.dataset.storedScore = "";
+    form.requestSubmit();
+    form.dataset.storedScore = stored;
+  });
+}
+
+async function saveReview(event, id, definition = null) {
   event.preventDefault();
   const form = event.currentTarget;
   const payload = Object.fromEntries(new FormData(form).entries());

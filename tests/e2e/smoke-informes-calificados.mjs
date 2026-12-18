@@ -63,7 +63,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
     await page.fill('.review-form input[name="score"]', points);
     const [response] = await Promise.all([
       page.waitForResponse((r) => r.url().endsWith(`/api/submissions/${created.id}/review`)),
-      page.click('.review-form button[type="submit"]'),
+      page.click('.review-form button:has-text("Guardar correccion")'),
     ]);
     assert(response.ok(), `la revisión debía guardarse: ${await response.text()}`);
   };
@@ -105,6 +105,11 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   assert(((await page.locator(".review-form").textContent()) ?? "").includes("de 10"), "debía decir «de 10»");
   await review("observada", "7");
   assert((await informeScore())?.raw_points == null, "con la revisión observada la nota no debía llegar a la libreta");
+  await sPage.reload();
+  await sPage.click('.tab.student-only[data-view="submissions"]');
+  await sPage.click(`.submission-item[data-id="${created.id}"]`);
+  await sPage.waitForSelector("#submission-detail-body");
+  assert(!(await sPage.locator(".teacher-comment-score").count()), "el alumno no debía ver los puntos de una revisión observada");
 
   step("docente: aprueba con 7 y la libreta lo muestra del informe");
   await review("aprobada", "7");
@@ -136,7 +141,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   }, STUDENT.email);
   await cell.fill("");
   await cell.blur();
-  await statusIs(page, "Nota borrada");
+  await statusIs(page, "Se restauró la nota del informe");
   await page.waitForFunction((email) => {
     const row = [...document.querySelectorAll("#teacher-gradebook tr[data-grade-card]")].find((r) => r.textContent.includes(email));
     return row?.querySelector(".grade-input").value === "9";
@@ -163,7 +168,16 @@ await withE2E({ port: process.env.E2E_PORT ?? "8225", dbName: "quantify-informes
   await page.fill('.review-form textarea[name="teacher_comment"]', "Bien");
   const [saved] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith(`/api/submissions/${created.id}/review`)),
-    page.click('.review-form button[type="submit"]'),
+    page.click('.review-form button:has-text("Guardar correccion")'),
   ]);
   assert(saved.ok() && (await saved.json()).score === 9, "los puntos guardados debían conservarse");
+
+  step("docente: sin ítem vinculado, «Quitar puntos» borra los puntos guardados");
+  await page.waitForSelector('.review-form:has-text("Puntos guardados: 9")');
+  const [clearedReview] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith(`/api/submissions/${created.id}/review`)),
+    page.click('.review-form button:has-text("Quitar puntos")'),
+  ]);
+  assert(clearedReview.ok() && (await clearedReview.json()).score === null, "los puntos debían quitarse");
+  await page.waitForFunction(() => !document.querySelector(".review-form")?.textContent.includes("Puntos guardados"));
 });

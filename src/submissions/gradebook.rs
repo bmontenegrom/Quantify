@@ -303,7 +303,7 @@ pub async fn update_grade_category(
     }
     if old.kind == "informe" && fields.kind != "informe" {
         for sql in [
-            "UPDATE grade_scores SET source = 'manual' WHERE component_id IN \
+            "DELETE FROM grade_scores WHERE source = 'informe' AND component_id IN \
              (SELECT id FROM grade_components WHERE category_id = ?1)",
             "UPDATE grade_components SET practice_id = NULL WHERE category_id = ?1",
         ] {
@@ -452,17 +452,29 @@ async fn check_report_link(
     if taken {
         anyhow::bail!("esa práctica ya tiene un ítem de informe");
     }
-    let over: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM submissions \
-         WHERE course_id = ?1 AND practice_id = ?2 AND score > ?3)",
+    let over: Vec<(String, String, Option<i64>, f64)> = sqlx::query_as(
+        "SELECT student_name, group_name, subgroup_number, score FROM submissions \
+         WHERE course_id = ?1 AND practice_id = ?2 AND score > ?3 ORDER BY submitted_at",
     )
     .bind(&course_id)
     .bind(practice_id)
     .bind(max_points)
-    .fetch_one(conn)
+    .fetch_all(conn)
     .await?;
-    if over {
-        anyhow::bail!("hay revisiones de informe con puntos que superan el máximo del ítem");
+    if !over.is_empty() {
+        let reviews: Vec<String> = over
+            .into_iter()
+            .map(|(student, group, subgroup, score)| {
+                let subgroup = subgroup
+                    .map(|n| format!(", subgrupo {n}"))
+                    .unwrap_or_default();
+                format!("{student} ({group}{subgroup}): {score} puntos")
+            })
+            .collect();
+        anyhow::bail!(
+            "hay revisiones de informe con puntos que superan el máximo del ítem: {}",
+            reviews.join("; ")
+        );
     }
     Ok(())
 }
@@ -537,11 +549,8 @@ pub async fn update_grade_component(
     let relinked = old.practice_id != practice_id;
     if relinked {
         let sql = match (&old.practice_id, &practice_id) {
-            (_, None) => "UPDATE grade_scores SET source = 'manual' WHERE component_id = ?1",
             (Some(_), Some(_)) => "DELETE FROM grade_scores WHERE component_id = ?1",
-            (None, Some(_)) => {
-                "DELETE FROM grade_scores WHERE component_id = ?1 AND source = 'informe'"
-            }
+            _ => "DELETE FROM grade_scores WHERE component_id = ?1 AND source = 'informe'",
         };
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
     }
@@ -787,18 +796,14 @@ pub async fn sync_report_grade(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(score) = score else {
-        for sql in [
-            "UPDATE grade_scores SET source = 'manual' WHERE component_id = ?1 \
-             AND student_id = ?2 AND source = 'informe' AND comment IS NOT NULL",
+        sqlx::query(
             "DELETE FROM grade_scores WHERE component_id = ?1 AND student_id = ?2 \
              AND source = 'informe'",
-        ] {
-            sqlx::query(sql)
-                .bind(&item.component_id)
-                .bind(user_id)
-                .execute(&mut *tx)
-                .await?;
-        }
+        )
+        .bind(&item.component_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
         return Ok(());
     };
     sqlx::query(
