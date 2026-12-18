@@ -1197,6 +1197,29 @@ async fn the_course_manager_replaces_the_scale_and_the_outcomes() {
         app.gradebook(&teacher, &course_id).await["outcomes"],
         json!([])
     );
+
+    let negative_zero = |value: &Value| value["min_pct"].as_f64().unwrap().is_sign_negative();
+    let (status, saved) = app
+        .put(
+            &scale_uri,
+            &teacher,
+            json!({ "items": [{ "label": "Todo", "min_pct": -0.0, "passing": true }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!negative_zero(&saved[0]), "{saved}");
+    let (status, saved) = app
+        .put(
+            &outcomes_uri,
+            &teacher,
+            json!({ "items": [{ "label": "Todo", "min_pct": -0.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!negative_zero(&saved[0]), "{saved}");
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert!(!negative_zero(&book["scale"][0]), "{book}");
+    assert!(!negative_zero(&book["outcomes"][0]), "{book}");
 }
 
 #[tokio::test]

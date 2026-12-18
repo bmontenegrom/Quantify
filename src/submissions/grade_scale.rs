@@ -3,6 +3,8 @@ use sqlx::{FromRow, SqlitePool};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+use crate::db::clean_zero;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow)]
 pub struct ScaleStep {
     pub label: String,
@@ -44,12 +46,26 @@ pub fn default_scale() -> Vec<ScaleStep> {
     .collect()
 }
 
-fn check_labels<'a>(labels: impl Iterator<Item = &'a str>, what: &str) -> Result<(), String> {
+const MAX_LABEL_CHARS: usize = 60;
+const MAX_ITEMS: usize = 30;
+
+fn check_labels<'a>(
+    labels: impl ExactSizeIterator<Item = &'a str>,
+    what: &str,
+) -> Result<(), String> {
+    if labels.len() > MAX_ITEMS {
+        return Err(format!("La lista admite hasta {MAX_ITEMS} filas."));
+    }
     let mut seen = HashSet::new();
     for label in labels {
         let label = label.trim();
         if label.is_empty() {
             return Err(format!("Cada {what} necesita una etiqueta."));
+        }
+        if label.chars().count() > MAX_LABEL_CHARS {
+            return Err(format!(
+                "Cada etiqueta admite hasta {MAX_LABEL_CHARS} caracteres."
+            ));
         }
         if !seen.insert(label.to_lowercase()) {
             return Err(format!("La etiqueta «{label}» está repetida."));
@@ -91,6 +107,11 @@ pub fn validate_scale(steps: &[ScaleStep]) -> Result<(), String> {
     }
     if !cuts.contains(&0.0) {
         return Err("La escala necesita un corte en 0 %.".into());
+    }
+    let mut sorted: Vec<&ScaleStep> = steps.iter().collect();
+    sorted.sort_by(|a, b| b.min_pct.total_cmp(&a.min_pct));
+    if sorted.windows(2).any(|w| w[1].passing && !w[0].passing) {
+        return Err("Un corte que aprueba no puede estar por debajo de uno que no aprueba.".into());
     }
     Ok(())
 }
@@ -159,6 +180,7 @@ pub async fn replace_scale(
         .await?;
     for (position, step) in sorted.iter_mut().enumerate() {
         step.label = step.label.trim().to_string();
+        step.min_pct = clean_zero(step.min_pct);
         sqlx::query(
             "INSERT INTO grade_scale (id, course_id, label, min_pct, passing, position) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -189,6 +211,7 @@ pub async fn replace_outcomes(
         .await?;
     for (position, outcome) in saved.iter_mut().enumerate() {
         outcome.label = outcome.label.trim().to_string();
+        outcome.min_pct = clean_zero(outcome.min_pct);
         sqlx::query(
             "INSERT INTO course_outcomes (id, course_id, label, min_pct, position) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -274,6 +297,40 @@ mod tests {
             err(&[step("Bien", 50.0), step("bien ", 0.0)]),
             "La etiqueta «bien» está repetida."
         );
+        let failing_above_passing = [
+            ScaleStep {
+                label: "A".into(),
+                min_pct: 90.0,
+                passing: false,
+            },
+            step("B", 50.0),
+            step("C", 0.0),
+        ];
+        assert_eq!(
+            err(&failing_above_passing),
+            "Un corte que aprueba no puede estar por debajo de uno que no aprueba."
+        );
+        assert_eq!(
+            err(&[step("x".repeat(61).as_str(), 50.0), step("B", 0.0)]),
+            "Cada etiqueta admite hasta 60 caracteres."
+        );
+        assert!(validate_scale(&[step("á".repeat(60).as_str(), 50.0), step("B", 0.0)]).is_ok());
+        let many: Vec<ScaleStep> = (0..31).map(|i| step(&format!("N{i}"), i as f64)).collect();
+        assert_eq!(err(&many), "La lista admite hasta 30 filas.");
+        assert!(validate_scale(&many[..30]).is_ok());
+    }
+
+    #[test]
+    fn the_twelve_point_template_is_valid() {
+        let cuts = [
+            95.0, 90.0, 85.0, 80.0, 75.0, 70.0, 65.0, 60.0, 55.0, 50.0, 35.0, 20.0, 0.0,
+        ];
+        let scale: Vec<ScaleStep> = cuts
+            .iter()
+            .enumerate()
+            .map(|(i, &min_pct)| step(&(12 - i).to_string(), min_pct))
+            .collect();
+        assert!(validate_scale(&scale).is_ok());
     }
 
     #[test]
@@ -316,5 +373,14 @@ mod tests {
             err(&[outcome("Gana", 50.0), outcome("GANA", 0.0)]),
             "La etiqueta «GANA» está repetida."
         );
+        assert_eq!(
+            err(&[outcome(&"x".repeat(61), 50.0), outcome("B", 0.0)]),
+            "Cada etiqueta admite hasta 60 caracteres."
+        );
+        let many: Vec<CourseOutcome> = (0..31)
+            .map(|i| outcome(&format!("E{i}"), (30 - i) as f64))
+            .collect();
+        assert_eq!(err(&many), "La lista admite hasta 30 filas.");
+        assert!(validate_outcomes(&many[1..]).is_ok());
     }
 }
