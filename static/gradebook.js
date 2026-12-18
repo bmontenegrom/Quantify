@@ -105,14 +105,22 @@ function listRow(kind, row = {}) {
   `;
 }
 
-function listEditor(kind, rows) {
+export function courseListDrafts(forms, courseId, submitted) {
+  return new Map(
+    [...forms]
+      .filter((form) => form !== submitted && form.dataset.courseId === courseId)
+      .map((form) => [form.dataset.listForm, readListRows(form)]),
+  );
+}
+
+function listEditor(kind, rows, courseId) {
   const scale = kind === "scale";
   return `
     <h4>${scale ? "Escala" : "Estados del curso"}</h4>
     <p class="submission-meta">${scale
       ? "La nota es el corte con mayor «Desde %» que alcanza el % total del alumno."
       : "Al alumno le toca el primer estado que alcanza su % total con todos los mínimos cumplidos; si ninguno, el último. Sin estados, no se muestra estado."}</p>
-    <form class="grade-list-form" data-list-form="${kind}">
+    <form class="grade-list-form" data-list-form="${kind}" data-course-id="${escapeHtml(courseId)}">
       ${scale ? `<div class="detail-actions"><button type="button" data-template="udelar">Plantilla UdelaR</button><button type="button" data-template="0-12">Plantilla 0–12</button></div>` : ""}
       <div class="data-table-wrap">
         <table class="data-table">
@@ -330,11 +338,7 @@ function currentBook(book) {
 
 function renderSchema(book, submitted) {
   const drafts = schemaDrafts(submitted);
-  const listDrafts = new Map(
-    [...gradeSchema.querySelectorAll("form[data-dirty]")]
-      .filter((form) => form !== submitted)
-      .map((form) => [form.dataset.listForm, readListRows(form)]),
-  );
+  const listDrafts = courseListDrafts(gradeSchema.querySelectorAll("form[data-dirty]"), book.course.id, submitted);
   const course = state.academic.courses.find((item) => item.id === book.course.id);
   const schema = { course, linked: new Set(gradeItems(book).map((item) => item.practice_id).filter(Boolean)) };
   if (!course?.can_manage) {
@@ -352,8 +356,8 @@ function renderSchema(book, submitted) {
       ${categoryFields(null)}
       <div class="detail-actions"><button type="submit">Crear categoría</button></div>
     </form>
-    ${listEditor("scale", listDrafts.get("scale") ?? book.scale)}
-    ${listEditor("outcomes", listDrafts.get("outcomes") ?? book.outcomes)}
+    ${listEditor("scale", listDrafts.get("scale") ?? book.scale, book.course.id)}
+    ${listEditor("outcomes", listDrafts.get("outcomes") ?? book.outcomes, book.course.id)}
   `;
   restoreSchemaDrafts(drafts);
   gradeSchema.querySelectorAll("[data-list-form]").forEach((form) => {

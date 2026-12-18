@@ -152,3 +152,15 @@ test("readListRows y listPayload: la tabla editable se manda en el orden de las 
     { label: "Malo", min_pct: 0, passing: false },
   ]);
 });
+
+test("courseListDrafts: el borrador de la escala de un curso no pasa a otro curso", async () => {
+  const { courseListDrafts } = await import("../static/gradebook.js");
+  const row = { querySelector: (selector) => ({ '[name="label"]': { value: "A" }, '[name="min_pct"]': { value: "0" } })[selector] };
+  const form = (courseId, listForm) => ({ dataset: { courseId, listForm }, querySelectorAll: () => [row] });
+  const scaleA = form("a", "scale");
+  const outcomesA = form("a", "outcomes");
+  assert.equal(courseListDrafts([scaleA, outcomesA], "b", null).size, 0);
+  const same = courseListDrafts([scaleA, outcomesA], "a", outcomesA);
+  assert.deepEqual([...same.keys()], ["scale"]);
+  assert.deepEqual(same.get("scale"), [{ label: "A", min_pct: "0", passing: false }]);
+});
