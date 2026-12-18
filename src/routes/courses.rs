@@ -198,6 +198,37 @@ pub(super) async fn grades(
     Ok(Json(db::gradebook_for_user(&state.pool, &user).await?))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct ListBody<T> {
+    items: Vec<T>,
+}
+
+pub(super) async fn replace_grade_scale(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Json(body): Json<ListBody<db::ScaleStep>>,
+) -> Result<Json<Vec<db::ScaleStep>>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    db::validate_scale(&body.items).map_err(AppError::bad_request)?;
+    Ok(Json(
+        db::replace_scale(&state.pool, &course_id, &body.items).await?,
+    ))
+}
+
+pub(super) async fn replace_course_outcomes(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Json(body): Json<ListBody<db::CourseOutcome>>,
+) -> Result<Json<Vec<db::CourseOutcome>>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    db::validate_outcomes(&body.items).map_err(AppError::bad_request)?;
+    Ok(Json(
+        db::replace_outcomes(&state.pool, &course_id, &body.items).await?,
+    ))
+}
+
 fn check_grade_category(fields: &db::GradeCategoryFields) -> Result<(), AppError> {
     if fields.name.trim().is_empty() || !db::GRADE_KINDS.contains(&fields.kind.as_str()) {
         return Err(AppError::bad_request(

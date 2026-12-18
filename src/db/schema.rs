@@ -329,6 +329,36 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS grade_scale (
+            id TEXT PRIMARY KEY,
+            course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+            label TEXT NOT NULL,
+            min_pct REAL NOT NULL CHECK(min_pct >= 0 AND min_pct <= 100),
+            passing INTEGER NOT NULL DEFAULT 0,
+            position INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(course_id, min_pct)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS course_outcomes (
+            id TEXT PRIMARY KEY,
+            course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+            label TEXT NOT NULL,
+            min_pct REAL NOT NULL CHECK(min_pct >= 0 AND min_pct <= 100),
+            position INTEGER NOT NULL DEFAULT 0
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     sqlx::query(sqlx::AssertSqlSafe(grade_components_sql(
         "grade_components",
     )))

@@ -15,7 +15,9 @@ macro_rules! submission_course_join {
     };
 }
 
+mod grade_scale;
 mod gradebook;
+pub use grade_scale::*;
 pub use gradebook::*;
 
 #[derive(Debug, Serialize)]

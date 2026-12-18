@@ -77,6 +77,8 @@ pub struct CourseGradebook {
     pub course: Course,
     pub categories: Vec<GradeCategory>,
     pub students: Vec<StudentGradeSummary>,
+    pub scale: Vec<super::ScaleStep>,
+    pub outcomes: Vec<super::CourseOutcome>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -925,10 +927,14 @@ pub async fn gradebook_for_user(
             summaries.push(student_grade_summary(pool, student, &categories).await?);
         }
 
+        let scale = super::course_scale(pool, &course.id).await?;
+        let outcomes = super::course_outcomes(pool, &course.id).await?;
         gradebooks.push(CourseGradebook {
             course,
             categories,
             students: summaries,
+            scale,
+            outcomes,
         });
     }
 

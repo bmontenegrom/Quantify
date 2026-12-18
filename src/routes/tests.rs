@@ -1073,6 +1073,133 @@ async fn only_the_course_manager_edits_the_grade_scheme() {
 }
 
 #[tokio::test]
+async fn the_course_manager_replaces_the_scale_and_the_outcomes() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/staff"),
+            &teacher,
+            json!({ "user_id": helper_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let student = app.login(STUDENT).await;
+    let scale_uri = format!("/grades/courses/{course_id}/scale");
+    let outcomes_uri = format!("/grades/courses/{course_id}/outcomes");
+
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(
+        book["scale"],
+        json!([
+            { "label": "Excelente", "min_pct": 90.0, "passing": true },
+            { "label": "Muy bueno", "min_pct": 75.0, "passing": true },
+            { "label": "Bueno", "min_pct": 60.0, "passing": true },
+            { "label": "Aceptable", "min_pct": 50.0, "passing": true },
+            { "label": "Insuficiente", "min_pct": 30.0, "passing": false },
+            { "label": "Muy insuficiente", "min_pct": 0.0, "passing": false },
+        ])
+    );
+    assert_eq!(book["outcomes"], json!([]));
+
+    let scale = json!({ "items": [
+        { "label": "Reprueba", "min_pct": 0.0, "passing": false },
+        { "label": " Aprueba ", "min_pct": 60.0, "passing": true },
+    ] });
+    let outcomes = json!({ "items": [
+        { "label": "Exonera", "min_pct": 85.0 },
+        { "label": "Reprueba", "min_pct": 0.0 },
+    ] });
+    for session in [&helper, &student] {
+        let (status, _) = app.put(&scale_uri, session, scale.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = app.put(&outcomes_uri, session, outcomes.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    let (status, saved) = app.put(&scale_uri, &teacher, scale).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let expected_scale = json!([
+        { "label": "Aprueba", "min_pct": 60.0, "passing": true },
+        { "label": "Reprueba", "min_pct": 0.0, "passing": false },
+    ]);
+    assert_eq!(saved, expected_scale);
+    let (status, saved) = app.put(&outcomes_uri, &teacher, outcomes).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let expected_outcomes = json!([
+        { "label": "Exonera", "min_pct": 85.0 },
+        { "label": "Reprueba", "min_pct": 0.0 },
+    ]);
+    assert_eq!(saved, expected_outcomes);
+
+    for items in [
+        json!([]),
+        json!([{ "label": "A", "min_pct": 50.0, "passing": true }]),
+        json!([
+            { "label": "A", "min_pct": 0.0, "passing": true },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "A", "min_pct": 120.0, "passing": true },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "", "min_pct": 50.0, "passing": true },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "A", "min_pct": 50.0, "passing": true },
+            { "label": "a", "min_pct": 0.0, "passing": false },
+        ]),
+    ] {
+        let (status, answer) = app
+            .put(&scale_uri, &teacher, json!({ "items": items }))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{items} {answer}");
+    }
+    for items in [
+        json!([{ "label": "A", "min_pct": 0.0 }, { "label": "B", "min_pct": 50.0 }]),
+        json!([{ "label": "A", "min_pct": 50.0 }, { "label": "B", "min_pct": 50.0 }, { "label": "C", "min_pct": 0.0 }]),
+        json!([{ "label": "A", "min_pct": 50.0 }, { "label": "B", "min_pct": 10.0 }]),
+    ] {
+        let (status, answer) = app
+            .put(&outcomes_uri, &teacher, json!({ "items": items }))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{items} {answer}");
+    }
+    let (_, answer) = app
+        .put(
+            &outcomes_uri,
+            &teacher,
+            json!({ "items": [{ "label": "A", "min_pct": 50.0 }] }),
+        )
+        .await;
+    assert_eq!(
+        answer["error"], "El último estado tiene que empezar en 0 %.",
+        "{answer}"
+    );
+
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["scale"], expected_scale);
+    assert_eq!(book["outcomes"], expected_outcomes);
+
+    let (status, saved) = app
+        .put(&outcomes_uri, &teacher, json!({ "items": [] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        app.gradebook(&teacher, &course_id).await["outcomes"],
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn the_grade_scheme_validates_and_cascades() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
