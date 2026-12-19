@@ -160,22 +160,45 @@ pub async fn course_practice_dates(
     dates_in(conn, None, Some(course_id)).await
 }
 
+type OverrideRow = (
+    String,
+    Option<NaiveDate>,
+    Option<i64>,
+    Option<NaiveDate>,
+    NaiveDate,
+);
+
 pub(crate) async fn ensure_dues_after_sessions(
     conn: &mut SqliteConnection,
-    course_id: &str,
+    group_id: Option<&str>,
+    course_practice: Option<(&str, &str)>,
 ) -> anyhow::Result<()> {
-    let broken = course_practice_dates(conn, course_id)
-        .await?
-        .into_iter()
-        .find(|row| match (row.dates.session_date, row.dates.due_date) {
-            (Some(session), Some(due)) => due < session,
-            _ => false,
-        });
-    if let Some(row) = broken {
+    let (course_id, practice_id) = course_practice.unzip();
+    let rows: Vec<OverrideRow> = sqlx::query_as(
+        "SELECT g.name, cp.week_start, g.weekday, d.session_date, d.due_date \
+             FROM group_practice_dates d \
+             JOIN lab_groups g ON g.id = d.group_id \
+             JOIN course_practices cp ON cp.course_id = g.course_id \
+                  AND cp.practice_id = d.practice_id \
+             WHERE d.due_date IS NOT NULL \
+               AND (?1 IS NULL OR d.group_id = ?1) \
+               AND (?2 IS NULL OR g.course_id = ?2) \
+               AND (?3 IS NULL OR d.practice_id = ?3) \
+             ORDER BY g.name",
+    )
+    .bind(group_id)
+    .bind(course_id)
+    .bind(practice_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let broken = rows.into_iter().find(|(_, week, weekday, session, due)| {
+        let weekday = weekday.and_then(|d| u32::try_from(d).ok());
+        effective_dates(*week, weekday, *session, Some(*due)).0 > Some(*due)
+    });
+    if let Some((group_name, ..)) = broken {
         anyhow::bail!(
-            "Con este cambio, la fecha de entrega del grupo {} quedaría antes de su clase. \
-             Ajustá primero las fechas de ese grupo.",
-            row.group_name
+            "Con este cambio, la fecha de entrega del grupo {group_name} quedaría antes de su clase. \
+             Ajustá primero las fechas de ese grupo."
         );
     }
     Ok(())
@@ -275,7 +298,7 @@ pub async fn set_practice_week(
     .bind(week.map(monday_of))
     .execute(&mut *tx)
     .await?;
-    ensure_dues_after_sessions(&mut tx, course_id).await?;
+    ensure_dues_after_sessions(&mut tx, None, Some((course_id, practice_id))).await?;
     tx.commit().await?;
     Ok(result.rows_affected() > 0)
 }

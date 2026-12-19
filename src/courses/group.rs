@@ -208,7 +208,7 @@ pub async fn update_group(
     if result.rows_affected() == 0 {
         return Ok(None);
     }
-    super::ensure_dues_after_sessions(&mut tx, &course_id).await?;
+    super::ensure_dues_after_sessions(&mut tx, Some(group_id), None).await?;
     let blocking: Vec<(i64,)> = sqlx::query_as(
         "SELECT DISTINCT subgroup_number FROM submissions \
          WHERE group_id = ?1 AND subgroup_number > ?2 AND subgroup_number <= ?3 \
