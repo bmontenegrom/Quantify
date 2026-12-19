@@ -186,3 +186,15 @@ test("totalText trunca el % a dos decimales, igual que los mínimos", async () =
   assert.equal(totalText(0, 0, null), "0 / 0");
   assert.equal(gradePct(49.9996), "49,99 %");
 });
+
+test("templateReplacesRows: la plantilla pide confirmar solo si pisa filas distintas", async () => {
+  const { templateReplacesRows, templateScale } = await import("../static/gradebook.js");
+  const udelar = templateScale("udelar");
+  const asRows = (scale) => scale.map((s) => ({ label: s.label, min_pct: String(s.min_pct), passing: s.passing }));
+  assert.equal(templateReplacesRows([], udelar), false);
+  assert.equal(templateReplacesRows(asRows(udelar), udelar), false);
+  assert.equal(templateReplacesRows(asRows(udelar), templateScale("0-12")), true);
+  const custom = asRows(udelar);
+  custom[0].label = "Sobresaliente";
+  assert.equal(templateReplacesRows(custom, udelar), true);
+});

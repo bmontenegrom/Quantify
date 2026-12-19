@@ -90,6 +90,10 @@ export function listPayload(kind, rows) {
   }));
 }
 
+export function templateReplacesRows(rows, template) {
+  return rows.length > 0 && JSON.stringify(listPayload("scale", rows)) !== JSON.stringify(template);
+}
+
 export function readListRows(form) {
   return [...form.querySelectorAll("tr[data-row]")].map((row) => ({
     label: row.querySelector('[name="label"]').value,
@@ -157,8 +161,11 @@ function wireListForm(book, form) {
     const button = event.target.closest("button[type=button]");
     if (!button) return;
     const row = button.closest("tr");
-    if (button.dataset.template) fill(templateScale(button.dataset.template));
-    else if (button.hasAttribute("data-row-add")) tbody.insertAdjacentHTML("beforeend", listRow(kind));
+    if (button.dataset.template) {
+      const template = templateScale(button.dataset.template);
+      if (templateReplacesRows(readListRows(form), template) && !window.confirm("Se reemplazan las filas de la escala por la plantilla. ¿Seguir?")) return;
+      fill(template);
+    } else if (button.hasAttribute("data-row-add")) tbody.insertAdjacentHTML("beforeend", listRow(kind));
     else if (button.hasAttribute("data-row-remove")) row.remove();
     else if (button.hasAttribute("data-row-up")) row.previousElementSibling?.before(row);
     else if (button.hasAttribute("data-row-down")) row.nextElementSibling?.after(row);

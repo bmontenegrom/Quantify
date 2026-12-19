@@ -841,7 +841,8 @@ export function closeCourseWorkspace() {
 
 async function saveCourseEdit(event) {
   event.preventDefault();
-  const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const form = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(form).entries());
   try {
     state.courseActionStatus = "";
     await postJson(`/api/academic/courses/${payload.id}`, {
@@ -851,13 +852,13 @@ async function saveCourseEdit(event) {
         payload.submission_edit_hours === "" ? null : Number(payload.submission_edit_hours),
       u_sig_figs: payload.u_sig_figs,
       notation: payload.notation,
-      results_published: changedCheckbox(event.currentTarget.elements.results_published),
+      results_published: changedCheckbox(form.elements.results_published),
     });
     state.courseActionStatus = "Cambios guardados";
     await refreshAcademic("Curso actualizado");
   } catch (error) {
     state.courseActionStatus = error.message;
-    renderCoursesPage();
+    form.querySelector(".detail-actions .submission-meta").textContent = error.message;
   }
 }
 

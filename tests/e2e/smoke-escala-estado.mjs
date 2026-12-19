@@ -92,6 +92,14 @@ await withE2E({ port: process.env.E2E_PORT ?? "8227", dbName: "quantify-escala-e
   await page.click('.tab[data-view="courses"]:visible');
   await page.click(`[data-course-open][data-course-id="${COURSE}"]`);
   await page.check('#course-profile-form input[name="results_published"]');
+  const nameField = page.locator('#course-profile-form input[name="name"]');
+  const courseName = await nameField.inputValue();
+  await nameField.fill("   ");
+  await page.click('#course-profile-form button[type="submit"]');
+  await page.waitForFunction(() => document.querySelector("#course-profile-form .submission-meta")?.textContent === "nombre es requerido");
+  assert(await page.locator('#course-profile-form input[name="results_published"]').isChecked(), "un error al guardar no debía desmarcar la casilla");
+  assert((await nameField.inputValue()) === "   ", "un error al guardar no debía borrar lo escrito");
+  await nameField.fill(courseName);
   await page.click('#course-profile-form button[type="submit"]');
   await page.waitForFunction(() => document.querySelector("#course-profile-form .submission-meta")?.textContent === "Cambios guardados");
   assert(await page.locator('#course-profile-form input[name="results_published"]').isChecked(), "la casilla debía quedar marcada");
