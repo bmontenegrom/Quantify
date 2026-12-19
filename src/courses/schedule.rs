@@ -63,12 +63,19 @@ pub fn late_submission_message(due: NaiveDate) -> String {
 /// assert!(parse_iso_date("2026-3-9").is_err());
 /// assert!(parse_iso_date("2026-02-30").is_err());
 /// assert!(parse_iso_date("09/03/2026").is_err());
+/// assert!(parse_iso_date("0002-03-09").is_err());
+/// assert!(parse_iso_date("2101-03-09").is_err());
+/// assert!(parse_iso_date("2000-01-01").is_ok());
 /// ```
 pub fn parse_iso_date(text: &str) -> Result<NaiveDate, &'static str> {
-    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+    let date = NaiveDate::parse_from_str(text, "%Y-%m-%d")
         .ok()
         .filter(|date| date.format("%Y-%m-%d").to_string() == text)
-        .ok_or("La fecha no es válida: usá el formato AAAA-MM-DD, por ejemplo 2026-03-09.")
+        .ok_or("La fecha no es válida: usá el formato AAAA-MM-DD, por ejemplo 2026-03-09.")?;
+    if !(2000..=2100).contains(&date.year()) {
+        return Err("La fecha no es válida: el año tiene que estar entre 2000 y 2100.");
+    }
+    Ok(date)
 }
 
 #[derive(Debug, FromRow)]

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { applyDueLock, dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
+import { applyDueLock, dateToSave, dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
 
 test("todayUy usa UTC−3", () => {
   assert.equal(todayUy(Date.UTC(2026, 2, 11, 2, 59, 59)), "2026-03-10");
@@ -30,4 +30,11 @@ test("applyDueLock solo libera lo que bloqueó el plazo", () => {
   assert.deepEqual([button.disabled, button.textContent], [false, "Entregar"]);
   applyDueLock(button, false, "Entregar");
   assert.equal(button.disabled, false);
+});
+
+test("dateToSave ignora años a medio escribir y vacío limpia", () => {
+  assert.equal(dateToSave("0002-03-10"), undefined);
+  assert.equal(dateToSave("0202-03-10"), undefined);
+  assert.equal(dateToSave("2026-03-10"), "2026-03-10");
+  assert.equal(dateToSave(""), null);
 });

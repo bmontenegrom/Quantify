@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate } from "./lib.js";
+import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, dateToSave } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -309,7 +309,10 @@ export function renderCoursesPage() {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
   });
   courseWorkspace.querySelectorAll("[data-practice-week]").forEach((input) => {
-    input.addEventListener("change", () => setPracticeWeek(course, input.dataset.practiceId, input.value || null));
+    input.addEventListener("change", () => {
+      const date = dateToSave(input.value);
+      if (date !== undefined) setPracticeWeek(course, input.dataset.practiceId, date);
+    });
   });
   courseWorkspace.querySelectorAll("[data-clear-week]").forEach((button) => {
     button.addEventListener("click", () => setPracticeWeek(course, button.dataset.practiceId, null));

@@ -280,6 +280,11 @@ export function dueLabel(due, today = todayUy()) {
   return today > due ? "Plazo vencido" : `Entrega hasta: ${longDate(due)}`;
 }
 
+export function dateToSave(value) {
+  if (!value) return null;
+  return Number(value.slice(0, 4)) >= 2000 ? value : undefined;
+}
+
 export function applyDueLock(button, late, idleText) {
   if (late) {
     button.disabled = true;

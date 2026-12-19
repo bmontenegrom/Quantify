@@ -10226,6 +10226,21 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
             "{error}"
         );
     }
+    for (uri, body) in [
+        (&set_uri, json!({ "due_date": "0002-03-10" })),
+        (&set_uri, json!({ "session_date": "2101-03-10" })),
+        (&week_uri, json!({ "week": "0202-03-02" })),
+    ] {
+        let (status, error) = app.post(uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains("entre 2000 y 2100"),
+            "{error}"
+        );
+    }
     let (status, _) = app
         .post(
             &format!("/academic/groups/{group_id}/practices/p9-inexistente/dates"),
