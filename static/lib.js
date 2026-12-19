@@ -973,8 +973,6 @@ function queryMatcher(query, fields) {
   };
 }
 
-// Integrantes con alguna palabra de la búsqueda, salvo las que solo explican los campos propios del grupo
-// (la tabla acepta palabras repartidas entre integrantes).
 export function matchingMembers(members, ownFields, query, name) {
   const own = fold(ownFields.join(" "));
   const names = members.map((m) => fold(name(m)));
@@ -1168,17 +1166,6 @@ export function mountTable(box, tables, key, items, options) {
   t.draw(false);
 }
 
-/**
- * Plegables con estado en memoria (`state.folds`), por pantalla y entidad.
- * - `foldHtml(folds, key, { summary, body, open, force, className, attrs })`: `<details data-fold="key">`.
- *   Abierto si `force`, si no `folds[key]` (lo que eligió el usuario) y, si no eligió, `open` (el default de la pantalla).
- *   `force` abre en este dibujo sin tocar lo recordado (p. ej. una búsqueda activa): lo que el usuario haga con ese plegable
- *   mientras está forzado no se recuerda.
- * - `wireFolds(root, folds)`: recuerda en `folds` cada apertura/cierre que no hizo la app (clic, teclado, buscar en la página,
- *   tecnologías de asistencia), escuchando `toggle`; los `toggle` del dibujo inicial y de `details.open = …` en el código se ignoran
- *   (idempotente).
- * - `revealFold(el, folds)`: abre el plegable `el` (si lo es) y los que lo contienen, y lo recuerda (salvo los forzados).
- */
 export function foldOpen(folds, key, { open = false, force = false } = {}) {
   return force || (folds[key] ?? open);
 }
@@ -1193,7 +1180,6 @@ const wiredFolds = new WeakSet();
 const APP_OPEN = Symbol("foldAppOpen");
 let appOpensMarked = false;
 
-// ponytail: marca los cambios de `open` hechos por código envolviendo el setter, así ningún llamador tiene que avisar.
 function markAppOpens() {
   if (appOpensMarked) return;
   appOpensMarked = true;
