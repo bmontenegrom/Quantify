@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml, dueLabel, applyDueLock,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock, lateDraftMessage,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -1016,6 +1016,7 @@ export async function submitFormSubmission() {
     latestResult.classList.remove("hidden");
     await loadSubmissions();
   } catch (error) {
+    if (!editingId) error.message = lateDraftMessage(error.message);
     submitStatus.textContent = error.message;
     showError(error);
   } finally {

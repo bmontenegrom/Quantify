@@ -10042,6 +10042,28 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         )
     );
     let late_message = error["error"].clone();
+    let toggle_practice = |enabled: bool| {
+        let pool = app.pool.clone();
+        let course_id = course_id.clone();
+        async move {
+            sqlx::query(
+                "UPDATE course_practices SET enabled = ?2 \
+                 WHERE course_id = ?1 AND practice_id = 'p1-partes'",
+            )
+            .bind(course_id)
+            .bind(enabled)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    toggle_practice(false).await;
+    let (status, error) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    toggle_practice(true).await;
     let (_, late_detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
     assert_eq!(late_detail["can_edit"], false, "{late_detail}");
     assert_eq!(late_detail["can_attach"], false, "{late_detail}");
@@ -10056,6 +10078,16 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
     assert_eq!(status, StatusCode::OK, "{invited}");
     assert_eq!(invited["can_accept"], false, "{invited}");
     assert_eq!(invited["late"], late_message, "{invited}");
+    let (status, pending) = app.get("/submissions/invitations", Some(&partner)).await;
+    assert_eq!(status, StatusCode::OK, "{pending}");
+    let pending = pending
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|inv| inv["submission_id"] == id.as_str())
+        .unwrap_or_else(|| panic!("{pending}"))
+        .clone();
+    assert_eq!(pending["late"], late_message, "{pending}");
     let (status, error) = app
         .post(
             &format!("/academic/groups/{group_id}/practice-subgroup"),

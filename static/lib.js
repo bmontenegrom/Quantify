@@ -285,6 +285,18 @@ export function dateToSave(value) {
   return Number(value.slice(0, 4)) >= 2000 ? value : undefined;
 }
 
+export function invitationActionsHtml(inv) {
+  const id = escapeHtml(inv.submission_id);
+  const accept = inv.late
+    ? `<span class="submission-meta">${escapeHtml(inv.late)}</span>`
+    : `<button type="button" class="accept-invitation-btn" data-id="${id}">Aceptar</button>`;
+  return `
+      <div class="invitation-actions">
+        ${accept}
+        <button type="button" class="decline-invitation-btn btn-secondary" data-id="${id}">Declinar</button>
+      </div>`;
+}
+
 export function onDateCommit(input, save) {
   const commit = () => {
     if (input.value === input.defaultValue) return;
@@ -301,15 +313,28 @@ export function onDateCommit(input, save) {
   });
 }
 
+export function lateDraftMessage(message) {
+  const late = message.startsWith("El plazo de entrega de esta práctica venció");
+  return late && !message.includes("borrador") ? `${message} Lo que cargaste queda guardado como borrador.` : message;
+}
+
 export function applyDueLock(button, late, idleText) {
+  const { dataset } = button;
   if (late) {
+    if (!("dueLocked" in dataset)) {
+      dataset.dueLocked = String(button.disabled);
+      dataset.dueText = button.textContent;
+    } else if (!button.disabled) {
+      dataset.dueLocked = "false";
+    }
     button.disabled = true;
     button.textContent = "Plazo vencido";
-    button.dataset.dueLocked = "";
-  } else if ("dueLocked" in button.dataset) {
-    delete button.dataset.dueLocked;
-    button.disabled = false;
-    button.textContent = idleText;
+  } else if ("dueLocked" in dataset) {
+    const keep = button.disabled && dataset.dueLocked === "true";
+    button.disabled = keep;
+    button.textContent = keep ? dataset.dueText : idleText;
+    delete dataset.dueLocked;
+    delete dataset.dueText;
   }
 }
 

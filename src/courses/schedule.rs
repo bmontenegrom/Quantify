@@ -227,16 +227,33 @@ pub(crate) async fn ensure_dues_after_sessions(
     Ok(())
 }
 
+type ScheduleRow = (
+    Option<NaiveDate>,
+    Option<i64>,
+    Option<NaiveDate>,
+    Option<NaiveDate>,
+);
+
 pub async fn due_in(
     conn: &mut SqliteConnection,
     group_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<Option<NaiveDate>> {
-    Ok(group_practice_dates(conn, group_id)
-        .await?
-        .into_iter()
-        .find(|dates| dates.practice_id == practice_id)
-        .and_then(|dates| dates.due_date))
+    let row: Option<ScheduleRow> = sqlx::query_as(
+        "SELECT cp.week_start, g.weekday, d.session_date, d.due_date \
+             FROM lab_groups g \
+             LEFT JOIN course_practices cp ON cp.course_id = g.course_id AND cp.practice_id = ?2 \
+             LEFT JOIN group_practice_dates d ON d.group_id = g.id AND d.practice_id = ?2 \
+             WHERE g.id = ?1",
+    )
+    .bind(group_id)
+    .bind(practice_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.and_then(|(week, weekday, session, due)| {
+        let weekday = weekday.and_then(|d| u32::try_from(d).ok());
+        effective_dates(week, weekday, session, due).1
+    }))
 }
 
 pub async fn late_in(

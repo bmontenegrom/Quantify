@@ -40,6 +40,7 @@ pub struct PendingInvitation {
     pub owner_name: String,
     pub invited_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
+    pub late: Option<String>,
 }
 
 #[derive(Debug)]
@@ -579,6 +580,8 @@ pub async fn pending_invitations_for(
         owner_name: String,
         invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
+        group_id: Option<String>,
+        practice_id: String,
     }
     let rows = sqlx::query_as::<_, Row>(concat!(
         r#"
@@ -591,7 +594,9 @@ pub async fn pending_invitations_for(
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             owner_u.display_name AS owner_name,
             rm.invited_at,
-            COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
+            COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
+            s.group_id,
+            s.practice_id
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         JOIN practices p ON p.id = s.practice_id
@@ -609,27 +614,35 @@ pub async fn pending_invitations_for(
     .await?;
 
     let now = Utc::now();
-    Ok(rows
-        .into_iter()
-        .filter_map(|r| {
-            let expires_at = r.invited_at
-                + chrono::Duration::milliseconds((r.acceptance_window_hours * 3_600_000.0) as i64);
-            if now >= expires_at {
-                return None;
+    let mut conn = pool.acquire().await?;
+    let mut invitations = Vec::with_capacity(rows.len());
+    for r in rows {
+        let expires_at = r.invited_at
+            + chrono::Duration::milliseconds((r.acceptance_window_hours * 3_600_000.0) as i64);
+        if now >= expires_at {
+            continue;
+        }
+        let late = match r.group_id.as_deref() {
+            Some(group_id) => {
+                crate::courses::late_in(&mut conn, Some(user_id), group_id, &r.practice_id, now)
+                    .await?
             }
-            Some(PendingInvitation {
-                submission_id: r.submission_id,
-                practice_name: r.practice_name,
-                course: r.course,
-                group_name: r.group_name,
-                subgroup_number: r.subgroup_number,
-                subgroup_name: r.subgroup_name,
-                owner_name: r.owner_name,
-                invited_at: r.invited_at,
-                expires_at,
-            })
-        })
-        .collect())
+            None => None,
+        };
+        invitations.push(PendingInvitation {
+            submission_id: r.submission_id,
+            practice_name: r.practice_name,
+            course: r.course,
+            group_name: r.group_name,
+            subgroup_number: r.subgroup_number,
+            subgroup_name: r.subgroup_name,
+            owner_name: r.owner_name,
+            invited_at: r.invited_at,
+            expires_at,
+            late: late.map(crate::courses::late_submission_message),
+        });
+    }
+    Ok(invitations)
 }
 
 pub async fn accept_report_invitation(
@@ -2549,6 +2562,7 @@ mod tests {
         .unwrap();
         let pending = pending_invitations_for(&pool, &invitee.id).await.unwrap();
         assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].late, None);
         sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
             .bind(COURSE)
             .execute(&pool)
