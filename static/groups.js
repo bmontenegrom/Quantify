@@ -8,7 +8,7 @@ import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.j
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
-const groupOwnFields = (g) => [g.name, g.courseName, g.courseActive ? "" : "Archivado", g.courseTerm, g.members.length, g.subgroup_count ?? 4, renderGroupType(g.group_type), renderGroupSchedule(g)];
+const groupOwnFields = (g) => [g.name, g.courseName, g.courseActive ? "" : "Archivado", g.courseTerm, g.members.length, g.subgroup_count ?? 4, renderGroupType(g.group_type), renderGroupSchedule(g), g.start_time ?? "", g.end_time ?? ""];
 
 export function groupMembersHtml(group, screen, query = "") {
   const n = group.members.length;
@@ -400,5 +400,7 @@ async function saveGroupEdit(event) {
   } catch (error) {
     state.groupActionStatus = error.message;
     renderGroupsPage();
+    const form = groupWorkspace?.querySelector("#group-profile-form");
+    for (const [name, value] of Object.entries(payload)) if (form?.elements[name]) form.elements[name].value = value;
   }
 }

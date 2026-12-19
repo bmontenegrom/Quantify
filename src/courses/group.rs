@@ -36,11 +36,8 @@ pub struct CreateGroup {
     pub name: String,
     pub subgroup_count: Option<i64>,
     pub group_type: Option<String>,
-    #[serde(default)]
     pub weekday: Option<i64>,
-    #[serde(default)]
     pub start_time: Option<String>,
-    #[serde(default)]
     pub end_time: Option<String>,
 }
 
@@ -49,11 +46,8 @@ pub struct UpdateGroup {
     pub name: String,
     pub subgroup_count: i64,
     pub group_type: String,
-    #[serde(default)]
     pub weekday: Option<i64>,
-    #[serde(default)]
     pub start_time: Option<String>,
-    #[serde(default)]
     pub end_time: Option<String>,
 }
 
@@ -65,7 +59,8 @@ pub struct UpdateGroup {
 /// assert!(validate_group_schedule(None, Some("11:00"), Some("08:00")).is_err());
 /// assert!(validate_group_schedule(None, Some("25:00"), None).is_err());
 /// assert!(validate_group_schedule(None, Some("8:0"), None).is_err());
-/// assert!(validate_group_schedule(None, None, Some("08: 00")).is_err());
+/// assert!(validate_group_schedule(None, Some("08:00"), Some("08: 00")).is_err());
+/// assert!(validate_group_schedule(None, None, Some("11:00")).is_err());
 /// ```
 pub fn validate_group_schedule(
     weekday: Option<i64>,
@@ -74,6 +69,9 @@ pub fn validate_group_schedule(
 ) -> Result<(), &'static str> {
     if weekday.is_some_and(|day| !(1..=7).contains(&day)) {
         return Err("El día del grupo tiene que ser de lunes a domingo.");
+    }
+    if end_time.is_some() && start_time.is_none() {
+        return Err("Para indicar la hora de fin, indicá también la de inicio.");
     }
     let parse = |value: Option<&str>| {
         value
