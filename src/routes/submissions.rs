@@ -232,7 +232,14 @@ pub(super) async fn edit_form_submission(
     db::ensure_editable(&mut *state.pool.acquire().await?, &id, "modificar")
         .await
         .map_err(submission_write_error)?;
-    if let Some(due) = db::late_submission_due(&state.pool, &user, &id, chrono::Utc::now()).await? {
+    if let Some(due) = db::submission_late_in(
+        &mut *state.pool.acquire().await?,
+        Some(&user.id),
+        &id,
+        chrono::Utc::now(),
+    )
+    .await?
+    {
         return Err(AppError::bad_request(db::late_submission_message(due)));
     }
 

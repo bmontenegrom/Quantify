@@ -208,6 +208,7 @@ pub async fn update_group(
     if result.rows_affected() == 0 {
         return Ok(None);
     }
+    super::ensure_dues_after_sessions(&mut tx, &course_id).await?;
     let blocking: Vec<(i64,)> = sqlx::query_as(
         "SELECT DISTINCT subgroup_number FROM submissions \
          WHERE group_id = ?1 AND subgroup_number > ?2 AND subgroup_number <= ?3 \
@@ -613,6 +614,7 @@ pub async fn groups_for_course(
             .or_default()
             .insert(number, name);
     }
+    let course_dates = super::course_practice_dates(&mut *pool.acquire().await?, course_id).await?;
 
     let mut summaries = Vec::with_capacity(groups.len());
     for group in groups {
@@ -640,10 +642,10 @@ pub async fn groups_for_course(
             .collect();
         let members = rows.into_iter().map(|row| row.user).collect();
         let subgroup_names = names_by_group.remove(&group.id).unwrap_or_default();
-        let due_dates = super::group_practice_dates(pool, &group.id)
-            .await?
-            .into_iter()
-            .filter_map(|dates| Some((dates.practice_id, dates.due_date?)))
+        let due_dates = course_dates
+            .iter()
+            .filter(|row| row.group_id == group.id)
+            .filter_map(|row| Some((row.dates.practice_id.clone(), row.dates.due_date?)))
             .collect();
 
         summaries.push(GroupSummary {

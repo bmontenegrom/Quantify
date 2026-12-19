@@ -1149,6 +1149,6 @@ pub(super) async fn group_practice_dates(
     let course_id = group_course(&state, &headers, &group_id).await?;
     require_course_staff(&state, &headers, &course_id).await?;
     Ok(Json(
-        db::group_practice_dates(&state.pool, &group_id).await?,
+        db::group_practice_dates(&mut *state.pool.acquire().await?, &group_id).await?,
     ))
 }

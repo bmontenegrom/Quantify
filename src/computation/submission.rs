@@ -262,14 +262,20 @@ async fn write_submission(
              Lo que cargaste queda guardado como borrador."
         );
     }
-    db::ensure_on_time_in(
+    if let Some(due) = db::late_in(
         &mut tx,
         Some(row.user_id),
         row.group_id,
         row.practice_id,
         Utc::now(),
     )
-    .await?;
+    .await?
+    {
+        anyhow::bail!(
+            "{} Lo que cargaste queda guardado como borrador.",
+            db::late_submission_message(due)
+        );
+    }
     check_subgroup(&mut tx, row).await?;
     insert_submission(&mut tx, row, prepared).await?;
     insert_owner(&mut tx, row.id, row.user_id, row.now).await?;

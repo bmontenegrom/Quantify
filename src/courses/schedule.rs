@@ -2,7 +2,7 @@ use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
-use crate::users::{AuthUser, Role};
+use crate::users::Role;
 
 /// ```
 /// use chrono::NaiveDate;
@@ -73,6 +73,8 @@ pub fn parse_iso_date(text: &str) -> Result<NaiveDate, &'static str> {
 
 #[derive(Debug, FromRow)]
 struct DatesRow {
+    group_id: String,
+    group_name: String,
     practice_id: String,
     title: String,
     week_start: Option<NaiveDate>,
@@ -91,30 +93,31 @@ pub struct PracticeDates {
     pub due_overridden: bool,
 }
 
-pub async fn group_practice_dates(
-    pool: &SqlitePool,
-    group_id: &str,
-) -> anyhow::Result<Vec<PracticeDates>> {
-    practice_dates_in(&mut *pool.acquire().await?, group_id).await
+pub struct GroupPracticeDates {
+    pub group_id: String,
+    pub group_name: String,
+    pub dates: PracticeDates,
 }
 
-async fn practice_dates_in(
+async fn dates_in(
     conn: &mut SqliteConnection,
-    group_id: &str,
-) -> anyhow::Result<Vec<PracticeDates>> {
+    group_id: Option<&str>,
+    course_id: Option<&str>,
+) -> anyhow::Result<Vec<GroupPracticeDates>> {
     let rows = sqlx::query_as::<_, DatesRow>(
         r#"
-        SELECT p.id AS practice_id, p.name AS title, cp.week_start, g.weekday,
-               d.session_date, d.due_date
+        SELECT g.id AS group_id, g.name AS group_name, p.id AS practice_id, p.name AS title,
+               cp.week_start, g.weekday, d.session_date, d.due_date
         FROM lab_groups g
         JOIN course_practices cp ON cp.course_id = g.course_id AND cp.enabled = TRUE
         JOIN practices p ON p.id = cp.practice_id AND p.status <> 'borrador'
         LEFT JOIN group_practice_dates d ON d.group_id = g.id AND d.practice_id = p.id
-        WHERE g.id = ?1
-        ORDER BY p.name
+        WHERE (?1 IS NULL OR g.id = ?1) AND (?2 IS NULL OR g.course_id = ?2)
+        ORDER BY g.name, p.name
         "#,
     )
     .bind(group_id)
+    .bind(course_id)
     .fetch_all(&mut *conn)
     .await?;
     Ok(rows
@@ -123,36 +126,67 @@ async fn practice_dates_in(
             let weekday = row.weekday.and_then(|d| u32::try_from(d).ok());
             let (session_date, due_date) =
                 effective_dates(row.week_start, weekday, row.session_date, row.due_date);
-            PracticeDates {
-                practice_id: row.practice_id,
-                title: row.title,
-                session_date,
-                due_date,
-                session_overridden: row.session_date.is_some(),
-                due_overridden: row.due_date.is_some(),
+            GroupPracticeDates {
+                group_id: row.group_id,
+                group_name: row.group_name,
+                dates: PracticeDates {
+                    practice_id: row.practice_id,
+                    title: row.title,
+                    session_date,
+                    due_date,
+                    session_overridden: row.session_date.is_some(),
+                    due_overridden: row.due_date.is_some(),
+                },
             }
         })
         .collect())
 }
 
-pub async fn group_practice_due(
-    pool: &SqlitePool,
+pub async fn group_practice_dates(
+    conn: &mut SqliteConnection,
     group_id: &str,
-    practice_id: &str,
-) -> anyhow::Result<Option<NaiveDate>> {
-    Ok(group_practice_dates(pool, group_id)
+) -> anyhow::Result<Vec<PracticeDates>> {
+    Ok(dates_in(conn, Some(group_id), None)
         .await?
         .into_iter()
-        .find(|dates| dates.practice_id == practice_id)
-        .and_then(|dates| dates.due_date))
+        .map(|row| row.dates)
+        .collect())
 }
 
-async fn due_in(
+pub async fn course_practice_dates(
+    conn: &mut SqliteConnection,
+    course_id: &str,
+) -> anyhow::Result<Vec<GroupPracticeDates>> {
+    dates_in(conn, None, Some(course_id)).await
+}
+
+pub(crate) async fn ensure_dues_after_sessions(
+    conn: &mut SqliteConnection,
+    course_id: &str,
+) -> anyhow::Result<()> {
+    let broken = course_practice_dates(conn, course_id)
+        .await?
+        .into_iter()
+        .find(|row| match (row.dates.session_date, row.dates.due_date) {
+            (Some(session), Some(due)) => due < session,
+            _ => false,
+        });
+    if let Some(row) = broken {
+        anyhow::bail!(
+            "Con este cambio, la fecha de entrega del grupo {} quedaría antes de su clase. \
+             Ajustá primero las fechas de ese grupo.",
+            row.group_name
+        );
+    }
+    Ok(())
+}
+
+pub(crate) async fn due_in(
     conn: &mut SqliteConnection,
     group_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<Option<NaiveDate>> {
-    Ok(practice_dates_in(conn, group_id)
+    Ok(group_practice_dates(conn, group_id)
         .await?
         .into_iter()
         .find(|dates| dates.practice_id == practice_id)
@@ -224,40 +258,6 @@ pub async fn ensure_submission_on_time_in(
     }
 }
 
-pub async fn late_due_date(
-    pool: &SqlitePool,
-    user: &AuthUser,
-    group_id: &str,
-    practice_id: &str,
-    now: DateTime<Utc>,
-) -> anyhow::Result<Option<NaiveDate>> {
-    if user.role.is_staff() {
-        return Ok(None);
-    }
-    Ok(group_practice_due(pool, group_id, practice_id)
-        .await?
-        .filter(|due| today_uy(now) > *due))
-}
-
-pub async fn late_submission_due(
-    pool: &SqlitePool,
-    user: &AuthUser,
-    submission_id: &str,
-    now: DateTime<Utc>,
-) -> anyhow::Result<Option<NaiveDate>> {
-    let row: Option<(Option<String>, String)> =
-        sqlx::query_as("SELECT group_id, practice_id FROM submissions WHERE id = ?1")
-            .bind(submission_id)
-            .fetch_optional(pool)
-            .await?;
-    match row {
-        Some((Some(group_id), practice_id)) => {
-            late_due_date(pool, user, &group_id, &practice_id, now).await
-        }
-        _ => Ok(None),
-    }
-}
-
 pub async fn set_practice_week(
     pool: &SqlitePool,
     course_id: &str,
@@ -275,6 +275,7 @@ pub async fn set_practice_week(
     .bind(week.map(monday_of))
     .execute(&mut *tx)
     .await?;
+    ensure_dues_after_sessions(&mut tx, course_id).await?;
     tx.commit().await?;
     Ok(result.rows_affected() > 0)
 }

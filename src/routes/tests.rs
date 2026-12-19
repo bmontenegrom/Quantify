@@ -10106,6 +10106,52 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         .await;
     assert_eq!(status, StatusCode::OK, "{edited}");
 
+    let (status, _) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-02" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": "2026-03-05" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let group_name = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["groups"].as_array().unwrap())
+        .find(|g| g["id"] == group_id.as_str())
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pushed = format!(
+        "Con este cambio, la fecha de entrega del grupo {group_name} quedaría antes de su clase. \
+         Ajustá primero las fechas de ese grupo."
+    );
+    let (status, error) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-09" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], pushed);
+    let (status, error) = app
+        .post(
+            &format!("/academic/groups/{group_id}"),
+            &teacher,
+            json!({ "name": group_name, "subgroup_count": 4, "group_type": "regular", "weekday": 7 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], pushed);
+    let kept = dates(dates_uri.clone()).await;
+    assert_eq!(kept["session_date"], "2026-03-04");
+    assert_eq!(kept["due_date"], "2026-03-05");
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.post(&week_uri, &teacher, json!({ "week": null })).await;
+    assert_eq!(status, StatusCode::OK);
     let (status, error) = app
         .post(
             &set_uri,

@@ -365,19 +365,6 @@ pub async fn user_sees_course(
     Ok(member.is_some())
 }
 
-pub async fn user_can_submit(
-    pool: &SqlitePool,
-    user: &AuthUser,
-    course_id: &str,
-    group_id: &str,
-    practice_id: &str,
-) -> anyhow::Result<bool> {
-    Ok(
-        submit_access(pool, user, course_id, group_id, practice_id, Utc::now()).await?
-            == SubmitAccess::Allowed,
-    )
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum SubmitAccess {
     Allowed,
@@ -398,7 +385,15 @@ pub async fn submit_access(
         return Ok(SubmitAccess::Denied);
     }
     Ok(
-        match late_due_date(pool, user, group_id, practice_id, now).await? {
+        match late_in(
+            &mut *pool.acquire().await?,
+            Some(&user.id),
+            group_id,
+            practice_id,
+            now,
+        )
+        .await?
+        {
             Some(due) => SubmitAccess::Late(due),
             None => SubmitAccess::Allowed,
         },
@@ -1439,25 +1434,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn user_can_submit_rules() {
+    async fn submit_access_rules() {
         let (pool, _dir) = seeded().await;
         let teacher = find_user(&pool, TEACHER).await;
         let student = find_user(&pool, STUDENT).await;
 
         assert!(
-            user_can_submit(&pool, &teacher, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &teacher,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                == crate::courses::SubmitAccess::Allowed
         );
         assert!(
-            user_can_submit(&pool, &student, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                == crate::courses::SubmitAccess::Allowed
         );
         assert!(
-            !user_can_submit(&pool, &student, COURSE, GROUP, "p9-inexistente")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p9-inexistente",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                != crate::courses::SubmitAccess::Allowed
         );
 
         sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
@@ -1466,14 +1485,30 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            !user_can_submit(&pool, &student, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                != crate::courses::SubmitAccess::Allowed
         );
         assert!(
-            !user_can_submit(&pool, &teacher, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &teacher,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                != crate::courses::SubmitAccess::Allowed
         );
     }
 
@@ -1509,7 +1544,7 @@ mod tests {
         .unwrap());
         let due = chrono::NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
         assert_eq!(
-            group_practice_due(&pool, GROUP, "p1-estadistica")
+            due_in(&mut pool.acquire().await.unwrap(), GROUP, "p1-estadistica")
                 .await
                 .unwrap(),
             Some(due)
