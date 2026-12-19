@@ -299,7 +299,7 @@ export function invitationActionsHtml(inv) {
 
 export function onDateCommit(input, save) {
   const commit = () => {
-    if (input.value === input.defaultValue) return;
+    if (input.validity?.badInput || input.value === input.defaultValue) return;
     const date = dateToSave(input.value);
     if (date === undefined) return;
     input.defaultValue = input.value;
@@ -319,23 +319,18 @@ export function lateDraftMessage(message) {
 }
 
 export function applyDueLock(button, late, idleText) {
-  const { dataset } = button;
-  if (late) {
-    if (!("dueLocked" in dataset)) {
-      dataset.dueLocked = String(button.disabled);
-      dataset.dueText = button.textContent;
-    } else if (!button.disabled) {
-      dataset.dueLocked = "false";
-    }
-    button.disabled = true;
-    button.textContent = "Plazo vencido";
-  } else if ("dueLocked" in dataset) {
-    const keep = button.disabled && dataset.dueLocked === "true";
-    button.disabled = keep;
-    button.textContent = keep ? dataset.dueText : idleText;
-    delete dataset.dueLocked;
-    delete dataset.dueText;
-  }
+  const wasLate = "dueLocked" in button.dataset;
+  if (late) button.dataset.dueLocked = "";
+  else delete button.dataset.dueLocked;
+  button.disabled = late || "otherDisabled" in button.dataset;
+  if (late) button.textContent = "Plazo vencido";
+  else if (wasLate) button.textContent = idleText;
+}
+
+export function setOtherDisabled(button, disabled) {
+  if (disabled) button.dataset.otherDisabled = "";
+  else delete button.dataset.otherDisabled;
+  button.disabled = disabled || "dueLocked" in button.dataset;
 }
 
 export function scalePayload(raw) {

@@ -1101,7 +1101,7 @@ pub(super) async fn set_practice_week(
         .await
         .map_err(AppError::from_domain_or_db)?
     {
-        return Err(AppError::not_found("practica no habilitada en el curso"));
+        return Err(AppError::not_found("la práctica no está en el curso"));
     }
     Ok(Json(Health { status: "ok" }))
 }
@@ -1136,7 +1136,7 @@ pub(super) async fn set_group_practice_dates(
         .await
         .map_err(AppError::from_domain_or_db)?
     {
-        return Err(AppError::not_found("practica no habilitada en el curso"));
+        return Err(AppError::not_found("la práctica no está en el curso"));
     }
     Ok(Json(Health { status: "ok" }))
 }

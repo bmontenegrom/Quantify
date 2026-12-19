@@ -312,6 +312,7 @@ export function renderCoursesPage() {
     onDateCommit(input, (date) => setPracticeWeek(course, input.dataset.practiceId, date));
   });
   courseWorkspace.querySelectorAll("[data-clear-week]").forEach((button) => {
+    button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", () => setPracticeWeek(course, button.dataset.practiceId, null));
   });
   courseWorkspace.querySelectorAll("[data-references-toggle]").forEach((button) => {
@@ -689,7 +690,19 @@ function practiceWeekHtml(course, practiceId) {
     ${week ? `<button type="button" class="open-only" data-clear-week data-practice-id="${escapeHtml(practiceId)}">Quitar semana</button>` : ""}`;
 }
 
-async function setPracticeWeek(course, practiceId, week) {
+let weekSaving = Promise.resolve();
+
+function setPracticeWeek(course, practiceId, week) {
+  weekSaving = weekSaving.then(() => postPracticeWeek(course, practiceId, week));
+  return weekSaving;
+}
+
+const PRACTICE_ROW_CONTROLS = ["data-practice-week", "data-clear-week", "data-references-toggle", "data-disable-practice"];
+
+async function postPracticeWeek(course, practiceId, week) {
+  const active = document.activeElement;
+  const control = PRACTICE_ROW_CONTROLS.find((attr) => active?.hasAttribute?.(attr));
+  const focusSelector = control && active.dataset.practiceId ? `[${control}][data-practice-id="${CSS.escape(active.dataset.practiceId)}"]` : null;
   try {
     await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}/week`, { week });
     await refreshAcademic(week ? "Semana guardada" : "Semana quitada");
@@ -697,6 +710,7 @@ async function setPracticeWeek(course, practiceId, week) {
     showError(error);
     renderCoursesPage();
   }
+  if (focusSelector) courseWorkspace.querySelector(focusSelector)?.focus();
 }
 
 function renderCoursePracticesPanel(course) {

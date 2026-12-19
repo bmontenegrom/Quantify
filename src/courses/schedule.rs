@@ -104,6 +104,7 @@ struct DatesRow {
     weekday: Option<i64>,
     session_date: Option<NaiveDate>,
     due_date: Option<NaiveDate>,
+    enabled: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -114,6 +115,7 @@ pub struct PracticeDates {
     pub due_date: Option<NaiveDate>,
     pub session_overridden: bool,
     pub due_overridden: bool,
+    pub enabled: bool,
 }
 
 pub struct GroupPracticeDates {
@@ -130,13 +132,13 @@ async fn dates_in(
     let rows = sqlx::query_as::<_, DatesRow>(
         r#"
         SELECT g.id AS group_id, g.name AS group_name, p.id AS practice_id, p.name AS title,
-               cp.week_start, g.weekday, d.session_date, d.due_date
+               cp.week_start, g.weekday, d.session_date, d.due_date, cp.enabled
         FROM lab_groups g
-        JOIN course_practices cp ON cp.course_id = g.course_id AND cp.enabled = TRUE
+        JOIN course_practices cp ON cp.course_id = g.course_id
         JOIN practices p ON p.id = cp.practice_id AND p.status <> 'borrador'
         LEFT JOIN group_practice_dates d ON d.group_id = g.id AND d.practice_id = p.id
         WHERE (?1 IS NULL OR g.id = ?1) AND (?2 IS NULL OR g.course_id = ?2)
-        ORDER BY g.name, p.name
+        ORDER BY g.name, cp.enabled DESC, p.name
         "#,
     )
     .bind(group_id)
@@ -159,6 +161,7 @@ async fn dates_in(
                     due_date,
                     session_overridden: row.session_date.is_some(),
                     due_overridden: row.due_date.is_some(),
+                    enabled: row.enabled,
                 },
             }
         })
@@ -331,7 +334,7 @@ pub async fn set_practice_week(
     super::ensure_course_open(&mut tx, course_id).await?;
     let result = sqlx::query(
         "UPDATE course_practices SET week_start = ?3 \
-         WHERE course_id = ?1 AND practice_id = ?2 AND enabled = TRUE",
+         WHERE course_id = ?1 AND practice_id = ?2",
     )
     .bind(course_id)
     .bind(practice_id)
@@ -360,16 +363,16 @@ pub async fn set_group_practice_dates(
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     super::ensure_group_course_open(&mut tx, group_id).await?;
-    let enabled: Option<(Option<NaiveDate>, Option<i64>)> = sqlx::query_as(
+    let linked: Option<(Option<NaiveDate>, Option<i64>)> = sqlx::query_as(
         "SELECT cp.week_start, g.weekday FROM lab_groups g \
          JOIN course_practices cp ON cp.course_id = g.course_id \
-         WHERE g.id = ?1 AND cp.practice_id = ?2 AND cp.enabled = TRUE",
+         WHERE g.id = ?1 AND cp.practice_id = ?2",
     )
     .bind(group_id)
     .bind(practice_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((week_start, weekday)) = enabled else {
+    let Some((week_start, weekday)) = linked else {
         return Ok(false);
     };
     let current: Option<(Option<NaiveDate>, Option<NaiveDate>)> = sqlx::query_as(

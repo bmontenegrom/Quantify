@@ -10063,6 +10063,28 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
     assert_eq!(error["error"], late_message);
+    let disabled_row = dates(dates_uri.clone()).await;
+    assert_eq!(disabled_row["enabled"], false, "{disabled_row}");
+    let (status, body) = app
+        .post(&set_uri, &teacher, json!({ "due_date": today.to_string() }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, edited) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (status, body) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "due_date": yesterday.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-16" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     toggle_practice(true).await;
     let (_, late_detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
     assert_eq!(late_detail["can_edit"], false, "{late_detail}");

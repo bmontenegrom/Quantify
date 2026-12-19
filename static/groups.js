@@ -156,8 +156,14 @@ export function renderGroupsPage() {
   wireGroupMembers(groupWorkspace.querySelector("#group-members"));
   wireFolds(groupWorkspace, state.folds);
   const datesFold = groupWorkspace.querySelector("#group-dates details");
-  datesFold?.addEventListener("toggle", () => datesFold.open && loadGroupDates(group));
-  if (datesFold?.open) loadGroupDates(group);
+  let datesLoaded = false;
+  const loadDatesOnce = () => {
+    if (!datesFold.open || datesLoaded) return;
+    datesLoaded = true;
+    loadGroupDates(group);
+  };
+  datesFold?.addEventListener("toggle", loadDatesOnce);
+  if (datesFold) loadDatesOnce();
 }
 
 async function loadGroupDates(group) {
@@ -171,17 +177,22 @@ async function loadGroupDates(group) {
   }
   const box = container();
   if (!box) return;
+  const active = box.contains(document.activeElement) ? document.activeElement : null;
+  const focusPractice = active?.closest("tr")?.dataset.practiceId;
+  const focusTarget = active?.dataset.dateField ? `[data-date-field="${active.dataset.dateField}"]` : "[data-reset-dates]";
   box.innerHTML = groupDatesHtml(dates, group);
+  if (focusPractice) box.querySelector(`tr[data-practice-id="${CSS.escape(focusPractice)}"] ${focusTarget}`)?.focus();
   box.querySelectorAll("[data-date-field]").forEach((input) => {
     onDateCommit(input, (date) => saveGroupDates(group, input.closest("tr").dataset.practiceId, { [input.dataset.dateField]: date }));
   });
   box.querySelectorAll("[data-reset-dates]").forEach((button) => {
+    button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", () => saveGroupDates(group, button.closest("tr").dataset.practiceId, { session_date: null, due_date: null }));
   });
 }
 
 function groupDatesHtml(dates, group) {
-  if (!dates.length) return `<p class="submission-meta">No hay prácticas habilitadas en el curso.</p>`;
+  if (!dates.length) return `<p class="submission-meta">No hay prácticas en el curso.</p>`;
   const locked = group.courseActive ? "" : "disabled";
   const changed = `<span class="chip">cambiada</span>`;
   const cell = (row, field, overridden) => `
@@ -195,7 +206,7 @@ function groupDatesHtml(dates, group) {
   const rows = dates.map(
     (row) => `
       <tr data-practice-id="${escapeHtml(row.practice_id)}">
-        <td class="directory-primary"><strong>${escapeHtml(row.title)}</strong></td>
+        <td class="directory-primary"><strong>${escapeHtml(row.title)}</strong>${row.enabled ? "" : ` <span class="chip">deshabilitada</span>`}</td>
         ${cell(row, "session_date", row.session_overridden)}
         ${cell(row, "due_date", row.due_overridden)}
         <td class="directory-actions">${row.session_overridden || row.due_overridden ? `<button type="button" class="open-only" data-reset-dates>Restablecer</button>` : ""}</td>
@@ -211,7 +222,14 @@ function groupDatesHtml(dates, group) {
     <p class="submission-meta">Sin cambios, la clase sale de la semana de la práctica y el día del grupo, y la entrega vence 7 días después.</p>`;
 }
 
-async function saveGroupDates(group, practiceId, change) {
+let datesSaving = Promise.resolve();
+
+function saveGroupDates(group, practiceId, change) {
+  datesSaving = datesSaving.then(() => postGroupDates(group, practiceId, change));
+  return datesSaving;
+}
+
+async function postGroupDates(group, practiceId, change) {
   try {
     await postJson(`/api/academic/groups/${encodeURIComponent(group.id)}/practices/${encodeURIComponent(practiceId)}/dates`, change);
     showToast("Fechas guardadas", "success");

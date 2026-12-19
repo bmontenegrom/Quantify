@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml, dueLabel, applyDueLock, lateDraftMessage,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -565,7 +565,7 @@ export function renderMeasurementFields(draft) {
   const { definition, instruments } = state.practiceForm;
   setDisplaySymbols(definition.display_symbols);
   applyFormResultFormat();
-  if (submitButton) submitButton.disabled = false;
+  if (submitButton) setOtherDisabled(submitButton, false);
   syncDueState();
   if (definition.quantities.length === 0) {
     measurementFields.innerHTML = `<p class="submission-meta">Esta practica todavia no tiene magnitudes definidas.</p>`;
@@ -574,7 +574,7 @@ export function renderMeasurementFields(draft) {
 
   if (definition.analysis_kind === "curva" && (definition.curves?.length ?? 0) === 0) {
     measurementFields.innerHTML = `<p class="submission-meta">Esta práctica de curva todavía no tiene curvas definidas. Pedile al docente que las configure antes de entregar.</p>`;
-    if (submitButton) submitButton.disabled = true;
+    if (submitButton) setOtherDisabled(submitButton, true);
     return;
   }
 
@@ -967,7 +967,7 @@ export async function submitFormSubmission() {
     return;
   }
 
-  if (submitButton) submitButton.disabled = true;
+  if (submitButton) setOtherDisabled(submitButton, true);
   const editingId = state.editingSubmissionId;
   submitStatus.textContent = editingId ? "Guardando cambios..." : "Entregando...";
   try {
@@ -1020,7 +1020,7 @@ export async function submitFormSubmission() {
     submitStatus.textContent = error.message;
     showError(error);
   } finally {
-    if (submitButton) submitButton.disabled = false;
+    if (submitButton) setOtherDisabled(submitButton, false);
     syncDueState();
     if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
   }
@@ -1048,7 +1048,7 @@ let draftPreviewRequest = 0;
 
 async function calculateDraftPreview(measurements) {
   const request = ++draftPreviewRequest;
-  if (submitButton) submitButton.disabled = true;
+  if (submitButton) setOtherDisabled(submitButton, true);
   submitStatus.textContent = "Calculando...";
   try {
     const analysis = await postJson(
@@ -1065,7 +1065,7 @@ async function calculateDraftPreview(measurements) {
   } catch (error) {
     if (request === draftPreviewRequest) submitStatus.textContent = error.message;
   } finally {
-    if (submitButton && request === draftPreviewRequest) submitButton.disabled = false;
+    if (submitButton && request === draftPreviewRequest) setOtherDisabled(submitButton, false);
   }
 }
 

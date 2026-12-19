@@ -68,8 +68,12 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
 
   step("docente: mueve la clase (recuperación) y el vencimiento se corre");
   await page.fill(`${row} [data-date-field="session_date"]`, moved);
-  await page.locator(`${row} [data-date-field="session_date"]`).press("Enter");
+  await page.focus(`${row} [data-date-field="due_date"]`);
   await expectRow({ session: moved, due: addDays(moved, 7), changed: 1 }, "clase movida");
+  await page.waitForFunction(
+    (row) => document.activeElement === document.querySelector(`${row} [data-date-field="due_date"]`),
+    row,
+  );
 
   step("docente: restablece");
   await page.click(`${row} [data-reset-dates]`);
