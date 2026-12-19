@@ -146,6 +146,7 @@ impl Course<'_> {
                 name: name.to_string(),
                 subgroup_count: None,
                 group_type: None,
+                ..Default::default()
             },
         )
         .await?;

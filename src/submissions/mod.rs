@@ -51,6 +51,7 @@ pub enum AcceptOutcome {
     InAnotherReport,
     NotInGroup,
     CourseArchived,
+    Late(chrono::NaiveDate),
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -289,6 +290,14 @@ async fn insert_csv_submission(
             "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo."
         );
     }
+    crate::courses::ensure_on_time_in(
+        &mut tx,
+        Some(&submission.submitted_by_user_id),
+        &submission.group_id,
+        &submission.practice_id,
+        Utc::now(),
+    )
+    .await?;
     let inserted = sqlx::query(
         r#"
         INSERT INTO submissions (
@@ -662,6 +671,12 @@ pub async fn accept_report_invitation(
     if !row.course_active {
         return Ok(AcceptOutcome::CourseArchived);
     }
+    if let Some(due) =
+        crate::courses::submission_late_in(&mut tx, Some(user_id), submission_id, Utc::now())
+            .await?
+    {
+        return Ok(AcceptOutcome::Late(due));
+    }
 
     let expires_at = row.invited_at
         + chrono::Duration::milliseconds((row.acceptance_window_hours * 3_600_000.0) as i64);
@@ -855,6 +870,13 @@ async fn attach_allowed(
             return Ok(Err(AttachRefusal::Refused(refusal.message("modificar"))))
         }
         Some(None) => {}
+    }
+    if let Some(due) =
+        crate::courses::submission_late_in(conn, Some(user_id), submission_id, Utc::now()).await?
+    {
+        return Ok(Err(AttachRefusal::Refused(
+            crate::courses::late_submission_message(due),
+        )));
     }
     if adding && count >= MAX_SUBMISSION_FILES {
         return Ok(Err(AttachRefusal::Refused(format!(
@@ -1591,6 +1613,8 @@ pub async fn save_student_results(
     let mut tx = crate::db::begin_write(pool).await?;
     if by_student {
         ensure_submission_course_open(&mut tx, submission_id).await?;
+        crate::courses::ensure_submission_on_time_in(&mut tx, None, submission_id, Utc::now())
+            .await?;
     }
     save_student_results_in(&mut tx, submission_id, results).await?;
     tx.commit().await?;
@@ -1754,9 +1778,14 @@ pub async fn delete_submission(
     upload_dir: &Path,
     id: &str,
     expected_files: Option<Vec<String>>,
+    by_user: Option<&str>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     ensure_editable(&mut tx, id, "cancelar").await?;
+    if let Some(user_id) = by_user {
+        crate::courses::ensure_submission_on_time_in(&mut tx, Some(user_id), id, Utc::now())
+            .await?;
+    }
     let report = report_course(&mut tx, id).await?;
     let members = accepted_members(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
@@ -2549,7 +2578,7 @@ mod tests {
         };
 
         archived(save_student_results(&pool, &id, &[], true).await);
-        archived(delete_submission(&pool, dir.path(), &id, None).await);
+        archived(delete_submission(&pool, dir.path(), &id, None, None).await);
         archived(
             add_report_member(&pool, &id, &teacher.id, false)
                 .await

@@ -649,6 +649,66 @@ async fn a_teacher_manages_courses_groups_and_members() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    let (status, scheduled) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo M", "weekday": 2, "start_time": "08:00", "end_time": "11:00" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{scheduled}");
+    assert_eq!(scheduled["weekday"], 2);
+    assert_eq!(scheduled["start_time"], "08:00");
+    assert_eq!(scheduled["end_time"], "11:00");
+    let scheduled_id = scheduled["id"].as_str().unwrap().to_string();
+    let (status, edited) = app
+        .post(
+            &format!("/academic/groups/{scheduled_id}"),
+            &teacher,
+            json!({ "name": "Grupo M", "subgroup_count": 4, "group_type": "regular",
+                    "weekday": 5, "start_time": "14:00", "end_time": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["weekday"], 5);
+    assert_eq!(edited["start_time"], "14:00");
+    assert!(edited["end_time"].is_null());
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let listed = context.to_string();
+    assert!(listed.contains(r#""weekday":5"#), "{listed}");
+    for (schedule, message) in [
+        (json!({ "weekday": 8 }), "lunes a domingo"),
+        (
+            json!({ "start_time": "11:00", "end_time": "08:00" }),
+            "anterior",
+        ),
+        (json!({ "start_time": "25:00" }), "HH:MM"),
+        (json!({ "start_time": "8:0" }), "HH:MM"),
+        (
+            json!({ "start_time": "08:00", "end_time": "08: 00" }),
+            "HH:MM",
+        ),
+        (json!({ "end_time": "11:00" }), "la de inicio"),
+    ] {
+        let mut body = json!({ "name": "Grupo M", "subgroup_count": 4, "group_type": "regular" });
+        body.as_object_mut()
+            .unwrap()
+            .extend(schedule.as_object().unwrap().clone());
+        let (status, error) = app
+            .post(&format!("/academic/groups/{scheduled_id}"), &teacher, body)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(error.to_string().contains(message), "{error}");
+    }
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo N", "weekday": 0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     let (status, context) = app.get("/academic/context", Some(&teacher)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(context.to_string().contains(&course_id));
@@ -6369,7 +6429,8 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
         sqlx::query(sql).execute(pool).await.unwrap();
     };
     sqlx::query(
-        "UPDATE lab_groups SET subgroup_count = 6, group_type = 'recuperacion' WHERE id = ?1",
+        "UPDATE lab_groups SET subgroup_count = 6, group_type = 'recuperacion', \
+         weekday = 2, start_time = '08:00', end_time = '11:00' WHERE id = ?1",
     )
     .bind(&group)
     .execute(pool)
@@ -6578,12 +6639,13 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
             .await
             .unwrap()
     };
-    let groups = "SELECT name, subgroup_count, group_type FROM lab_groups \
+    let groups = "SELECT name, subgroup_count, group_type || ' ' || COALESCE(weekday, '-') \
+         || ' ' || COALESCE(start_time, '-') || ' ' || COALESCE(end_time, '-') FROM lab_groups \
          WHERE course_id = ?1 ORDER BY name";
     let copied = rows(groups, copy.clone()).await;
     assert_eq!(copied, rows(groups, source.clone()).await);
     assert_eq!(copied.iter().filter(|g| g.0 == "General").count(), 1);
-    assert!(copied.contains(&("Grupo 1".into(), 6, "recuperacion".into())));
+    assert!(copied.contains(&("Grupo 1".into(), 6, "recuperacion 2 08:00 11:00".into())));
     let practices = "SELECT practice_id, enabled, '' FROM course_practices WHERE course_id = ?1 \
          ORDER BY practice_id";
     assert_eq!(
@@ -9242,7 +9304,7 @@ async fn a_submission_reviewed_before_the_delete_keeps_its_row_and_files() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let err = db::delete_submission(&app.pool, app._dir.path(), &id, None)
+    let err = db::delete_submission(&app.pool, app._dir.path(), &id, None, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -9275,9 +9337,10 @@ async fn a_submission_reviewed_before_the_edit_keeps_its_measurements() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
-        .await
-        .unwrap_err();
+    let err =
+        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
+            .await
+            .unwrap_err();
     assert_eq!(
         err.to_string(),
         "No podés modificar una entrega que ya fue corregida."
@@ -9351,12 +9414,13 @@ async fn editing_a_submission_that_vanished_is_not_found() {
     let (_, before) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
     let input: Vec<crate::computation::MeasurementInput> =
         serde_json::from_value(measurements_input(&before["measurements"])).unwrap();
-    db::delete_submission(&app.pool, app._dir.path(), &id, None)
+    db::delete_submission(&app.pool, app._dir.path(), &id, None, None)
         .await
         .unwrap();
-    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
-        .await
-        .unwrap_err();
+    let err =
+        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
+            .await
+            .unwrap_err();
     assert_eq!(
         submissions::submission_write_error(err).status(),
         StatusCode::NOT_FOUND
@@ -9778,4 +9842,476 @@ async fn a_share_of_exactly_a_hundredth_survives_rounding() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn staff_set_due_dates_and_late_students_cannot_submit() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let dates_uri = format!("/academic/groups/{group_id}/practice-dates");
+    let set_uri = format!("/academic/groups/{group_id}/practices/p1-partes/dates");
+    let week_uri = format!("/academic/courses/{course_id}/practices/p1-partes/week");
+    let dates = |uri: String| {
+        let app = &app;
+        let teacher = &teacher;
+        async move {
+            let (status, list) = app.get(&uri, Some(teacher)).await;
+            assert_eq!(status, StatusCode::OK, "{list}");
+            list.as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["practice_id"] == "p1-partes")
+                .unwrap()
+                .clone()
+        }
+    };
+
+    let none = dates(dates_uri.clone()).await;
+    assert!(none["session_date"].is_null() && none["due_date"].is_null());
+    let (status, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    let edit = json!({ "measurements": measurements_input(&created["measurements"]) });
+
+    sqlx::query("UPDATE lab_groups SET weekday = 3 WHERE id = ?1")
+        .bind(&group_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, other) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo Lunes", "weekday": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    let other_uri = format!(
+        "/academic/groups/{}/practice-dates",
+        other["id"].as_str().unwrap()
+    );
+    let (status, _) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-04" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let computed = dates(dates_uri.clone()).await;
+    assert_eq!(computed["session_date"], "2026-03-04");
+    assert_eq!(computed["due_date"], "2026-03-11");
+    assert_eq!(computed["session_overridden"], false);
+    let (_, context) = app.get("/academic/context", Some(&student)).await;
+    let group = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["groups"].as_array().unwrap())
+        .find(|g| g["id"] == group_id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(group["due_dates"]["p1-partes"], "2026-03-11");
+    let course = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == course_id.as_str())
+        .unwrap();
+    assert_eq!(course["practice_weeks"]["p1-partes"], "2026-03-02");
+    let set_status = |status: &'static str| {
+        let pool = app.pool.clone();
+        async move {
+            sqlx::query("UPDATE practices SET status = ?1 WHERE id = 'p1-partes'")
+                .bind(status)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    set_status("archivada").await;
+    let due_dates_seen = |session| {
+        let app = &app;
+        let group_id = group_id.clone();
+        async move {
+            let (_, context) = app.get("/academic/context", Some(session)).await;
+            context["courses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|c| c["groups"].as_array().unwrap())
+                .find(|g| g["id"] == group_id.as_str())
+                .unwrap()["due_dates"]
+                .clone()
+        }
+    };
+    assert!(due_dates_seen(&student).await.get("p1-partes").is_none());
+    assert_eq!(due_dates_seen(&teacher).await["p1-partes"], "2026-03-11");
+    set_status("publicada").await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let partner = app
+        .login(("companero@quantify.local", "clave-segura"))
+        .await;
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{id}/members"),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let late = "El plazo de entrega de esta práctica venció el 11/03/2026.";
+    let (status, error) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late);
+    let (status, error) = app.submit_form(&student, &course_id, &group_id, 1).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late);
+    let (status, edited) = app
+        .post(&format!("/submissions/{id}/edit"), &teacher, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "session_date": "2026-03-06" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let moved = dates(dates_uri.clone()).await;
+    assert_eq!(moved["session_date"], "2026-03-06");
+    assert_eq!(moved["due_date"], "2026-03-13");
+    assert_eq!(moved["session_overridden"], true);
+    assert_eq!(moved["due_overridden"], false);
+
+    let (status, _) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-20" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let kept = dates(dates_uri.clone()).await;
+    assert_eq!(kept["session_date"], "2026-03-06");
+    assert_eq!(kept["due_date"], "2026-03-13");
+    let recomputed = dates(other_uri.clone()).await;
+    assert_eq!(recomputed["session_date"], "2026-03-16");
+    assert_eq!(recomputed["due_date"], "2026-03-23");
+
+    let today = db::today_uy(chrono::Utc::now());
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": today.to_string() }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let wins = dates(dates_uri.clone()).await;
+    assert_eq!(wins["session_date"], "2026-03-06");
+    assert_eq!(wins["due_date"], today.to_string());
+    let (status, edited) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let files_uri = format!("/submissions/{id}/files");
+    let (status, file) = app
+        .upload_to(&student, &files_uri, "informe.pdf", b"%PDF a tiempo")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let file_id = file["id"].as_str().unwrap().to_string();
+    let (_, on_time) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(on_time["can_edit"], true, "{on_time}");
+    let until: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(on_time["editable_until"].clone()).unwrap();
+    assert!(until <= db::due_deadline(today), "{on_time}");
+    let yesterday = today.pred_opt().unwrap();
+    let (status, _) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "due_date": yesterday.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, error) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(
+        error["error"],
+        format!(
+            "El plazo de entrega de esta práctica venció el {}.",
+            yesterday.format("%d/%m/%Y")
+        )
+    );
+    let late_message = error["error"].clone();
+    let (_, late_detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(late_detail["can_edit"], false, "{late_detail}");
+    assert_eq!(late_detail["can_attach"], false, "{late_detail}");
+    let (status, invited) = app
+        .get(
+            &format!(
+                "/submissions/existing?practice_id=p1-partes&group_id={group_id}&subgroup_number=1"
+            ),
+            Some(&partner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{invited}");
+    assert_eq!(invited["can_accept"], false, "{invited}");
+    assert_eq!(invited["late"], late_message, "{invited}");
+    let (status, error) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, existing) = app
+        .get(
+            &format!(
+                "/submissions/existing?practice_id=p1-partes&group_id={group_id}&subgroup_number=1"
+            ),
+            Some(&student),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{existing}");
+    assert!(existing.to_string().contains(&id), "{existing}");
+    let (status, error) = app
+        .post(&format!("/submissions/{id}/accept"), &partner, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, error) = app.delete(&format!("/submissions/{id}"), &student).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let measurements: Vec<crate::computation::MeasurementInput> =
+        serde_json::from_value(edit["measurements"].clone()).unwrap();
+    let late = crate::computation::update_form_submission(
+        &app.pool,
+        &id,
+        &measurements,
+        None,
+        None,
+        None,
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(late.to_string(), late_message.as_str().unwrap());
+    let results_uri = format!("/submissions/{id}/student-results");
+    let (status, error) = app
+        .post(&results_uri, &student, json!({ "results": [] }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, body) = app
+        .post(&results_uri, &teacher, json!({ "results": [] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, error) = app
+        .upload_to(&student, &files_uri, "tarde.pdf", b"%PDF tarde")
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, error) = app
+        .delete(&format!("{files_uri}/{file_id}"), &student)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "session_date": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let only_due = dates(dates_uri.clone()).await;
+    assert_eq!(only_due["session_date"], "2026-03-18");
+    assert_eq!(only_due["due_date"], yesterday.to_string());
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_practice_dates")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    let (status, _) = app.post(&week_uri, &teacher, json!({ "week": null })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, edited) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+
+    let (status, _) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-02" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": "2026-03-05" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let group_name = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["groups"].as_array().unwrap())
+        .find(|g| g["id"] == group_id.as_str())
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pushed = format!(
+        "Con este cambio, la fecha de entrega del grupo {group_name} quedaría antes de su clase. \
+         Ajustá primero las fechas de ese grupo."
+    );
+    let (status, error) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-09" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], pushed);
+    let (status, error) = app
+        .post(
+            &format!("/academic/groups/{group_id}"),
+            &teacher,
+            json!({ "name": group_name, "subgroup_count": 4, "group_type": "regular", "weekday": 7 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], pushed);
+    let kept = dates(dates_uri.clone()).await;
+    assert_eq!(kept["session_date"], "2026-03-04");
+    assert_eq!(kept["due_date"], "2026-03-05");
+    let practices_uri = format!("/academic/courses/{course_id}/practices");
+    let (status, _) = app
+        .post(
+            &format!("{practices_uri}/remove"),
+            &teacher,
+            json!({ "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, error) = app
+        .post(
+            &format!("/academic/groups/{group_id}"),
+            &teacher,
+            json!({ "name": group_name, "subgroup_count": 4, "group_type": "regular", "weekday": 7 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], pushed);
+    let (status, _) = app
+        .post(
+            &practices_uri,
+            &teacher,
+            json!({ "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query("UPDATE group_practice_dates SET due_date = '2026-03-01' WHERE group_id = ?1")
+        .bind(&group_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, edited) = app
+        .post(
+            &format!("/academic/groups/{}", other["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "name": "Grupo Lunes", "subgroup_count": 4, "group_type": "regular", "weekday": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": "2026-03-05" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.post(&week_uri, &teacher, json!({ "week": null })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, error) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "session_date": "2026-03-10", "due_date": "2026-03-09" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(
+        error["error"],
+        "La fecha de entrega no puede ser anterior a la fecha de clase."
+    );
+    for (uri, body) in [
+        (&set_uri, json!({ "due_date": "2026-02-30" })),
+        (&set_uri, json!({ "session_date": "06/03/2026" })),
+        (&week_uri, json!({ "week": "2026-3-4" })),
+    ] {
+        let (status, error) = app.post(uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains("AAAA-MM-DD"),
+            "{error}"
+        );
+    }
+    for (uri, body) in [
+        (&set_uri, json!({ "due_date": "0002-03-10" })),
+        (&set_uri, json!({ "session_date": "2101-03-10" })),
+        (&week_uri, json!({ "week": "0202-03-02" })),
+    ] {
+        let (status, error) = app.post(uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains("entre 2000 y 2100"),
+            "{error}"
+        );
+    }
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practices/p9-inexistente/dates"),
+            &teacher,
+            json!({ "due_date": "2026-03-01" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.get(&dates_uri, Some(&student)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for (uri, body) in [
+        (&set_uri, json!({ "due_date": "2026-03-01" })),
+        (&week_uri, json!({ "week": "2026-03-01" })),
+    ] {
+        assert_eq!(app.post(uri, &student, body).await.0, StatusCode::FORBIDDEN);
+    }
+
+    let (status, _) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "due_date": yesterday.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app.delete(&format!("/submissions/{id}"), &teacher).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+        .bind(&course_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for (uri, body) in [
+        (&set_uri, json!({ "due_date": "2026-03-01" })),
+        (&week_uri, json!({ "week": "2026-03-01" })),
+    ] {
+        let (status, error) = app.post(uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains("archivado"),
+            "{error}"
+        );
+    }
 }

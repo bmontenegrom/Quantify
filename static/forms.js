@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -62,6 +62,7 @@ export function renderStudentSelectors() {
   if (defaultGroupId && groupSelect.querySelector(`option[value="${CSS.escape(defaultGroupId)}"]`)) {
     groupSelect.value = defaultGroupId;
     updateSubgroupSelector();
+    syncDueState();
   }
 }
 
@@ -76,6 +77,7 @@ export function updateStudentSelectors({ autoLoad = true } = {}) {
         .join("")
     : `<option value="">Sin practicas habilitadas</option>`;
   if (state.draftPreviewPracticeId) selectDraftPreviewPractice();
+  else syncDueState();
   updateSubgroupSelector();
   if (autoLoad) loadSubmissionForm().catch(showError);
 }
@@ -99,6 +101,25 @@ export function updateSubgroupSelector() {
       }).join("")
     : `<option value="">Sin subgrupos</option>`;
   subgroupSelect.disabled = !subgroupCount || !canPick;
+}
+
+function selectedDue(practiceId) {
+  if (canReview(state.user) || state.draftPreviewPracticeId) return null;
+  const group = selectedCourse()?.groups.find((item) => item.id === groupSelect.value);
+  return group?.due_dates?.[practiceId] ?? null;
+}
+
+function syncDueState() {
+  const practices = state.draftPreviewPracticeId ? [] : selectedCourse()?.practices ?? [];
+  for (const option of practiceSelect.options) {
+    const practice = practices.find((item) => item.id === option.value);
+    if (!practice) continue;
+    const label = dueLabel(selectedDue(practice.id));
+    option.textContent = label ? `${practice.name} — ${label}` : practice.name;
+  }
+  if (!submitButton) return;
+  const late = dueLabel(selectedDue(practiceSelect.value)) === "Plazo vencido";
+  applyDueLock(submitButton, late, state.editingSubmissionId ? "Guardar cambios" : "Entregar");
 }
 
 export function selectedCourse() {
@@ -151,6 +172,7 @@ export async function loadSubmissionForm() {
     if (practicaTitle) practicaTitle.textContent = `Probar el borrador — ${practice?.name ?? practiceId}`;
     if (submitButton) submitButton.textContent = "Calcular";
   }
+  syncDueState();
   renderPartTabs(practiceId);
   if (!practiceId || (!courseId && !previewing)) {
     renderPracticeFiles(null);
@@ -257,7 +279,7 @@ async function checkExistingReport(practiceId, request) {
     );
     if (request !== latestFormRequest) return true;
     if (!existing) return false;
-    const { submission_id, is_member, can_accept } = existing;
+    const { submission_id, is_member, can_accept, late } = existing;
     if (is_member) {
       state.practiceForm = null;
       measurementFields.innerHTML = `
@@ -269,6 +291,11 @@ async function checkExistingReport(practiceId, request) {
         const id = e.currentTarget.dataset.id;
         openSubmissionWorkspace(id).catch(showError);
       });
+      return true;
+    }
+    if (late) {
+      state.practiceForm = null;
+      measurementFields.innerHTML = `<div class="edit-banner"><div>${escapeHtml(late)}</div></div>`;
       return true;
     }
     if (can_accept) {
@@ -539,6 +566,7 @@ export function renderMeasurementFields(draft) {
   setDisplaySymbols(definition.display_symbols);
   applyFormResultFormat();
   if (submitButton) submitButton.disabled = false;
+  syncDueState();
   if (definition.quantities.length === 0) {
     measurementFields.innerHTML = `<p class="submission-meta">Esta practica todavia no tiene magnitudes definidas.</p>`;
     return;
@@ -992,6 +1020,7 @@ export async function submitFormSubmission() {
     showError(error);
   } finally {
     if (submitButton) submitButton.disabled = false;
+    syncDueState();
     if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
   }
 }
@@ -1203,6 +1232,7 @@ export async function cancelSubmission(submission, banner) {
   updateStudentSelectors({ autoLoad: false });
   groupSelect.value = submission.group_id ?? groupSelect.value;
   practiceSelect.value = submission.practice_id;
+  syncDueState();
   updateSubgroupSelector();
   if (submission.subgroup_number != null) subgroupSelect.value = String(submission.subgroup_number);
   await loadSubmissionForm();
@@ -1439,6 +1469,7 @@ function recheckExistingReport() {
 }
 groupSelect.addEventListener("change", () => {
   updateSubgroupSelector();
+  syncDueState();
   if (state.editingSubmissionId || !practiceSelect.value) return;
   saveDraft();
   loadSubmissionForm().catch(showError);

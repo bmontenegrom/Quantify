@@ -1607,14 +1607,30 @@ mod tests {
         let (pool, _dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
         assert!(
-            user_can_submit(&pool, &student, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                == crate::courses::SubmitAccess::Allowed
         );
         assert!(
-            user_can_submit(&pool, &student, COURSE, GROUP, "p3-relajacion")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p3-relajacion",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                == crate::courses::SubmitAccess::Allowed
         );
         assert_eq!(practices_for_course(&pool, COURSE).await.unwrap().len(), 9);
 
@@ -1624,9 +1640,17 @@ mod tests {
         seed_academic(&pool).await.unwrap();
         assert_eq!(practices_for_course(&pool, COURSE).await.unwrap().len(), 8);
         assert!(
-            !user_can_submit(&pool, &student, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                != crate::courses::SubmitAccess::Allowed
         );
         enable_course_practice(
             &pool,

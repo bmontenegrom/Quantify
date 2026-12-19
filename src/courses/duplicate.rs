@@ -40,8 +40,8 @@ pub async fn duplicate_course(
     .await?
     {
         sqlx::query(
-            "INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at) \
-             SELECT ?2, ?3, name, subgroup_count, group_type, ?4 FROM lab_groups WHERE id = ?1",
+            "INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at, weekday, start_time, end_time) \
+             SELECT ?2, ?3, name, subgroup_count, group_type, ?4, weekday, start_time, end_time FROM lab_groups WHERE id = ?1",
         )
         .bind(group)
         .bind(Uuid::new_v4().to_string())

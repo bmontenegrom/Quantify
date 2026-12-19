@@ -85,6 +85,9 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         "TEXT NOT NULL DEFAULT 'regular'",
     )
     .await?;
+    add_column_if_missing(pool, "lab_groups", "weekday", "INTEGER").await?;
+    add_column_if_missing(pool, "lab_groups", "start_time", "TEXT").await?;
+    add_column_if_missing(pool, "lab_groups", "end_time", "TEXT").await?;
 
     sqlx::query(
         r#"
@@ -841,6 +844,22 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         "show_reference",
         "INTEGER NOT NULL DEFAULT 0",
     )
+    .await?;
+    add_column_if_missing(pool, "course_practices", "week_start", "TEXT").await?;
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS group_practice_dates (
+            group_id TEXT NOT NULL REFERENCES lab_groups(id) ON DELETE CASCADE,
+            practice_id TEXT NOT NULL REFERENCES practices(id) ON DELETE CASCADE,
+            session_date TEXT,
+            due_date TEXT,
+            updated_by TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(group_id, practice_id)
+        )
+        "#,
+    )
+    .execute(pool)
     .await?;
     sqlx::query(
         r#"

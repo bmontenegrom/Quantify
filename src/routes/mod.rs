@@ -168,6 +168,18 @@ pub fn api_router(state: SharedState) -> Router {
             "/academic/courses/{id}/practices/{pid}/show-reference",
             post(set_show_reference),
         )
+        .route(
+            "/academic/courses/{id}/practices/{pid}/week",
+            post(set_practice_week),
+        )
+        .route(
+            "/academic/groups/{id}/practices/{pid}/dates",
+            post(set_group_practice_dates),
+        )
+        .route(
+            "/academic/groups/{id}/practice-dates",
+            get(group_practice_dates),
+        )
         .route("/academic/courses/{id}/members", post(add_course_member))
         .route(
             "/academic/courses/{id}/members/remove",

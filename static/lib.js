@@ -221,6 +221,98 @@ export function renderGroupType(value) {
   return value === "recuperacion" ? "Recuperacion" : "Regular";
 }
 
+export const WEEKDAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+
+const shortTime = (time) => time.replace(/^0(\d)/, "$1");
+
+export function renderGroupSchedule(group) {
+  const day = WEEKDAYS[group.weekday - 1] ?? "";
+  const hours = [group.start_time, group.end_time].filter(Boolean).map(shortTime).join("–");
+  return [day, hours].filter(Boolean).join(" ");
+}
+
+export function groupScheduleFields(group = {}) {
+  const options = WEEKDAYS.map(
+    (name, index) => `<option value="${index + 1}" ${group.weekday === index + 1 ? "selected" : ""}>${name}</option>`,
+  ).join("");
+  return `
+      <label>
+        Día
+        <select name="weekday">
+          <option value="" ${group.weekday ? "" : "selected"}>Sin día</option>
+          ${options}
+        </select>
+      </label>
+      <label>
+        Inicio
+        <input name="start_time" type="time" value="${escapeHtml(group.start_time ?? "")}" />
+      </label>
+      <label>
+        Fin
+        <input name="end_time" type="time" value="${escapeHtml(group.end_time ?? "")}" />
+      </label>`;
+}
+
+export function groupSchedulePayload(payload) {
+  return {
+    weekday: payload.weekday ? Number(payload.weekday) : null,
+    start_time: payload.start_time || null,
+    end_time: payload.end_time || null,
+  };
+}
+
+export function todayUy(now = Date.now()) {
+  return new Date(now - 3 * 3600e3).toISOString().slice(0, 10);
+}
+
+export function shortDate(iso) {
+  const [, month, day] = iso.split("-");
+  return `${day}/${month}`;
+}
+
+export function longDate(iso) {
+  const weekday = WEEKDAYS[(new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7].toLowerCase();
+  return `${weekday} ${shortDate(iso)}`;
+}
+
+export function dueLabel(due, today = todayUy()) {
+  if (!due) return "";
+  return today > due ? "Plazo vencido" : `Entrega hasta: ${longDate(due)}`;
+}
+
+export function dateToSave(value) {
+  if (!value) return null;
+  return Number(value.slice(0, 4)) >= 2000 ? value : undefined;
+}
+
+export function onDateCommit(input, save) {
+  const commit = () => {
+    if (input.value === input.defaultValue) return;
+    const date = dateToSave(input.value);
+    if (date === undefined) return;
+    input.defaultValue = input.value;
+    save(date);
+  };
+  input.addEventListener("blur", commit);
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    commit();
+  });
+}
+
+export function applyDueLock(button, late, idleText) {
+  if (late) {
+    button.disabled = true;
+    button.textContent = "Plazo vencido";
+    button.dataset.dueLocked = "";
+  } else if ("dueLocked" in button.dataset) {
+    delete button.dataset.dueLocked;
+    button.disabled = false;
+    button.textContent = idleText;
+  }
+}
+
 export function scalePayload(raw) {
   const num = (key) => (raw[key] !== "" && raw[key] != null ? Number(raw[key]) : null);
   return {
