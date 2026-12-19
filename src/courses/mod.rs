@@ -774,6 +774,12 @@ async fn student_course_summaries(
 
 pub(crate) fn hide_unpublished(summary: &mut CourseSummary) {
     summary.practices.retain(|p| p.status == "publicada");
+    let practices = &summary.practices;
+    for group in &mut summary.groups {
+        group
+            .due_dates
+            .retain(|id, _| practices.iter().any(|p| &p.id == id));
+    }
 }
 
 async fn course_summaries(

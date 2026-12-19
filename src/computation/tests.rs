@@ -1500,7 +1500,7 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
         .unwrap()
         .is_some());
 
-    db::delete_submission(&pool, _dir.path(), &created.id, Some(vec![]))
+    db::delete_submission(&pool, _dir.path(), &created.id, Some(vec![]), None)
         .await
         .unwrap();
 
@@ -1514,7 +1514,7 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
         .unwrap()
         .is_none());
 
-    let gone = db::delete_submission(&pool, _dir.path(), &created.id, None)
+    let gone = db::delete_submission(&pool, _dir.path(), &created.id, None, None)
         .await
         .unwrap_err();
     assert_eq!(

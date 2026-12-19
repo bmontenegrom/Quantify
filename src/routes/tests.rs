@@ -9304,7 +9304,7 @@ async fn a_submission_reviewed_before_the_delete_keeps_its_row_and_files() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let err = db::delete_submission(&app.pool, app._dir.path(), &id, None)
+    let err = db::delete_submission(&app.pool, app._dir.path(), &id, None, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -9414,7 +9414,7 @@ async fn editing_a_submission_that_vanished_is_not_found() {
     let (_, before) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
     let input: Vec<crate::computation::MeasurementInput> =
         serde_json::from_value(measurements_input(&before["measurements"])).unwrap();
-    db::delete_submission(&app.pool, app._dir.path(), &id, None)
+    db::delete_submission(&app.pool, app._dir.path(), &id, None, None)
         .await
         .unwrap();
     let err =
@@ -9912,6 +9912,49 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         .unwrap()
         .clone();
     assert_eq!(group["due_dates"]["p1-partes"], "2026-03-11");
+    let set_status = |status: &'static str| {
+        let pool = app.pool.clone();
+        async move {
+            sqlx::query("UPDATE practices SET status = ?1 WHERE id = 'p1-partes'")
+                .bind(status)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    set_status("archivada").await;
+    let due_dates_seen = |session| {
+        let app = &app;
+        let group_id = group_id.clone();
+        async move {
+            let (_, context) = app.get("/academic/context", Some(session)).await;
+            context["courses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|c| c["groups"].as_array().unwrap())
+                .find(|g| g["id"] == group_id.as_str())
+                .unwrap()["due_dates"]
+                .clone()
+        }
+    };
+    assert!(due_dates_seen(&student).await.get("p1-partes").is_none());
+    assert_eq!(due_dates_seen(&teacher).await["p1-partes"], "2026-03-11");
+    set_status("publicada").await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let partner = app
+        .login(("companero@quantify.local", "clave-segura"))
+        .await;
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{id}/members"),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
     let late = "El plazo de entrega de esta práctica venció el 11/03/2026.";
     let (status, error) = app
@@ -9987,6 +10030,24 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         )
     );
     let late_message = error["error"].clone();
+    let (status, existing) = app
+        .get(
+            &format!(
+                "/submissions/existing?practice_id=p1-partes&group_id={group_id}&subgroup_number=1"
+            ),
+            Some(&student),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{existing}");
+    assert!(existing.to_string().contains(&id), "{existing}");
+    let (status, error) = app
+        .post(&format!("/submissions/{id}/accept"), &partner, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, error) = app.delete(&format!("/submissions/{id}"), &student).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
     let measurements: Vec<crate::computation::MeasurementInput> =
         serde_json::from_value(edit["measurements"].clone()).unwrap();
     let late = crate::computation::update_form_submission(
@@ -10045,6 +10106,18 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         .await;
     assert_eq!(status, StatusCode::OK, "{edited}");
 
+    let (status, error) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "session_date": "2026-03-10", "due_date": "2026-03-09" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(
+        error["error"],
+        "La fecha de entrega no puede ser anterior a la fecha de clase."
+    );
     for (uri, body) in [
         (&set_uri, json!({ "due_date": "2026-02-30" })),
         (&set_uri, json!({ "session_date": "06/03/2026" })),
@@ -10076,6 +10149,16 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         assert_eq!(app.post(uri, &student, body).await.0, StatusCode::FORBIDDEN);
     }
 
+    let (status, _) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "due_date": yesterday.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app.delete(&format!("/submissions/{id}"), &teacher).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
         .bind(&course_id)
         .execute(&app.pool)

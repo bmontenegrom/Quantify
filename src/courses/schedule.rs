@@ -159,6 +159,46 @@ async fn due_in(
         .and_then(|dates| dates.due_date))
 }
 
+pub async fn late_in(
+    conn: &mut SqliteConnection,
+    user_id: Option<&str>,
+    group_id: &str,
+    practice_id: &str,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<NaiveDate>> {
+    if let Some(user_id) = user_id {
+        let role: Option<Role> = sqlx::query_scalar("SELECT role FROM users WHERE id = ?1")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+        if role.is_some_and(Role::is_staff) {
+            return Ok(None);
+        }
+    }
+    Ok(due_in(conn, group_id, practice_id)
+        .await?
+        .filter(|due| today_uy(now) > *due))
+}
+
+pub async fn submission_late_in(
+    conn: &mut SqliteConnection,
+    user_id: Option<&str>,
+    submission_id: &str,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<NaiveDate>> {
+    let row: Option<(Option<String>, String)> =
+        sqlx::query_as("SELECT group_id, practice_id FROM submissions WHERE id = ?1")
+            .bind(submission_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    match row {
+        Some((Some(group_id), practice_id)) => {
+            late_in(conn, user_id, &group_id, &practice_id, now).await
+        }
+        _ => Ok(None),
+    }
+}
+
 pub async fn ensure_on_time_in(
     conn: &mut SqliteConnection,
     user_id: Option<&str>,
@@ -166,18 +206,9 @@ pub async fn ensure_on_time_in(
     practice_id: &str,
     now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
-    if let Some(user_id) = user_id {
-        let role: Option<Role> = sqlx::query_scalar("SELECT role FROM users WHERE id = ?1")
-            .bind(user_id)
-            .fetch_optional(&mut *conn)
-            .await?;
-        if role.is_some_and(Role::is_staff) {
-            return Ok(());
-        }
-    }
-    match due_in(conn, group_id, practice_id).await? {
-        Some(due) if today_uy(now) > due => anyhow::bail!(late_submission_message(due)),
-        _ => Ok(()),
+    match late_in(conn, user_id, group_id, practice_id, now).await? {
+        Some(due) => anyhow::bail!(late_submission_message(due)),
+        None => Ok(()),
     }
 }
 
@@ -187,16 +218,9 @@ pub async fn ensure_submission_on_time_in(
     submission_id: &str,
     now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
-    let row: Option<(Option<String>, String)> =
-        sqlx::query_as("SELECT group_id, practice_id FROM submissions WHERE id = ?1")
-            .bind(submission_id)
-            .fetch_optional(&mut *conn)
-            .await?;
-    match row {
-        Some((Some(group_id), practice_id)) => {
-            ensure_on_time_in(conn, user_id, &group_id, &practice_id, now).await
-        }
-        _ => Ok(()),
+    match submission_late_in(conn, user_id, submission_id, now).await? {
+        Some(due) => anyhow::bail!(late_submission_message(due)),
+        None => Ok(()),
     }
 }
 
@@ -255,6 +279,9 @@ pub async fn set_practice_week(
     Ok(result.rows_affected() > 0)
 }
 
+pub const DUE_BEFORE_SESSION: &str =
+    "La fecha de entrega no puede ser anterior a la fecha de clase.";
+
 pub struct DatesChange {
     pub session_date: Option<Option<NaiveDate>>,
     pub due_date: Option<Option<NaiveDate>>,
@@ -269,17 +296,18 @@ pub async fn set_group_practice_dates(
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     super::ensure_group_course_open(&mut tx, group_id).await?;
-    let enabled: Option<(i64,)> = sqlx::query_as(
-        "SELECT 1 FROM lab_groups g JOIN course_practices cp ON cp.course_id = g.course_id \
+    let enabled: Option<(Option<NaiveDate>, Option<i64>)> = sqlx::query_as(
+        "SELECT cp.week_start, g.weekday FROM lab_groups g \
+         JOIN course_practices cp ON cp.course_id = g.course_id \
          WHERE g.id = ?1 AND cp.practice_id = ?2 AND cp.enabled = TRUE",
     )
     .bind(group_id)
     .bind(practice_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if enabled.is_none() {
+    let Some((week_start, weekday)) = enabled else {
         return Ok(false);
-    }
+    };
     let current: Option<(Option<NaiveDate>, Option<NaiveDate>)> = sqlx::query_as(
         "SELECT session_date, due_date FROM group_practice_dates \
          WHERE group_id = ?1 AND practice_id = ?2",
@@ -291,6 +319,12 @@ pub async fn set_group_practice_dates(
     let (session, due) = current.unwrap_or_default();
     let session = change.session_date.unwrap_or(session);
     let due = change.due_date.unwrap_or(due);
+    let weekday = weekday.and_then(|d| u32::try_from(d).ok());
+    if let (Some(class), Some(due)) = effective_dates(week_start, weekday, session, due) {
+        if due < class {
+            anyhow::bail!(DUE_BEFORE_SESSION);
+        }
+    }
     if session.is_none() && due.is_none() {
         sqlx::query("DELETE FROM group_practice_dates WHERE group_id = ?1 AND practice_id = ?2")
             .bind(group_id)

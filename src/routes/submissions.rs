@@ -287,6 +287,7 @@ pub(super) async fn cancel_submission(
     )
     .await?;
     let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
+    let user_id = user.id.clone();
     crate::files::detached(async move {
         let expected = query.attachments.map(|ids| {
             ids.split(',')
@@ -294,7 +295,7 @@ pub(super) async fn cancel_submission(
                 .map(str::to_string)
                 .collect()
         });
-        db::delete_submission(&pool, &dir, &id, expected).await
+        db::delete_submission(&pool, &dir, &id, expected, Some(&user_id)).await
     })
     .await?
     .map_err(submission_write_error)?;
@@ -393,7 +394,17 @@ pub(super) async fn existing_report(
     let course_id = db::course_of_group(&state.pool, &q.group_id)
         .await?
         .unwrap_or_default();
-    if !db::user_can_submit(&state.pool, &user, &course_id, &q.group_id, &q.practice_id).await? {
+    if db::submit_access(
+        &state.pool,
+        &user,
+        &course_id,
+        &q.group_id,
+        &q.practice_id,
+        chrono::Utc::now(),
+    )
+    .await?
+        == db::SubmitAccess::Denied
+    {
         return Err(AppError::forbidden(
             "no tenes acceso a ese curso, grupo o practica",
         ));
@@ -452,6 +463,9 @@ pub(super) async fn accept_invitation(
             return Err(AppError::bad_request(
                 "La ventana de aceptación venció. Pedile al docente que te agregue manualmente.",
             ));
+        }
+        db::AcceptOutcome::Late(due) => {
+            return Err(AppError::bad_request(db::late_submission_message(due)));
         }
         db::AcceptOutcome::CourseArchived => {
             return Err(AppError::bad_request(

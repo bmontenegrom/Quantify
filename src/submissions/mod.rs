@@ -51,6 +51,7 @@ pub enum AcceptOutcome {
     InAnotherReport,
     NotInGroup,
     CourseArchived,
+    Late(chrono::NaiveDate),
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -670,6 +671,12 @@ pub async fn accept_report_invitation(
     if !row.course_active {
         return Ok(AcceptOutcome::CourseArchived);
     }
+    if let Some(due) =
+        crate::courses::submission_late_in(&mut tx, Some(user_id), submission_id, Utc::now())
+            .await?
+    {
+        return Ok(AcceptOutcome::Late(due));
+    }
 
     let expires_at = row.invited_at
         + chrono::Duration::milliseconds((row.acceptance_window_hours * 3_600_000.0) as i64);
@@ -864,14 +871,12 @@ async fn attach_allowed(
         }
         Some(None) => {}
     }
-    if let Err(late) =
-        crate::courses::ensure_submission_on_time_in(conn, Some(user_id), submission_id, Utc::now())
-            .await
+    if let Some(due) =
+        crate::courses::submission_late_in(conn, Some(user_id), submission_id, Utc::now()).await?
     {
-        if late.downcast_ref::<sqlx::Error>().is_some() {
-            return Err(late);
-        }
-        return Ok(Err(AttachRefusal::Refused(late.to_string())));
+        return Ok(Err(AttachRefusal::Refused(
+            crate::courses::late_submission_message(due),
+        )));
     }
     if adding && count >= MAX_SUBMISSION_FILES {
         return Ok(Err(AttachRefusal::Refused(format!(
@@ -1773,9 +1778,14 @@ pub async fn delete_submission(
     upload_dir: &Path,
     id: &str,
     expected_files: Option<Vec<String>>,
+    by_user: Option<&str>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     ensure_editable(&mut tx, id, "cancelar").await?;
+    if let Some(user_id) = by_user {
+        crate::courses::ensure_submission_on_time_in(&mut tx, Some(user_id), id, Utc::now())
+            .await?;
+    }
     let report = report_course(&mut tx, id).await?;
     let members = accepted_members(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
@@ -2568,7 +2578,7 @@ mod tests {
         };
 
         archived(save_student_results(&pool, &id, &[], true).await);
-        archived(delete_submission(&pool, dir.path(), &id, None).await);
+        archived(delete_submission(&pool, dir.path(), &id, None, None).await);
         archived(
             add_report_member(&pool, &id, &teacher.id, false)
                 .await
