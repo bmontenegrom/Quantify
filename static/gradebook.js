@@ -314,6 +314,10 @@ function schemaFormKey(form) {
   return `${form.id}:${form.dataset.courseId}`;
 }
 
+export function changedMinimum(field) {
+  return edited(field) ? { min_pct: field.value === "" ? null : Number(field.value) } : {};
+}
+
 function edited(field) {
   if (field.type === "checkbox") return field.checked !== field.defaultChecked;
   if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
@@ -392,7 +396,7 @@ function renderSchema(book, submitted) {
       name: data.get("name"),
       equal_items: equal,
       total_points: equal && data.get("total_points") !== "" ? schemaNumber(form.elements.total_points) : null,
-      min_pct: data.get("min_pct") === "" ? null : Number(data.get("min_pct")),
+      ...changedMinimum(form.elements.min_pct),
     };
   };
   const itemPayload = (form) => {

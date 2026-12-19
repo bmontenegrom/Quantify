@@ -198,3 +198,12 @@ test("templateReplacesRows: la plantilla pide confirmar solo si pisa filas disti
   custom[0].label = "Sobresaliente";
   assert.equal(templateReplacesRows(custom, udelar), true);
 });
+
+test("changedMinimum solo manda min_pct si se editó", async () => {
+  const { changedMinimum } = await import("../static/gradebook.js");
+  const field = (value, defaultValue) => ({ type: "number", tagName: "INPUT", value, defaultValue });
+  assert.deepEqual(changedMinimum(field("50", "50")), {});
+  assert.deepEqual(changedMinimum(field("60", "50")), { min_pct: 60 });
+  assert.deepEqual(changedMinimum(field("", "50")), { min_pct: null });
+  assert.deepEqual(changedMinimum(field("", "")), {});
+});
