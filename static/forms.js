@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml,
+  openCourses, practiceFilesHtml, dueLabel,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -76,6 +76,7 @@ export function updateStudentSelectors({ autoLoad = true } = {}) {
         .join("")
     : `<option value="">Sin practicas habilitadas</option>`;
   if (state.draftPreviewPracticeId) selectDraftPreviewPractice();
+  else syncDueState();
   updateSubgroupSelector();
   if (autoLoad) loadSubmissionForm().catch(showError);
 }
@@ -99,6 +100,27 @@ export function updateSubgroupSelector() {
       }).join("")
     : `<option value="">Sin subgrupos</option>`;
   subgroupSelect.disabled = !subgroupCount || !canPick;
+}
+
+function selectedDue(practiceId) {
+  if (canReview(state.user) || state.draftPreviewPracticeId) return null;
+  const group = selectedCourse()?.groups.find((item) => item.id === groupSelect.value);
+  return group?.due_dates?.[practiceId] ?? null;
+}
+
+function syncDueState() {
+  const practices = state.draftPreviewPracticeId ? [] : selectedCourse()?.practices ?? [];
+  for (const option of practiceSelect.options) {
+    const practice = practices.find((item) => item.id === option.value);
+    if (!practice) continue;
+    const label = dueLabel(selectedDue(practice.id));
+    option.textContent = label ? `${practice.name} — ${label}` : practice.name;
+  }
+  if (!submitButton) return;
+  const late = dueLabel(selectedDue(practiceSelect.value)) === "Plazo vencido";
+  submitButton.disabled = late;
+  if (late) submitButton.textContent = "Plazo vencido";
+  else if (submitButton.textContent === "Plazo vencido") submitButton.textContent = state.editingSubmissionId ? "Guardar cambios" : "Entregar";
 }
 
 export function selectedCourse() {
@@ -538,7 +560,7 @@ export function renderMeasurementFields(draft) {
   const { definition, instruments } = state.practiceForm;
   setDisplaySymbols(definition.display_symbols);
   applyFormResultFormat();
-  if (submitButton) submitButton.disabled = false;
+  syncDueState();
   if (definition.quantities.length === 0) {
     measurementFields.innerHTML = `<p class="submission-meta">Esta practica todavia no tiene magnitudes definidas.</p>`;
     return;
@@ -991,7 +1013,7 @@ export async function submitFormSubmission() {
     submitStatus.textContent = error.message;
     showError(error);
   } finally {
-    if (submitButton) submitButton.disabled = false;
+    syncDueState();
     if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
   }
 }
@@ -1439,6 +1461,7 @@ function recheckExistingReport() {
 }
 groupSelect.addEventListener("change", () => {
   updateSubgroupSelector();
+  syncDueState();
   if (state.editingSubmissionId || !practiceSelect.value) return;
   saveDraft();
   loadSubmissionForm().catch(showError);

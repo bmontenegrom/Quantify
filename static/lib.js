@@ -261,6 +261,25 @@ export function groupSchedulePayload(payload) {
   };
 }
 
+export function todayUy(now = Date.now()) {
+  return new Date(now - 3 * 3600e3).toISOString().slice(0, 10);
+}
+
+export function shortDate(iso) {
+  const [, month, day] = iso.split("-");
+  return `${day}/${month}`;
+}
+
+export function longDate(iso) {
+  const weekday = WEEKDAYS[(new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7].toLowerCase();
+  return `${weekday} ${shortDate(iso)}`;
+}
+
+export function dueLabel(due, today = todayUy()) {
+  if (!due) return "";
+  return today > due ? "Plazo vencido" : `Entrega hasta: ${longDate(due)}`;
+}
+
 export function scalePayload(raw) {
   const num = (key) => (raw[key] !== "" && raw[key] != null ? Number(raw[key]) : null);
   return {

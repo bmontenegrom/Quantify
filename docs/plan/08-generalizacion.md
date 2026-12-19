@@ -443,6 +443,17 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 21. **`feat(cursos): fechas de apertura y cierre`** por práctica y grupo; `user_can_submit` las
     respeta; el docente ve el estado.
+    **Hecho (fechas de entrega por grupo):** cada grupo tiene día (`lab_groups.weekday`, 1 = lunes)
+    y horario (`start_time`/`end_time`); cada práctica habilitada, su semana
+    (`course_practices.week_start`, el lunes de la semana elegida, desde «Semana» en la ficha del
+    curso). Clase = semana + día del grupo; entrega hasta = clase + 7 días. En la vista del grupo,
+    «Fechas de las prácticas» permite mover la clase (la entrega se corre) o la fecha de entrega,
+    guardadas como overrides en `group_practice_dates`, con «Restablecer». Un alumno no puede crear
+    ni editar entregas, archivos o resultados pasado el día de entrega (hora de Uruguay, UTC−3; vale
+    todo ese día): «El plazo de entrega de esta práctica venció el DD/MM/AAAA.». En el selector de
+    práctica ve «Entrega hasta: martes 10/03» o «Plazo vencido». Sin semana o sin día, no hay
+    plazo. Los docentes no tienen límite. Fecha de apertura: fuera. Cubre
+    `smoke-fechas-entrega.mjs`.
 22. **`feat(exportar): notas y entregas a CSV`**.
 23. **`feat(exportar): PDF de entrega y de notas`**: Typst embebido; informe de entrega
     (datos, resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG) y

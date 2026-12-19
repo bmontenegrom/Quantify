@@ -1854,6 +1854,7 @@ async fn only_published_practices_reach_courses_and_students() {
         can_manage: false,
         groups: vec![],
         practices: db::practices_for_course(&pool, course).await.unwrap(),
+        practice_weeks: Default::default(),
         subgroup_assignments: vec![],
     };
     crate::courses::hide_unpublished(&mut summary);

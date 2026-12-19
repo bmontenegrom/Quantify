@@ -9912,6 +9912,13 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         .unwrap()
         .clone();
     assert_eq!(group["due_dates"]["p1-partes"], "2026-03-11");
+    let course = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == course_id.as_str())
+        .unwrap();
+    assert_eq!(course["practice_weeks"]["p1-partes"], "2026-03-02");
     let set_status = |status: &'static str| {
         let pool = app.pool.clone();
         async move {

@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule } from "./lib.js";
+import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -307,6 +307,12 @@ export function renderCoursesPage() {
   });
   courseWorkspace.querySelectorAll("[data-disable-practice]").forEach((button) => {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
+  });
+  courseWorkspace.querySelectorAll("[data-practice-week]").forEach((input) => {
+    input.addEventListener("change", () => input.value && setPracticeWeek(course, input.dataset.practiceId, input.value));
+  });
+  courseWorkspace.querySelectorAll("[data-clear-week]").forEach((button) => {
+    button.addEventListener("click", () => setPracticeWeek(course, button.dataset.practiceId, null));
   });
   courseWorkspace.querySelectorAll("[data-references-toggle]").forEach((button) => {
     button.addEventListener("click", () => toggleReferences(course, button.dataset.practiceId));
@@ -672,6 +678,27 @@ function renderCourseGroupForm(course) {
   `;
 }
 
+function practiceWeekHtml(course, practiceId) {
+  const week = course.practice_weeks?.[practiceId] ?? "";
+  const locked = course.active === false ? "disabled" : "";
+  return `
+    <label class="practice-week-field">
+      ${week ? `Semana del lunes ${shortDate(week)}` : "Semana"}
+      <input type="date" data-practice-week data-practice-id="${escapeHtml(practiceId)}" value="${escapeHtml(week)}" ${locked} />
+    </label>
+    ${week ? `<button type="button" class="open-only" data-clear-week data-practice-id="${escapeHtml(practiceId)}">Quitar semana</button>` : ""}`;
+}
+
+async function setPracticeWeek(course, practiceId, week) {
+  try {
+    await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}/week`, { week });
+    await refreshAcademic(week ? "Semana guardada" : "Semana quitada");
+  } catch (error) {
+    showError(error);
+    renderCoursesPage();
+  }
+}
+
 function renderCoursePracticesPanel(course) {
   const enabled = new Set(course.practices.map((practice) => practice.id));
   const available = state.practices.filter(
@@ -687,13 +714,14 @@ function renderCoursePracticesPanel(course) {
           <strong>${escapeHtml(practice.name)}</strong>
           ${practice.status === "archivada" ? '<span class="practice-state practice-state--archivada" title="No admite entregas ni la ven los estudiantes; se restaura desde Prácticas">Archivada</span>' : ""}
         </td>
+        <td class="practice-week">${practiceWeekHtml(course, practice.id)}</td>
         <td class="directory-actions">
           <button type="button" class="manager-only" data-references-toggle data-practice-id="${id}" aria-expanded="${open}" title="Valores de referencia">Referencias</button>
           <button type="button" class="btn-danger manager-only open-only" data-disable-practice data-practice-id="${id}">Deshabilitar</button>
         </td>
       </tr>
       <tr class="manager-only" data-references-row${open ? "" : " hidden"}>
-        <td colspan="2">
+        <td colspan="3">
           <div data-references data-course-id="${escapeHtml(course.id)}" data-practice-id="${id}">
             <div data-references-body><p class="submission-meta">Cargando…</p></div>
           </div>

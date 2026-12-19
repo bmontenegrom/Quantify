@@ -53,6 +53,7 @@ pub struct CourseSummary {
     pub can_manage: bool,
     pub groups: Vec<GroupSummary>,
     pub practices: Vec<Practice>,
+    pub practice_weeks: std::collections::HashMap<String, chrono::NaiveDate>,
     pub subgroup_assignments: Vec<PracticeSubgroupAssignment>,
 }
 
@@ -788,6 +789,15 @@ async fn course_summaries(
         let groups = groups_for_course(pool, &course.id).await?;
         let practices = practices_for_course(pool, &course.id).await?;
         let subgroup_assignments = subgroup_assignments_for_course(pool, &course.id).await?;
+        let practice_weeks = sqlx::query_as(
+            "SELECT practice_id, week_start FROM course_practices \
+             WHERE course_id = ?1 AND enabled = TRUE AND week_start IS NOT NULL",
+        )
+        .bind(&course.id)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect();
         summaries.push(CourseSummary {
             id: course.id,
             name: course.name,
@@ -804,6 +814,7 @@ async fn course_summaries(
             can_manage: false,
             groups,
             practices,
+            practice_weeks,
             subgroup_assignments,
         });
     }
