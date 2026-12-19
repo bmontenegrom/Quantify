@@ -3445,7 +3445,8 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(none.is_null());
+    assert!(none["submission_id"].is_null(), "{none}");
+    assert!(none["late"].is_null(), "{none}");
 
     let (status, _) = app
         .post(&format!("/submissions/{id}/accept"), &third, json!({}))
@@ -10100,6 +10101,16 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
     assert_eq!(status, StatusCode::OK, "{invited}");
     assert_eq!(invited["can_accept"], false, "{invited}");
     assert_eq!(invited["late"], late_message, "{invited}");
+    let (status, fresh) = app
+        .get(
+            &format!("/submissions/existing?practice_id=p1-partes&group_id={group_id}"),
+            Some(&student),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    assert!(fresh["submission_id"].is_null(), "{fresh}");
+    assert_eq!(fresh["late"], late_message, "{fresh}");
+    assert_eq!(fresh["due_date"], yesterday.to_string(), "{fresh}");
     let (status, pending) = app.get("/submissions/invitations", Some(&partner)).await;
     assert_eq!(status, StatusCode::OK, "{pending}");
     let pending = pending

@@ -75,9 +75,23 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
     row,
   );
 
-  step("docente: restablece");
+  step("docente: tipea una clase en otra práctica y restablece esta: se guardan las dos cosas");
+  const otherId = await page.locator("[data-group-dates] tr[data-practice-id]").evaluateAll(
+    (rows, practice) => rows.map((r) => r.dataset.practiceId).find((id) => id !== practice),
+    PRACTICE,
+  );
+  const otherRow = `[data-group-dates] tr[data-practice-id="${otherId}"]`;
+  await page.fill(`${otherRow} [data-date-field="session_date"]`, moved);
   await page.click(`${row} [data-reset-dates]`);
   await expectRow({ session, due, changed: 0 }, "restablecido");
+  await page.waitForFunction(
+    ({ otherRow, moved }) =>
+      document.querySelector(`${otherRow} [data-date-field="session_date"]`)?.value === moved &&
+      document.querySelectorAll(`${otherRow} .chip`).length === 1,
+    { otherRow, moved },
+  );
+  await page.click(`${otherRow} [data-reset-dates]`);
+  await page.waitForFunction((otherRow) => document.querySelectorAll(`${otherRow} .chip`).length === 0, otherRow);
 
   step("estudiante: ve el plazo vencido y no puede entregar");
   const { page: sp } = await login(STUDENT, "estudiante");
@@ -138,12 +152,13 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
   await page.fill(`${row} [data-date-field="due_date"]`, future);
   await page.locator(`${row} [data-date-field="due_date"]`).press("Enter");
   await expectRow({ session, due: future, changed: 1 }, "plazo extendido");
-  await sp.reload();
-  await sp.waitForSelector("#app-shell:not(.hidden)");
-  await sp.click('#practice-nav-children .nav-child:has-text("Tratamiento estad")');
-  await sp.selectOption("#group-select", GROUP);
+  await pick(other);
+  await pick(PRACTICE);
   const expected = dueLabel(future, today);
-  assert((await option()).includes(expected), `la práctica debía decir «${expected}» (vi: ${await option()})`);
+  await sp.waitForFunction(
+    ({ practice, expected }) => document.querySelector(`#practice-select option[value="${practice}"]`)?.textContent.includes(expected),
+    { practice: PRACTICE, expected },
+  );
   await sp.waitForFunction(() => {
     const button = document.querySelector("#submit-button");
     return button && !button.disabled && button.textContent === "Entregar";

@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { fetchJson, postJson } from "./api.js";
 import { showError, showToast } from "./toast.js";
-import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds, longDate, onDateCommit } from "./lib.js";
+import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds, longDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
@@ -180,16 +180,27 @@ async function loadGroupDates(group) {
   const active = box.contains(document.activeElement) ? document.activeElement : null;
   const focusPractice = active?.closest("tr")?.dataset.practiceId;
   const focusTarget = active?.dataset.dateField ? `[data-date-field="${active.dataset.dateField}"]` : "[data-reset-dates]";
+  const typed = dirtyDates(box, dateKey);
   box.innerHTML = groupDatesHtml(dates, group);
+  restoreDirtyDates(box, typed, dateKey);
   if (focusPractice) box.querySelector(`tr[data-practice-id="${CSS.escape(focusPractice)}"] ${focusTarget}`)?.focus();
   box.querySelectorAll("[data-date-field]").forEach((input) => {
-    onDateCommit(input, (date) => saveGroupDates(group, input.closest("tr").dataset.practiceId, { [input.dataset.dateField]: date }));
+    onDateCommit(
+      input,
+      (date) => saveGroupDates(group, input.closest("tr").dataset.practiceId, { [input.dataset.dateField]: date }),
+      (message) => showToast(message, "error"),
+    );
   });
   box.querySelectorAll("[data-reset-dates]").forEach((button) => {
     button.addEventListener("mousedown", (event) => event.preventDefault());
-    button.addEventListener("click", () => saveGroupDates(group, button.closest("tr").dataset.practiceId, { session_date: null, due_date: null }));
+    button.addEventListener("click", () => {
+      commitPendingDates(box);
+      saveGroupDates(group, button.closest("tr").dataset.practiceId, { session_date: null, due_date: null });
+    });
   });
 }
+
+const dateKey = (input) => `${input.closest("tr")?.dataset.practiceId}:${input.dataset.dateField}`;
 
 function groupDatesHtml(dates, group) {
   if (!dates.length) return `<p class="submission-meta">No hay prácticas en el curso.</p>`;

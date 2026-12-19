@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { applyDueLock, setOtherDisabled, dateToSave, invitationActionsHtml, lateDraftMessage, onDateCommit, dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
+import { applyDueLock, commitPendingDates, dirtyDates, dueGroupId, restoreDirtyDates, withDueDate, setOtherDisabled, dateToSave, invitationActionsHtml, lateDraftMessage, onDateCommit, dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
 
 test("todayUy usa UTC−3", () => {
   assert.equal(todayUy(Date.UTC(2026, 2, 11, 2, 59, 59)), "2026-03-10");
@@ -91,4 +91,52 @@ test("onDateCommit no borra la fecha mientras el campo está a medio borrar", ()
   input.validity.badInput = false;
   handlers.blur();
   assert.deepEqual(saved, [null]);
+});
+
+test("dueGroupId usa el grupo de la entrega en edición", () => {
+  assert.equal(dueGroupId({ editingSubmissionId: null, editingGroupId: null }, "g1"), "g1");
+  assert.equal(dueGroupId({ editingSubmissionId: "s1", editingGroupId: "g2" }, "g1"), "g2");
+  assert.equal(dueGroupId({ editingSubmissionId: "s1", editingGroupId: null }, "g1"), "g1");
+});
+
+test("withDueDate actualiza o quita la fecha fresca del servidor", () => {
+  assert.deepEqual(withDueDate({ a: "2026-03-10" }, "a", "2026-03-20"), { a: "2026-03-20" });
+  assert.deepEqual(withDueDate({ a: "2026-03-10", b: "2026-03-11" }, "a", null), { b: "2026-03-11" });
+  assert.deepEqual(withDueDate(undefined, "a", "2026-03-20"), { a: "2026-03-20" });
+});
+
+const fakeDate = (value, defaultValue = value) => {
+  const handlers = {};
+  return { value, defaultValue, type: "date", validity: { badInput: false }, handlers, addEventListener: (type, fn) => { handlers[type] = fn; } };
+};
+const fakeRoot = (inputs) => ({ querySelectorAll: () => inputs });
+
+test("onDateCommit restaura el campo y avisa con un año inválido", () => {
+  const input = fakeDate("0020-03-10", "2026-03-10");
+  const saved = [];
+  const messages = [];
+  onDateCommit(input, (date) => saved.push(date), (message) => messages.push(message));
+  input.handlers.blur();
+  assert.equal(input.value, "2026-03-10");
+  assert.deepEqual(saved, []);
+  assert.deepEqual(messages, ["La fecha no es válida."]);
+});
+
+test("una fecha tipeada en A se guarda antes de Restablecer B y sobrevive al redibujo", () => {
+  const a = fakeDate("2026-03-12", "2026-03-10");
+  const b = fakeDate("2026-03-10");
+  const saved = [];
+  onDateCommit(a, (date) => saved.push(["a", date]));
+  onDateCommit(b, (date) => saved.push(["b", date]));
+  commitPendingDates(fakeRoot([a, b]));
+  assert.deepEqual(saved, [["a", "2026-03-12"]]);
+
+  const typing = fakeDate("2026-04-01", "2026-03-10");
+  typing.key = "t";
+  const kept = dirtyDates(fakeRoot([typing, a]), (input) => input.key ?? null);
+  const redrawn = fakeDate("2026-03-10");
+  redrawn.key = "t";
+  restoreDirtyDates(fakeRoot([redrawn]), kept, (input) => input.key ?? null);
+  assert.equal(redrawn.value, "2026-04-01");
+  assert.equal(redrawn.defaultValue, "2026-03-10");
 });

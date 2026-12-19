@@ -406,7 +406,7 @@ pub(super) async fn submission_invitations(
 pub(super) struct ExistingReportQuery {
     practice_id: String,
     group_id: String,
-    subgroup_number: i64,
+    subgroup_number: Option<i64>,
 }
 
 pub(super) async fn existing_report(
@@ -436,11 +436,24 @@ pub(super) async fn existing_report(
         db::SubmitAccess::Late(due) => Some(db::late_submission_message(due)),
         db::SubmitAccess::Allowed => None,
     };
-    let submission_id =
-        db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, q.subgroup_number)
-            .await?;
+    let due_date = db::due_in(
+        &mut *state.pool.acquire().await?,
+        &q.group_id,
+        &q.practice_id,
+    )
+    .await?;
+    let submission_id = match q.subgroup_number {
+        Some(number) => {
+            db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, number).await?
+        }
+        None => None,
+    };
     match submission_id {
-        None => Ok(Json(serde_json::Value::Null)),
+        None => Ok(Json(serde_json::json!({
+            "submission_id": null,
+            "late": late,
+            "due_date": due_date,
+        }))),
         Some(sid) => {
             let is_member = db::is_accepted_member(&state.pool, &sid, &user.id).await?;
             let members = db::report_members_for(&state.pool, &sid).await?;
@@ -458,6 +471,7 @@ pub(super) async fn existing_report(
                 "is_owner": is_owner,
                 "can_accept": can_accept,
                 "late": late,
+                "due_date": due_date,
             })))
         }
     }

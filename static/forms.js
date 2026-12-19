@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -103,10 +103,13 @@ export function updateSubgroupSelector() {
   subgroupSelect.disabled = !subgroupCount || !canPick;
 }
 
+function findGroup(groupId) {
+  return state.academic?.courses.flatMap((course) => course.groups).find((item) => item.id === groupId);
+}
+
 function selectedDue(practiceId) {
   if (canReview(state.user) || state.draftPreviewPracticeId) return null;
-  const group = selectedCourse()?.groups.find((item) => item.id === groupSelect.value);
-  return group?.due_dates?.[practiceId] ?? null;
+  return findGroup(dueGroupId(state, groupSelect.value))?.due_dates?.[practiceId] ?? null;
 }
 
 function syncDueState() {
@@ -272,13 +275,19 @@ async function renderPracticeFiles(practiceId) {
 async function checkExistingReport(practiceId, request) {
   const groupId = groupSelect.value;
   const subgroupNum = Number(subgroupSelect.value);
-  if (!groupId || !subgroupNum) return false;
+  if (!groupId) return false;
   try {
+    const subgroup = subgroupNum ? `&subgroup_number=${subgroupNum}` : "";
     const existing = await fetchJson(
-      `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}&subgroup_number=${subgroupNum}`,
+      `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}${subgroup}`,
     );
     if (request !== latestFormRequest) return true;
-    if (!existing) return false;
+    if (existing && "due_date" in existing) {
+      const group = findGroup(groupId);
+      if (group) group.due_dates = withDueDate(group.due_dates, practiceId, existing.due_date);
+      syncDueState();
+    }
+    if (!existing?.submission_id) return false;
     const { submission_id, is_member, can_accept, late } = existing;
     if (is_member) {
       state.practiceForm = null;
@@ -1168,6 +1177,7 @@ function knownCourseId(courseId) {
 export function startEditSubmission(submission) {
   state.editingSubmissionId = submission.id;
   state.editingPracticeId = submission.practice_id;
+  state.editingGroupId = submission.group_id ?? null;
   state.prefillCourseId = knownCourseId(submission.course_id);
   state.editPrefill = submission.measurements ?? [];
   state.editPrefillStudentResults = submission.student_results ?? [];
@@ -1184,6 +1194,7 @@ export function exitEditMode() {
   state.draftPreviewPracticeId = null;
   state.editingSubmissionId = null;
   state.editingPracticeId = null;
+  state.editingGroupId = null;
   state.prefillCourseId = null;
   state.editPrefillComment = null;
   state.editPrefill = null;

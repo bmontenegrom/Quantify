@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit } from "./lib.js";
+import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -309,11 +309,14 @@ export function renderCoursesPage() {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
   });
   courseWorkspace.querySelectorAll("[data-practice-week]").forEach((input) => {
-    onDateCommit(input, (date) => setPracticeWeek(course, input.dataset.practiceId, date));
+    onDateCommit(input, (date) => setPracticeWeek(course, input.dataset.practiceId, date), (message) => showToast(message, "error"));
   });
   courseWorkspace.querySelectorAll("[data-clear-week]").forEach((button) => {
     button.addEventListener("mousedown", (event) => event.preventDefault());
-    button.addEventListener("click", () => setPracticeWeek(course, button.dataset.practiceId, null));
+    button.addEventListener("click", () => {
+      commitPendingDates(courseWorkspace);
+      setPracticeWeek(course, button.dataset.practiceId, null);
+    });
   });
   courseWorkspace.querySelectorAll("[data-references-toggle]").forEach((button) => {
     button.addEventListener("click", () => toggleReferences(course, button.dataset.practiceId));
@@ -697,19 +700,25 @@ function setPracticeWeek(course, practiceId, week) {
   return weekSaving;
 }
 
+const weekKey = (input) => (input.dataset.practiceWeek === undefined ? null : input.dataset.practiceId);
+
 const PRACTICE_ROW_CONTROLS = ["data-practice-week", "data-clear-week", "data-references-toggle", "data-disable-practice"];
 
 async function postPracticeWeek(course, practiceId, week) {
   const active = document.activeElement;
   const control = PRACTICE_ROW_CONTROLS.find((attr) => active?.hasAttribute?.(attr));
   const focusSelector = control && active.dataset.practiceId ? `[${control}][data-practice-id="${CSS.escape(active.dataset.practiceId)}"]` : null;
+  let typed = new Map();
   try {
     await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}/week`, { week });
+    typed = dirtyDates(courseWorkspace, weekKey);
     await refreshAcademic(week ? "Semana guardada" : "Semana quitada");
   } catch (error) {
     showError(error);
+    typed = dirtyDates(courseWorkspace, weekKey);
     renderCoursesPage();
   }
+  restoreDirtyDates(courseWorkspace, typed, weekKey);
   if (focusSelector) courseWorkspace.querySelector(focusSelector)?.focus();
 }
 

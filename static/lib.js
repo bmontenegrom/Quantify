@@ -297,19 +297,57 @@ export function invitationActionsHtml(inv) {
       </div>`;
 }
 
-export function onDateCommit(input, save) {
+export function dueGroupId(state, selectedGroupId) {
+  return state.editingSubmissionId && state.editingGroupId ? state.editingGroupId : selectedGroupId;
+}
+
+export function withDueDate(dueDates, practiceId, dueDate) {
+  const next = { ...(dueDates ?? {}) };
+  if (dueDate) next[practiceId] = dueDate;
+  else delete next[practiceId];
+  return next;
+}
+
+export const INVALID_DATE = "La fecha no es válida.";
+
+export function onDateCommit(input, save, onInvalid = () => {}) {
   const commit = () => {
     if (input.validity?.badInput || input.value === input.defaultValue) return;
     const date = dateToSave(input.value);
-    if (date === undefined) return;
+    if (date === undefined) {
+      input.value = input.defaultValue;
+      onInvalid(INVALID_DATE);
+      return;
+    }
     input.defaultValue = input.value;
     save(date);
   };
+  input.commitDate = commit;
   input.addEventListener("blur", commit);
   input.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
     commit();
+  });
+}
+
+export function commitPendingDates(root) {
+  root?.querySelectorAll('input[type="date"]').forEach((input) => input.commitDate?.());
+}
+
+export function dirtyDates(root, keyOf) {
+  const values = new Map();
+  root?.querySelectorAll('input[type="date"]').forEach((input) => {
+    const key = keyOf(input);
+    if (key != null && !input.validity?.badInput && input.value !== input.defaultValue) values.set(key, input.value);
+  });
+  return values;
+}
+
+export function restoreDirtyDates(root, values, keyOf) {
+  root?.querySelectorAll('input[type="date"]').forEach((input) => {
+    const key = keyOf(input);
+    if (key != null && values.has(key)) input.value = values.get(key);
   });
 }
 
