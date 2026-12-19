@@ -11,6 +11,7 @@ mod group;
 mod import;
 mod institute;
 mod references;
+mod schedule;
 mod subgroup;
 
 pub use duplicate::*;
@@ -18,6 +19,7 @@ pub use group::*;
 pub use import::*;
 pub use institute::*;
 pub use references::*;
+pub use schedule::*;
 pub use subgroup::*;
 
 #[derive(Debug, Serialize, FromRow)]
@@ -364,6 +366,46 @@ pub async fn user_sees_course(
 }
 
 pub async fn user_can_submit(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    course_id: &str,
+    group_id: &str,
+    practice_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(
+        submit_access(pool, user, course_id, group_id, practice_id, Utc::now()).await?
+            == SubmitAccess::Allowed,
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SubmitAccess {
+    Allowed,
+    Denied,
+    Late(chrono::NaiveDate),
+}
+
+pub async fn submit_access(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    course_id: &str,
+    group_id: &str,
+    practice_id: &str,
+    now: chrono::DateTime<Utc>,
+) -> anyhow::Result<SubmitAccess> {
+    let allowed = submit_allowed(pool, user, course_id, group_id, practice_id).await?;
+    if !allowed {
+        return Ok(SubmitAccess::Denied);
+    }
+    Ok(
+        match late_due_date(pool, user, group_id, practice_id, now).await? {
+            Some(due) => SubmitAccess::Late(due),
+            None => SubmitAccess::Allowed,
+        },
+    )
+}
+
+async fn submit_allowed(
     pool: &SqlitePool,
     user: &AuthUser,
     course_id: &str,
@@ -1426,6 +1468,62 @@ mod tests {
             !user_can_submit(&pool, &teacher, COURSE, GROUP, "p1-estadistica")
                 .await
                 .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn students_submit_until_the_last_second_of_the_due_day() {
+        use chrono::TimeZone;
+        let (pool, _dir) = seeded().await;
+        let teacher = find_user(&pool, TEACHER).await;
+        let student = find_user(&pool, STUDENT).await;
+        let access = |user: AuthUser, now| {
+            let pool = pool.clone();
+            async move {
+                submit_access(&pool, &user, COURSE, GROUP, "p1-estadistica", now)
+                    .await
+                    .unwrap()
+            }
+        };
+        let far = Utc.with_ymd_and_hms(2030, 1, 1, 12, 0, 0).unwrap();
+        assert_eq!(access(student.clone(), far).await, SubmitAccess::Allowed);
+
+        sqlx::query("UPDATE lab_groups SET weekday = 2 WHERE id = ?1")
+            .bind(GROUP)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(set_practice_week(
+            &pool,
+            COURSE,
+            "p1-estadistica",
+            Some(chrono::NaiveDate::from_ymd_opt(2026, 3, 5).unwrap())
+        )
+        .await
+        .unwrap());
+        let due = chrono::NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
+        assert_eq!(
+            group_practice_due(&pool, GROUP, "p1-estadistica")
+                .await
+                .unwrap(),
+            Some(due)
+        );
+        let last_second = Utc.with_ymd_and_hms(2026, 3, 11, 2, 59, 59).unwrap();
+        assert_eq!(
+            access(student.clone(), last_second).await,
+            SubmitAccess::Allowed
+        );
+        let next_day = Utc.with_ymd_and_hms(2026, 3, 11, 3, 0, 0).unwrap();
+        assert_eq!(
+            access(student.clone(), next_day).await,
+            SubmitAccess::Late(due)
+        );
+        assert_eq!(access(teacher, next_day).await, SubmitAccess::Allowed);
+        assert_eq!(
+            submit_access(&pool, &student, COURSE, GROUP, "p9-inexistente", next_day)
+                .await
+                .unwrap(),
+            SubmitAccess::Denied
         );
     }
 }

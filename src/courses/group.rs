@@ -27,6 +27,7 @@ pub struct GroupSummary {
     pub start_time: Option<String>,
     pub end_time: Option<String>,
     pub members: Vec<AuthUser>,
+    pub due_dates: std::collections::HashMap<String, chrono::NaiveDate>,
     pub subgroup_names: std::collections::HashMap<i64, String>,
     pub member_subgroups: std::collections::HashMap<String, i64>,
 }
@@ -639,6 +640,11 @@ pub async fn groups_for_course(
             .collect();
         let members = rows.into_iter().map(|row| row.user).collect();
         let subgroup_names = names_by_group.remove(&group.id).unwrap_or_default();
+        let due_dates = super::group_practice_dates(pool, &group.id)
+            .await?
+            .into_iter()
+            .filter_map(|dates| Some((dates.practice_id, dates.due_date?)))
+            .collect();
 
         summaries.push(GroupSummary {
             id: group.id,
@@ -648,6 +654,7 @@ pub async fn groups_for_course(
             weekday: group.weekday,
             start_time: group.start_time,
             end_time: group.end_time,
+            due_dates,
             members,
             subgroup_names,
             member_subgroups,

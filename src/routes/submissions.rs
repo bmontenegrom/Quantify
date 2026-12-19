@@ -144,11 +144,7 @@ pub(super) async fn create_submission(
     let group_id = required(group_id, "group_id")?;
     let practice_id = required(practice_id, "practice_id")?;
 
-    if !db::user_can_submit(&state.pool, &user, &course_id, &group_id, &practice_id).await? {
-        return Err(AppError::forbidden(
-            "no tenes acceso a ese curso, grupo o practica",
-        ));
-    }
+    ensure_can_submit(&state, &user, &course_id, &group_id, &practice_id).await?;
     let mut conn = state.pool.acquire().await?;
     if db::has_report_for_practice(&mut conn, &user.id, &practice_id, &course_id).await? {
         return Err(AppError::bad_request(
@@ -190,19 +186,14 @@ pub(super) async fn create_form_submission(
     Json(input): Json<FormSubmissionInput>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
     let user = current_user(&state, &headers).await?;
-    if !db::user_can_submit(
-        &state.pool,
+    ensure_can_submit(
+        &state,
         &user,
         &input.course_id,
         &input.group_id,
         &input.practice_id,
     )
-    .await?
-    {
-        return Err(AppError::forbidden(
-            "no tenes acceso a ese curso, grupo o practica",
-        ));
-    }
+    .await?;
     let detail = computation::create_form_submission(&state.pool, &user, input)
         .await
         .map_err(AppError::from_domain_or_db)?;
@@ -241,6 +232,9 @@ pub(super) async fn edit_form_submission(
     db::ensure_editable(&mut *state.pool.acquire().await?, &id, "modificar")
         .await
         .map_err(submission_write_error)?;
+    if let Some(due) = db::late_submission_due(&state.pool, &user, &id, chrono::Utc::now()).await? {
+        return Err(AppError::bad_request(db::late_submission_message(due)));
+    }
 
     let student_comment = input
         .student_comment
@@ -580,6 +574,31 @@ pub(super) async fn update_report_meta(
     .map_err(AppError::from_domain_or_db)?
     .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     Ok(Json(gate_analysis(&state.pool, updated, &user).await?))
+}
+
+async fn ensure_can_submit(
+    state: &SharedState,
+    user: &db::AuthUser,
+    course_id: &str,
+    group_id: &str,
+    practice_id: &str,
+) -> Result<(), AppError> {
+    match db::submit_access(
+        &state.pool,
+        user,
+        course_id,
+        group_id,
+        practice_id,
+        chrono::Utc::now(),
+    )
+    .await?
+    {
+        db::SubmitAccess::Allowed => Ok(()),
+        db::SubmitAccess::Late(due) => Err(AppError::bad_request(db::late_submission_message(due))),
+        db::SubmitAccess::Denied => Err(AppError::forbidden(
+            "no tenes acceso a ese curso, grupo o practica",
+        )),
+    }
 }
 
 #[cfg(test)]
