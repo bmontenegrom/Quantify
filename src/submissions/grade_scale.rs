@@ -51,8 +51,7 @@ pub(crate) fn round_pct(min_pct: f64) -> f64 {
     clean_zero((min_pct * 100.0).round() / 100.0)
 }
 
-/// Limpia una escala antes de validarla: etiquetas sin espacios de borde, % con dos
-/// decimales y cortes de mayor a menor.
+/// Limpia la escala: etiquetas recortadas, % a dos decimales, cortes de mayor a menor.
 ///
 /// ```
 /// use quantify::db::{normalize_scale, ScaleStep};

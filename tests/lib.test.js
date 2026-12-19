@@ -1383,3 +1383,17 @@ test("changedCheckbox solo devuelve el valor si la casilla cambió", async () =>
   assert.equal(changedCheckbox({ checked: true, defaultChecked: false }), true);
   assert.equal(changedCheckbox({ checked: false, defaultChecked: true }), false);
 });
+
+test("formSnapshot y restoreSnapshot conservan casillas y textos", async () => {
+  const { formSnapshot, restoreSnapshot } = await import("../static/lib.js");
+  const name = { name: "name", type: "text", value: "Física" };
+  const box = { name: "results_published", type: "checkbox", checked: true, value: "on" };
+  const form = { elements: Object.assign([name, box, { name: "", type: "submit" }], { name, results_published: box }) };
+  const snapshot = formSnapshot(form);
+  name.value = "";
+  box.checked = false;
+  restoreSnapshot(form, snapshot);
+  assert.equal(name.value, "Física");
+  assert.equal(box.checked, true);
+  assert.deepEqual(formSnapshot(null), []);
+});

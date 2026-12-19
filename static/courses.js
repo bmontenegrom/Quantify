@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { changedCheckbox, escapeHtml, foldHtml, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
+import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -613,13 +613,12 @@ async function toggleCourseArchived(course) {
   if (archive && !window.confirm(`¿Archivar "${course.name}"? Queda congelado: nadie entrega ni cambia grupos, inscripciones, prácticas ni instrumentos; las entregas se pueden seguir corrigiendo.`)) return;
   try {
     state.courseActionStatus = "";
-    const unsaved = [...new FormData(courseWorkspace.querySelector("#course-profile-form")).entries()];
+    const unsaved = formSnapshot(courseWorkspace.querySelector("#course-profile-form"));
     await postJson(`/api/academic/courses/${course.id}`, { name: course.name, term: course.term, active: !archive });
     course.active = !archive;
     state.courseActionStatus = archive ? "Curso archivado" : "Curso reactivado";
     await refreshAcademic(state.courseActionStatus);
-    const form = courseWorkspace.querySelector("#course-profile-form");
-    for (const [name, value] of unsaved) if (form?.elements[name]) form.elements[name].value = value;
+    restoreSnapshot(courseWorkspace.querySelector("#course-profile-form"), unsaved);
   } catch (error) {
     state.courseActionStatus = error.message;
     renderCoursesPage();

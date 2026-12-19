@@ -150,6 +150,19 @@ export function definitionExpansion(definition, partId = null) {
   return expansion?.mode === "t" ? { k: 2, confidence: expansion.confidence } : { k: kOf(expansion?.k) };
 }
 
+export function formSnapshot(form) {
+  return form ? [...form.elements].filter((field) => field.name).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]) : [];
+}
+
+export function restoreSnapshot(form, snapshot) {
+  for (const [name, value] of snapshot) {
+    const field = form?.elements[name];
+    if (!field) continue;
+    if (typeof value === "boolean") field.checked = value;
+    else field.value = value;
+  }
+}
+
 export function changedCheckbox(field) {
   return field.checked === field.defaultChecked ? undefined : field.checked;
 }
