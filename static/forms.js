@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml, dueLabel,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -62,6 +62,7 @@ export function renderStudentSelectors() {
   if (defaultGroupId && groupSelect.querySelector(`option[value="${CSS.escape(defaultGroupId)}"]`)) {
     groupSelect.value = defaultGroupId;
     updateSubgroupSelector();
+    syncDueState();
   }
 }
 
@@ -118,9 +119,7 @@ function syncDueState() {
   }
   if (!submitButton) return;
   const late = dueLabel(selectedDue(practiceSelect.value)) === "Plazo vencido";
-  submitButton.disabled = late;
-  if (late) submitButton.textContent = "Plazo vencido";
-  else if (submitButton.textContent === "Plazo vencido") submitButton.textContent = state.editingSubmissionId ? "Guardar cambios" : "Entregar";
+  applyDueLock(submitButton, late, state.editingSubmissionId ? "Guardar cambios" : "Entregar");
 }
 
 export function selectedCourse() {
@@ -561,6 +560,7 @@ export function renderMeasurementFields(draft) {
   const { definition, instruments } = state.practiceForm;
   setDisplaySymbols(definition.display_symbols);
   applyFormResultFormat();
+  if (submitButton) submitButton.disabled = false;
   syncDueState();
   if (definition.quantities.length === 0) {
     measurementFields.innerHTML = `<p class="submission-meta">Esta practica todavia no tiene magnitudes definidas.</p>`;
@@ -1014,6 +1014,7 @@ export async function submitFormSubmission() {
     submitStatus.textContent = error.message;
     showError(error);
   } finally {
+    if (submitButton) submitButton.disabled = false;
     syncDueState();
     if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
   }
@@ -1226,6 +1227,7 @@ export async function cancelSubmission(submission, banner) {
   updateStudentSelectors({ autoLoad: false });
   groupSelect.value = submission.group_id ?? groupSelect.value;
   practiceSelect.value = submission.practice_id;
+  syncDueState();
   updateSubgroupSelector();
   if (submission.subgroup_number != null) subgroupSelect.value = String(submission.subgroup_number);
   await loadSubmissionForm();

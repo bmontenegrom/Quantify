@@ -771,6 +771,9 @@ async fn student_course_summaries(
 pub(crate) fn hide_unpublished(summary: &mut CourseSummary) {
     summary.practices.retain(|p| p.status == "publicada");
     let practices = &summary.practices;
+    summary
+        .practice_weeks
+        .retain(|id, _| practices.iter().any(|p| &p.id == id));
     for group in &mut summary.groups {
         group
             .due_dates
@@ -790,8 +793,9 @@ async fn course_summaries(
         let practices = practices_for_course(pool, &course.id).await?;
         let subgroup_assignments = subgroup_assignments_for_course(pool, &course.id).await?;
         let practice_weeks = sqlx::query_as(
-            "SELECT practice_id, week_start FROM course_practices \
-             WHERE course_id = ?1 AND enabled = TRUE AND week_start IS NOT NULL",
+            "SELECT cp.practice_id, cp.week_start FROM course_practices cp \
+             JOIN practices p ON p.id = cp.practice_id AND p.status <> 'borrador' \
+             WHERE cp.course_id = ?1 AND cp.enabled = TRUE AND cp.week_start IS NOT NULL",
         )
         .bind(&course.id)
         .fetch_all(pool)

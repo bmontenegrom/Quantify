@@ -171,7 +171,7 @@ async function loadGroupDates(group) {
   if (!box) return;
   box.innerHTML = groupDatesHtml(dates, group);
   box.querySelectorAll("[data-date-field]").forEach((input) => {
-    input.addEventListener("change", () => input.value && saveGroupDates(group, input.closest("tr").dataset.practiceId, { [input.dataset.dateField]: input.value }));
+    input.addEventListener("change", () => saveGroupDates(group, input.closest("tr").dataset.practiceId, { [input.dataset.dateField]: input.value || null }));
   });
   box.querySelectorAll("[data-reset-dates]").forEach((button) => {
     button.addEventListener("click", () => saveGroupDates(group, button.closest("tr").dataset.practiceId, { session_date: null, due_date: null }));

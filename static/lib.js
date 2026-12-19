@@ -280,6 +280,18 @@ export function dueLabel(due, today = todayUy()) {
   return today > due ? "Plazo vencido" : `Entrega hasta: ${longDate(due)}`;
 }
 
+export function applyDueLock(button, late, idleText) {
+  if (late) {
+    button.disabled = true;
+    button.textContent = "Plazo vencido";
+    button.dataset.dueLocked = "";
+  } else if ("dueLocked" in button.dataset) {
+    delete button.dataset.dueLocked;
+    button.disabled = false;
+    button.textContent = idleText;
+  }
+}
+
 export function scalePayload(raw) {
   const num = (key) => (raw[key] !== "" && raw[key] != null ? Number(raw[key]) : null);
   return {

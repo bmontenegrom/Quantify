@@ -309,7 +309,7 @@ export function renderCoursesPage() {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
   });
   courseWorkspace.querySelectorAll("[data-practice-week]").forEach((input) => {
-    input.addEventListener("change", () => input.value && setPracticeWeek(course, input.dataset.practiceId, input.value));
+    input.addEventListener("change", () => setPracticeWeek(course, input.dataset.practiceId, input.value || null));
   });
   courseWorkspace.querySelectorAll("[data-clear-week]").forEach((button) => {
     button.addEventListener("click", () => setPracticeWeek(course, button.dataset.practiceId, null));

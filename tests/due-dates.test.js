@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
+import { applyDueLock, dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
 
 test("todayUy usa UTC−3", () => {
   assert.equal(todayUy(Date.UTC(2026, 2, 11, 2, 59, 59)), "2026-03-10");
@@ -18,4 +18,16 @@ test("dueLabel vale todo el día de la fecha máxima", () => {
   assert.equal(dueLabel("2026-03-10", "2026-03-10"), "Entrega hasta: martes 10/03");
   assert.equal(dueLabel("2026-03-10", "2026-03-11"), "Plazo vencido");
   assert.equal(dueLabel(null, "2026-03-11"), "");
+});
+
+test("applyDueLock solo libera lo que bloqueó el plazo", () => {
+  const button = { disabled: true, textContent: "Entregando...", dataset: {} };
+  applyDueLock(button, false, "Entregar");
+  assert.deepEqual([button.disabled, button.textContent], [true, "Entregando..."]);
+  applyDueLock(button, true, "Entregar");
+  assert.deepEqual([button.disabled, button.textContent], [true, "Plazo vencido"]);
+  applyDueLock(button, false, "Entregar");
+  assert.deepEqual([button.disabled, button.textContent], [false, "Entregar"]);
+  applyDueLock(button, false, "Entregar");
+  assert.equal(button.disabled, false);
 });

@@ -141,4 +141,18 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
     const button = document.querySelector("#submit-button");
     return button && !button.disabled && button.textContent === "Entregar";
   });
+
+  step("docente: vacía la fecha de entrega y vuelve a la calculada");
+  await page.fill(`${row} [data-date-field="due_date"]`, "");
+  await expectRow({ session, due, changed: 0 }, "entrega vaciada");
+
+  step("docente: vacía la semana de la práctica y se queda sin semana");
+  await page.click('.tab[data-view="courses"]:visible');
+  await page.click("[data-course-open]");
+  await revealFolds(page, week);
+  await page.fill(week, "");
+  await page.waitForFunction(
+    (week) => !document.querySelector(week)?.value && !document.querySelector(`[data-clear-week][data-practice-id="${document.querySelector(week)?.dataset.practiceId}"]`),
+    week,
+  );
 });
