@@ -289,6 +289,14 @@ async fn insert_csv_submission(
             "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo."
         );
     }
+    crate::courses::ensure_on_time_in(
+        &mut tx,
+        Some(&submission.submitted_by_user_id),
+        &submission.group_id,
+        &submission.practice_id,
+        Utc::now(),
+    )
+    .await?;
     let inserted = sqlx::query(
         r#"
         INSERT INTO submissions (
@@ -855,6 +863,15 @@ async fn attach_allowed(
             return Ok(Err(AttachRefusal::Refused(refusal.message("modificar"))))
         }
         Some(None) => {}
+    }
+    if let Err(late) =
+        crate::courses::ensure_submission_on_time_in(conn, Some(user_id), submission_id, Utc::now())
+            .await
+    {
+        if late.downcast_ref::<sqlx::Error>().is_some() {
+            return Err(late);
+        }
+        return Ok(Err(AttachRefusal::Refused(late.to_string())));
     }
     if adding && count >= MAX_SUBMISSION_FILES {
         return Ok(Err(AttachRefusal::Refused(format!(
@@ -1591,6 +1608,8 @@ pub async fn save_student_results(
     let mut tx = crate::db::begin_write(pool).await?;
     if by_student {
         ensure_submission_course_open(&mut tx, submission_id).await?;
+        crate::courses::ensure_submission_on_time_in(&mut tx, None, submission_id, Utc::now())
+            .await?;
     }
     save_student_results_in(&mut tx, submission_id, results).await?;
     tx.commit().await?;

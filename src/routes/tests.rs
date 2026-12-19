@@ -9337,9 +9337,10 @@ async fn a_submission_reviewed_before_the_edit_keeps_its_measurements() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
-        .await
-        .unwrap_err();
+    let err =
+        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
+            .await
+            .unwrap_err();
     assert_eq!(
         err.to_string(),
         "No podés modificar una entrega que ya fue corregida."
@@ -9416,9 +9417,10 @@ async fn editing_a_submission_that_vanished_is_not_found() {
     db::delete_submission(&app.pool, app._dir.path(), &id, None)
         .await
         .unwrap();
-    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
-        .await
-        .unwrap_err();
+    let err =
+        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
+            .await
+            .unwrap_err();
     assert_eq!(
         submissions::submission_write_error(err).status(),
         StatusCode::NOT_FOUND
@@ -9958,6 +9960,12 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
         .await;
     assert_eq!(status, StatusCode::OK, "{edited}");
+    let files_uri = format!("/submissions/{id}/files");
+    let (status, file) = app
+        .upload_to(&student, &files_uri, "informe.pdf", b"%PDF a tiempo")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let file_id = file["id"].as_str().unwrap().to_string();
     let yesterday = today.pred_opt().unwrap();
     let (status, _) = app
         .post(
@@ -9978,6 +9986,41 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
             yesterday.format("%d/%m/%Y")
         )
     );
+    let late_message = error["error"].clone();
+    let measurements: Vec<crate::computation::MeasurementInput> =
+        serde_json::from_value(edit["measurements"].clone()).unwrap();
+    let late = crate::computation::update_form_submission(
+        &app.pool,
+        &id,
+        &measurements,
+        None,
+        None,
+        None,
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(late.to_string(), late_message.as_str().unwrap());
+    let results_uri = format!("/submissions/{id}/student-results");
+    let (status, error) = app
+        .post(&results_uri, &student, json!({ "results": [] }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, body) = app
+        .post(&results_uri, &teacher, json!({ "results": [] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, error) = app
+        .upload_to(&student, &files_uri, "tarde.pdf", b"%PDF tarde")
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, error) = app
+        .delete(&format!("{files_uri}/{file_id}"), &student)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
 
     let (status, _) = app
         .post(&set_uri, &teacher, json!({ "session_date": null }))

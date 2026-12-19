@@ -1518,7 +1518,39 @@ mod tests {
             access(student.clone(), next_day).await,
             SubmitAccess::Late(due)
         );
-        assert_eq!(access(teacher, next_day).await, SubmitAccess::Allowed);
+        assert_eq!(
+            access(teacher.clone(), next_day).await,
+            SubmitAccess::Allowed
+        );
+        let mut tx = crate::db::begin_write(&pool).await.unwrap();
+        ensure_on_time_in(
+            &mut tx,
+            Some(&student.id),
+            GROUP,
+            "p1-estadistica",
+            last_second,
+        )
+        .await
+        .unwrap();
+        ensure_on_time_in(
+            &mut tx,
+            Some(&teacher.id),
+            GROUP,
+            "p1-estadistica",
+            next_day,
+        )
+        .await
+        .unwrap();
+        for user in [Some(student.id.as_str()), None] {
+            let late = ensure_on_time_in(&mut tx, user, GROUP, "p1-estadistica", next_day)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                late.to_string(),
+                "El plazo de entrega de esta práctica venció el 10/03/2026."
+            );
+        }
+        drop(tx);
         assert_eq!(
             submit_access(&pool, &student, COURSE, GROUP, "p9-inexistente", next_day)
                 .await

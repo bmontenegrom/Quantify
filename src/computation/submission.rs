@@ -262,6 +262,14 @@ async fn write_submission(
              Lo que cargaste queda guardado como borrador."
         );
     }
+    db::ensure_on_time_in(
+        &mut tx,
+        Some(row.user_id),
+        row.group_id,
+        row.practice_id,
+        Utc::now(),
+    )
+    .await?;
     check_subgroup(&mut tx, row).await?;
     insert_submission(&mut tx, row, prepared).await?;
     insert_owner(&mut tx, row.id, row.user_id, row.now).await?;
@@ -572,6 +580,7 @@ pub async fn update_form_submission(
     meta: Option<&serde_json::Value>,
     student_results: Option<&[db::StudentResultInput]>,
     student_comment: Option<&str>,
+    by_student: bool,
 ) -> anyhow::Result<db::SubmissionDetail> {
     let definition = crate::practices::submission_definition(pool, submission_id)
         .await?
@@ -588,6 +597,7 @@ pub async fn update_form_submission(
         &prepared,
         student_results,
         student_comment,
+        by_student,
     )
     .await?;
 
@@ -605,9 +615,13 @@ async fn rewrite_submission(
     prepared: &Prepared,
     student_results: Option<&[db::StudentResultInput]>,
     student_comment: Option<&str>,
+    by_student: bool,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     db::ensure_editable(&mut tx, submission_id, "modificar").await?;
+    if by_student {
+        db::ensure_submission_on_time_in(&mut tx, None, submission_id, Utc::now()).await?;
+    }
     sqlx::query(
         "UPDATE submissions SET analysis_json = ?2, measurement_meta_json = ?3, \
          student_comment = ?4 WHERE id = ?1",

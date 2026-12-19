@@ -1,8 +1,8 @@
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Utc};
 use serde::Serialize;
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
-use crate::users::AuthUser;
+use crate::users::{AuthUser, Role};
 
 /// ```
 /// use chrono::NaiveDate;
@@ -95,6 +95,13 @@ pub async fn group_practice_dates(
     pool: &SqlitePool,
     group_id: &str,
 ) -> anyhow::Result<Vec<PracticeDates>> {
+    practice_dates_in(&mut *pool.acquire().await?, group_id).await
+}
+
+async fn practice_dates_in(
+    conn: &mut SqliteConnection,
+    group_id: &str,
+) -> anyhow::Result<Vec<PracticeDates>> {
     let rows = sqlx::query_as::<_, DatesRow>(
         r#"
         SELECT p.id AS practice_id, p.name AS title, cp.week_start, g.weekday,
@@ -108,7 +115,7 @@ pub async fn group_practice_dates(
         "#,
     )
     .bind(group_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     Ok(rows
         .into_iter()
@@ -138,6 +145,59 @@ pub async fn group_practice_due(
         .into_iter()
         .find(|dates| dates.practice_id == practice_id)
         .and_then(|dates| dates.due_date))
+}
+
+async fn due_in(
+    conn: &mut SqliteConnection,
+    group_id: &str,
+    practice_id: &str,
+) -> anyhow::Result<Option<NaiveDate>> {
+    Ok(practice_dates_in(conn, group_id)
+        .await?
+        .into_iter()
+        .find(|dates| dates.practice_id == practice_id)
+        .and_then(|dates| dates.due_date))
+}
+
+pub async fn ensure_on_time_in(
+    conn: &mut SqliteConnection,
+    user_id: Option<&str>,
+    group_id: &str,
+    practice_id: &str,
+    now: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    if let Some(user_id) = user_id {
+        let role: Option<Role> = sqlx::query_scalar("SELECT role FROM users WHERE id = ?1")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+        if role.is_some_and(Role::is_staff) {
+            return Ok(());
+        }
+    }
+    match due_in(conn, group_id, practice_id).await? {
+        Some(due) if today_uy(now) > due => anyhow::bail!(late_submission_message(due)),
+        _ => Ok(()),
+    }
+}
+
+pub async fn ensure_submission_on_time_in(
+    conn: &mut SqliteConnection,
+    user_id: Option<&str>,
+    submission_id: &str,
+    now: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    let row: Option<(Option<String>, String)> =
+        sqlx::query_as("SELECT group_id, practice_id FROM submissions WHERE id = ?1")
+            .bind(submission_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    match row {
+        Some((Some(group_id), practice_id)) => {
+            ensure_on_time_in(conn, user_id, &group_id, &practice_id, now).await
+        }
+        _ => Ok(()),
+    }
 }
 
 pub async fn late_due_date(

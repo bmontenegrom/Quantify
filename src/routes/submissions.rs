@@ -248,6 +248,7 @@ pub(super) async fn edit_form_submission(
         input.meta.as_ref(),
         input.student_results.as_deref(),
         student_comment,
+        !user.role.is_staff(),
     )
     .await
     .map_err(submission_write_error)?;
