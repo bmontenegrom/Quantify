@@ -207,3 +207,16 @@ test("changedMinimum solo manda min_pct si se editó", async () => {
   assert.deepEqual(changedMinimum(field("", "50")), { min_pct: null });
   assert.deepEqual(changedMinimum(field("", "")), {});
 });
+
+test("changedMinimum compara números, no texto", async () => {
+  const { changedMinimum } = await import("../static/gradebook.js");
+  const field = (value, defaultValue) => ({ type: "number", tagName: "INPUT", value, defaultValue });
+  assert.deepEqual(changedMinimum(field("50.0", "50")), {});
+  assert.deepEqual(changedMinimum(field("0", "")), { min_pct: 0 });
+});
+
+test("deleteQuestion antepone el aviso de resultado publicado", async () => {
+  const { deleteQuestion, PUBLISHED_NOTICE } = await import("../static/gradebook.js");
+  assert.equal(deleteQuestion("la categoría", 0), "¿Borrar la categoría? No tiene notas cargadas.");
+  assert.equal(deleteQuestion("la categoría", 2, true), `${PUBLISHED_NOTICE} ¿Borrar la categoría? Se pierden 2 notas cargadas.`);
+});

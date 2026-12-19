@@ -80,7 +80,7 @@ const scaleCell = (summary, withMissing) => `${escapeHtml(scaleText(summary))}${
 
 const outcomeCell = (summary) => `${escapeHtml(outcomeText(summary))}${missingSmall(summary)}`;
 
-const publishedNotice = (book) => (book.course.results_published ? `<p class="warnings" data-published-notice>${PUBLISHED_NOTICE}</p>` : "");
+export const publishedNotice = (book) => (book.course.results_published ? `<p class="warnings" data-published-notice>${PUBLISHED_NOTICE}</p>` : "");
 
 export function listPayload(kind, rows) {
   return rows.map((row) => ({
@@ -314,8 +314,11 @@ function schemaFormKey(form) {
   return `${form.id}:${form.dataset.courseId}`;
 }
 
+const minimumValue = (value) => (value === "" ? null : Number(value));
+
 export function changedMinimum(field) {
-  return edited(field) ? { min_pct: field.value === "" ? null : Number(field.value) } : {};
+  const value = minimumValue(field.value);
+  return value === minimumValue(field.defaultValue) ? {} : { min_pct: value };
 }
 
 function edited(field) {
@@ -416,7 +419,7 @@ function renderSchema(book, submitted) {
         const retyped = relinked == null ? null : confirmKindChange(book, form);
         if (retyped == null) return;
         const minimum = form.elements.min_pct;
-        if (book.course.results_published && minimum && edited(minimum) && !window.confirm(`${PUBLISHED_NOTICE} ¿Guardar el mínimo de la categoría?`)) return;
+        if (book.course.results_published && minimum && "min_pct" in changedMinimum(minimum) && !window.confirm(`${PUBLISHED_NOTICE} ¿Guardar el mínimo de la categoría?`)) return;
         schemaAction(() => action(form, relinked + retyped), message, form);
       });
     });
@@ -430,7 +433,8 @@ function renderSchema(book, submitted) {
     button.addEventListener("click", () => {
       const category = book.categories.find((item) => item.id === button.dataset.categoryDelete);
       const notes = scoreCount(currentBook(book), category.items.map((item) => item.id));
-      deleteSchema(`/api/grades/categories/${encodeURIComponent(category.id)}`, `la categoría "${category.name}" y sus ítems`, notes, "Categoría borrada");
+      const published = book.course.results_published && category.min_pct != null;
+      deleteSchema(`/api/grades/categories/${encodeURIComponent(category.id)}`, `la categoría "${category.name}" y sus ítems`, notes, "Categoría borrada", published);
     });
   });
   gradeSchema.querySelectorAll("[data-item-delete]").forEach((button) => {
@@ -474,8 +478,8 @@ export function confirmKindChange(book, form) {
   ) ? notes : null;
 }
 
-function deleteSchema(url, what, notes, message) {
-  if (!confirmDelete(what, notes)) return;
+function deleteSchema(url, what, notes, message, published = false) {
+  if (!window.confirm(deleteQuestion(what, notes, published))) return;
   schemaAction(async () => {
     try {
       await deleteJson(`${url}?expected_scores=${notes}`);
@@ -487,9 +491,9 @@ function deleteSchema(url, what, notes, message) {
   }, message);
 }
 
-function confirmDelete(what, notes) {
+export function deleteQuestion(what, notes, published = false) {
   const lost = notes === 0 ? "No tiene notas cargadas." : `Se pierden ${notes} ${notes === 1 ? "nota cargada" : "notas cargadas"}.`;
-  return window.confirm(`¿Borrar ${what}? ${lost}`);
+  return `${published ? `${PUBLISHED_NOTICE} ` : ""}¿Borrar ${what}? ${lost}`;
 }
 
 async function schemaAction(action, message, submitted = null) {

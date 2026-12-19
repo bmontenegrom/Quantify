@@ -611,9 +611,9 @@ async function duplicateCourse(event, course) {
 async function toggleCourseArchived(course) {
   const archive = course.active !== false;
   if (archive && !window.confirm(`¿Archivar "${course.name}"? Queda congelado: nadie entrega ni cambia grupos, inscripciones, prácticas ni instrumentos; las entregas se pueden seguir corrigiendo.`)) return;
+  const unsaved = formSnapshot(courseWorkspace.querySelector("#course-profile-form"));
   try {
     state.courseActionStatus = "";
-    const unsaved = formSnapshot(courseWorkspace.querySelector("#course-profile-form"));
     await postJson(`/api/academic/courses/${course.id}`, { name: course.name, term: course.term, active: !archive });
     course.active = !archive;
     state.courseActionStatus = archive ? "Curso archivado" : "Curso reactivado";
@@ -622,6 +622,7 @@ async function toggleCourseArchived(course) {
   } catch (error) {
     state.courseActionStatus = error.message;
     renderCoursesPage();
+    restoreSnapshot(courseWorkspace.querySelector("#course-profile-form"), unsaved);
   }
 }
 
@@ -842,6 +843,8 @@ async function saveCourseEdit(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const payload = Object.fromEntries(new FormData(form).entries());
+  const status = form.querySelector(".detail-actions .submission-meta");
+  const published = form.elements.results_published;
   try {
     state.courseActionStatus = "";
     await postJson(`/api/academic/courses/${payload.id}`, {
@@ -851,13 +854,22 @@ async function saveCourseEdit(event) {
         payload.submission_edit_hours === "" ? null : Number(payload.submission_edit_hours),
       u_sig_figs: payload.u_sig_figs,
       notation: payload.notation,
-      results_published: changedCheckbox(form.elements.results_published),
+      results_published: changedCheckbox(published),
     });
-    state.courseActionStatus = "Cambios guardados";
-    await refreshAcademic("Curso actualizado");
   } catch (error) {
     state.courseActionStatus = error.message;
-    form.querySelector(".detail-actions .submission-meta").textContent = error.message;
+    status.textContent = error.message;
+    return;
+  }
+  if (published) published.defaultChecked = published.checked;
+  const saved = state.academic.courses.find((item) => item.id === payload.id);
+  if (saved && published) saved.results_published = published.checked;
+  state.courseActionStatus = "Cambios guardados";
+  status.textContent = state.courseActionStatus;
+  try {
+    await refreshAcademic("Curso actualizado");
+  } catch (error) {
+    adminStatus.textContent = `Cambios guardados, pero no se pudo actualizar la vista: ${error.message}`;
   }
 }
 
