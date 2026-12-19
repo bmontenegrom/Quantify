@@ -285,6 +285,22 @@ export function dateToSave(value) {
   return Number(value.slice(0, 4)) >= 2000 ? value : undefined;
 }
 
+export function onDateCommit(input, save) {
+  const commit = () => {
+    if (input.value === input.defaultValue) return;
+    const date = dateToSave(input.value);
+    if (date === undefined) return;
+    input.defaultValue = input.value;
+    save(date);
+  };
+  input.addEventListener("blur", commit);
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    commit();
+  });
+}
+
 export function applyDueLock(button, late, idleText) {
   if (late) {
     button.disabled = true;

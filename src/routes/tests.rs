@@ -10016,6 +10016,11 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         .await;
     assert_eq!(status, StatusCode::OK, "{file}");
     let file_id = file["id"].as_str().unwrap().to_string();
+    let (_, on_time) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(on_time["can_edit"], true, "{on_time}");
+    let until: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(on_time["editable_until"].clone()).unwrap();
+    assert!(until <= db::due_deadline(today), "{on_time}");
     let yesterday = today.pred_opt().unwrap();
     let (status, _) = app
         .post(
@@ -10037,6 +10042,29 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
         )
     );
     let late_message = error["error"].clone();
+    let (_, late_detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(late_detail["can_edit"], false, "{late_detail}");
+    assert_eq!(late_detail["can_attach"], false, "{late_detail}");
+    let (status, invited) = app
+        .get(
+            &format!(
+                "/submissions/existing?practice_id=p1-partes&group_id={group_id}&subgroup_number=1"
+            ),
+            Some(&partner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{invited}");
+    assert_eq!(invited["can_accept"], false, "{invited}");
+    assert_eq!(invited["late"], late_message, "{invited}");
+    let (status, error) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
     let (status, existing) = app
         .get(
             &format!(

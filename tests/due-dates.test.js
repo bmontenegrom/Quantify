@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { applyDueLock, dateToSave, dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
+import { applyDueLock, dateToSave, onDateCommit, dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
 
 test("todayUy usa UTC−3", () => {
   assert.equal(todayUy(Date.UTC(2026, 2, 11, 2, 59, 59)), "2026-03-10");
@@ -37,4 +37,21 @@ test("dateToSave ignora años a medio escribir y vacío limpia", () => {
   assert.equal(dateToSave("0202-03-10"), undefined);
   assert.equal(dateToSave("2026-03-10"), "2026-03-10");
   assert.equal(dateToSave(""), null);
+});
+
+test("onDateCommit guarda en blur o Enter, una vez y sin años a medio escribir", () => {
+  const handlers = {};
+  const input = { value: "2026-03-10", defaultValue: "2026-03-10", addEventListener: (type, fn) => { handlers[type] = fn; } };
+  const saved = [];
+  onDateCommit(input, (date) => saved.push(date));
+  handlers.blur();
+  input.value = "0002-03-10";
+  handlers.blur();
+  input.value = "2026-03-12";
+  handlers.keydown({ key: "Enter", preventDefault() {} });
+  handlers.blur();
+  input.value = "";
+  handlers.keydown({ key: "Tab", preventDefault() {} });
+  handlers.blur();
+  assert.deepEqual(saved, ["2026-03-12", null]);
 });

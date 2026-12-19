@@ -50,6 +50,22 @@ pub fn today_uy(now: DateTime<Utc>) -> NaiveDate {
     now.with_timezone(&uy).date_naive()
 }
 
+/// ```
+/// use chrono::{NaiveDate, TimeZone, Utc};
+/// use quantify::courses::due_deadline;
+/// let due = NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
+/// assert_eq!(due_deadline(due), Utc.with_ymd_and_hms(2026, 3, 11, 2, 59, 59).unwrap());
+/// ```
+pub fn due_deadline(due: NaiveDate) -> DateTime<Utc> {
+    let uy = FixedOffset::west_opt(3 * 3600).expect("UTC-3 es un desfase válido");
+    due.and_hms_opt(23, 59, 59)
+        .expect("23:59:59 es una hora válida")
+        .and_local_timezone(uy)
+        .single()
+        .expect("UTC-3 fijo no tiene horas ambiguas")
+        .with_timezone(&Utc)
+}
+
 pub fn late_submission_message(due: NaiveDate) -> String {
     format!(
         "El plazo de entrega de esta práctica venció el {}.",
@@ -211,7 +227,7 @@ pub(crate) async fn ensure_dues_after_sessions(
     Ok(())
 }
 
-pub(crate) async fn due_in(
+pub async fn due_in(
     conn: &mut SqliteConnection,
     group_id: &str,
     practice_id: &str,

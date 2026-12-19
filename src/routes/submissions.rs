@@ -73,6 +73,23 @@ async fn gate_analysis(
     if user.role.is_staff() {
         submission.can_attach = false;
     } else {
+        if let Some(group_id) = submission.group_id.as_deref() {
+            let due = db::due_in(
+                &mut *pool.acquire().await?,
+                group_id,
+                &submission.practice_id,
+            )
+            .await?;
+            if let Some(due) = due {
+                let now = chrono::Utc::now();
+                if db::today_uy(now) > due {
+                    submission.can_edit = false;
+                    submission.can_attach = false;
+                }
+                let deadline = db::due_deadline(due);
+                submission.editable_until = submission.editable_until.map(|u| u.min(deadline));
+            }
+        }
         submission.manual_report_members.clear();
         submission.score = None;
         if let Some(item) = submission
@@ -401,7 +418,7 @@ pub(super) async fn existing_report(
     let course_id = db::course_of_group(&state.pool, &q.group_id)
         .await?
         .unwrap_or_default();
-    if db::submit_access(
+    let late = match db::submit_access(
         &state.pool,
         &user,
         &course_id,
@@ -410,12 +427,15 @@ pub(super) async fn existing_report(
         chrono::Utc::now(),
     )
     .await?
-        == db::SubmitAccess::Denied
     {
-        return Err(AppError::forbidden(
-            "no tenes acceso a ese curso, grupo o practica",
-        ));
-    }
+        db::SubmitAccess::Denied => {
+            return Err(AppError::forbidden(
+                "no tenes acceso a ese curso, grupo o practica",
+            ))
+        }
+        db::SubmitAccess::Late(due) => Some(db::late_submission_message(due)),
+        db::SubmitAccess::Allowed => None,
+    };
     let submission_id =
         db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, q.subgroup_number)
             .await?;
@@ -428,6 +448,7 @@ pub(super) async fn existing_report(
                 .iter()
                 .any(|m| m.user_id == user.id && m.role == "owner");
             let can_accept = !is_member
+                && late.is_none()
                 && members
                     .iter()
                     .any(|m| m.user_id == user.id && m.status == "pending");
@@ -436,6 +457,7 @@ pub(super) async fn existing_report(
                 "is_member": is_member,
                 "is_owner": is_owner,
                 "can_accept": can_accept,
+                "late": late,
             })))
         }
     }

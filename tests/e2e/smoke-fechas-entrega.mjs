@@ -34,6 +34,7 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
   const week = `[data-practice-week][data-practice-id="${PRACTICE}"]`;
   await revealFolds(page, week);
   await page.fill(week, picked);
+  await page.locator(week).blur();
   await page.waitForFunction(
     ({ week, text }) => document.querySelector(week)?.closest("label")?.textContent.includes(text),
     { week, text: `Semana del lunes ${ddmm(monday(picked))}` },
@@ -67,6 +68,7 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
 
   step("docente: mueve la clase (recuperación) y el vencimiento se corre");
   await page.fill(`${row} [data-date-field="session_date"]`, moved);
+  await page.locator(`${row} [data-date-field="session_date"]`).press("Enter");
   await expectRow({ session: moved, due: addDays(moved, 7), changed: 1 }, "clase movida");
 
   step("docente: restablece");
@@ -130,6 +132,7 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
 
   step("docente: extiende el plazo y el estudiante vuelve a poder entregar");
   await page.fill(`${row} [data-date-field="due_date"]`, future);
+  await page.locator(`${row} [data-date-field="due_date"]`).press("Enter");
   await expectRow({ session, due: future, changed: 1 }, "plazo extendido");
   await sp.reload();
   await sp.waitForSelector("#app-shell:not(.hidden)");
@@ -144,6 +147,7 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
 
   step("docente: vacía la fecha de entrega y vuelve a la calculada");
   await page.fill(`${row} [data-date-field="due_date"]`, "");
+  await page.locator(`${row} [data-date-field="due_date"]`).press("Enter");
   await expectRow({ session, due, changed: 0 }, "entrega vaciada");
 
   step("docente: vacía la semana de la práctica y se queda sin semana");
@@ -151,6 +155,7 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
   await page.click("[data-course-open]");
   await revealFolds(page, week);
   await page.fill(week, "");
+  await page.locator(week).press("Enter");
   await page.waitForFunction(
     (week) => !document.querySelector(week)?.value && !document.querySelector(`[data-clear-week][data-practice-id="${document.querySelector(week)?.dataset.practiceId}"]`),
     week,

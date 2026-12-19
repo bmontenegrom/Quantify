@@ -279,7 +279,7 @@ async function checkExistingReport(practiceId, request) {
     );
     if (request !== latestFormRequest) return true;
     if (!existing) return false;
-    const { submission_id, is_member, can_accept } = existing;
+    const { submission_id, is_member, can_accept, late } = existing;
     if (is_member) {
       state.practiceForm = null;
       measurementFields.innerHTML = `
@@ -291,6 +291,11 @@ async function checkExistingReport(practiceId, request) {
         const id = e.currentTarget.dataset.id;
         openSubmissionWorkspace(id).catch(showError);
       });
+      return true;
+    }
+    if (late) {
+      state.practiceForm = null;
+      measurementFields.innerHTML = `<div class="edit-banner"><div>${escapeHtml(late)}</div></div>`;
       return true;
     }
     if (can_accept) {

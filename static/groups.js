@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { fetchJson, postJson } from "./api.js";
 import { showError, showToast } from "./toast.js";
-import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds, longDate, dateToSave } from "./lib.js";
+import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds, longDate, onDateCommit } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
@@ -155,7 +155,9 @@ export function renderGroupsPage() {
   wireGroupBoard(groupWorkspace.querySelector("#group-board"), group, renderBoard, renderMembers);
   wireGroupMembers(groupWorkspace.querySelector("#group-members"));
   wireFolds(groupWorkspace, state.folds);
-  loadGroupDates(group);
+  const datesFold = groupWorkspace.querySelector("#group-dates details");
+  datesFold?.addEventListener("toggle", () => datesFold.open && loadGroupDates(group));
+  if (datesFold?.open) loadGroupDates(group);
 }
 
 async function loadGroupDates(group) {
@@ -171,10 +173,7 @@ async function loadGroupDates(group) {
   if (!box) return;
   box.innerHTML = groupDatesHtml(dates, group);
   box.querySelectorAll("[data-date-field]").forEach((input) => {
-    input.addEventListener("change", () => {
-      const date = dateToSave(input.value);
-      if (date !== undefined) saveGroupDates(group, input.closest("tr").dataset.practiceId, { [input.dataset.dateField]: date });
-    });
+    onDateCommit(input, (date) => saveGroupDates(group, input.closest("tr").dataset.practiceId, { [input.dataset.dateField]: date }));
   });
   box.querySelectorAll("[data-reset-dates]").forEach((button) => {
     button.addEventListener("click", () => saveGroupDates(group, button.closest("tr").dataset.practiceId, { session_date: null, due_date: null }));
