@@ -64,6 +64,8 @@ pub struct UpdateGroup {
 /// assert!(validate_group_schedule(Some(8), None, None).is_err());
 /// assert!(validate_group_schedule(None, Some("11:00"), Some("08:00")).is_err());
 /// assert!(validate_group_schedule(None, Some("25:00"), None).is_err());
+/// assert!(validate_group_schedule(None, Some("8:0"), None).is_err());
+/// assert!(validate_group_schedule(None, None, Some("08: 00")).is_err());
 /// ```
 pub fn validate_group_schedule(
     weekday: Option<i64>,
@@ -77,7 +79,9 @@ pub fn validate_group_schedule(
         value
             .map(|text| {
                 chrono::NaiveTime::parse_from_str(text, "%H:%M")
-                    .map_err(|_| "La hora tiene que tener el formato HH:MM, por ejemplo 08:00.")
+                    .ok()
+                    .filter(|time| time.format("%H:%M").to_string() == text)
+                    .ok_or("La hora tiene que tener el formato HH:MM, por ejemplo 08:00.")
             })
             .transpose()
     };

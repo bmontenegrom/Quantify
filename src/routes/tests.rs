@@ -683,6 +683,8 @@ async fn a_teacher_manages_courses_groups_and_members() {
             "anterior",
         ),
         (json!({ "start_time": "25:00" }), "HH:MM"),
+        (json!({ "start_time": "8:0" }), "HH:MM"),
+        (json!({ "end_time": "08: 00" }), "HH:MM"),
     ] {
         let mut body = json!({ "name": "Grupo M", "subgroup_count": 4, "group_type": "regular" });
         body.as_object_mut()
