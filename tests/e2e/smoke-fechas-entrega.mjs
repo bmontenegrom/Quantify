@@ -84,6 +84,34 @@ await withE2E({ port: PORT, dbName: "quantify-fechas-entrega.db" }, async ({ log
     return button?.disabled && button.textContent === "Plazo vencido";
   });
 
+  step("estudiante: con un informe ya existente en el subgrupo también ve el plazo vencido");
+  await sp.route("**/api/submissions/existing?*", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ submission_id: "x", is_member: true, can_accept: false }) }),
+  );
+  if (!(await sp.isDisabled("#subgroup-select"))) await sp.selectOption("#subgroup-select", "1");
+  const other = await sp.locator("#practice-select option").evaluateAll(
+    (options, practice) => options.map((o) => o.value).find((v) => v && v !== practice),
+    PRACTICE,
+  );
+  const banner = () => document.querySelector("#measurement-fields")?.textContent.includes("Ya sos miembro");
+  const pick = (id) =>
+    sp.evaluate((id) => {
+      const select = document.querySelector("#practice-select");
+      select.value = id;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }, id);
+  const buttonIs = ({ disabled, text }) => {
+    const button = document.querySelector("#submit-button");
+    return button?.disabled === disabled && button.textContent === text;
+  };
+  await pick(other);
+  await sp.waitForFunction(banner);
+  await sp.waitForFunction(buttonIs, { disabled: false, text: "Entregar" });
+  await pick(PRACTICE);
+  await sp.waitForFunction(banner);
+  await sp.waitForFunction(buttonIs, { disabled: true, text: "Plazo vencido" });
+  await sp.unroute("**/api/submissions/existing?*");
+
   step("estudiante: la API rechaza la entrega con el mensaje");
   const rejected = await sp.evaluate(
     async ({ group, practice }) => {

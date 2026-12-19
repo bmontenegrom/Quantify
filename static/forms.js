@@ -173,6 +173,7 @@ export async function loadSubmissionForm() {
     if (practicaTitle) practicaTitle.textContent = `Probar el borrador — ${practice?.name ?? practiceId}`;
     if (submitButton) submitButton.textContent = "Calcular";
   }
+  syncDueState();
   renderPartTabs(practiceId);
   if (!practiceId || (!courseId && !previewing)) {
     renderPracticeFiles(null);
