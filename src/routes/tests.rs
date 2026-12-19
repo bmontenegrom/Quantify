@@ -649,6 +649,60 @@ async fn a_teacher_manages_courses_groups_and_members() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    let (status, scheduled) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo M", "weekday": 2, "start_time": "08:00", "end_time": "11:00" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{scheduled}");
+    assert_eq!(scheduled["weekday"], 2);
+    assert_eq!(scheduled["start_time"], "08:00");
+    assert_eq!(scheduled["end_time"], "11:00");
+    let scheduled_id = scheduled["id"].as_str().unwrap().to_string();
+    let (status, edited) = app
+        .post(
+            &format!("/academic/groups/{scheduled_id}"),
+            &teacher,
+            json!({ "name": "Grupo M", "subgroup_count": 4, "group_type": "regular",
+                    "weekday": 5, "start_time": "14:00", "end_time": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["weekday"], 5);
+    assert_eq!(edited["start_time"], "14:00");
+    assert!(edited["end_time"].is_null());
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let listed = context.to_string();
+    assert!(listed.contains(r#""weekday":5"#), "{listed}");
+    for (schedule, message) in [
+        (json!({ "weekday": 8 }), "lunes a domingo"),
+        (
+            json!({ "start_time": "11:00", "end_time": "08:00" }),
+            "anterior",
+        ),
+        (json!({ "start_time": "25:00" }), "HH:MM"),
+    ] {
+        let mut body = json!({ "name": "Grupo M", "subgroup_count": 4, "group_type": "regular" });
+        body.as_object_mut()
+            .unwrap()
+            .extend(schedule.as_object().unwrap().clone());
+        let (status, error) = app
+            .post(&format!("/academic/groups/{scheduled_id}"), &teacher, body)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(error.to_string().contains(message), "{error}");
+    }
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo N", "weekday": 0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     let (status, context) = app.get("/academic/context", Some(&teacher)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(context.to_string().contains(&course_id));
@@ -6369,7 +6423,8 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
         sqlx::query(sql).execute(pool).await.unwrap();
     };
     sqlx::query(
-        "UPDATE lab_groups SET subgroup_count = 6, group_type = 'recuperacion' WHERE id = ?1",
+        "UPDATE lab_groups SET subgroup_count = 6, group_type = 'recuperacion', \
+         weekday = 2, start_time = '08:00', end_time = '11:00' WHERE id = ?1",
     )
     .bind(&group)
     .execute(pool)
@@ -6578,12 +6633,13 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
             .await
             .unwrap()
     };
-    let groups = "SELECT name, subgroup_count, group_type FROM lab_groups \
+    let groups = "SELECT name, subgroup_count, group_type || ' ' || COALESCE(weekday, '-') \
+         || ' ' || COALESCE(start_time, '-') || ' ' || COALESCE(end_time, '-') FROM lab_groups \
          WHERE course_id = ?1 ORDER BY name";
     let copied = rows(groups, copy.clone()).await;
     assert_eq!(copied, rows(groups, source.clone()).await);
     assert_eq!(copied.iter().filter(|g| g.0 == "General").count(), 1);
-    assert!(copied.contains(&("Grupo 1".into(), 6, "recuperacion".into())));
+    assert!(copied.contains(&("Grupo 1".into(), 6, "recuperacion 2 08:00 11:00".into())));
     let practices = "SELECT practice_id, enabled, '' FROM course_practices WHERE course_id = ?1 \
          ORDER BY practice_id";
     assert_eq!(

@@ -586,6 +586,12 @@ pub(super) async fn create_group(
     if !valid_subgroup_count(input.subgroup_count.unwrap_or(4)) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
+    db::validate_group_schedule(
+        input.weekday,
+        input.start_time.as_deref(),
+        input.end_time.as_deref(),
+    )
+    .map_err(AppError::bad_request)?;
     Ok(Json(
         db::create_group(&state.pool, &course_id, input)
             .await
@@ -616,6 +622,12 @@ pub(super) async fn update_group(
     if !valid_subgroup_count(input.subgroup_count) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
+    db::validate_group_schedule(
+        input.weekday,
+        input.start_time.as_deref(),
+        input.end_time.as_deref(),
+    )
+    .map_err(AppError::bad_request)?;
     let updated = db::update_group(&state.pool, &group_id, input)
         .await
         .map_err(AppError::from_domain_or_db)?

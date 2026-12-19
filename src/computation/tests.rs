@@ -669,6 +669,7 @@ async fn create_form_submission_persists_and_reads_back() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -739,6 +740,7 @@ async fn create_form_submission_trims_and_persists_student_comment() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -821,6 +823,7 @@ async fn create_form_submission_persists_optional_student_result() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -893,6 +896,7 @@ async fn create_form_submission_rejects_unknown_student_result_symbol() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -964,6 +968,7 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -1083,6 +1088,7 @@ async fn point_based_submission_stores_point_index_per_point() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -1226,6 +1232,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -1343,6 +1350,7 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -1435,6 +1443,7 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -1538,6 +1547,7 @@ async fn update_form_submission_replaces_student_comment() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -1695,6 +1705,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -3697,6 +3708,7 @@ async fn editing_a_published_practice_does_not_change_old_submissions() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -3882,6 +3894,7 @@ async fn a_practice_without_a_published_version_rejects_submissions() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -3937,6 +3950,7 @@ async fn a_retired_quantity_stays_in_the_submissions_that_used_it() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -4702,6 +4716,7 @@ async fn a_submission_stores_and_computes_the_fixed_value_not_the_sent_one() {
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await
@@ -6876,6 +6891,7 @@ async fn a_published_k_change_leaves_old_submissions_with_the_k_of_their_version
             name: "Grupo 1".into(),
             subgroup_count: Some(4),
             group_type: None,
+            ..Default::default()
         },
     )
     .await

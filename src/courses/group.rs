@@ -12,6 +12,9 @@ pub struct LabGroup {
     pub name: String,
     pub subgroup_count: i64,
     pub group_type: String,
+    pub weekday: Option<i64>,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -20,23 +23,70 @@ pub struct GroupSummary {
     pub name: String,
     pub subgroup_count: i64,
     pub group_type: String,
+    pub weekday: Option<i64>,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
     pub members: Vec<AuthUser>,
     pub subgroup_names: std::collections::HashMap<i64, String>,
     pub member_subgroups: std::collections::HashMap<String, i64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct CreateGroup {
     pub name: String,
     pub subgroup_count: Option<i64>,
     pub group_type: Option<String>,
+    #[serde(default)]
+    pub weekday: Option<i64>,
+    #[serde(default)]
+    pub start_time: Option<String>,
+    #[serde(default)]
+    pub end_time: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct UpdateGroup {
     pub name: String,
     pub subgroup_count: i64,
     pub group_type: String,
+    #[serde(default)]
+    pub weekday: Option<i64>,
+    #[serde(default)]
+    pub start_time: Option<String>,
+    #[serde(default)]
+    pub end_time: Option<String>,
+}
+
+/// ```
+/// use quantify::courses::validate_group_schedule;
+/// assert!(validate_group_schedule(Some(2), Some("08:00"), Some("11:00")).is_ok());
+/// assert!(validate_group_schedule(None, None, None).is_ok());
+/// assert!(validate_group_schedule(Some(8), None, None).is_err());
+/// assert!(validate_group_schedule(None, Some("11:00"), Some("08:00")).is_err());
+/// assert!(validate_group_schedule(None, Some("25:00"), None).is_err());
+/// ```
+pub fn validate_group_schedule(
+    weekday: Option<i64>,
+    start_time: Option<&str>,
+    end_time: Option<&str>,
+) -> Result<(), &'static str> {
+    if weekday.is_some_and(|day| !(1..=7).contains(&day)) {
+        return Err("El día del grupo tiene que ser de lunes a domingo.");
+    }
+    let parse = |value: Option<&str>| {
+        value
+            .map(|text| {
+                chrono::NaiveTime::parse_from_str(text, "%H:%M")
+                    .map_err(|_| "La hora tiene que tener el formato HH:MM, por ejemplo 08:00.")
+            })
+            .transpose()
+    };
+    if let (Some(start), Some(end)) = (parse(start_time)?, parse(end_time)?) {
+        if start >= end {
+            return Err("La hora de inicio tiene que ser anterior a la de fin.");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,8 +121,8 @@ pub(crate) async fn insert_group(
     let group_type = normalize_group_type(input.group_type.as_deref());
     sqlx::query(
         r#"
-        INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at, weekday, start_time, end_time)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
         "#,
     )
     .bind(&id)
@@ -81,11 +131,14 @@ pub(crate) async fn insert_group(
     .bind(subgroup_count)
     .bind(group_type)
     .bind(Utc::now())
+    .bind(input.weekday)
+    .bind(input.start_time)
+    .bind(input.end_time)
     .execute(&mut *conn)
     .await?;
 
     Ok(sqlx::query_as::<_, LabGroup>(
-        "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE id = ?1",
+        "SELECT id, course_id, name, subgroup_count, group_type, weekday, start_time, end_time FROM lab_groups WHERE id = ?1",
     )
     .bind(id)
     .fetch_one(&mut *conn)
@@ -132,7 +185,10 @@ pub async fn update_group(
         UPDATE lab_groups
         SET name = ?2,
             subgroup_count = ?3,
-            group_type = ?4
+            group_type = ?4,
+            weekday = ?5,
+            start_time = ?6,
+            end_time = ?7
         WHERE id = ?1
         "#,
     )
@@ -140,6 +196,9 @@ pub async fn update_group(
     .bind(input.name.trim())
     .bind(subgroup_count)
     .bind(normalize_group_type(Some(&input.group_type)))
+    .bind(input.weekday)
+    .bind(&input.start_time)
+    .bind(&input.end_time)
     .execute(&mut *tx)
     .await?;
 
@@ -182,7 +241,7 @@ pub async fn update_group(
 
     Ok(Some(
         sqlx::query_as::<_, LabGroup>(
-            "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE id = ?1 AND course_id = ?2",
+            "SELECT id, course_id, name, subgroup_count, group_type, weekday, start_time, end_time FROM lab_groups WHERE id = ?1 AND course_id = ?2",
         )
         .bind(group_id)
         .bind(course_id)
@@ -424,7 +483,7 @@ pub(crate) async fn ensure_default_group(
 ) -> anyhow::Result<String> {
     let existing = sqlx::query_as::<_, LabGroup>(
         r#"
-        SELECT id, course_id, name, subgroup_count, group_type
+        SELECT id, course_id, name, subgroup_count, group_type, weekday, start_time, end_time
         FROM lab_groups
         WHERE course_id = ?1 AND name = 'General'
         LIMIT 1
@@ -445,6 +504,7 @@ pub(crate) async fn ensure_default_group(
             name: "General".into(),
             subgroup_count: Some(4),
             group_type: Some("regular".into()),
+            ..Default::default()
         },
     )
     .await?;
@@ -528,7 +588,7 @@ pub async fn groups_for_course(
     course_id: &str,
 ) -> anyhow::Result<Vec<GroupSummary>> {
     let groups = sqlx::query_as::<_, LabGroup>(
-        "SELECT id, course_id, name, subgroup_count, group_type FROM lab_groups WHERE course_id = ?1 ORDER BY name",
+        "SELECT id, course_id, name, subgroup_count, group_type, weekday, start_time, end_time FROM lab_groups WHERE course_id = ?1 ORDER BY name",
     )
     .bind(course_id)
     .fetch_all(pool)
@@ -583,6 +643,9 @@ pub async fn groups_for_course(
             name: group.name,
             subgroup_count: group.subgroup_count,
             group_type: group.group_type,
+            weekday: group.weekday,
+            start_time: group.start_time,
+            end_time: group.end_time,
             members,
             subgroup_names,
             member_subgroups,

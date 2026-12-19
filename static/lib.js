@@ -221,6 +221,46 @@ export function renderGroupType(value) {
   return value === "recuperacion" ? "Recuperacion" : "Regular";
 }
 
+export const WEEKDAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+
+const shortTime = (time) => time.replace(/^0(\d)/, "$1");
+
+export function renderGroupSchedule(group) {
+  const day = WEEKDAYS[group.weekday - 1] ?? "";
+  const hours = [group.start_time, group.end_time].filter(Boolean).map(shortTime).join("–");
+  return [day, hours].filter(Boolean).join(" ");
+}
+
+export function groupScheduleFields(group = {}) {
+  const options = WEEKDAYS.map(
+    (name, index) => `<option value="${index + 1}" ${group.weekday === index + 1 ? "selected" : ""}>${name}</option>`,
+  ).join("");
+  return `
+      <label>
+        Día
+        <select name="weekday">
+          <option value="" ${group.weekday ? "" : "selected"}>Sin día</option>
+          ${options}
+        </select>
+      </label>
+      <label>
+        Inicio
+        <input name="start_time" type="time" value="${escapeHtml(group.start_time ?? "")}" />
+      </label>
+      <label>
+        Fin
+        <input name="end_time" type="time" value="${escapeHtml(group.end_time ?? "")}" />
+      </label>`;
+}
+
+export function groupSchedulePayload(payload) {
+  return {
+    weekday: payload.weekday ? Number(payload.weekday) : null,
+    start_time: payload.start_time || null,
+    end_time: payload.end_time || null,
+  };
+}
+
 export function scalePayload(raw) {
   const num = (key) => (raw[key] !== "" && raw[key] != null ? Number(raw[key]) : null);
   return {

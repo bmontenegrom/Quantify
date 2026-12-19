@@ -975,6 +975,7 @@ mod tests {
                 name: "G".into(),
                 subgroup_count: Some(999),
                 group_type: Some("raro".into()),
+                ..Default::default()
             },
         )
         .await
@@ -989,6 +990,7 @@ mod tests {
                 name: "GR".into(),
                 subgroup_count: None,
                 group_type: Some("recuperacion".into()),
+                ..Default::default()
             },
         )
         .await
@@ -1007,6 +1009,7 @@ mod tests {
                 name: "Grupo Uno".into(),
                 subgroup_count: 6,
                 group_type: "regular".into(),
+                ..Default::default()
             },
         )
         .await
@@ -1043,6 +1046,7 @@ mod tests {
                 name: "Grupo Uno".into(),
                 subgroup_count: 4,
                 group_type: "regular".into(),
+                ..Default::default()
             },
         )
         .await
@@ -1064,7 +1068,8 @@ mod tests {
             UpdateGroup {
                 name: "n".into(),
                 subgroup_count: 2,
-                group_type: "regular".into()
+                group_type: "regular".into(),
+                ..Default::default()
             }
         )
         .await
@@ -1086,12 +1091,14 @@ mod tests {
             name: "Nuevo".into(),
             subgroup_count: None,
             group_type: None,
+            ..Default::default()
         };
         archived(create_group(&pool, COURSE, group).await.unwrap_err());
         let update = UpdateGroup {
             name: "Otro".into(),
             subgroup_count: 4,
             group_type: "regular".into(),
+            ..Default::default()
         };
         archived(update_group(&pool, GROUP, update).await.unwrap_err());
         archived(

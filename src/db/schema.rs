@@ -85,6 +85,9 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         "TEXT NOT NULL DEFAULT 'regular'",
     )
     .await?;
+    add_column_if_missing(pool, "lab_groups", "weekday", "INTEGER").await?;
+    add_column_if_missing(pool, "lab_groups", "start_time", "TEXT").await?;
+    add_column_if_missing(pool, "lab_groups", "end_time", "TEXT").await?;
 
     sqlx::query(
         r#"

@@ -2,13 +2,13 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { showToast } from "./toast.js";
-import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds } from "./lib.js";
+import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
 import { openStudentWorkspace, renderStudentPoints } from "./students.js";
 
-const groupOwnFields = (g) => [g.name, g.courseName, g.courseActive ? "" : "Archivado", g.courseTerm, g.members.length, g.subgroup_count ?? 4, renderGroupType(g.group_type)];
+const groupOwnFields = (g) => [g.name, g.courseName, g.courseActive ? "" : "Archivado", g.courseTerm, g.members.length, g.subgroup_count ?? 4, renderGroupType(g.group_type), renderGroupSchedule(g)];
 
 export function groupMembersHtml(group, screen, query = "") {
   const n = group.members.length;
@@ -35,6 +35,7 @@ export function renderGroupDirectory() {
       <tr>
         <td class="directory-primary">
           <strong>${escapeHtml(group.name)}</strong>
+          ${renderGroupSchedule(group) ? `<div class="submission-meta">${escapeHtml(renderGroupSchedule(group))}</div>` : ""}
         </td>
         <td>
           <strong>${escapeHtml(group.courseName)}</strong>${group.courseActive ? "" : ` <span class="chip">Archivado</span>`}
@@ -100,7 +101,7 @@ export function renderGroupsPage() {
       <div>
         <button type="button" class="back-link" id="group-workspace-back">Volver al listado</button>
         <h3>${escapeHtml(group.name)}</h3>
-        <p class="submission-meta">${escapeHtml(group.courseName)} (${escapeHtml(group.courseTerm)})</p>
+        <p class="submission-meta">${escapeHtml(group.courseName)} (${escapeHtml(group.courseTerm)})${renderGroupSchedule(group) ? ` · ${escapeHtml(renderGroupSchedule(group))}` : ""}</p>
         ${group.courseActive ? "" : `<p class="submission-meta">Curso archivado: el grupo no se puede modificar.</p>`}
       </div>
       <div class="metrics compact-metrics">
@@ -187,6 +188,7 @@ function renderGroupProfileForm(group) {
           <option value="recuperacion" ${group.group_type === "recuperacion" ? "selected" : ""}>Recuperacion</option>
         </select>
       </label>
+      ${groupScheduleFields(group)}
       <div class="detail-actions">
         <button type="submit">Guardar cambios</button>
         <span class="submission-meta">${escapeHtml(state.groupActionStatus)}</span>
@@ -391,6 +393,7 @@ async function saveGroupEdit(event) {
       name: payload.name,
       subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
+      ...groupSchedulePayload(payload),
     });
     state.groupActionStatus = "Cambios guardados";
     await refreshAcademic("Grupo actualizado");

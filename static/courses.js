@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
+import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -663,6 +663,7 @@ function renderCourseGroupForm(course) {
           <option value="recuperacion">Recuperacion</option>
         </select>
       </label>
+      ${groupScheduleFields()}
       <div class="detail-actions">
         <button type="submit">Crear grupo</button>
         ${groupStatus?.courseId === course.id ? `<span class="submission-meta" data-group-status>${escapeHtml(groupStatus.message)}</span>` : ""}
@@ -787,7 +788,7 @@ function renderCourseGroupsTable(course) {
   const rows = course.groups.map(
     (group) => `
       <tr>
-        <td class="directory-primary"><strong>${escapeHtml(group.name)}</strong></td>
+        <td class="directory-primary"><strong>${escapeHtml(group.name)}</strong>${renderGroupSchedule(group) ? `<div class="submission-meta">${escapeHtml(renderGroupSchedule(group))}</div>` : ""}</td>
         <td><strong>${group.members.length}</strong></td>
         <td>
           <strong>${group.subgroup_count ?? 4}</strong>
@@ -884,6 +885,7 @@ async function saveCourseGroup(event) {
       name: payload.name,
       subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
+      ...groupSchedulePayload(payload),
     });
     groupStatus = { courseId: payload.course_id, message: "Grupo creado" };
     try {
