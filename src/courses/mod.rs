@@ -31,6 +31,7 @@ pub struct Course {
     pub institute_id: Option<String>,
     pub u_sig_figs: String,
     pub notation: String,
+    pub results_published: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -44,6 +45,7 @@ pub struct CourseSummary {
     pub institute_id: Option<String>,
     pub u_sig_figs: String,
     pub notation: String,
+    pub results_published: bool,
     pub members: Vec<AuthUser>,
     pub staff: Vec<StaffMember>,
     pub can_manage: bool,
@@ -91,6 +93,8 @@ pub struct UpdateCourse {
     pub u_sig_figs: Option<String>,
     #[serde(default)]
     pub notation: Option<String>,
+    #[serde(default)]
+    pub results_published: Option<bool>,
 }
 
 pub const U_SIG_FIGS: [&str; 3] = ["auto", "1", "2"];
@@ -162,7 +166,7 @@ pub async fn create_course(pool: &SqlitePool, input: CreateCourse) -> anyhow::Re
     .await?;
 
     Ok(sqlx::query_as::<_, Course>(
-        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation FROM courses WHERE id = ?1",
+        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published FROM courses WHERE id = ?1",
     )
     .bind(id)
     .fetch_one(pool)
@@ -183,7 +187,8 @@ pub async fn update_course(
             submission_edit_hours = COALESCE(?4, submission_edit_hours),
             active = COALESCE(?5, active),
             u_sig_figs = COALESCE(?6, u_sig_figs),
-            notation = COALESCE(?7, notation)
+            notation = COALESCE(?7, notation),
+            results_published = COALESCE(?8, results_published)
         WHERE id = ?1
         "#,
     )
@@ -194,6 +199,7 @@ pub async fn update_course(
     .bind(input.active)
     .bind(&input.u_sig_figs)
     .bind(&input.notation)
+    .bind(input.results_published)
     .execute(pool)
     .await?;
 
@@ -203,7 +209,7 @@ pub async fn update_course(
 
     Ok(Some(
         sqlx::query_as::<_, Course>(
-            "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation FROM courses WHERE id = ?1",
+            "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published FROM courses WHERE id = ?1",
         )
         .bind(course_id)
         .fetch_one(pool)
@@ -641,7 +647,7 @@ async fn staff_course_summaries(
 ) -> anyhow::Result<Vec<CourseSummary>> {
     let courses = sqlx::query_as::<_, Course>(
         r#"
-        SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation
+        SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation, c.results_published
         FROM courses c
         WHERE EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = c.id AND cs.user_id = ?1)
            OR EXISTS (
@@ -674,7 +680,7 @@ async fn staff_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Result<
 
 async fn all_course_summaries(pool: &SqlitePool) -> anyhow::Result<Vec<CourseSummary>> {
     let courses = sqlx::query_as::<_, Course>(
-        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation FROM courses ORDER BY term DESC, name",
+        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published FROM courses ORDER BY term DESC, name",
     )
     .fetch_all(pool)
     .await?;
@@ -687,7 +693,7 @@ async fn student_course_summaries(
 ) -> anyhow::Result<Vec<CourseSummary>> {
     let courses = sqlx::query_as::<_, Course>(
         r#"
-        SELECT DISTINCT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation
+        SELECT DISTINCT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation, c.results_published
         FROM courses c
         JOIN course_members cm ON cm.course_id = c.id
         WHERE cm.user_id = ?1 AND c.active = 1
@@ -749,6 +755,7 @@ async fn course_summaries(
             institute_id: course.institute_id,
             u_sig_figs: course.u_sig_figs,
             notation: course.notation,
+            results_published: course.results_published,
             members,
             staff,
             can_manage: false,
@@ -919,6 +926,7 @@ mod tests {
                 active: Some(false),
                 u_sig_figs: None,
                 notation: None,
+                results_published: None,
             },
         )
         .await
@@ -939,6 +947,7 @@ mod tests {
                 active: None,
                 u_sig_figs: None,
                 notation: None,
+                results_published: None,
             }
         )
         .await

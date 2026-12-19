@@ -1073,6 +1073,325 @@ async fn only_the_course_manager_edits_the_grade_scheme() {
 }
 
 #[tokio::test]
+async fn the_course_manager_replaces_the_scale_and_the_outcomes() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/staff"),
+            &teacher,
+            json!({ "user_id": helper_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let student = app.login(STUDENT).await;
+    let scale_uri = format!("/grades/courses/{course_id}/scale");
+    let outcomes_uri = format!("/grades/courses/{course_id}/outcomes");
+
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(
+        book["scale"],
+        json!([
+            { "label": "Excelente", "min_pct": 90.0, "passing": true },
+            { "label": "Muy bueno", "min_pct": 75.0, "passing": true },
+            { "label": "Bueno", "min_pct": 60.0, "passing": true },
+            { "label": "Aceptable", "min_pct": 50.0, "passing": true },
+            { "label": "Insuficiente", "min_pct": 30.0, "passing": false },
+            { "label": "Muy insuficiente", "min_pct": 0.0, "passing": false },
+        ])
+    );
+    assert_eq!(book["outcomes"], json!([]));
+
+    let scale = json!({ "items": [
+        { "label": "Reprueba", "min_pct": 0.0, "passing": false },
+        { "label": " Aprueba ", "min_pct": 60.0, "passing": true },
+    ] });
+    let outcomes = json!({ "items": [
+        { "label": "Exonera", "min_pct": 85.0 },
+        { "label": "Reprueba", "min_pct": 0.0 },
+    ] });
+    for session in [&helper, &student] {
+        let (status, _) = app.put(&scale_uri, session, scale.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = app.put(&outcomes_uri, session, outcomes.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    let (status, saved) = app.put(&scale_uri, &teacher, scale).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let expected_scale = json!([
+        { "label": "Aprueba", "min_pct": 60.0, "passing": true },
+        { "label": "Reprueba", "min_pct": 0.0, "passing": false },
+    ]);
+    assert_eq!(saved, expected_scale);
+    let (status, saved) = app.put(&outcomes_uri, &teacher, outcomes).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let expected_outcomes = json!([
+        { "label": "Exonera", "min_pct": 85.0 },
+        { "label": "Reprueba", "min_pct": 0.0 },
+    ]);
+    assert_eq!(saved, expected_outcomes);
+
+    for items in [
+        json!([]),
+        json!([{ "label": "A", "min_pct": 50.0, "passing": true }]),
+        json!([
+            { "label": "A", "min_pct": 0.0, "passing": true },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "A", "min_pct": 120.0, "passing": true },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "", "min_pct": 50.0, "passing": true },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "A", "min_pct": 50.0, "passing": true },
+            { "label": "a", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "A", "min_pct": 5e-10, "passing": false },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+    ] {
+        let (status, answer) = app
+            .put(&scale_uri, &teacher, json!({ "items": items }))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{items} {answer}");
+    }
+    for items in [
+        json!([{ "label": "A", "min_pct": 0.0 }, { "label": "B", "min_pct": 50.0 }]),
+        json!([{ "label": "A", "min_pct": 50.0 }, { "label": "B", "min_pct": 50.0 }, { "label": "C", "min_pct": 0.0 }]),
+        json!([{ "label": "A", "min_pct": 50.0 }, { "label": "B", "min_pct": 10.0 }]),
+        json!([{ "label": "A", "min_pct": 5e-10 }, { "label": "B", "min_pct": 0.0 }]),
+    ] {
+        let (status, answer) = app
+            .put(&outcomes_uri, &teacher, json!({ "items": items }))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{items} {answer}");
+    }
+    let (_, answer) = app
+        .put(
+            &outcomes_uri,
+            &teacher,
+            json!({ "items": [{ "label": "A", "min_pct": 50.0 }] }),
+        )
+        .await;
+    assert_eq!(
+        answer["error"], "El último estado tiene que empezar en 0 %.",
+        "{answer}"
+    );
+
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["scale"], expected_scale);
+    assert_eq!(book["outcomes"], expected_outcomes);
+
+    let (status, saved) = app
+        .put(&outcomes_uri, &teacher, json!({ "items": [] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        app.gradebook(&teacher, &course_id).await["outcomes"],
+        json!([])
+    );
+
+    let (status, saved) = app
+        .put(
+            &scale_uri,
+            &teacher,
+            json!({ "items": [{ "label": "Todo", "min_pct": 0.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved[0]["passing"], false, "{saved}");
+
+    let negative_zero = |value: &Value| value["min_pct"].as_f64().unwrap().is_sign_negative();
+    let (status, saved) = app
+        .put(
+            &scale_uri,
+            &teacher,
+            json!({ "items": [{ "label": "Todo", "min_pct": -0.0, "passing": true }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!negative_zero(&saved[0]), "{saved}");
+    let (status, saved) = app
+        .put(
+            &outcomes_uri,
+            &teacher,
+            json!({ "items": [{ "label": "Todo", "min_pct": -0.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!negative_zero(&saved[0]), "{saved}");
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert!(!negative_zero(&book["scale"][0]), "{book}");
+    assert!(!negative_zero(&book["outcomes"][0]), "{book}");
+}
+
+#[tokio::test]
+async fn the_student_sees_grade_and_outcome_only_once_published() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/staff"),
+            &teacher,
+            json!({ "user_id": helper_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let student = app.login(STUDENT).await;
+    let student_id = app.user_id(&admin, STUDENT.0).await;
+
+    let category = |min_pct: Value| {
+        json!({ "course_id": course_id, "kind": "parcial", "name": "Parciales",
+                "equal_items": false, "min_pct": min_pct })
+    };
+    for min_pct in [json!(120.0), json!(-1.0)] {
+        let (status, answer) = app
+            .post("/grades/categories", &teacher, category(min_pct))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    }
+    let (status, created) = app
+        .post("/grades/categories", &teacher, category(json!(50.0)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["min_pct"], 50.0);
+    let category_id = created["id"].as_str().unwrap();
+    let (status, answer) = app
+        .put(
+            &format!("/grades/categories/{category_id}"),
+            &teacher,
+            json!({ "kind": "parcial", "name": "Parciales", "equal_items": false, "min_pct": 100.5 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let category_uri = format!("/grades/categories/{category_id}");
+    let rename = |extra: Value| {
+        let mut body = json!({ "kind": "parcial", "name": "Parciales", "equal_items": false });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    for (extra, expected) in [
+        (json!({}), json!(50.0)),
+        (json!({ "min_pct": 33.333 }), json!(33.33)),
+        (json!({ "min_pct": -0.004 }), json!(0.0)),
+        (json!({ "min_pct": null }), Value::Null),
+        (json!({}), Value::Null),
+        (json!({ "min_pct": 50.0 }), json!(50.0)),
+    ] {
+        let (status, updated) = app.put(&category_uri, &teacher, rename(extra)).await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        assert_eq!(updated["min_pct"], expected, "{updated}");
+    }
+    let (status, rounded) = app
+        .post("/grades/categories", &teacher, category(json!(12.345678)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rounded}");
+    assert_eq!(rounded["min_pct"], 12.35);
+    let (status, _) = app
+        .delete(
+            &format!("/grades/categories/{}", rounded["id"].as_str().unwrap()),
+            &teacher,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, item) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category_id, "name": "Parcial 1", "max_points": 10.0, "weight_points": 10.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": item["id"], "student_id": student_id, "raw_points": 4.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .put(
+            &format!("/grades/courses/{course_id}/outcomes"),
+            &teacher,
+            json!({ "items": [{ "label": "Exonera", "min_pct": 30.0 }, { "label": "Reprueba", "min_pct": 0.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let assert_full = |book: &Value| {
+        let summary = &book["students"][0];
+        assert_eq!(summary["total_pct"], 40.0, "{book}");
+        assert_eq!(summary["scale_label"], "Insuficiente", "{book}");
+        assert_eq!(summary["passing"], false, "{book}");
+        assert_eq!(summary["outcome"], "Reprueba", "{book}");
+        assert_eq!(
+            summary["missing_minimums"],
+            json!([{ "category_id": category_id, "name": "Parciales", "min_pct": 50.0, "pct": 40.0 }]),
+            "{book}"
+        );
+        assert_eq!(summary["totals_by_category"][0]["min_pct"], 50.0, "{book}");
+        assert_eq!(book["categories"][0]["min_pct"], 50.0, "{book}");
+        assert_eq!(book["scale"].as_array().unwrap().len(), 6, "{book}");
+        assert_eq!(book["outcomes"].as_array().unwrap().len(), 2, "{book}");
+    };
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["course"]["results_published"], false);
+    assert_full(&book);
+
+    let hidden = app.gradebook(&student, &course_id).await;
+    let summary = &hidden["students"][0];
+    assert_eq!(summary["total_pct"], 40.0, "{hidden}");
+    for field in ["scale_label", "passing", "outcome"] {
+        assert_eq!(summary[field], Value::Null, "{field} {hidden}");
+    }
+    assert_eq!(summary["missing_minimums"], json!([]), "{hidden}");
+    assert_eq!(
+        summary["totals_by_category"][0]["min_pct"],
+        Value::Null,
+        "{hidden}"
+    );
+    assert_eq!(hidden["categories"][0]["min_pct"], Value::Null, "{hidden}");
+    assert_eq!(hidden["scale"], json!([]), "{hidden}");
+    assert_eq!(hidden["outcomes"], json!([]), "{hidden}");
+
+    let course_uri = format!("/academic/courses/{course_id}");
+    let publish = json!({ "name": book["course"]["name"], "term": book["course"]["term"], "results_published": true });
+    let (status, _) = app.post(&course_uri, &helper, publish.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.gradebook(&student, &course_id).await["scale"],
+        json!([])
+    );
+    let (status, course) = app.post(&course_uri, &teacher, publish).await;
+    assert_eq!(status, StatusCode::OK, "{course}");
+    assert_eq!(course["results_published"], true);
+    let shown = app.gradebook(&student, &course_id).await;
+    assert_eq!(shown["course"]["results_published"], true);
+    assert_full(&shown);
+}
+
+#[tokio::test]
 async fn the_grade_scheme_validates_and_cascades() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
@@ -6143,12 +6462,34 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     .await;
     sqlx::query(
         "UPDATE courses SET active = 0, submission_edit_hours = 7, \
-         acceptance_window_hours = 9, u_sig_figs = '1', notation = 'decimal' WHERE id = ?1",
+         acceptance_window_hours = 9, u_sig_figs = '1', notation = 'decimal', \
+         results_published = 1 WHERE id = ?1",
     )
     .bind(&source)
     .execute(pool)
     .await
     .unwrap();
+    exec("UPDATE grade_categories SET min_pct = 45 WHERE id = 'parciales'").await;
+    for (uri, items) in [
+        (
+            "scale",
+            json!([{ "label": "Aprueba", "min_pct": 60.0, "passing": true },
+                   { "label": "Reprueba", "min_pct": 0.0, "passing": false }]),
+        ),
+        (
+            "outcomes",
+            json!([{ "label": "Exonera", "min_pct": 85.0 }, { "label": "Reprueba", "min_pct": 0.0 }]),
+        ),
+    ] {
+        let (status, saved) = app
+            .put(
+                &format!("/grades/courses/{source}/{uri}"),
+                &teacher,
+                json!({ "items": items }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+    }
 
     let url = format!("/academic/courses/{source}/duplicate");
     let body = json!({ "name": " Física ", "term": " 2027 " });
@@ -6195,7 +6536,40 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     assert_eq!(copy["u_sig_figs"], "1");
     assert_eq!(copy["notation"], "decimal");
     assert_eq!(copy["institute_id"], "instituto");
+    assert_eq!(copy["results_published"], false);
     let copy = copy["id"].as_str().unwrap().to_string();
+    let copied_book = app.gradebook(&admin, &copy).await;
+    let source_book = app.gradebook(&admin, &source).await;
+    assert_eq!(copied_book["scale"], source_book["scale"]);
+    assert_eq!(copied_book["scale"][0]["label"], "Aprueba");
+    assert_eq!(copied_book["outcomes"], source_book["outcomes"]);
+    assert_eq!(copied_book["outcomes"][0]["label"], "Exonera");
+    let min_pcts = |book: &Value| {
+        book["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["name"].clone(), c["min_pct"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(min_pcts(&copied_book), min_pcts(&source_book));
+    assert!(min_pcts(&copied_book).contains(&(json!("Parciales"), json!(45.0))));
+    for table in ["grade_scale", "course_outcomes"] {
+        let copied_ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT id FROM {table} WHERE course_id = ?1"
+        )))
+        .bind(&copy)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(copied_ids.len(), 2, "{table}");
+        assert!(
+            copied_ids.iter().all(
+                |id| uuid::Uuid::parse_str(id).is_ok_and(|u| u.hyphenated().to_string() == *id)
+            ),
+            "{table} {copied_ids:?}"
+        );
+    }
 
     let rows = |sql: &'static str, course: String| async move {
         sqlx::query_as::<_, (String, i64, String)>(sql)

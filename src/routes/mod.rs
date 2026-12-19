@@ -127,6 +127,14 @@ pub fn api_router(state: SharedState) -> Router {
             axum::routing::put(update_grade_component).delete(delete_grade_component),
         )
         .route("/grades/scores", post(upsert_grade_score))
+        .route(
+            "/grades/courses/{course_id}/scale",
+            axum::routing::put(replace_grade_scale),
+        )
+        .route(
+            "/grades/courses/{course_id}/outcomes",
+            axum::routing::put(replace_course_outcomes),
+        )
         .route("/academic/context", get(academic_context))
         .route("/academic/courses", post(create_course))
         .route("/academic/institutes", post(create_institute))

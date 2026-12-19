@@ -153,8 +153,8 @@ pub async fn duplicate_course(
         let new_category = Uuid::new_v4().to_string();
         sqlx::query(
             "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, \
-             position, created_at) SELECT ?2, ?3, kind, name, equal_items, total_points, position, ?4 \
-             FROM grade_categories WHERE id = ?1",
+             position, created_at, min_pct) SELECT ?2, ?3, kind, name, equal_items, total_points, \
+             position, ?4, min_pct FROM grade_categories WHERE id = ?1",
         )
         .bind(&category)
         .bind(&new_category)
@@ -188,8 +188,30 @@ pub async fn duplicate_course(
         }
     }
 
+    for (rows, sql) in [
+        (
+            "SELECT id FROM grade_scale WHERE course_id = ?1",
+            "INSERT INTO grade_scale (id, course_id, label, min_pct, passing) \
+             SELECT ?2, ?3, label, min_pct, passing FROM grade_scale WHERE id = ?1",
+        ),
+        (
+            "SELECT id FROM course_outcomes WHERE course_id = ?1",
+            "INSERT INTO course_outcomes (id, course_id, label, min_pct, position) \
+             SELECT ?2, ?3, label, min_pct, position FROM course_outcomes WHERE id = ?1",
+        ),
+    ] {
+        for row in ids(&mut tx, rows, source_id).await? {
+            sqlx::query(sql)
+                .bind(row)
+                .bind(Uuid::new_v4().to_string())
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+
     let course = sqlx::query_as::<_, Course>(
-        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation FROM courses WHERE id = ?1",
+        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published FROM courses WHERE id = ?1",
     )
     .bind(&id)
     .fetch_one(&mut *tx)

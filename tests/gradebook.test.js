@@ -100,3 +100,123 @@ test("confirmRelink y confirmKindChange devuelven las notas que el docente confi
   assert.equal(confirmRelink(book, relink("p2")), null);
   assert.equal(confirmKindChange(book, retype), null);
 });
+
+test("templateScale: plantilla UdelaR y 0–12 con sus cortes y desde dónde aprueban", async () => {
+  const { templateScale } = await import("../static/gradebook.js");
+  const udelar = templateScale("udelar");
+  assert.deepEqual(udelar.map((s) => [s.label, s.min_pct, s.passing]), [
+    ["Excelente", 90, true], ["Muy bueno", 75, true], ["Bueno", 60, true],
+    ["Aceptable", 50, true], ["Insuficiente", 30, false], ["Muy insuficiente", 0, false],
+  ]);
+  const numeric = templateScale("0-12");
+  assert.equal(numeric.length, 13);
+  assert.deepEqual(numeric[0], { label: "12", min_pct: 95, passing: true });
+  assert.deepEqual(numeric.find((s) => s.label === "3"), { label: "3", min_pct: 50, passing: true });
+  assert.deepEqual(numeric.find((s) => s.label === "2"), { label: "2", min_pct: 35, passing: false });
+  assert.deepEqual(numeric.at(-1), { label: "0", min_pct: 0, passing: false });
+});
+
+test("scaleText, outcomeText y missingText separan la nota del estado", async () => {
+  const { scaleText, outcomeText, missingText } = await import("../static/gradebook.js");
+  const summary = {
+    scale_label: "Excelente", passing: true, outcome: "Reprueba",
+    missing_minimums: [{ category_id: "p", name: "Parciales", min_pct: 50, pct: 40 }],
+  };
+  assert.equal(scaleText(summary), "Excelente (aprobatoria)");
+  assert.equal(scaleText({ ...summary, scale_label: "Insuficiente", passing: false }), "Insuficiente (no aprobatoria)");
+  assert.equal(outcomeText(summary), "Reprueba");
+  assert.equal(missingText(summary), "Falta mínimo en Parciales (40 % de 50 %)");
+  const hidden = { scale_label: null, passing: null, outcome: null, missing_minimums: [] };
+  assert.equal(scaleText(hidden), "-");
+  assert.equal(outcomeText(hidden), "-");
+  assert.equal(missingText(hidden), "");
+});
+
+test("readListRows y listPayload: la tabla editable se manda en el orden de las filas", async () => {
+  const { readListRows, listPayload } = await import("../static/gradebook.js");
+  const row = (label, min_pct, passing) => ({
+    querySelector: (selector) => ({
+      '[name="label"]': { value: label },
+      '[name="min_pct"]': { value: min_pct },
+      '[name="passing"]': passing == null ? null : { checked: passing },
+    })[selector],
+  });
+  const form = { querySelectorAll: () => [row(" Exonera ", "80"), row("Reprueba", "0")] };
+  assert.deepEqual(listPayload("outcomes", readListRows(form)), [
+    { label: "Exonera", min_pct: 80 },
+    { label: "Reprueba", min_pct: 0 },
+  ]);
+  const scale = { querySelectorAll: () => [row("Bueno", "60", true), row("Malo", "0", false)] };
+  assert.deepEqual(listPayload("scale", readListRows(scale)), [
+    { label: "Bueno", min_pct: 60, passing: true },
+    { label: "Malo", min_pct: 0, passing: false },
+  ]);
+});
+
+test("courseListDrafts: el borrador de la escala de un curso no pasa a otro curso", async () => {
+  const { courseListDrafts } = await import("../static/gradebook.js");
+  const row = { querySelector: (selector) => ({ '[name="label"]': { value: "A" }, '[name="min_pct"]': { value: "0" } })[selector] };
+  const form = (courseId, listForm) => ({ dataset: { courseId, listForm }, querySelectorAll: () => [row] });
+  const scaleA = form("a", "scale");
+  const outcomesA = form("a", "outcomes");
+  assert.equal(courseListDrafts([scaleA, outcomesA], "b", null).size, 0);
+  const same = courseListDrafts([scaleA, outcomesA], "a", outcomesA);
+  assert.deepEqual([...same.keys()], ["scale"]);
+  assert.deepEqual(same.get("scale"), [{ label: "A", min_pct: "0", passing: false }]);
+});
+
+test("missingText trunca el % a dos decimales para no mostrar que alcanzó el mínimo", async () => {
+  const { missingText } = await import("../static/gradebook.js");
+  const text = (pct) => missingText({ missing_minimums: [{ name: "P", min_pct: 50, pct }] });
+  assert.equal(text(49.9996), "Falta mínimo en P (49,99 % de 50 %)");
+  assert.equal(text(0.29), "Falta mínimo en P (0,29 % de 50 %)");
+});
+
+test("judgmentHtml: sin estados configurados no muestra «Estado»", async () => {
+  const { judgmentHtml } = await import("../static/gradebook.js");
+  const summary = { scale_label: "Bueno", passing: true, outcome: null, missing_minimums: [] };
+  assert.match(judgmentHtml(summary), /Estado: <strong>-<\/strong>/);
+  assert.equal(judgmentHtml(summary, false), "Nota: <strong>Bueno (aprobatoria)</strong>");
+});
+
+test("totalText trunca el % a dos decimales, igual que los mínimos", async () => {
+  const { totalText, gradePct } = await import("../static/gradebook.js");
+  assert.equal(totalText(18, 20, 89.9996), "18 / 20 (89,99 %)");
+  assert.equal(totalText(7, 20, 35), "7 / 20 (35 %)");
+  assert.equal(totalText(0, 0, null), "0 / 0");
+  assert.equal(gradePct(49.9996), "49,99 %");
+});
+
+test("templateReplacesRows: la plantilla pide confirmar solo si pisa filas distintas", async () => {
+  const { templateReplacesRows, templateScale } = await import("../static/gradebook.js");
+  const udelar = templateScale("udelar");
+  const asRows = (scale) => scale.map((s) => ({ label: s.label, min_pct: String(s.min_pct), passing: s.passing }));
+  assert.equal(templateReplacesRows([], udelar), false);
+  assert.equal(templateReplacesRows(asRows(udelar), udelar), false);
+  assert.equal(templateReplacesRows(asRows(udelar), templateScale("0-12")), true);
+  const custom = asRows(udelar);
+  custom[0].label = "Sobresaliente";
+  assert.equal(templateReplacesRows(custom, udelar), true);
+});
+
+test("changedMinimum solo manda min_pct si se editó", async () => {
+  const { changedMinimum } = await import("../static/gradebook.js");
+  const field = (value, defaultValue) => ({ type: "number", tagName: "INPUT", value, defaultValue });
+  assert.deepEqual(changedMinimum(field("50", "50")), {});
+  assert.deepEqual(changedMinimum(field("60", "50")), { min_pct: 60 });
+  assert.deepEqual(changedMinimum(field("", "50")), { min_pct: null });
+  assert.deepEqual(changedMinimum(field("", "")), {});
+});
+
+test("changedMinimum compara números, no texto", async () => {
+  const { changedMinimum } = await import("../static/gradebook.js");
+  const field = (value, defaultValue) => ({ type: "number", tagName: "INPUT", value, defaultValue });
+  assert.deepEqual(changedMinimum(field("50.0", "50")), {});
+  assert.deepEqual(changedMinimum(field("0", "")), { min_pct: 0 });
+});
+
+test("deleteQuestion antepone el aviso de resultado publicado", async () => {
+  const { deleteQuestion, PUBLISHED_NOTICE } = await import("../static/gradebook.js");
+  assert.equal(deleteQuestion("la categoría", 0), "¿Borrar la categoría? No tiene notas cargadas.");
+  assert.equal(deleteQuestion("la categoría", 2, true), `${PUBLISHED_NOTICE} ¿Borrar la categoría? Se pierden 2 notas cargadas.`);
+});

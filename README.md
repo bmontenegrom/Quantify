@@ -118,6 +118,9 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   otro) con ítems que se cargan en su propia escala y aportan una parte del total; en una categoría
   de ítems iguales el total se reparte entre ellos. Totales y porcentajes por categoría y del curso
   en la libreta y en la pestaña Notas del alumno; dejar la nota vacía la borra.
+- Escala de notas configurable por curso (UdelaR por defecto, plantilla 0–12), estados del curso
+  por umbral de % y mínimo % opcional por categoría: cada alumno tiene nota, estado y mínimos
+  faltantes. El docente los ve siempre; el alumno, cuando el curso publica el resultado final.
 - Tablas de usuarios, estudiantes, grupos, instrumentos y prácticas con búsqueda (sin distinguir
   mayúsculas ni tildes), orden por columna y paginación de a 25; la lista de entregas se busca por
   alumno, grupo, subgrupo, curso o práctica, junto con los filtros.
@@ -477,6 +480,30 @@ cargada.
 La pestaña **Notas** muestra al estudiante, por categoría, los puntos sobre lo posible y el
 porcentaje, y el total del curso.
 
+### Escala de notas y estado del curso
+
+En el esquema de calificación, quien administra el curso edita:
+
+- **Escala**: cortes (nota, desde %, aprueba). La nota del alumno es el corte con mayor «Desde %»
+  que alcanza su % total. Debe haber un corte en 0 %, sin etiquetas ni % repetidos, y un corte
+  que aprueba no puede quedar por debajo de uno que no aprueba. Un curso sin escala guardada usa
+  la UdelaR (Excelente 90, Muy bueno 75, Bueno 60, Aceptable 50 aprueban; Insuficiente 30 y Muy
+  insuficiente 0 no). Los botones «Plantilla UdelaR» y «Plantilla 0–12» (aprueba desde 3) solo
+  rellenan la tabla; se guarda con «Guardar escala».
+- **Estados del curso** (p. ej. Exonera 80, Gana el curso 50, Reprueba 0): en orden, con «Desde %»
+  estrictamente decreciente y el último en 0 %. Al alumno le toca el primero que alcanza su %
+  total con todos los mínimos cumplidos; si ninguno, el último. Sin estados no se muestra estado.
+- **Mínimo %** por categoría (opcional). Falta el mínimo si la categoría tiene ítems y el % del
+  alumno queda por debajo.
+
+La libreta y la ficha del alumno muestran siempre la **Nota** (aprobatoria o no) y el **Estado**,
+con «Falta mínimo en …». Son independientes: un alumno puede tener Excelente y Reprobar por un
+mínimo. El estudiante los ve en **Notas** solo cuando el curso tiene marcado **Publicar resultado
+final** en los datos del curso; antes, el servidor no le manda ni la escala, ni los estados, ni los
+mínimos. Con el resultado publicado se puede seguir editando todo, pero la libreta y el esquema
+avisan «Resultado publicado: los alumnos ven los cambios.» y guardar la escala, los estados o un
+mínimo pide confirmar. Duplicar un curso copia escala, estados y mínimos, sin publicar.
+
 ### Informes calificados desde la revisión
 
 Un ítem de una categoría `informe` se puede vincular a una práctica habilitada del curso (una
@@ -524,7 +551,8 @@ Los datos persistentes quedan en `./data`. Ver `deploy/ubuntu.md` para más deta
   habilitadas y subgrupos (`/academic/courses…`, `/academic/groups…`)
 - **Notas**: `GET /grades`, `POST /grades/categories`, `PUT/DELETE /grades/categories/{id}`,
   `POST /grades/components`, `PUT/DELETE /grades/components/{id}`, `POST /grades/scores`
-  (`raw_points: null` borra la nota)
+  (`raw_points: null` borra la nota), `PUT /grades/courses/{id}/scale` y
+  `PUT /grades/courses/{id}/outcomes` (reemplazan la lista completa)
 - **Prácticas**: `GET /practices`, `GET /practices/{id}/definition`, y edición de
   `analysis-kind`, `regression-formulas`, `quantities` y `results`
 - **Instrumentos**: `GET/POST /instruments`, `POST/DELETE /instruments/{id}`, escalas

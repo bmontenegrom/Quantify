@@ -7,7 +7,7 @@ import {
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
-import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, totalText, studentPointsText } from "./gradebook.js";
+import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
 import { removeGroupMember, unenrollStudent } from "./groups.js";
@@ -220,6 +220,8 @@ export function renderStudentGradeEditor(student) {
           <div>
             <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
             <p class="submission-meta">Total: <span data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</span></p>
+            <p class="grade-judgment" data-grade-judgment>${judgmentHtml(summary, book.outcomes.length > 0)}</p>
+            ${publishedNotice(book)}
           </div>
           ${renderKindTotals(summary)}
           ${renderGradeFields(book, summary)}

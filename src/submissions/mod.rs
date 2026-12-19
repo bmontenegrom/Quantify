@@ -15,7 +15,9 @@ macro_rules! submission_course_join {
     };
 }
 
+mod grade_scale;
 mod gradebook;
+pub use grade_scale::*;
 pub use gradebook::*;
 
 #[derive(Debug, Serialize)]
@@ -2051,6 +2053,7 @@ mod tests {
                     name: "Preguntas".into(),
                     equal_items,
                     total_points: Some(10.0),
+                    min_pct: None,
                     expected_scores: 0,
                 },
             },
