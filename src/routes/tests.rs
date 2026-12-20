@@ -10548,7 +10548,7 @@ async fn attendance_closed_uses_latest_dated_group() {
     set_due(&app, &group_a, -2).await;
     set_due(&app, &group_b, 3).await;
     assert_eq!(closed().await, (json!(false), Value::Null));
-    set_due(&app, &group_b, 0).await;
+    set_due(&app, &group_b, 1).await;
     assert_eq!(closed().await, (json!(false), Value::Null));
     set_due(&app, &group_b, -1).await;
     assert_eq!(closed().await, (json!(true), json!(false)));

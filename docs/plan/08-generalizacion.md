@@ -586,7 +586,7 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     de la práctica en el curso (cualquier estado) o tiene nota en una pregunta vinculada; cerrada
     si pasó (hoy en UTC−3) la fecha de entrega más tardía entre sus grupos con fecha, sin ninguna
     nunca cierra; estado = corrección, si no asistió, si no falta si cerrada, si no pendiente.
-    `GET /grades` suma `attendance_practices` (publicadas y habilitadas) al curso y `attendance`
+    `GET /grades` suma `attendance_practices` (no borrador —publicadas o archivadas— y habilitadas) al curso y `attendance`
     (`practice_id`, `present`, `computed`, `corrected`, `closed`) a cada alumno; el alumno ve la
     suya aunque el resultado no esté publicado. `POST /academic/courses/{id}/attendance` con
     `{practice_id, user_id, present: bool | null}` (personal del curso, también archivado; `null`
