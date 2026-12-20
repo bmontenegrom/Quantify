@@ -10878,3 +10878,56 @@ async fn a_question_links_to_an_archived_practice_enabled_in_the_course() {
         "la práctica no está habilitada en el curso"
     );
 }
+
+#[tokio::test]
+async fn duplicating_a_course_drops_links_to_archived_practices() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let admin = app.login(ADMIN).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    for kind in ["pregunta", "informe"] {
+        let (_, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": kind, "name": kind, "equal_items": false }),
+            )
+            .await;
+        let (status, item) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category["id"], "name": kind, "max_points": 10.0,
+                        "weight_points": 5.0, "practice_id": "p1-partes" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+    }
+    sqlx::query("UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, copy) = app
+        .post(
+            &format!("/academic/courses/{course_id}/duplicate"),
+            &admin,
+            json!({ "name": "Copia", "term": "2027" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let links: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT c.kind, gc.practice_id FROM grade_components gc \
+         JOIN grade_categories c ON c.id = gc.category_id WHERE c.course_id = ?1 ORDER BY c.kind",
+    )
+    .bind(copy["id"].as_str().unwrap())
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        links,
+        vec![
+            ("informe".to_string(), None),
+            ("pregunta".to_string(), None),
+        ]
+    );
+}

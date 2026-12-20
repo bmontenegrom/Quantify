@@ -13,6 +13,16 @@ test("nextAttendanceOverride invierte lo mostrado y borra el override si coincid
   assert.equal(nextAttendanceOverride(cell("p", true, false, true)), null);
 });
 
+test("nextAttendanceOverride en una práctica abierta permite registrar la falta", () => {
+  const open = (present, computed = false, corrected = false) => ({ ...cell("p", present, computed, corrected), closed: false });
+  assert.equal(nextAttendanceOverride(open(null)), true);
+  assert.equal(nextAttendanceOverride(open(true, false, true)), false);
+  assert.equal(nextAttendanceOverride(open(false, false, true)), true);
+  assert.equal(nextAttendanceOverride(open(false, true, true)), null);
+  assert.equal(nextAttendanceOverride(cell("p", false, false, true)), true);
+  assert.equal(nextAttendanceOverride(open(true, false, true), false), null);
+});
+
 test("con el filtro de cerradas apagado, pendiente se muestra como falta", () => {
   assert.equal(shownPresent(cell("p", null), true), null);
   assert.equal(shownPresent(cell("p", null), false), false);

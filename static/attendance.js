@@ -10,7 +10,8 @@ export function shownPresent(cell, closedOnly = true) {
 
 export function nextAttendanceOverride(cell, closedOnly = true) {
   const next = shownPresent(cell, closedOnly) !== true;
-  return next === cell.computed ? null : next;
+  const recorded = shownPresent({ ...cell, present: cell.computed ? true : cell.closed ? false : null }, closedOnly);
+  return recorded === next ? null : next;
 }
 
 const missed = (summary, practiceId, closedOnly) =>
