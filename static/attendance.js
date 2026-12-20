@@ -39,6 +39,16 @@ export function attendanceCellView(cell, closedOnly = true) {
   };
 }
 
+export function studentAttendanceHtml(book, summary) {
+  if (!book.attendance_practices.length) return `<p class="submission-meta">Todavía no hay prácticas habilitadas.</p>`;
+  const names = new Map(book.attendance_practices.map((p) => [p.practice_id, p.name]));
+  const rows = summary.attendance.map((cell) => {
+    const [label, kind] = cell.present === true ? ["Asistió", "present"] : cell.present === false ? ["Faltó", "absent"] : ["Pendiente", "pending"];
+    return `<tr><td>${escapeHtml(names.get(cell.practice_id) ?? cell.practice_id)}</td><td><span class="attendance-cell attendance-${kind}">${label}</span></td></tr>`;
+  });
+  return `<table class="data-table student-attendance"><thead><tr><th>Práctica</th><th>Asistencia</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+}
+
 const el = (id) => document.querySelector(`#${id}`);
 
 export function replaceAttendanceCell(summary, cell) {

@@ -5,6 +5,7 @@ import {
 import { fetchJson, postJson, putJson, deleteJson } from "./api.js";
 import { escapeHtml, format, canReview, studentTotals } from "./lib.js";
 import { showToast } from "./toast.js";
+import { studentAttendanceHtml } from "./attendance.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
@@ -791,6 +792,8 @@ export function renderStudentGrades() {
               ${book.course.results_published ? `<p class="grade-judgment">${judgmentHtml(summary, book.outcomes.length > 0)}</p>` : ""}
               ${renderKindTotals(summary)}
               ${summary.scores.length ? renderStudentGradeTable(summary) : `<p class="submission-meta">Todavía no hay ítems evaluables.</p>`}
+              <h4>Asistencia</h4>
+              ${studentAttendanceHtml(book, summary)}
             </section>
           `;
         })

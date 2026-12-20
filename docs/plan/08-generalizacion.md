@@ -592,7 +592,10 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     `{practice_id, user_id, present: bool | null}` (personal del curso, también archivado; `null`
     borra) devuelve la celda. Dar de baja borra las correcciones del alumno en el curso; duplicar
     no las copia; una práctica deshabilitada sale de las columnas y su corrección vuelve al
-    rehabilitarla.
+    rehabilitarla. Pestaña «Asistencia» del personal (✓ / ✗ / «Pendiente», marca «corregida»,
+    filtros por grupo, «Faltó a alguna», «Faltó a la práctica» y «Contar faltas solo de prácticas
+    cerradas»); el selector «Práctica» aparece también en ítems de pregunta. En «Notas» el alumno
+    ve por práctica «Asistió», «Faltó» o «Pendiente». Smoke `smoke-asistencia.mjs`.
 
 ### Fase 9b — Institutos o cátedras
 

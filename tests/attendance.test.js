@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { nextAttendanceOverride, shownPresent, filterAttendanceRows, attendanceCellView, replaceAttendanceCell, renderAttendanceGrid, cellHtml, inFlight, attendanceKey } = await import("../static/attendance.js");
+const { nextAttendanceOverride, shownPresent, studentAttendanceHtml, filterAttendanceRows, attendanceCellView, replaceAttendanceCell, renderAttendanceGrid, cellHtml, inFlight, attendanceKey } = await import("../static/attendance.js");
 const { state } = await import("../static/state.js");
 
 const cell = (practice_id, present, computed = false, corrected = false) => ({ practice_id, present, computed, corrected, closed: true });
@@ -80,4 +80,13 @@ test("una celda con un pedido en curso se dibuja deshabilitada aunque la grilla 
   assert.match(cellHtml("c1", summary, cell("p", true), true), / disabled>/);
   assert.doesNotMatch(cellHtml("c1", summary, cell("q", true), true), /disabled/);
   assert.doesNotMatch(cellHtml("c2", summary, cell("p", true), true), /disabled/);
+});
+
+test("studentAttendanceHtml muestra Asistió, Faltó o Pendiente por práctica", () => {
+  const book = { attendance_practices: [{ practice_id: "a", name: "P1" }, { practice_id: "b", name: "P2" }, { practice_id: "c", name: "P3" }] };
+  const html = studentAttendanceHtml(book, { attendance: [cell("a", true), cell("b", false), { ...cell("c", null), closed: false }] });
+  assert.match(html, /P1<\/td><td><span class="attendance-cell attendance-present">Asistió/);
+  assert.match(html, /P2<\/td><td><span class="attendance-cell attendance-absent">Faltó/);
+  assert.match(html, /P3<\/td><td><span class="attendance-cell attendance-pending">Pendiente/);
+  assert.match(studentAttendanceHtml({ attendance_practices: [] }, { attendance: [] }), /Todavía no hay prácticas habilitadas\./);
 });
