@@ -10813,3 +10813,30 @@ async fn unenroll_removes_attendance_overrides_and_disabled_practices_leave_the_
     assert_eq!(cell["corrected"], true);
     assert_eq!(cell["present"], true);
 }
+
+#[tokio::test]
+async fn an_archived_practice_keeps_its_attendance_column_and_corrections() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    sqlx::query("UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["attendance_practices"][0]["practice_id"], "p1-partes");
+    let (status, cell) = app
+        .post(
+            &format!("/academic/courses/{course_id}/attendance"),
+            &teacher,
+            json!({ "practice_id": "p1-partes", "user_id": student_id, "present": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cell}");
+    assert_eq!(cell["corrected"], true);
+    assert_eq!(
+        attendance_cell(&app, &teacher, &course_id, &student_id).await,
+        cell
+    );
+}

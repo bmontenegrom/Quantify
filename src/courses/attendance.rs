@@ -85,7 +85,7 @@ pub async fn course_attendance(
     let practices: Vec<AttendancePractice> = sqlx::query_as(
         "SELECT p.id AS practice_id, p.name FROM course_practices cp \
          JOIN practices p ON p.id = cp.practice_id \
-         WHERE cp.course_id = ?1 AND cp.enabled = 1 AND p.status = 'publicada' \
+         WHERE cp.course_id = ?1 AND cp.enabled = 1 AND p.status <> 'borrador' \
          ORDER BY p.name",
     )
     .bind(course_id)
@@ -167,7 +167,7 @@ pub async fn set_attendance(
         "SELECT EXISTS (SELECT 1 FROM course_practices cp \
          JOIN practices p ON p.id = cp.practice_id \
          WHERE cp.course_id = ?1 AND cp.practice_id = ?2 AND cp.enabled = 1 \
-         AND p.status = 'publicada')",
+         AND p.status <> 'borrador')",
     )
     .bind(course_id)
     .bind(practice_id)

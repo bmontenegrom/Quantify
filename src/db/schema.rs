@@ -867,8 +867,8 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
             course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
             practice_id TEXT NOT NULL REFERENCES practices(id) ON DELETE CASCADE,
             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            present INTEGER NOT NULL,
-            updated_by TEXT,
+            present INTEGER NOT NULL CHECK(present IN (0, 1)),
+            updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
             updated_at TEXT NOT NULL,
             PRIMARY KEY(course_id, practice_id, user_id)
         )

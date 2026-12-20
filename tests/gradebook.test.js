@@ -99,6 +99,16 @@ test("confirmRelink y confirmKindChange devuelven las notas que el docente confi
   answer = false;
   assert.equal(confirmRelink(book, relink("p2")), null);
   assert.equal(confirmKindChange(book, retype), null);
+  const questions = { course: { id: "c" }, students: [], categories: [{ id: "q", kind: "pregunta", name: "Preguntas", items: [{ id: "a", name: "Q1", practice_id: "p1" }] }] };
+  const asked = [];
+  globalThis.confirm = (text) => (asked.push(text), answer);
+  const requestion = (kind) => ({ dataset: { categoryEdit: "q" }, elements: { kind: { value: kind } } });
+  assert.equal(confirmKindChange(questions, requestion("pregunta")), 0);
+  assert.equal(asked.length, 0);
+  assert.equal(confirmKindChange(questions, requestion("parcial")), null);
+  answer = true;
+  assert.equal(confirmKindChange(questions, requestion("parcial")), 0);
+  assert.match(asked[0], /dejan de contar para la asistencia/);
 });
 
 test("templateScale: plantilla UdelaR y 0–12 con sus cortes y desde dónde aprueban", async () => {

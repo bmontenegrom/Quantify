@@ -362,7 +362,8 @@ function renderSchema(book, submitted) {
   const drafts = schemaDrafts(submitted);
   const listDrafts = courseListDrafts(gradeSchema.querySelectorAll("form[data-dirty]"), book.course.id, submitted);
   const course = state.academic.courses.find((item) => item.id === book.course.id);
-  const schema = { course, linked: new Set(gradeItems(book).map((item) => item.practice_id).filter(Boolean)) };
+  const reportItems = book.categories.filter((category) => category.kind === "informe").flatMap((category) => category.items);
+  const schema = { course, linked: new Set(reportItems.map((item) => item.practice_id).filter(Boolean)) };
   if (!course?.can_manage) {
     gradeSchema.innerHTML = "";
     gradeSchema.classList.add("hidden");
@@ -469,6 +470,13 @@ export function confirmRelink(book, form) {
 
 export function confirmKindChange(book, form) {
   const category = form.dataset.categoryEdit && book.categories.find((entry) => entry.id === form.dataset.categoryEdit);
+  if (category?.kind === "pregunta" && form.elements.kind.value !== "pregunta") {
+    const questions = category.items.filter((item) => item.practice_id).length;
+    if (questions === 0) return 0;
+    return window.confirm(
+      `¿Cambiar el tipo de "${category.name}"? ${questions === 1 ? "1 ítem deja de estar vinculado" : `${questions} ítems dejan de estar vinculados`} a su práctica y sus notas dejan de contar para la asistencia.`,
+    ) ? 0 : null;
+  }
   if (category?.kind !== "informe" || form.elements.kind.value === "informe") return 0;
   const linked = category.items.filter((item) => item.practice_id).length;
   const notes = reportNoteCount(book, category.items.map((item) => item.id));
