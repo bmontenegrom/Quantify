@@ -2701,3 +2701,14 @@ button.back-link {
 .practice-files-box {
   margin-bottom: 16px;
 }
+
+.practice-week {
+  white-space: nowrap;
+}
+
+.practice-week-field,
+.date-cell {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}

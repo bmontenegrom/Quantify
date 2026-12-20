@@ -11,6 +11,7 @@ mod group;
 mod import;
 mod institute;
 mod references;
+mod schedule;
 mod subgroup;
 
 pub use duplicate::*;
@@ -18,6 +19,7 @@ pub use group::*;
 pub use import::*;
 pub use institute::*;
 pub use references::*;
+pub use schedule::*;
 pub use subgroup::*;
 
 #[derive(Debug, Serialize, FromRow)]
@@ -51,6 +53,7 @@ pub struct CourseSummary {
     pub can_manage: bool,
     pub groups: Vec<GroupSummary>,
     pub practices: Vec<Practice>,
+    pub practice_weeks: std::collections::HashMap<String, chrono::NaiveDate>,
     pub subgroup_assignments: Vec<PracticeSubgroupAssignment>,
 }
 
@@ -363,7 +366,42 @@ pub async fn user_sees_course(
     Ok(member.is_some())
 }
 
-pub async fn user_can_submit(
+#[derive(Debug, PartialEq, Eq)]
+pub enum SubmitAccess {
+    Allowed,
+    Denied,
+    Late(chrono::NaiveDate),
+}
+
+pub async fn submit_access(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    course_id: &str,
+    group_id: &str,
+    practice_id: &str,
+    now: chrono::DateTime<Utc>,
+) -> anyhow::Result<SubmitAccess> {
+    let allowed = submit_allowed(pool, user, course_id, group_id, practice_id).await?;
+    if !allowed {
+        return Ok(SubmitAccess::Denied);
+    }
+    Ok(
+        match late_in(
+            &mut *pool.acquire().await?,
+            Some(&user.id),
+            group_id,
+            practice_id,
+            now,
+        )
+        .await?
+        {
+            Some(due) => SubmitAccess::Late(due),
+            None => SubmitAccess::Allowed,
+        },
+    )
+}
+
+async fn submit_allowed(
     pool: &SqlitePool,
     user: &AuthUser,
     course_id: &str,
@@ -732,6 +770,15 @@ async fn student_course_summaries(
 
 pub(crate) fn hide_unpublished(summary: &mut CourseSummary) {
     summary.practices.retain(|p| p.status == "publicada");
+    let practices = &summary.practices;
+    summary
+        .practice_weeks
+        .retain(|id, _| practices.iter().any(|p| &p.id == id));
+    for group in &mut summary.groups {
+        group
+            .due_dates
+            .retain(|id, _| practices.iter().any(|p| &p.id == id));
+    }
 }
 
 async fn course_summaries(
@@ -745,6 +792,16 @@ async fn course_summaries(
         let groups = groups_for_course(pool, &course.id).await?;
         let practices = practices_for_course(pool, &course.id).await?;
         let subgroup_assignments = subgroup_assignments_for_course(pool, &course.id).await?;
+        let practice_weeks = sqlx::query_as(
+            "SELECT cp.practice_id, cp.week_start FROM course_practices cp \
+             JOIN practices p ON p.id = cp.practice_id AND p.status <> 'borrador' \
+             WHERE cp.course_id = ?1 AND cp.enabled = TRUE AND cp.week_start IS NOT NULL",
+        )
+        .bind(&course.id)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect();
         summaries.push(CourseSummary {
             id: course.id,
             name: course.name,
@@ -761,6 +818,7 @@ async fn course_summaries(
             can_manage: false,
             groups,
             practices,
+            practice_weeks,
             subgroup_assignments,
         });
     }
@@ -975,6 +1033,7 @@ mod tests {
                 name: "G".into(),
                 subgroup_count: Some(999),
                 group_type: Some("raro".into()),
+                ..Default::default()
             },
         )
         .await
@@ -989,6 +1048,7 @@ mod tests {
                 name: "GR".into(),
                 subgroup_count: None,
                 group_type: Some("recuperacion".into()),
+                ..Default::default()
             },
         )
         .await
@@ -1007,6 +1067,7 @@ mod tests {
                 name: "Grupo Uno".into(),
                 subgroup_count: 6,
                 group_type: "regular".into(),
+                ..Default::default()
             },
         )
         .await
@@ -1043,6 +1104,7 @@ mod tests {
                 name: "Grupo Uno".into(),
                 subgroup_count: 4,
                 group_type: "regular".into(),
+                ..Default::default()
             },
         )
         .await
@@ -1064,7 +1126,8 @@ mod tests {
             UpdateGroup {
                 name: "n".into(),
                 subgroup_count: 2,
-                group_type: "regular".into()
+                group_type: "regular".into(),
+                ..Default::default()
             }
         )
         .await
@@ -1086,12 +1149,14 @@ mod tests {
             name: "Nuevo".into(),
             subgroup_count: None,
             group_type: None,
+            ..Default::default()
         };
         archived(create_group(&pool, COURSE, group).await.unwrap_err());
         let update = UpdateGroup {
             name: "Otro".into(),
             subgroup_count: 4,
             group_type: "regular".into(),
+            ..Default::default()
         };
         archived(update_group(&pool, GROUP, update).await.unwrap_err());
         archived(
@@ -1384,25 +1449,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn user_can_submit_rules() {
+    async fn submit_access_rules() {
         let (pool, _dir) = seeded().await;
         let teacher = find_user(&pool, TEACHER).await;
         let student = find_user(&pool, STUDENT).await;
 
         assert!(
-            user_can_submit(&pool, &teacher, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &teacher,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                == crate::courses::SubmitAccess::Allowed
         );
         assert!(
-            user_can_submit(&pool, &student, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                == crate::courses::SubmitAccess::Allowed
         );
         assert!(
-            !user_can_submit(&pool, &student, COURSE, GROUP, "p9-inexistente")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p9-inexistente",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                != crate::courses::SubmitAccess::Allowed
         );
 
         sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
@@ -1411,14 +1500,118 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            !user_can_submit(&pool, &student, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                != crate::courses::SubmitAccess::Allowed
         );
         assert!(
-            !user_can_submit(&pool, &teacher, COURSE, GROUP, "p1-estadistica")
+            crate::courses::submit_access(
+                &pool,
+                &teacher,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                != crate::courses::SubmitAccess::Allowed
+        );
+    }
+
+    #[tokio::test]
+    async fn students_submit_until_the_last_second_of_the_due_day() {
+        use chrono::TimeZone;
+        let (pool, _dir) = seeded().await;
+        let teacher = find_user(&pool, TEACHER).await;
+        let student = find_user(&pool, STUDENT).await;
+        let access = |user: AuthUser, now| {
+            let pool = pool.clone();
+            async move {
+                submit_access(&pool, &user, COURSE, GROUP, "p1-estadistica", now)
+                    .await
+                    .unwrap()
+            }
+        };
+        let far = Utc.with_ymd_and_hms(2030, 1, 1, 12, 0, 0).unwrap();
+        assert_eq!(access(student.clone(), far).await, SubmitAccess::Allowed);
+
+        sqlx::query("UPDATE lab_groups SET weekday = 2 WHERE id = ?1")
+            .bind(GROUP)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(set_practice_week(
+            &pool,
+            COURSE,
+            "p1-estadistica",
+            Some(chrono::NaiveDate::from_ymd_opt(2026, 3, 5).unwrap())
+        )
+        .await
+        .unwrap());
+        let due = chrono::NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
+        assert_eq!(
+            due_in(&mut pool.acquire().await.unwrap(), GROUP, "p1-estadistica")
                 .await
-                .unwrap()
+                .unwrap(),
+            Some(due)
+        );
+        let last_second = Utc.with_ymd_and_hms(2026, 3, 11, 2, 59, 59).unwrap();
+        assert_eq!(
+            access(student.clone(), last_second).await,
+            SubmitAccess::Allowed
+        );
+        let next_day = Utc.with_ymd_and_hms(2026, 3, 11, 3, 0, 0).unwrap();
+        assert_eq!(
+            access(student.clone(), next_day).await,
+            SubmitAccess::Late(due)
+        );
+        assert_eq!(
+            access(teacher.clone(), next_day).await,
+            SubmitAccess::Allowed
+        );
+        let mut tx = crate::db::begin_write(&pool).await.unwrap();
+        ensure_on_time_in(
+            &mut tx,
+            Some(&student.id),
+            GROUP,
+            "p1-estadistica",
+            last_second,
+        )
+        .await
+        .unwrap();
+        ensure_on_time_in(
+            &mut tx,
+            Some(&teacher.id),
+            GROUP,
+            "p1-estadistica",
+            next_day,
+        )
+        .await
+        .unwrap();
+        for user in [Some(student.id.as_str()), None] {
+            let late = ensure_on_time_in(&mut tx, user, GROUP, "p1-estadistica", next_day)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                late.to_string(),
+                "El plazo de entrega de esta práctica venció el 10/03/2026."
+            );
+        }
+        drop(tx);
+        assert_eq!(
+            submit_access(&pool, &student, COURSE, GROUP, "p9-inexistente", next_day)
+                .await
+                .unwrap(),
+            SubmitAccess::Denied
         );
     }
 }

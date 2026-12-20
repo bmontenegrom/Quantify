@@ -30,8 +30,9 @@ Snapshot del MVP tal como está en `main` al 29-05-2026 (post Fases 0–2.5).
 ## Modelo de datos actual (tablas)
 
 - `users` (role: estudiante/docente/admin, login por email único), `sessions`.
-- `courses`, `lab_groups` (`subgroup_count` = nº de subgrupos, `group_type` regular/recuperación).
-- `course_members`, `group_members` (con `subgroup_number`, el subgrupo por defecto), `course_practices`.
+- `courses`, `lab_groups` (`subgroup_count` = nº de subgrupos, `group_type` regular/recuperación, `weekday` ISO 1 = lunes … 7 = domingo, `start_time` y `end_time` `HH:MM`).
+- `course_members`, `group_members` (con `subgroup_number`, el subgrupo por defecto), `course_practices` (`week_start`: lunes ISO de la semana de la práctica, NULL = sin semana).
+- `group_practice_dates` (overrides por grupo y práctica: `session_date` y `due_date` ISO, NULL = se calcula; clase = `week_start` + día del grupo, entrega = clase + 7 días).
 - `practices` (catálogo).
 - `practice_subgroup_assignments` (subgrupo de un estudiante para una práctica, si difiere del por defecto).
 - `submissions` (CSV + `analysis_json` serializado + estado/comentario/nota docente).

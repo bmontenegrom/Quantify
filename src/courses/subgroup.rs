@@ -28,6 +28,14 @@ pub async fn set_practice_subgroup_assignment(
     if super::import::in_group(&mut tx, group_id, user_id).await? {
         super::ensure_group_open_for_student(&mut tx, group_id).await?;
     }
+    super::ensure_on_time_in(
+        &mut tx,
+        Some(user_id),
+        group_id,
+        &input.practice_id,
+        Utc::now(),
+    )
+    .await?;
     let before = invites_in_own_subgroup(&mut tx, group_id, user_id).await?;
     let inserted = sqlx::query(
         r#"

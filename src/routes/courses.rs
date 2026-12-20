@@ -586,6 +586,12 @@ pub(super) async fn create_group(
     if !valid_subgroup_count(input.subgroup_count.unwrap_or(4)) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
+    db::validate_group_schedule(
+        input.weekday,
+        input.start_time.as_deref(),
+        input.end_time.as_deref(),
+    )
+    .map_err(AppError::bad_request)?;
     Ok(Json(
         db::create_group(&state.pool, &course_id, input)
             .await
@@ -616,6 +622,12 @@ pub(super) async fn update_group(
     if !valid_subgroup_count(input.subgroup_count) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
+    db::validate_group_schedule(
+        input.weekday,
+        input.start_time.as_deref(),
+        input.end_time.as_deref(),
+    )
+    .map_err(AppError::bad_request)?;
     let updated = db::update_group(&state.pool, &group_id, input)
         .await
         .map_err(AppError::from_domain_or_db)?
@@ -1057,4 +1069,86 @@ mod tests {
         assert!(!valid_subgroup_count(0));
         assert!(!valid_subgroup_count(25));
     }
+}
+
+fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <Option<String> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+fn optional_date(text: Option<&str>) -> Result<Option<chrono::NaiveDate>, AppError> {
+    text.map(db::parse_iso_date)
+        .transpose()
+        .map_err(AppError::bad_request)
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct PracticeWeek {
+    week: Option<String>,
+}
+
+pub(super) async fn set_practice_week(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((course_id, practice_id)): Path<(String, String)>,
+    Json(input): Json<PracticeWeek>,
+) -> Result<Json<Health>, AppError> {
+    require_course_staff(&state, &headers, &course_id).await?;
+    let week = optional_date(input.week.as_deref())?;
+    if !db::set_practice_week(&state.pool, &course_id, &practice_id, week)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
+        return Err(AppError::not_found("la práctica no está en el curso"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct GroupPracticeDatesInput {
+    #[serde(default, deserialize_with = "present")]
+    session_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    due_date: Option<Option<String>>,
+}
+
+pub(super) async fn set_group_practice_dates(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((group_id, practice_id)): Path<(String, String)>,
+    Json(input): Json<GroupPracticeDatesInput>,
+) -> Result<Json<Health>, AppError> {
+    let course_id = group_course(&state, &headers, &group_id).await?;
+    let user = require_course_staff(&state, &headers, &course_id).await?;
+    let change = db::DatesChange {
+        session_date: input
+            .session_date
+            .map(|date| optional_date(date.as_deref()))
+            .transpose()?,
+        due_date: input
+            .due_date
+            .map(|date| optional_date(date.as_deref()))
+            .transpose()?,
+    };
+    if !db::set_group_practice_dates(&state.pool, &user.id, &group_id, &practice_id, change)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
+        return Err(AppError::not_found("la práctica no está en el curso"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+pub(super) async fn group_practice_dates(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(group_id): Path<String>,
+) -> Result<Json<Vec<db::PracticeDates>>, AppError> {
+    let course_id = group_course(&state, &headers, &group_id).await?;
+    require_course_staff(&state, &headers, &course_id).await?;
+    Ok(Json(
+        db::group_practice_dates(&mut *state.pool.acquire().await?, &group_id).await?,
+    ))
 }

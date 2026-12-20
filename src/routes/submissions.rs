@@ -73,6 +73,24 @@ async fn gate_analysis(
     if user.role.is_staff() {
         submission.can_attach = false;
     } else {
+        if let Some(group_id) = submission.group_id.as_deref() {
+            let due = db::due_in(
+                &mut *pool.acquire().await?,
+                group_id,
+                &submission.practice_id,
+            )
+            .await?;
+            if let Some(due) = due {
+                let now = chrono::Utc::now();
+                if db::today_uy(now) > due {
+                    submission.can_edit = false;
+                    submission.can_attach = false;
+                    submission.late = Some(db::late_submission_message(due));
+                }
+                let deadline = db::due_deadline(due);
+                submission.editable_until = submission.editable_until.map(|u| u.min(deadline));
+            }
+        }
         submission.manual_report_members.clear();
         submission.score = None;
         if let Some(item) = submission
@@ -144,11 +162,7 @@ pub(super) async fn create_submission(
     let group_id = required(group_id, "group_id")?;
     let practice_id = required(practice_id, "practice_id")?;
 
-    if !db::user_can_submit(&state.pool, &user, &course_id, &group_id, &practice_id).await? {
-        return Err(AppError::forbidden(
-            "no tenes acceso a ese curso, grupo o practica",
-        ));
-    }
+    ensure_can_submit(&state, &user, &course_id, &group_id, &practice_id).await?;
     let mut conn = state.pool.acquire().await?;
     if db::has_report_for_practice(&mut conn, &user.id, &practice_id, &course_id).await? {
         return Err(AppError::bad_request(
@@ -190,19 +204,14 @@ pub(super) async fn create_form_submission(
     Json(input): Json<FormSubmissionInput>,
 ) -> Result<Json<db::SubmissionDetail>, AppError> {
     let user = current_user(&state, &headers).await?;
-    if !db::user_can_submit(
-        &state.pool,
+    ensure_can_submit(
+        &state,
         &user,
         &input.course_id,
         &input.group_id,
         &input.practice_id,
     )
-    .await?
-    {
-        return Err(AppError::forbidden(
-            "no tenes acceso a ese curso, grupo o practica",
-        ));
-    }
+    .await?;
     let detail = computation::create_form_submission(&state.pool, &user, input)
         .await
         .map_err(AppError::from_domain_or_db)?;
@@ -241,6 +250,16 @@ pub(super) async fn edit_form_submission(
     db::ensure_editable(&mut *state.pool.acquire().await?, &id, "modificar")
         .await
         .map_err(submission_write_error)?;
+    if let Some(due) = db::submission_late_in(
+        &mut *state.pool.acquire().await?,
+        Some(&user.id),
+        &id,
+        chrono::Utc::now(),
+    )
+    .await?
+    {
+        return Err(AppError::bad_request(db::late_submission_message(due)));
+    }
 
     let student_comment = input
         .student_comment
@@ -254,6 +273,7 @@ pub(super) async fn edit_form_submission(
         input.meta.as_ref(),
         input.student_results.as_deref(),
         student_comment,
+        !user.role.is_staff(),
     )
     .await
     .map_err(submission_write_error)?;
@@ -292,6 +312,7 @@ pub(super) async fn cancel_submission(
     )
     .await?;
     let (pool, dir) = (state.pool.clone(), state.upload_dir.clone());
+    let user_id = user.id.clone();
     crate::files::detached(async move {
         let expected = query.attachments.map(|ids| {
             ids.split(',')
@@ -299,7 +320,7 @@ pub(super) async fn cancel_submission(
                 .map(str::to_string)
                 .collect()
         });
-        db::delete_submission(&pool, &dir, &id, expected).await
+        db::delete_submission(&pool, &dir, &id, expected, Some(&user_id)).await
     })
     .await?
     .map_err(submission_write_error)?;
@@ -386,7 +407,7 @@ pub(super) async fn submission_invitations(
 pub(super) struct ExistingReportQuery {
     practice_id: String,
     group_id: String,
-    subgroup_number: i64,
+    subgroup_number: Option<i64>,
 }
 
 pub(super) async fn existing_report(
@@ -398,16 +419,42 @@ pub(super) async fn existing_report(
     let course_id = db::course_of_group(&state.pool, &q.group_id)
         .await?
         .unwrap_or_default();
-    if !db::user_can_submit(&state.pool, &user, &course_id, &q.group_id, &q.practice_id).await? {
-        return Err(AppError::forbidden(
-            "no tenes acceso a ese curso, grupo o practica",
-        ));
-    }
-    let submission_id =
-        db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, q.subgroup_number)
-            .await?;
+    let late = match db::submit_access(
+        &state.pool,
+        &user,
+        &course_id,
+        &q.group_id,
+        &q.practice_id,
+        chrono::Utc::now(),
+    )
+    .await?
+    {
+        db::SubmitAccess::Denied => {
+            return Err(AppError::forbidden(
+                "no tenes acceso a ese curso, grupo o practica",
+            ))
+        }
+        db::SubmitAccess::Late(due) => Some(db::late_submission_message(due)),
+        db::SubmitAccess::Allowed => None,
+    };
+    let due_date = db::due_in(
+        &mut *state.pool.acquire().await?,
+        &q.group_id,
+        &q.practice_id,
+    )
+    .await?;
+    let submission_id = match q.subgroup_number {
+        Some(number) => {
+            db::find_existing_report(&state.pool, &q.practice_id, &q.group_id, number).await?
+        }
+        None => None,
+    };
     match submission_id {
-        None => Ok(Json(serde_json::Value::Null)),
+        None => Ok(Json(serde_json::json!({
+            "submission_id": null,
+            "late": late,
+            "due_date": due_date,
+        }))),
         Some(sid) => {
             let is_member = db::is_accepted_member(&state.pool, &sid, &user.id).await?;
             let members = db::report_members_for(&state.pool, &sid).await?;
@@ -415,6 +462,7 @@ pub(super) async fn existing_report(
                 .iter()
                 .any(|m| m.user_id == user.id && m.role == "owner");
             let can_accept = !is_member
+                && late.is_none()
                 && members
                     .iter()
                     .any(|m| m.user_id == user.id && m.status == "pending");
@@ -423,6 +471,8 @@ pub(super) async fn existing_report(
                 "is_member": is_member,
                 "is_owner": is_owner,
                 "can_accept": can_accept,
+                "late": late,
+                "due_date": due_date,
             })))
         }
     }
@@ -457,6 +507,9 @@ pub(super) async fn accept_invitation(
             return Err(AppError::bad_request(
                 "La ventana de aceptación venció. Pedile al docente que te agregue manualmente.",
             ));
+        }
+        db::AcceptOutcome::Late(due) => {
+            return Err(AppError::bad_request(db::late_submission_message(due)));
         }
         db::AcceptOutcome::CourseArchived => {
             return Err(AppError::bad_request(
@@ -580,6 +633,31 @@ pub(super) async fn update_report_meta(
     .map_err(AppError::from_domain_or_db)?
     .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
     Ok(Json(gate_analysis(&state.pool, updated, &user).await?))
+}
+
+async fn ensure_can_submit(
+    state: &SharedState,
+    user: &db::AuthUser,
+    course_id: &str,
+    group_id: &str,
+    practice_id: &str,
+) -> Result<(), AppError> {
+    match db::submit_access(
+        &state.pool,
+        user,
+        course_id,
+        group_id,
+        practice_id,
+        chrono::Utc::now(),
+    )
+    .await?
+    {
+        db::SubmitAccess::Allowed => Ok(()),
+        db::SubmitAccess::Late(due) => Err(AppError::bad_request(db::late_submission_message(due))),
+        db::SubmitAccess::Denied => Err(AppError::forbidden(
+            "no tenes acceso a ese curso, grupo o practica",
+        )),
+    }
 }
 
 #[cfg(test)]

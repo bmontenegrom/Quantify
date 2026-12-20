@@ -40,6 +40,7 @@ pub struct PendingInvitation {
     pub owner_name: String,
     pub invited_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
+    pub late: Option<String>,
 }
 
 #[derive(Debug)]
@@ -51,6 +52,7 @@ pub enum AcceptOutcome {
     InAnotherReport,
     NotInGroup,
     CourseArchived,
+    Late(chrono::NaiveDate),
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -127,6 +129,7 @@ pub struct SubmissionDetail {
     pub editable_until: Option<DateTime<Utc>>,
     pub can_edit: bool,
     pub can_attach: bool,
+    pub late: Option<String>,
     pub course_active: bool,
     pub u_sig_figs: String,
     pub notation: String,
@@ -289,6 +292,14 @@ async fn insert_csv_submission(
             "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo."
         );
     }
+    crate::courses::ensure_on_time_in(
+        &mut tx,
+        Some(&submission.submitted_by_user_id),
+        &submission.group_id,
+        &submission.practice_id,
+        Utc::now(),
+    )
+    .await?;
     let inserted = sqlx::query(
         r#"
         INSERT INTO submissions (
@@ -570,6 +581,8 @@ pub async fn pending_invitations_for(
         owner_name: String,
         invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
+        group_id: Option<String>,
+        practice_id: String,
     }
     let rows = sqlx::query_as::<_, Row>(concat!(
         r#"
@@ -582,7 +595,9 @@ pub async fn pending_invitations_for(
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             owner_u.display_name AS owner_name,
             rm.invited_at,
-            COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
+            COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
+            s.group_id,
+            s.practice_id
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         JOIN practices p ON p.id = s.practice_id
@@ -600,27 +615,35 @@ pub async fn pending_invitations_for(
     .await?;
 
     let now = Utc::now();
-    Ok(rows
-        .into_iter()
-        .filter_map(|r| {
-            let expires_at = r.invited_at
-                + chrono::Duration::milliseconds((r.acceptance_window_hours * 3_600_000.0) as i64);
-            if now >= expires_at {
-                return None;
+    let mut conn = pool.acquire().await?;
+    let mut invitations = Vec::with_capacity(rows.len());
+    for r in rows {
+        let expires_at = r.invited_at
+            + chrono::Duration::milliseconds((r.acceptance_window_hours * 3_600_000.0) as i64);
+        if now >= expires_at {
+            continue;
+        }
+        let late = match r.group_id.as_deref() {
+            Some(group_id) => {
+                crate::courses::late_in(&mut conn, Some(user_id), group_id, &r.practice_id, now)
+                    .await?
             }
-            Some(PendingInvitation {
-                submission_id: r.submission_id,
-                practice_name: r.practice_name,
-                course: r.course,
-                group_name: r.group_name,
-                subgroup_number: r.subgroup_number,
-                subgroup_name: r.subgroup_name,
-                owner_name: r.owner_name,
-                invited_at: r.invited_at,
-                expires_at,
-            })
-        })
-        .collect())
+            None => None,
+        };
+        invitations.push(PendingInvitation {
+            submission_id: r.submission_id,
+            practice_name: r.practice_name,
+            course: r.course,
+            group_name: r.group_name,
+            subgroup_number: r.subgroup_number,
+            subgroup_name: r.subgroup_name,
+            owner_name: r.owner_name,
+            invited_at: r.invited_at,
+            expires_at,
+            late: late.map(crate::courses::late_submission_message),
+        });
+    }
+    Ok(invitations)
 }
 
 pub async fn accept_report_invitation(
@@ -661,6 +684,12 @@ pub async fn accept_report_invitation(
     }
     if !row.course_active {
         return Ok(AcceptOutcome::CourseArchived);
+    }
+    if let Some(due) =
+        crate::courses::submission_late_in(&mut tx, Some(user_id), submission_id, Utc::now())
+            .await?
+    {
+        return Ok(AcceptOutcome::Late(due));
     }
 
     let expires_at = row.invited_at
@@ -855,6 +884,13 @@ async fn attach_allowed(
             return Ok(Err(AttachRefusal::Refused(refusal.message("modificar"))))
         }
         Some(None) => {}
+    }
+    if let Some(due) =
+        crate::courses::submission_late_in(conn, Some(user_id), submission_id, Utc::now()).await?
+    {
+        return Ok(Err(AttachRefusal::Refused(
+            crate::courses::late_submission_message(due),
+        )));
     }
     if adding && count >= MAX_SUBMISSION_FILES {
         return Ok(Err(AttachRefusal::Refused(format!(
@@ -1340,6 +1376,7 @@ pub async fn submission_detail(
         editable_until: Some(editable_until),
         can_edit,
         can_attach: can_edit,
+        late: None,
         course_active: row.course_active,
         u_sig_figs: row.u_sig_figs,
         notation: row.notation,
@@ -1591,6 +1628,8 @@ pub async fn save_student_results(
     let mut tx = crate::db::begin_write(pool).await?;
     if by_student {
         ensure_submission_course_open(&mut tx, submission_id).await?;
+        crate::courses::ensure_submission_on_time_in(&mut tx, None, submission_id, Utc::now())
+            .await?;
     }
     save_student_results_in(&mut tx, submission_id, results).await?;
     tx.commit().await?;
@@ -1754,9 +1793,14 @@ pub async fn delete_submission(
     upload_dir: &Path,
     id: &str,
     expected_files: Option<Vec<String>>,
+    by_user: Option<&str>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     ensure_editable(&mut tx, id, "cancelar").await?;
+    if let Some(user_id) = by_user {
+        crate::courses::ensure_submission_on_time_in(&mut tx, Some(user_id), id, Utc::now())
+            .await?;
+    }
     let report = report_course(&mut tx, id).await?;
     let members = accepted_members(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
@@ -2520,6 +2564,7 @@ mod tests {
         .unwrap();
         let pending = pending_invitations_for(&pool, &invitee.id).await.unwrap();
         assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].late, None);
         sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
             .bind(COURSE)
             .execute(&pool)
@@ -2549,7 +2594,7 @@ mod tests {
         };
 
         archived(save_student_results(&pool, &id, &[], true).await);
-        archived(delete_submission(&pool, dir.path(), &id, None).await);
+        archived(delete_submission(&pool, dir.path(), &id, None, None).await);
         archived(
             add_report_member(&pool, &id, &teacher.id, false)
                 .await

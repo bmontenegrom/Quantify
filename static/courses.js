@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds } from "./lib.js";
+import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -307,6 +307,16 @@ export function renderCoursesPage() {
   });
   courseWorkspace.querySelectorAll("[data-disable-practice]").forEach((button) => {
     button.addEventListener("click", () => disableCoursePractice(course, button.dataset.practiceId));
+  });
+  courseWorkspace.querySelectorAll("[data-practice-week]").forEach((input) => {
+    onDateCommit(input, (date) => setPracticeWeek(course, input.dataset.practiceId, date), (message) => showToast(message, "error"));
+  });
+  courseWorkspace.querySelectorAll("[data-clear-week]").forEach((button) => {
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", () => {
+      commitPendingDates(courseWorkspace);
+      setPracticeWeek(course, button.dataset.practiceId, null);
+    });
   });
   courseWorkspace.querySelectorAll("[data-references-toggle]").forEach((button) => {
     button.addEventListener("click", () => toggleReferences(course, button.dataset.practiceId));
@@ -663,12 +673,53 @@ function renderCourseGroupForm(course) {
           <option value="recuperacion">Recuperacion</option>
         </select>
       </label>
+      ${groupScheduleFields()}
       <div class="detail-actions">
         <button type="submit">Crear grupo</button>
         ${groupStatus?.courseId === course.id ? `<span class="submission-meta" data-group-status>${escapeHtml(groupStatus.message)}</span>` : ""}
       </div>
     </form>
   `;
+}
+
+function practiceWeekHtml(course, practiceId) {
+  const week = course.practice_weeks?.[practiceId] ?? "";
+  const locked = course.active === false ? "disabled" : "";
+  return `
+    <label class="practice-week-field">
+      ${week ? `Semana del lunes ${shortDate(week)}` : "Semana"}
+      <input type="date" data-practice-week data-practice-id="${escapeHtml(practiceId)}" value="${escapeHtml(week)}" ${locked} />
+    </label>
+    ${week ? `<button type="button" class="open-only" data-clear-week data-practice-id="${escapeHtml(practiceId)}">Quitar semana</button>` : ""}`;
+}
+
+let weekSaving = Promise.resolve();
+
+function setPracticeWeek(course, practiceId, week) {
+  weekSaving = weekSaving.then(() => postPracticeWeek(course, practiceId, week));
+  return weekSaving;
+}
+
+const weekKey = (input) => (input.dataset.practiceWeek === undefined ? null : input.dataset.practiceId);
+
+const PRACTICE_ROW_CONTROLS = ["data-practice-week", "data-clear-week", "data-references-toggle", "data-disable-practice"];
+
+async function postPracticeWeek(course, practiceId, week) {
+  const active = document.activeElement;
+  const control = PRACTICE_ROW_CONTROLS.find((attr) => active?.hasAttribute?.(attr));
+  const focusSelector = control && active.dataset.practiceId ? `[${control}][data-practice-id="${CSS.escape(active.dataset.practiceId)}"]` : null;
+  let typed = new Map();
+  try {
+    await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}/week`, { week });
+    typed = dirtyDates(courseWorkspace, weekKey);
+    await refreshAcademic(week ? "Semana guardada" : "Semana quitada");
+  } catch (error) {
+    showError(error);
+    typed = dirtyDates(courseWorkspace, weekKey);
+    renderCoursesPage();
+  }
+  restoreDirtyDates(courseWorkspace, typed, weekKey);
+  if (focusSelector) courseWorkspace.querySelector(focusSelector)?.focus();
 }
 
 function renderCoursePracticesPanel(course) {
@@ -686,13 +737,14 @@ function renderCoursePracticesPanel(course) {
           <strong>${escapeHtml(practice.name)}</strong>
           ${practice.status === "archivada" ? '<span class="practice-state practice-state--archivada" title="No admite entregas ni la ven los estudiantes; se restaura desde Prácticas">Archivada</span>' : ""}
         </td>
+        <td class="practice-week">${practiceWeekHtml(course, practice.id)}</td>
         <td class="directory-actions">
           <button type="button" class="manager-only" data-references-toggle data-practice-id="${id}" aria-expanded="${open}" title="Valores de referencia">Referencias</button>
           <button type="button" class="btn-danger manager-only open-only" data-disable-practice data-practice-id="${id}">Deshabilitar</button>
         </td>
       </tr>
       <tr class="manager-only" data-references-row${open ? "" : " hidden"}>
-        <td colspan="2">
+        <td colspan="3">
           <div data-references data-course-id="${escapeHtml(course.id)}" data-practice-id="${id}">
             <div data-references-body><p class="submission-meta">Cargando…</p></div>
           </div>
@@ -787,7 +839,7 @@ function renderCourseGroupsTable(course) {
   const rows = course.groups.map(
     (group) => `
       <tr>
-        <td class="directory-primary"><strong>${escapeHtml(group.name)}</strong></td>
+        <td class="directory-primary"><strong>${escapeHtml(group.name)}</strong>${renderGroupSchedule(group) ? `<div class="submission-meta">${escapeHtml(renderGroupSchedule(group))}</div>` : ""}</td>
         <td><strong>${group.members.length}</strong></td>
         <td>
           <strong>${group.subgroup_count ?? 4}</strong>
@@ -884,6 +936,7 @@ async function saveCourseGroup(event) {
       name: payload.name,
       subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
+      ...groupSchedulePayload(payload),
     });
     groupStatus = { courseId: payload.course_id, message: "Grupo creado" };
     try {

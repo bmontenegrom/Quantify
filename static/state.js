@@ -43,6 +43,8 @@ export const state = {
   chronoModes: new Map(),
   editingSubmissionId: null,
   editingPracticeId: null,
+  editingGroupId: null,
+  editingLate: null,
   prefillCourseId: null,
   draftPreviewPracticeId: null,
   editPrefill: null,
