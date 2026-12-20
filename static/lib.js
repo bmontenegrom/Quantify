@@ -351,6 +351,17 @@ export function restoreDirtyDates(root, values, keyOf) {
   });
 }
 
+export function studentResultsLock(submission) {
+  if (submission.course_active === false) return "El curso fue archivado; tu resultado final quedó congelado.";
+  if (submission.late) return `${submission.late} Tu resultado final ya no se puede modificar.`;
+  if (submission.results_visible_to_student) return "El docente habilitó los resultados; tu resultado final quedó congelado.";
+  return null;
+}
+
+export function editingLate(state, cachedLate) {
+  return state.editingSubmissionId ? Boolean(state.editingLate) : cachedLate;
+}
+
 export function lateDraftMessage(message) {
   const late = message.startsWith("El plazo de entrega de esta práctica venció");
   return late && !message.includes("borrador") ? `${message} Lo que cargaste queda guardado como borrador.` : message;

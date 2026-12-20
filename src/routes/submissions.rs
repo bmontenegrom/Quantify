@@ -85,6 +85,7 @@ async fn gate_analysis(
                 if db::today_uy(now) > due {
                     submission.can_edit = false;
                     submission.can_attach = false;
+                    submission.late = Some(db::late_submission_message(due));
                 }
                 let deadline = db::due_deadline(due);
                 submission.editable_until = submission.editable_until.map(|u| u.min(deadline));

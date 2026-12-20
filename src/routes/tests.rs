@@ -10019,6 +10019,7 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
     let file_id = file["id"].as_str().unwrap().to_string();
     let (_, on_time) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
     assert_eq!(on_time["can_edit"], true, "{on_time}");
+    assert!(on_time["late"].is_null(), "{on_time}");
     let until: chrono::DateTime<chrono::Utc> =
         serde_json::from_value(on_time["editable_until"].clone()).unwrap();
     assert!(until <= db::due_deadline(today), "{on_time}");
@@ -10090,6 +10091,7 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
     let (_, late_detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
     assert_eq!(late_detail["can_edit"], false, "{late_detail}");
     assert_eq!(late_detail["can_attach"], false, "{late_detail}");
+    assert_eq!(late_detail["late"], late_message, "{late_detail}");
     let (status, invited) = app
         .get(
             &format!(

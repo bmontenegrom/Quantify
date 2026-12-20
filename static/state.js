@@ -44,6 +44,7 @@ export const state = {
   editingSubmissionId: null,
   editingPracticeId: null,
   editingGroupId: null,
+  editingLate: null,
   prefillCourseId: null,
   draftPreviewPracticeId: null,
   editPrefill: null,

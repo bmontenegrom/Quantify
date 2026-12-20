@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
 import { openSubmissionWorkspace } from "./submissions.js";
@@ -85,7 +85,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       });
     wireReviewForm(target.querySelector(".review-form"), submission, definition);
     const studentForm = target.querySelector(".student-results-form");
-    const studentLocked = submission.results_visible_to_student || submission.course_active === false;
+    const studentLocked = Boolean(studentResultsLock(submission));
     if (studentForm && (isTeacher || !studentLocked)) {
       studentForm.addEventListener("submit", (event) => saveStudentResults(event, submission.id));
     }
@@ -303,8 +303,8 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
     ...finalAggregates,
   ];
   if (!measurands.length) return "";
-  const archived = submission.course_active === false;
-  const locked = (submission.results_visible_to_student || archived) && !isTeacher;
+  const lockReason = isTeacher ? null : studentResultsLock(submission);
+  const locked = Boolean(lockReason);
   const saved = new Map((submission.student_results ?? []).map((s) => [s.symbol, s]));
   const labelFor = (m) => uLabel(definitionExpansion(definition, symbolPart(definition, m.base ?? m.symbol)));
   const ks = new Set(measurands.filter(hasUncertainty).map(labelFor));
@@ -328,10 +328,8 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
   const title = isTeacher ? "Resultado final entregado" : "Resultado final";
   const helpText = isTeacher
     ? "Cargá o corregí el valor final que el alumno entregó (por ejemplo, en papel la semana siguiente)."
-    : archived
-      ? "El curso fue archivado; tu resultado final quedó congelado."
-      : locked
-      ? "El docente habilitó los resultados; tu resultado final quedó congelado."
+    : lockReason
+      ? escapeHtml(lockReason)
       : "Opcional: ingresá tu valor y tu U (podés hacerlo ahora o el docente lo carga más adelante). Editable hasta que el docente habilite los resultados.";
   return `
     <form class="student-results-form detail-form">

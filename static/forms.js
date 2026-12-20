@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -121,7 +121,7 @@ function syncDueState() {
     option.textContent = label ? `${practice.name} — ${label}` : practice.name;
   }
   if (!submitButton) return;
-  const late = dueLabel(selectedDue(practiceSelect.value)) === "Plazo vencido";
+  const late = editingLate(state, dueLabel(selectedDue(practiceSelect.value)) === "Plazo vencido");
   applyDueLock(submitButton, late, state.editingSubmissionId ? "Guardar cambios" : "Entregar");
 }
 
@@ -1178,6 +1178,7 @@ export function startEditSubmission(submission) {
   state.editingSubmissionId = submission.id;
   state.editingPracticeId = submission.practice_id;
   state.editingGroupId = submission.group_id ?? null;
+  state.editingLate = submission.late ?? null;
   state.prefillCourseId = knownCourseId(submission.course_id);
   state.editPrefill = submission.measurements ?? [];
   state.editPrefillStudentResults = submission.student_results ?? [];
@@ -1195,6 +1196,7 @@ export function exitEditMode() {
   state.editingSubmissionId = null;
   state.editingPracticeId = null;
   state.editingGroupId = null;
+  state.editingLate = null;
   state.prefillCourseId = null;
   state.editPrefillComment = null;
   state.editPrefill = null;

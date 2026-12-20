@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { applyDueLock, commitPendingDates, dirtyDates, dueGroupId, restoreDirtyDates, withDueDate, setOtherDisabled, dateToSave, invitationActionsHtml, lateDraftMessage, onDateCommit, dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
+import { applyDueLock, editingLate, studentResultsLock, commitPendingDates, dirtyDates, dueGroupId, restoreDirtyDates, withDueDate, setOtherDisabled, dateToSave, invitationActionsHtml, lateDraftMessage, onDateCommit, dueLabel, longDate, shortDate, todayUy } from "../static/lib.js";
 
 test("todayUy usa UTC−3", () => {
   assert.equal(todayUy(Date.UTC(2026, 2, 11, 2, 59, 59)), "2026-03-10");
@@ -139,4 +139,18 @@ test("una fecha tipeada en A se guarda antes de Restablecer B y sobrevive al red
   restoreDirtyDates(fakeRoot([redrawn]), kept, (input) => input.key ?? null);
   assert.equal(redrawn.value, "2026-04-01");
   assert.equal(redrawn.defaultValue, "2026-03-10");
+});
+
+test("studentResultsLock bloquea el resultado final pasado el plazo", () => {
+  const late = "El plazo de entrega de esta práctica venció el 10/03/2026.";
+  assert.equal(studentResultsLock({ course_active: true }), null);
+  assert.equal(studentResultsLock({ course_active: true, late }), `${late} Tu resultado final ya no se puede modificar.`);
+  assert.match(studentResultsLock({ course_active: true, results_visible_to_student: true }), /habilitó los resultados/);
+  assert.match(studentResultsLock({ course_active: false, late }), /archivado/);
+});
+
+test("editingLate usa el detalle fresco de la entrega en edición", () => {
+  assert.equal(editingLate({ editingSubmissionId: null }, true), true);
+  assert.equal(editingLate({ editingSubmissionId: "s1", editingLate: null }, true), false);
+  assert.equal(editingLate({ editingSubmissionId: "s1", editingLate: "venció" }, false), true);
 });
