@@ -1152,3 +1152,32 @@ pub(super) async fn group_practice_dates(
         db::group_practice_dates(&mut *state.pool.acquire().await?, &group_id).await?,
     ))
 }
+
+#[derive(serde::Deserialize)]
+pub(super) struct AttendanceInput {
+    practice_id: String,
+    user_id: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    present: Option<bool>,
+}
+
+pub(super) async fn set_attendance(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Json(input): Json<AttendanceInput>,
+) -> Result<Json<db::AttendanceCell>, AppError> {
+    let user = require_course_staff(&state, &headers, &course_id).await?;
+    Ok(Json(
+        db::set_attendance(
+            &state.pool,
+            &user.id,
+            &course_id,
+            &input.practice_id,
+            &input.user_id,
+            input.present,
+        )
+        .await
+        .map_err(AppError::from_domain_or_db)?,
+    ))
+}

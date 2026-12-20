@@ -36,7 +36,8 @@ Snapshot del MVP tal como está en `main` al 29-05-2026 (post Fases 0–2.5).
 - `practices` (catálogo).
 - `practice_subgroup_assignments` (subgrupo de un estudiante para una práctica, si difiere del por defecto).
 - `submissions` (CSV + `analysis_json` serializado + estado/comentario/nota docente).
-- `grade_components` (pregunta/informe/parcial, `max_points`/`weight_points`), `grade_scores`.
+- `grade_components` (pregunta/informe/parcial, `max_points`/`weight_points`, `practice_id` en ítems de informe —uno por práctica— o de pregunta —varios—), `grade_scores`.
+- `attendance_overrides` (correcciones de asistencia por curso, práctica y alumno; la asistencia se calcula al leer).
 
 ## API actual (`/api`)
 

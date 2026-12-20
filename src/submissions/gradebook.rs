@@ -66,6 +66,7 @@ pub struct StudentGradeSummary {
     pub passing: Option<bool>,
     pub outcome: Option<String>,
     pub missing_minimums: Vec<MissingMinimum>,
+    pub attendance: Vec<crate::courses::AttendanceCell>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -94,6 +95,7 @@ pub struct CourseGradebook {
     pub students: Vec<StudentGradeSummary>,
     pub scale: Vec<super::ScaleStep>,
     pub outcomes: Vec<super::CourseOutcome>,
+    pub attendance_practices: Vec<crate::courses::AttendancePractice>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -342,6 +344,12 @@ pub async fn update_grade_category(
             sqlx::query(sql).bind(id).execute(&mut *tx).await?;
         }
     }
+    if old.kind == "pregunta" && fields.kind != "pregunta" {
+        sqlx::query("UPDATE grade_components SET practice_id = NULL WHERE category_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "UPDATE grade_categories SET kind = ?2, name = ?3, equal_items = ?4, total_points = ?5, \
          min_pct = ?6 WHERE id = ?1",
@@ -475,8 +483,8 @@ async fn check_report_link(
             .bind(category_id)
             .fetch_one(&mut *conn)
             .await?;
-    if kind != "informe" {
-        anyhow::bail!("solo los ítems de una categoría de informe se vinculan a una práctica");
+    if kind != "informe" && kind != "pregunta" {
+        anyhow::bail!("solo los ítems de informe o de pregunta se vinculan a una práctica");
     }
     let enabled: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM course_practices cp \
@@ -491,10 +499,14 @@ async fn check_report_link(
     if !enabled && !kept_link {
         anyhow::bail!("la práctica no está habilitada en el curso");
     }
+    if kind == "pregunta" {
+        return Ok(());
+    }
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM grade_components gc \
          JOIN grade_categories cat ON cat.id = gc.category_id \
-         WHERE cat.course_id = ?1 AND gc.practice_id = ?2 AND gc.id <> ?3)",
+         WHERE cat.course_id = ?1 AND cat.kind = 'informe' AND gc.practice_id = ?2 \
+         AND gc.id <> ?3)",
     )
     .bind(&course_id)
     .bind(practice_id)
@@ -600,7 +612,11 @@ pub async fn update_grade_component(
         fields.max_points,
     )
     .await?;
-    let relinked = old.practice_id != practice_id;
+    let kind: String = sqlx::query_scalar("SELECT kind FROM grade_categories WHERE id = ?1")
+        .bind(&old.category_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let relinked = old.practice_id != practice_id && kind == "informe";
     if relinked {
         let (seen, sql) = match (&old.practice_id, &practice_id) {
             (Some(_), Some(_)) => (
@@ -667,7 +683,8 @@ pub async fn delete_grade_component(
 pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     let component: Option<(f64, Option<String>, String)> = sqlx::query_as(
-        "SELECT gc.max_points, gc.practice_id, cat.course_id FROM grade_components gc \
+        "SELECT gc.max_points, CASE WHEN cat.kind = 'informe' THEN gc.practice_id END, \
+         cat.course_id FROM grade_components gc \
          JOIN grade_categories cat ON cat.id = gc.category_id WHERE gc.id = ?1",
     )
     .bind(&input.component_id)
@@ -762,7 +779,7 @@ pub async fn report_item(
     Ok(sqlx::query_as(
         "SELECT gc.id AS component_id, gc.name, gc.max_points FROM grade_components gc \
          JOIN grade_categories cat ON cat.id = gc.category_id \
-         WHERE cat.course_id = ?1 AND gc.practice_id = ?2",
+         WHERE cat.course_id = ?1 AND cat.kind = 'informe' AND gc.practice_id = ?2",
     )
     .bind(course_id)
     .bind(practice_id)
@@ -814,11 +831,14 @@ async fn sync_practice_grades(
     practice_id: &str,
     category_id: &str,
 ) -> anyhow::Result<()> {
-    let course_id: String =
-        sqlx::query_scalar("SELECT course_id FROM grade_categories WHERE id = ?1")
+    let (course_id, kind): (String, String) =
+        sqlx::query_as("SELECT course_id, kind FROM grade_categories WHERE id = ?1")
             .bind(category_id)
             .fetch_one(&mut *conn)
             .await?;
+    if kind != "informe" {
+        return Ok(());
+    }
     let members: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT rm.user_id FROM report_members rm \
          JOIN submissions s ON s.id = rm.submission_id \
@@ -944,10 +964,16 @@ pub async fn gradebook_for_user(
         let mut scale = super::course_scale(pool, &course.id).await?;
         let mut outcomes = super::course_outcomes(pool, &course.id).await?;
 
+        let only = (!user.role.is_staff()).then_some(user.id.as_str());
+        let attendance =
+            crate::courses::course_attendance(&mut *pool.acquire().await?, &course.id, only)
+                .await?;
         let mut summaries = Vec::with_capacity(students.len());
         for student in students {
-            summaries
-                .push(student_grade_summary(pool, student, &categories, &scale, &outcomes).await?);
+            let mut summary =
+                student_grade_summary(pool, student, &categories, &scale, &outcomes).await?;
+            summary.attendance = attendance.cells(&summary.student.id);
+            summaries.push(summary);
         }
 
         if !user.role.is_staff() && !course.results_published {
@@ -962,6 +988,7 @@ pub async fn gradebook_for_user(
             students: summaries,
             scale,
             outcomes,
+            attendance_practices: attendance.practices,
         });
     }
 
@@ -1171,6 +1198,7 @@ fn summarize(
         outcome: course_outcome(total_pct, &missing, outcomes).map(str::to_string),
         missing_minimums: missing,
         totals_by_category,
+        attendance: Vec::new(),
     }
 }
 

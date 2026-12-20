@@ -577,6 +577,23 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
       ya cerradas para su grupo. Ausencia justificada o un mínimo de asistencia en el estado del
       curso: solo si aparece el caso.
 
+    **Hecho:** `attendance_overrides(course_id, practice_id, user_id, present, updated_by,
+    updated_at)` (PK de los tres, FKs `ON DELETE CASCADE`; nace vacía). Los ítems de categorías
+    `pregunta` también se vinculan a una práctica (varios por práctica); la unicidad, el chequeo de
+    puntos de revisión y la sincronización de notas (`report_item`, `sync_practice_grades`) quedan
+    solo para `informe`; cambiar una categoría de `pregunta` a otro tipo suelta sus vínculos.
+    `src/courses/attendance.rs` calcula al leer: asistió si es integrante aceptado de una entrega
+    de la práctica en el curso (cualquier estado) o tiene nota en una pregunta vinculada; cerrada
+    si pasó (hoy en UTC−3) la fecha de entrega más tardía entre sus grupos con fecha, sin ninguna
+    nunca cierra; estado = corrección, si no asistió, si no falta si cerrada, si no pendiente.
+    `GET /grades` suma `attendance_practices` (publicadas y habilitadas) al curso y `attendance`
+    (`practice_id`, `present`, `computed`, `corrected`, `closed`) a cada alumno; el alumno ve la
+    suya aunque el resultado no esté publicado. `POST /academic/courses/{id}/attendance` con
+    `{practice_id, user_id, present: bool | null}` (personal del curso, también archivado; `null`
+    borra) devuelve la celda. Dar de baja borra las correcciones del alumno en el curso; duplicar
+    no las copia; una práctica deshabilitada sale de las columnas y su corrección vuelve al
+    rehabilitarla.
+
 ### Fase 9b — Institutos o cátedras
 
 30. **`feat(institutos): cursos agrupados por instituto o cátedra`** (después de la PR 3 #195;
