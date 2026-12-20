@@ -72,30 +72,16 @@ fn write_csv(header: Vec<String>, rows: Vec<Vec<String>>) -> anyhow::Result<Vec<
     Ok(writer.into_inner().map_err(|e| e.into_error())?)
 }
 
-pub async fn course_export_name(
-    pool: &SqlitePool,
-    course_id: &str,
-    kind: &str,
-) -> anyhow::Result<String> {
-    let (name, term): (String, String) =
-        sqlx::query_as("SELECT name, term FROM courses WHERE id = ?1")
-            .bind(course_id)
-            .fetch_one(pool)
-            .await?;
-    Ok(export_file_name(kind, &name, &term))
-}
-
-pub async fn gradebook_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Result<Vec<u8>> {
-    let Some(book) = crate::submissions::staff_gradebook(pool, course_id).await? else {
-        anyhow::bail!("el curso no existe");
-    };
+pub async fn gradebook_csv(pool: &SqlitePool, course: super::Course) -> anyhow::Result<Vec<u8>> {
+    let course_id = course.id.clone();
+    let book = crate::submissions::course_gradebook(pool, course, None).await?;
     let people: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT u.id, u.document, (SELECT GROUP_CONCAT(name, ', ') FROM ( \
             SELECT g.name FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
             WHERE gm.user_id = u.id AND g.course_id = ?1 AND g.name <> 'General' ORDER BY g.name)) \
          FROM course_members cm JOIN users u ON u.id = cm.user_id WHERE cm.course_id = ?1",
     )
-    .bind(course_id)
+    .bind(&course_id)
     .fetch_all(pool)
     .await?;
     let people: HashMap<String, (Option<String>, Option<String>)> = people
@@ -218,7 +204,7 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
          LEFT JOIN lab_groups g ON g.id = s.group_id \
          LEFT JOIN users u ON u.id = s.submitted_by_user_id \
          WHERE COALESCE(s.course_id, g.course_id) = ?1 \
-         ORDER BY p.name, group_name, s.subgroup_number, s.submitted_at",
+         ORDER BY p.name, g.created_at IS NULL, g.created_at, group_name, s.subgroup_number, s.submitted_at",
     )
     .bind(course_id)
     .fetch_all(pool)
@@ -238,7 +224,7 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
     for (submission, name, document) in members {
         let entry = by_submission.entry(submission).or_default();
         entry.0.push(name);
-        entry.1.extend(document);
+        entry.1.push(document.unwrap_or_else(|| "—".into()));
     }
 
     let header = [

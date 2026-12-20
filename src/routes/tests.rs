@@ -11126,6 +11126,34 @@ async fn staff_export_the_gradebook_and_the_submissions_as_csv() {
     assert_eq!(sent[7].len(), "09/03/2026 23:30".len());
     assert_eq!(sent[8..], ["7,5", "10", "Formulario"]);
 
+    for (sql, user) in [
+        (
+            "UPDATE users SET document = NULL WHERE id = ?1",
+            &student_id,
+        ),
+        (
+            "UPDATE report_members SET status = 'accepted' WHERE user_id = ?1",
+            &partner_id,
+        ),
+    ] {
+        sqlx::query(sql)
+            .bind(user)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let (_, _, rows) = csv_get(&app, &entregas, &teacher).await;
+    let names: Vec<&str> = rows[1][3].trim_start_matches('\'').split(", ").collect();
+    let documents: Vec<&str> = rows[1][4].split(", ").collect();
+    let at = |name: &str| names.iter().position(|n| *n == name).unwrap();
+    assert_eq!(names.len(), 2);
+    assert_eq!(documents.len(), 2);
+    assert_eq!(documents[at("=Malo")], "12345678");
+    assert_eq!(
+        documents[at(mine["student"]["display_name"].as_str().unwrap())],
+        "—"
+    );
+
     let (status, _, _) = csv_get(&app, &libreta, &student).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, _) = csv_get(&app, &entregas, &student).await;
@@ -11225,4 +11253,43 @@ async fn an_empty_course_exports_only_the_headers() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(rows.len(), 1);
+}
+
+#[tokio::test]
+async fn submissions_follow_the_group_creation_order() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let (status, later) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo 0", "subgroup_count": 4 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{later}");
+    let later_id = later["id"].as_str().unwrap().to_string();
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &later_id, &partner_id)
+        .await;
+    let partner = app
+        .login(("companero@quantify.local", "clave-segura"))
+        .await;
+    let (status, _) = app
+        .form_submission(&partner, &course_id, &later_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let student = app.login(STUDENT).await;
+    let (status, _) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/entregas.csv"),
+        &teacher,
+    )
+    .await;
+    let groups: Vec<&str> = rows[1..].iter().map(|r| r[1].as_str()).collect();
+    assert_eq!(groups, ["Grupo 1", "Grupo 0"]);
 }

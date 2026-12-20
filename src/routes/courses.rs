@@ -1182,15 +1182,20 @@ pub(super) async fn set_attendance(
     ))
 }
 
-async fn csv_download(
+async fn export_course(
     state: &SharedState,
+    headers: &HeaderMap,
     course_id: &str,
-    kind: &str,
-    bytes: Vec<u8>,
-) -> Result<axum::response::Response, AppError> {
+) -> Result<db::Course, AppError> {
+    require_course_staff(state, headers, course_id).await?;
+    db::course_by_id(&state.pool, course_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("el curso no existe"))
+}
+
+fn csv_download(name: String, bytes: Vec<u8>) -> axum::response::Response {
     use axum::{http::header, response::IntoResponse};
-    let name = db::course_export_name(&state.pool, course_id, kind).await?;
-    Ok((
+    (
         [
             (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
             (
@@ -1201,7 +1206,7 @@ async fn csv_download(
         ],
         bytes,
     )
-        .into_response())
+        .into_response()
 }
 
 pub(super) async fn export_gradebook(
@@ -1209,9 +1214,10 @@ pub(super) async fn export_gradebook(
     headers: HeaderMap,
     Path(course_id): Path<String>,
 ) -> Result<axum::response::Response, AppError> {
-    require_course_staff(&state, &headers, &course_id).await?;
-    let bytes = db::gradebook_csv(&state.pool, &course_id).await?;
-    csv_download(&state, &course_id, "libreta", bytes).await
+    let course = export_course(&state, &headers, &course_id).await?;
+    let name = db::export_file_name("libreta", &course.name, &course.term);
+    let bytes = db::gradebook_csv(&state.pool, course).await?;
+    Ok(csv_download(name, bytes))
 }
 
 pub(super) async fn export_submissions(
@@ -1219,7 +1225,8 @@ pub(super) async fn export_submissions(
     headers: HeaderMap,
     Path(course_id): Path<String>,
 ) -> Result<axum::response::Response, AppError> {
-    require_course_staff(&state, &headers, &course_id).await?;
-    let bytes = db::submissions_csv(&state.pool, &course_id).await?;
-    csv_download(&state, &course_id, "entregas", bytes).await
+    let course = export_course(&state, &headers, &course_id).await?;
+    let name = db::export_file_name("entregas", &course.name, &course.term);
+    let bytes = db::submissions_csv(&state.pool, &course.id).await?;
+    Ok(csv_download(name, bytes))
 }

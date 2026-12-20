@@ -462,10 +462,11 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     /academic/courses/{id}/export/libreta.csv` (una fila por alumno: cédula, nombre, email, grupos
     sin General, puntos por ítem, puntos y % por categoría, total, nota, estado aunque no esté
     publicado, asistencia «Asistió»/«Faltó»/«Pendiente» por práctica y «Faltas») sale de la misma
-    libreta que `/grades` arma para el personal (`staff_gradebook`). `GET
+    libreta que `/grades` arma para el personal (`course_gradebook`). `GET
     /academic/courses/{id}/export/entregas.csv` (una fila por entrega con integrantes aceptados,
-    cédulas, quién la envió, estado, fecha, puntos, máximo del ítem de informe y modo), ordenada por
-    práctica, grupo, subgrupo y fecha. Solo personal del curso (`require_course_staff`); archivo
+    cédulas en el mismo orden, «—» sin cédula, quién la envió, estado, fecha, puntos, máximo del
+    ítem de informe y modo), ordenada por práctica, grupo (orden de creación), subgrupo y fecha.
+    Solo personal del curso (`require_course_staff`); el curso se lee una vez; archivo
     `libreta-<curso>-<periodo>.csv` / `entregas-<curso>-<periodo>.csv` con `content_disposition`.
 23. **`feat(exportar): PDF de entrega y de notas`**: Typst embebido; informe de entrega
     (datos, resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG) y
