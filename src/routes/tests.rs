@@ -11144,6 +11144,51 @@ async fn staff_export_the_gradebook_and_the_submissions_as_csv() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = csv_get(
+        &app,
+        "/academic/courses/no-existe/export/libreta.csv",
+        &other,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_course_without_scheme_still_lists_its_students() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let practice: String = sqlx::query_scalar("SELECT name FROM practices WHERE id = 'p1-partes'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (status, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/libreta.csv"),
+        &teacher,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let attendance = format!("Asistencia · {practice}");
+    assert_eq!(
+        rows[0],
+        [
+            "Cédula",
+            "Nombre",
+            "Email",
+            "Grupos",
+            "Total (pts)",
+            "Total %",
+            "Nota",
+            "Estado",
+            attendance.as_str(),
+            "Faltas",
+        ]
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1][2], STUDENT.0);
+    assert_eq!(rows[1][3], "Grupo 1");
+    assert_eq!(rows[1][4..], ["0", "", "", "", "Pendiente", "0"]);
 }
 
 #[tokio::test]
