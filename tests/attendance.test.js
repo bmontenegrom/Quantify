@@ -1,0 +1,37 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const { nextAttendanceOverride, shownPresent, filterAttendanceRows, attendanceCellView } = await import("../static/attendance.js");
+
+const cell = (practice_id, present, computed = false, corrected = false) => ({ practice_id, present, computed, corrected, closed: true });
+
+test("nextAttendanceOverride invierte lo mostrado y borra el override si coincide con lo calculado", () => {
+  assert.equal(nextAttendanceOverride(cell("p", true, true)), false);
+  assert.equal(nextAttendanceOverride(cell("p", false, true, true)), null);
+  assert.equal(nextAttendanceOverride(cell("p", null)), true);
+  assert.equal(nextAttendanceOverride(cell("p", true, false, true)), null);
+});
+
+test("con el filtro de cerradas apagado, pendiente se muestra como falta", () => {
+  assert.equal(shownPresent(cell("p", null), true), null);
+  assert.equal(shownPresent(cell("p", null), false), false);
+  assert.equal(attendanceCellView(cell("p", null), false).text, "✗");
+  assert.equal(attendanceCellView(cell("p", null), true).text, "Pendiente");
+  assert.match(attendanceCellView(cell("p", true, false, true)).className, /attendance-corrected/);
+});
+
+test("filterAttendanceRows: faltó a alguna, faltó a una práctica y grupo", () => {
+  const student = (id, attendance) => ({ student: { id }, attendance });
+  const rows = [
+    student("a", [cell("p1", true), cell("p2", true)]),
+    student("b", [cell("p1", false), cell("p2", true)]),
+    student("c", [cell("p1", true), cell("p2", null)]),
+  ];
+  const ids = (filters) => filterAttendanceRows(rows, filters).map((row) => row.student.id);
+  assert.deepEqual(ids({}), ["a", "b", "c"]);
+  assert.deepEqual(ids({ missedAny: true }), ["b"]);
+  assert.deepEqual(ids({ missedAny: true, closedOnly: false }), ["b", "c"]);
+  assert.deepEqual(ids({ missedPractice: "p1" }), ["b"]);
+  assert.deepEqual(ids({ missedPractice: "p2" }), []);
+  assert.deepEqual(ids({ members: new Set(["a", "c"]) }), ["a", "c"]);
+});

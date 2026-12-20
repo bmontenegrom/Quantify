@@ -252,10 +252,11 @@ function categoryFields(category) {
   `;
 }
 
-function practiceOptions({ course, linked }, selected) {
-  const practices = (course?.practices ?? []).filter(
-    (practice) => practice.id === selected || (practice.status === "publicada" && !linked.has(practice.id)),
-  );
+export function practiceOptions({ course, linked }, selected, kind = "informe") {
+  const linkable = (practice) => (kind === "informe"
+    ? practice.status === "publicada" && !linked.has(practice.id)
+    : practice.status === "publicada" || practice.status === "archivada");
+  const practices = (course?.practices ?? []).filter((practice) => practice.id === selected || linkable(practice));
   if (selected && !practices.some((practice) => practice.id === selected)) {
     practices.push({ id: selected, name: state.practices.find((practice) => practice.id === selected)?.name ?? "Práctica deshabilitada" });
   }
@@ -271,7 +272,7 @@ function itemFields(category, item, schema) {
     ${category.equal_items
       ? `<p class="submission-meta">Aporta ${format(item ? item.weight_points : category.total_points / (category.items.length + 1))}</p>`
       : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item ? Number(item.weight_points.toFixed(9)) : ""}" data-exact="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
-    ${category.kind === "informe" ? `<label>Práctica <select name="practice_id">${practiceOptions(schema, item?.practice_id)}</select></label>` : ""}
+    ${category.kind === "informe" || category.kind === "pregunta" ? `<label>Práctica <select name="practice_id">${practiceOptions(schema, item?.practice_id, category.kind)}</select></label>` : ""}
   `;
 }
 
@@ -460,6 +461,7 @@ export function confirmRelink(book, form) {
   const item = form.dataset.itemEdit && gradeItems(book).find((entry) => entry.id === form.dataset.itemEdit);
   const practice = form.elements.practice_id?.value;
   if (!item?.practice_id || practice === item.practice_id) return 0;
+  if (book.categories.find((category) => category.items.includes(item))?.kind !== "informe") return 0;
   if (!practice) {
     const report = reportNoteCount(book, [item.id]);
     return confirmed(report, `¿Desvincular "${item.name}" de su práctica? Se ${report === 1 ? "borra 1 nota" : `borran ${report} notas`} del informe.`);

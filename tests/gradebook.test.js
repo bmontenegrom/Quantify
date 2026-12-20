@@ -109,6 +109,23 @@ test("confirmRelink y confirmKindChange devuelven las notas que el docente confi
   answer = true;
   assert.equal(confirmKindChange(questions, requestion("parcial")), 0);
   assert.match(asked[0], /dejan de contar para la asistencia/);
+  const move = { dataset: { itemEdit: "a" }, elements: { practice_id: { value: "p2" } } };
+  const before = asked.length;
+  assert.equal(confirmRelink(questions, move), 0);
+  assert.equal(asked.length, before);
+});
+
+test("practiceOptions: preguntas aceptan archivadas y repetidas; informes solo publicadas libres", async () => {
+  const { practiceOptions } = await import("../static/gradebook.js");
+  const course = { practices: [
+    { id: "pub", name: "Pub", status: "publicada" },
+    { id: "arc", name: "Arc", status: "archivada" },
+    { id: "bor", name: "Bor", status: "borrador" },
+  ] };
+  const schema = { course, linked: new Set(["pub"]) };
+  const ids = (html) => [...html.matchAll(/value="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids(practiceOptions(schema, null, "pregunta")), ["", "pub", "arc"]);
+  assert.deepEqual(ids(practiceOptions(schema, null, "informe")), [""]);
 });
 
 test("templateScale: plantilla UdelaR y 0–12 con sus cortes y desde dónde aprueban", async () => {
