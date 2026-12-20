@@ -45,6 +45,8 @@ Snapshot del MVP tal como está en `main` al 29-05-2026 (post Fases 0–2.5).
 - Usuarios: `GET/POST /users`, `POST /users/{id}`, `/users/{id}/password`.
 - Académico: `GET /academic/context`, CRUD de cursos/grupos/miembros/prácticas y subgrupo por práctica.
 - Notas: `GET /grades`, `POST /grades/components`, `/grades/scores`.
+- Exportar (personal del curso): `GET /academic/courses/{id}/export/libreta.csv` y
+  `/academic/courses/{id}/export/entregas.csv` (CSV con `;`, BOM y coma decimal).
 - Prácticas: `GET /practices` (P1/P2/P3 reales, ver doc 02).
 - Instrumentos (docente/admin): `GET/POST /instruments`, `POST/DELETE /instruments/{id}`,
   escalas `/instruments/{id}/scales[/{scale_id}]`, y `GET /instruments/export` +

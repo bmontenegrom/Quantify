@@ -950,46 +950,71 @@ pub async fn gradebook_for_user(
         .await?
     };
 
+    let only = (!user.role.is_staff()).then_some(user);
     let mut gradebooks = Vec::with_capacity(courses.len());
     for course in courses {
-        let mut categories = grade_categories(pool, &course.id).await?;
-        let students = if user.role.is_staff() {
-            students_for_course(pool, &course.id).await?
-        } else {
-            vec![user.clone()]
-        };
-        let mut scale = super::course_scale(pool, &course.id).await?;
-        let mut outcomes = super::course_outcomes(pool, &course.id).await?;
+        gradebooks.push(course_gradebook(pool, course, only).await?);
+    }
+    Ok(gradebooks)
+}
 
-        let only = (!user.role.is_staff()).then_some(user.id.as_str());
-        let attendance =
-            crate::courses::course_attendance(&mut *pool.acquire().await?, &course.id, only)
-                .await?;
-        let mut summaries = Vec::with_capacity(students.len());
-        for student in students {
-            let mut summary =
-                student_grade_summary(pool, student, &categories, &scale, &outcomes).await?;
-            summary.attendance = attendance.cells(&summary.student.id);
-            summaries.push(summary);
-        }
+pub async fn staff_gradebook(
+    pool: &SqlitePool,
+    course_id: &str,
+) -> anyhow::Result<Option<CourseGradebook>> {
+    let course = sqlx::query_as::<_, Course>(
+        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published FROM courses WHERE id = ?1",
+    )
+    .bind(course_id)
+    .fetch_optional(pool)
+    .await?;
+    match course {
+        Some(course) => Ok(Some(course_gradebook(pool, course, None).await?)),
+        None => Ok(None),
+    }
+}
 
-        if !user.role.is_staff() && !course.results_published {
-            scale.clear();
-            outcomes.clear();
-            categories.iter_mut().for_each(|c| c.min_pct = None);
-            summaries.iter_mut().for_each(hide_result);
-        }
-        gradebooks.push(CourseGradebook {
-            course,
-            categories,
-            students: summaries,
-            scale,
-            outcomes,
-            attendance_practices: attendance.practices,
-        });
+async fn course_gradebook(
+    pool: &SqlitePool,
+    course: Course,
+    only: Option<&AuthUser>,
+) -> anyhow::Result<CourseGradebook> {
+    let mut categories = grade_categories(pool, &course.id).await?;
+    let students = match only {
+        Some(user) => vec![user.clone()],
+        None => students_for_course(pool, &course.id).await?,
+    };
+    let mut scale = super::course_scale(pool, &course.id).await?;
+    let mut outcomes = super::course_outcomes(pool, &course.id).await?;
+
+    let attendance = crate::courses::course_attendance(
+        &mut *pool.acquire().await?,
+        &course.id,
+        only.map(|user| user.id.as_str()),
+    )
+    .await?;
+    let mut summaries = Vec::with_capacity(students.len());
+    for student in students {
+        let mut summary =
+            student_grade_summary(pool, student, &categories, &scale, &outcomes).await?;
+        summary.attendance = attendance.cells(&summary.student.id);
+        summaries.push(summary);
     }
 
-    Ok(gradebooks)
+    if only.is_some() && !course.results_published {
+        scale.clear();
+        outcomes.clear();
+        categories.iter_mut().for_each(|c| c.min_pct = None);
+        summaries.iter_mut().for_each(hide_result);
+    }
+    Ok(CourseGradebook {
+        course,
+        categories,
+        students: summaries,
+        scale,
+        outcomes,
+        attendance_practices: attendance.practices,
+    })
 }
 
 async fn grade_categories(

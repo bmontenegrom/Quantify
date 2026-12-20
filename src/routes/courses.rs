@@ -1181,3 +1181,45 @@ pub(super) async fn set_attendance(
         .map_err(AppError::from_domain_or_db)?,
     ))
 }
+
+async fn csv_download(
+    state: &SharedState,
+    course_id: &str,
+    kind: &str,
+    bytes: Vec<u8>,
+) -> Result<axum::response::Response, AppError> {
+    use axum::{http::header, response::IntoResponse};
+    let name = db::course_export_name(&state.pool, course_id, kind).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                crate::files::content_disposition(&name),
+            ),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+pub(super) async fn export_gradebook(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    require_course_staff(&state, &headers, &course_id).await?;
+    let bytes = db::gradebook_csv(&state.pool, &course_id).await?;
+    csv_download(&state, &course_id, "libreta", bytes).await
+}
+
+pub(super) async fn export_submissions(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    require_course_staff(&state, &headers, &course_id).await?;
+    let bytes = db::submissions_csv(&state.pool, &course_id).await?;
+    csv_download(&state, &course_id, "entregas", bytes).await
+}

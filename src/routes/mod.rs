@@ -174,6 +174,14 @@ pub fn api_router(state: SharedState) -> Router {
         )
         .route("/academic/courses/{id}/attendance", post(set_attendance))
         .route(
+            "/academic/courses/{id}/export/libreta.csv",
+            get(export_gradebook),
+        )
+        .route(
+            "/academic/courses/{id}/export/entregas.csv",
+            get(export_submissions),
+        )
+        .route(
             "/academic/groups/{id}/practices/{pid}/dates",
             post(set_group_practice_dates),
         )

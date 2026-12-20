@@ -8,6 +8,7 @@ use crate::users::{AuthUser, Role};
 
 mod attendance;
 mod duplicate;
+mod export;
 mod group;
 mod import;
 mod institute;
@@ -17,6 +18,7 @@ mod subgroup;
 
 pub use attendance::*;
 pub use duplicate::*;
+pub use export::*;
 pub use group::*;
 pub use import::*;
 pub use institute::*;

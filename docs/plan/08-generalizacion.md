@@ -455,6 +455,18 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     plazo. Los docentes no tienen límite. Fecha de apertura: fuera. Cubre
     `smoke-fechas-entrega.mjs`.
 22. **`feat(exportar): notas y entregas a CSV`**.
+    **Hecho (backend):** `src/courses/export.rs` arma los CSV con `;`, CRLF, UTF-8 con BOM (sin
+    `sep=;`), coma decimal con hasta 2 decimales (`csv_number`), fechas `DD/MM/AAAA HH:MM` en UTC−3
+    (`uy_datetime`) y `'` delante del texto que empieza con `=`, `+`, `-`, `@`, tab, CR, LF o sus
+    variantes de ancho completo (`csv_text`; los números nunca). `GET
+    /academic/courses/{id}/export/libreta.csv` (una fila por alumno: cédula, nombre, email, grupos
+    sin General, puntos por ítem, puntos y % por categoría, total, nota, estado aunque no esté
+    publicado, asistencia «Asistió»/«Faltó»/«Pendiente» por práctica y «Faltas») sale de la misma
+    libreta que `/grades` arma para el personal (`staff_gradebook`). `GET
+    /academic/courses/{id}/export/entregas.csv` (una fila por entrega con integrantes aceptados,
+    cédulas, quién la envió, estado, fecha, puntos, máximo del ítem de informe y modo), ordenada por
+    práctica, grupo, subgrupo y fecha. Solo personal del curso (`require_course_staff`); archivo
+    `libreta-<curso>-<periodo>.csv` / `entregas-<curso>-<periodo>.csv` con `content_disposition`.
 23. **`feat(exportar): PDF de entrega y de notas`**: Typst embebido; informe de entrega
     (datos, resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG) y
     libreta del curso. Primero un spike del tamaño del binario y las fuentes.
