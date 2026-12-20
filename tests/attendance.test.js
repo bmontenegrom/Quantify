@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { nextAttendanceOverride, shownPresent, filterAttendanceRows, attendanceCellView } = await import("../static/attendance.js");
+const { nextAttendanceOverride, shownPresent, filterAttendanceRows, attendanceCellView, replaceAttendanceCell, renderAttendanceGrid } = await import("../static/attendance.js");
+const { state } = await import("../static/state.js");
 
 const cell = (practice_id, present, computed = false, corrected = false) => ({ practice_id, present, computed, corrected, closed: true });
 
@@ -34,4 +35,22 @@ test("filterAttendanceRows: faltó a alguna, faltó a una práctica y grupo", ()
   assert.deepEqual(ids({ missedPractice: "p1" }), ["b"]);
   assert.deepEqual(ids({ missedPractice: "p2" }), []);
   assert.deepEqual(ids({ members: new Set(["a", "c"]) }), ["a", "c"]);
+});
+
+test("tras corregir la última falta, el alumno sale del filtro «faltó a alguna»", () => {
+  const rows = [{ student: { id: "a" }, attendance: [cell("p1", false), cell("p2", true)] }];
+  assert.equal(filterAttendanceRows(rows, { missedAny: true }).length, 1);
+  replaceAttendanceCell(rows[0], cell("p1", true, false, true));
+  assert.equal(filterAttendanceRows(rows, { missedAny: true }).length, 0);
+  assert.equal(filterAttendanceRows(rows, { missedPractice: "p1" }).length, 0);
+});
+
+test("renderAttendanceGrid sin cursos deja el estado vacío en vez de romper", (t) => {
+  const nodes = {};
+  const node = (id) => (nodes[id] ??= { value: "", checked: false, innerHTML: "" });
+  globalThis.document = { querySelector: (selector) => node(selector.slice(1)) };
+  t.after(() => delete globalThis.document);
+  state.gradebooks = [];
+  renderAttendanceGrid();
+  assert.match(nodes["attendance-grid"].innerHTML, /No hay cursos cargados/);
 });

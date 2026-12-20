@@ -38,6 +38,10 @@ export function attendanceCellView(cell, closedOnly = true) {
 
 const el = (id) => document.querySelector(`#${id}`);
 
+export function replaceAttendanceCell(summary, cell) {
+  summary.attendance = summary.attendance.map((item) => (item.practice_id === cell.practice_id ? cell : item));
+}
+
 function selectedBook() {
   const select = el("attendance-course");
   return state.gradebooks.find((book) => book.course.id === select.value) ?? state.gradebooks[0];
@@ -85,9 +89,13 @@ export function renderAttendance() {
   renderAttendanceGrid();
 }
 
-function renderAttendanceGrid() {
+export function renderAttendanceGrid() {
   const grid = el("attendance-grid");
   const book = selectedBook();
+  if (!book) {
+    grid.innerHTML = `<section class="detail-empty">No hay cursos cargados.</section>`;
+    return;
+  }
   const active = filters(book);
   const practices = book.attendance_practices;
   if (!practices.length) {
@@ -126,12 +134,16 @@ async function toggleCell(button) {
       user_id: button.dataset.userId,
       present: nextAttendanceOverride(summary.attendance[index], closedOnly),
     });
-    summary.attendance[index] = cell;
-    const view = attendanceCellView(cell, closedOnly);
-    button.className = view.className;
-    button.title = view.title;
-    button.setAttribute("aria-label", `${summary.student.display_name}: ${view.title}`);
-    button.innerHTML = `${view.text}${cell.corrected ? "<small>corregida</small>" : ""}`;
+    replaceAttendanceCell(summary, cell);
+    renderAttendanceGrid();
+    const grid = el("attendance-grid");
+    const cellSelector = `button[data-practice-id="${CSS.escape(cell.practice_id)}"]`;
+    const next = grid.querySelector(`${cellSelector}[data-user-id="${CSS.escape(summary.student.id)}"]`) ?? grid.querySelector(cellSelector);
+    if (next) next.focus();
+    else {
+      grid.tabIndex = -1;
+      grid.focus();
+    }
   } catch (error) {
     showToast(error.message, "error");
   } finally {
