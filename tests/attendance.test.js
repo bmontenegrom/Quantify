@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { nextAttendanceOverride, shownPresent, studentAttendanceHtml, filterAttendanceRows, attendanceCellView, replaceAttendanceCell, renderAttendanceGrid, cellHtml, inFlight, attendanceKey } = await import("../static/attendance.js");
+const { nextAttendanceOverride, shownPresent, studentAttendanceHtml, focusAfterCorrection, renderAttendance, filterAttendanceRows, attendanceCellView, replaceAttendanceCell, renderAttendanceGrid, cellHtml, inFlight, attendanceKey } = await import("../static/attendance.js");
 const { state } = await import("../static/state.js");
 
 const cell = (practice_id, present, computed = false, corrected = false) => ({ practice_id, present, computed, corrected, closed: true });
@@ -89,4 +89,29 @@ test("studentAttendanceHtml muestra Asistió, Faltó o Pendiente por práctica",
   assert.match(html, /P2<\/td><td><span class="attendance-cell attendance-absent">Faltó/);
   assert.match(html, /P3<\/td><td><span class="attendance-cell attendance-pending">Pendiente/);
   assert.match(studentAttendanceHtml({ attendance_practices: [] }, { attendance: [] }), /Todavía no hay prácticas habilitadas\./);
+});
+
+test("focusAfterCorrection no salta a otro alumno si la fila corregida salió del filtro", (t) => {
+  globalThis.CSS ??= { escape: (value) => value };
+  t.after(() => delete globalThis.CSS);
+  const focused = [];
+  const button = { focus: () => focused.push("celda") };
+  const grid = (rows) => ({ querySelector: (selector) => (rows.some((id) => selector.includes(`data-user-id="${id}"`)) ? button : null), focus: () => focused.push("grilla") });
+  const gone = grid(["otro"]);
+  focusAfterCorrection(gone, "p", "u");
+  assert.deepEqual(focused, ["grilla"]);
+  assert.equal(gone.tabIndex, -1);
+  focusAfterCorrection(grid(["u"]), "p", "u");
+  assert.deepEqual(focused, ["grilla", "celda"]);
+});
+
+test("renderAttendance sin cursos vacía también los filtros de grupo y práctica", (t) => {
+  const nodes = {};
+  const node = (id) => (nodes[id] ??= { value: "", checked: false, innerHTML: "<option>viejo</option>" });
+  globalThis.document = { querySelector: (selector) => node(selector.slice(1)) };
+  t.after(() => delete globalThis.document);
+  state.gradebooks = [];
+  renderAttendance();
+  for (const id of ["attendance-course", "attendance-group", "attendance-missed-practice"]) assert.equal(nodes[id].innerHTML, "", id);
+  assert.match(nodes["attendance-grid"].innerHTML, /No hay cursos cargados/);
 });

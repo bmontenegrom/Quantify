@@ -88,7 +88,7 @@ export function renderAttendance() {
   const grid = el("attendance-grid");
   const courseSelect = el("attendance-course");
   if (!state.gradebooks.length) {
-    courseSelect.innerHTML = "";
+    for (const id of ["attendance-course", "attendance-group", "attendance-missed-practice"]) el(id).innerHTML = "";
     grid.innerHTML = `<section class="detail-empty">No hay cursos cargados.</section>`;
     return;
   }
@@ -138,6 +138,13 @@ export function renderAttendanceGrid() {
   `;
 }
 
+export function focusAfterCorrection(grid, practiceId, userId) {
+  const same = grid.querySelector(`button[data-practice-id="${CSS.escape(practiceId)}"][data-user-id="${CSS.escape(userId)}"]`);
+  if (same) return same.focus();
+  grid.tabIndex = -1;
+  grid.focus();
+}
+
 const findSummary = (courseId, userId) =>
   state.gradebooks.find((book) => book.course.id === courseId)?.students.find((item) => item.student.id === userId);
 
@@ -161,14 +168,7 @@ async function toggleCell(button) {
     if (summary) replaceAttendanceCell(summary, cell);
     if (selectedBook()?.course.id !== courseId) return;
     renderAttendanceGrid();
-    const grid = el("attendance-grid");
-    const cellSelector = `button[data-practice-id="${CSS.escape(practiceId)}"]`;
-    const next = grid.querySelector(`${cellSelector}[data-user-id="${CSS.escape(userId)}"]`) ?? grid.querySelector(`${cellSelector}:not([disabled])`);
-    if (next) next.focus();
-    else {
-      grid.tabIndex = -1;
-      grid.focus();
-    }
+    focusAfterCorrection(el("attendance-grid"), practiceId, userId);
   } catch (error) {
     showToast(error.message, "error");
   } finally {
