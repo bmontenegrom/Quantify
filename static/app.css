@@ -2761,6 +2761,11 @@ button.back-link {
   font-weight: 500;
 }
 
+.attendance-unclosed {
+  opacity: 0.55;
+  border-style: dotted;
+}
+
 .attendance-corrected {
   border-color: var(--warn);
   border-style: dashed;

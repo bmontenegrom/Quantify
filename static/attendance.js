@@ -8,11 +8,10 @@ export function shownPresent(cell, closedOnly = true) {
   return closedOnly ? null : false;
 }
 
-export function nextAttendanceOverride(cell, closedOnly = true) {
-  const shown = shownPresent(cell, closedOnly);
-  const recorded = shownPresent({ ...cell, present: cell.computed ? true : cell.closed ? false : null }, closedOnly);
-  if (recorded === null) return shown === null ? true : shown ? false : null;
-  const next = shown !== true;
+export function nextAttendanceOverride(cell) {
+  const recorded = cell.computed ? true : cell.closed ? false : null;
+  if (recorded === null) return cell.present === null ? true : cell.present ? false : null;
+  const next = cell.present !== true;
   return recorded === next ? null : next;
 }
 
@@ -31,10 +30,11 @@ export function filterAttendanceRows(students, { members = null, missedAny = fal
 export function attendanceCellView(cell, closedOnly = true) {
   const shown = shownPresent(cell, closedOnly);
   const text = shown === true ? "✓" : shown === false ? "✗" : "Pendiente";
-  const label = shown === true ? "Asistió" : shown === false ? "Faltó" : "Pendiente";
+  const unclosed = shown === false && cell.present == null;
+  const label = unclosed ? "Pendiente: todavía no cerró, cuenta como falta" : shown === true ? "Asistió" : shown === false ? "Faltó" : "Pendiente";
   return {
     text,
-    className: `attendance-cell attendance-${shown === true ? "present" : shown === false ? "absent" : "pending"}${cell.corrected ? " attendance-corrected" : ""}`,
+    className: `attendance-cell attendance-${shown === true ? "present" : shown === false ? "absent" : "pending"}${unclosed ? " attendance-unclosed" : ""}${cell.corrected ? " attendance-corrected" : ""}`,
     title: `${label}${cell.corrected ? " (corregida por un docente)" : ""}. Clic para cambiar.`,
   };
 }
@@ -154,14 +154,13 @@ async function toggleCell(button) {
   const key = attendanceKey(courseId, userId, practiceId);
   const current = findSummary(courseId, userId)?.attendance.find((cell) => cell.practice_id === practiceId);
   if (!current || inFlight.has(key)) return;
-  const closedOnly = el("attendance-closed-only").checked;
   inFlight.add(key);
   button.disabled = true;
   try {
     const cell = await postJson(`/api/academic/courses/${encodeURIComponent(courseId)}/attendance`, {
       practice_id: practiceId,
       user_id: userId,
-      present: nextAttendanceOverride(current, closedOnly),
+      present: nextAttendanceOverride(current),
     });
     inFlight.delete(key);
     const summary = findSummary(courseId, userId);

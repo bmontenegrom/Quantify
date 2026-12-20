@@ -20,7 +20,28 @@ test("nextAttendanceOverride en una práctica abierta permite registrar la falta
   assert.equal(nextAttendanceOverride(open(false, false, true)), null);
   assert.equal(nextAttendanceOverride(open(false, true, true)), null);
   assert.equal(nextAttendanceOverride(cell("p", false, false, true)), true);
-  assert.equal(nextAttendanceOverride(open(true, false, true), false), null);
+});
+
+test("el ciclo de corrección no depende del filtro de cerradas: la falta corregida de una abierta se conserva", () => {
+  const open = (present, corrected = present != null) => ({ ...cell("p", present, false, corrected), closed: false });
+  for (const closedOnly of [true, false]) {
+    assert.equal(nextAttendanceOverride(open(null), closedOnly), true);
+    assert.equal(nextAttendanceOverride(open(true), closedOnly), false);
+    assert.equal(nextAttendanceOverride(open(false), closedOnly), null);
+  }
+});
+
+test("con el filtro apagado, la pendiente se ve ✗ pero marcada como pendiente; la falta guardada no", () => {
+  const pending = { ...cell("p", null), closed: false };
+  const view = attendanceCellView(pending, false);
+  assert.equal(view.text, "✗");
+  assert.match(view.className, /attendance-unclosed/);
+  assert.match(view.title, /^Pendiente: todavía no cerró/);
+  const stored = attendanceCellView({ ...cell("p", false, false, true), closed: false }, false);
+  assert.doesNotMatch(stored.className, /attendance-unclosed/);
+  assert.match(stored.title, /^Faltó/);
+  assert.doesNotMatch(attendanceCellView(cell("p", false), false).className, /attendance-unclosed/);
+  assert.doesNotMatch(attendanceCellView(pending, true).className, /attendance-unclosed/);
 });
 
 test("con el filtro de cerradas apagado, pendiente se muestra como falta", () => {
