@@ -482,7 +482,21 @@ una categoría borra sus notas, y antes la app pide confirmar diciendo cuántas 
 cargada.
 
 La pestaña **Notas** muestra al estudiante, por categoría, los puntos sobre lo posible y el
-porcentaje, y el total del curso.
+porcentaje, y el total del curso, y su asistencia por práctica («Asistió», «Faltó» o
+«Pendiente»), aunque el curso no haya publicado el resultado final.
+
+### Asistencia
+
+La asistencia se calcula al leer, por alumno inscripto y práctica habilitada no borrador del
+curso. Asistió si es integrante aceptado de una entrega de esa práctica (en cualquier estado) o
+tiene nota en un ítem de una categoría `pregunta` vinculado a la práctica (varios ítems pueden
+vincularse a la misma). Si no, falta cuando la práctica ya cerró para él: pasó la fecha de entrega
+más tardía entre sus grupos con fecha; sin ningún grupo con fecha queda «Pendiente».
+
+La pestaña **Asistencia** (personal del curso) muestra la grilla alumnos × prácticas con ✓, ✗ o
+«Pendiente», filtros por grupo, «Faltó a la práctica», «Faltó a alguna práctica» y «Contar faltas
+solo de prácticas cerradas» (prendido; apagado, las pendientes cuentan como falta). Clic en una
+celda la corrige y queda marcada «corregida»; volver al valor calculado borra la corrección.
 
 ### Escala de notas y estado del curso
 

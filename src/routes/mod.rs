@@ -172,6 +172,7 @@ pub fn api_router(state: SharedState) -> Router {
             "/academic/courses/{id}/practices/{pid}/week",
             post(set_practice_week),
         )
+        .route("/academic/courses/{id}/attendance", post(set_attendance))
         .route(
             "/academic/groups/{id}/practices/{pid}/dates",
             post(set_group_practice_dates),

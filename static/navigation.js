@@ -19,6 +19,7 @@ export function selectView(view) {
   document.querySelector(`#${view}-view`).classList.add("active");
   if (view === "submissions") import("./submissions.js").then(({ loadSubmissions }) => loadSubmissions()).catch(showError);
   if (view === "gradebook") loadGrades().then(renderGradebookAdmin).catch(showError);
+  if (view === "attendance") Promise.all([loadGrades(), import("./attendance.js")]).then(([, { renderAttendance }]) => renderAttendance()).catch(showError);
   if (view === "grades") loadGrades().then(renderStudentGrades).catch(showError);
   if (view === "students") {
     loadGrades().then(renderStudentsPage).catch(showError);

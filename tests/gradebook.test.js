@@ -99,6 +99,42 @@ test("confirmRelink y confirmKindChange devuelven las notas que el docente confi
   answer = false;
   assert.equal(confirmRelink(book, relink("p2")), null);
   assert.equal(confirmKindChange(book, retype), null);
+  const questions = { course: { id: "c" }, students: [], categories: [{ id: "q", kind: "pregunta", name: "Preguntas", items: [{ id: "a", name: "Q1", practice_id: "p1" }] }] };
+  const asked = [];
+  globalThis.confirm = (text) => (asked.push(text), answer);
+  const requestion = (kind) => ({ dataset: { categoryEdit: "q" }, elements: { kind: { value: kind } } });
+  assert.equal(confirmKindChange(questions, requestion("pregunta")), 0);
+  assert.equal(asked.length, 0);
+  assert.equal(confirmKindChange(questions, requestion("parcial")), null);
+  answer = true;
+  assert.equal(confirmKindChange(questions, requestion("parcial")), 0);
+  assert.match(asked[0], /dejan de contar para la asistencia/);
+  const move = { dataset: { itemEdit: "a" }, elements: { practice_id: { value: "p2" } } };
+  const before = asked.length;
+  assert.equal(confirmRelink(questions, move), 0);
+  assert.equal(asked.length, before);
+  const scored = { ...questions, students: [{ scores: [{ component_id: "a", raw_points: 4, source: "manual" }] }] };
+  answer = false;
+  assert.equal(confirmRelink(scored, move), null);
+  assert.match(asked.at(-1), /^¿Cambiar la práctica de "Q1"\? La asistencia a esa práctica se recalcula/);
+  answer = true;
+  const unlink = { dataset: { itemEdit: "a" }, elements: { practice_id: { value: "" } } };
+  assert.equal(confirmRelink(scored, unlink), 0);
+  assert.match(asked.at(-1), /^¿Quitar la práctica/);
+  assert.equal(confirmRelink(scored, { dataset: { itemEdit: "a" }, elements: { practice_id: { value: "p1" } } }), 0);
+});
+
+test("practiceOptions: preguntas aceptan archivadas y repetidas; informes solo publicadas libres", async () => {
+  const { practiceOptions } = await import("../static/gradebook.js");
+  const course = { practices: [
+    { id: "pub", name: "Pub", status: "publicada" },
+    { id: "arc", name: "Arc", status: "archivada" },
+    { id: "bor", name: "Bor", status: "borrador" },
+  ] };
+  const schema = { course, linked: new Set(["pub"]) };
+  const ids = (html) => [...html.matchAll(/value="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids(practiceOptions(schema, null, "pregunta")), ["", "pub", "arc"]);
+  assert.deepEqual(ids(practiceOptions(schema, null, "informe")), [""]);
 });
 
 test("templateScale: plantilla UdelaR y 0–12 con sus cortes y desde dónde aprueban", async () => {
@@ -213,6 +249,24 @@ test("changedMinimum compara números, no texto", async () => {
   const field = (value, defaultValue) => ({ type: "number", tagName: "INPUT", value, defaultValue });
   assert.deepEqual(changedMinimum(field("50.0", "50")), {});
   assert.deepEqual(changedMinimum(field("0", "")), { min_pct: 0 });
+});
+
+test("borrar preguntas vinculadas con notas avisa que se recalcula la asistencia", async () => {
+  const { deleteQuestion, affectsAttendance, ATTENDANCE_NOTICE } = await import("../static/gradebook.js");
+  const linked = { id: "a", name: "Q1", practice_id: "p1" };
+  const loose = { id: "b", name: "Q2", practice_id: null };
+  const report = { id: "r", name: "I", practice_id: "p1" };
+  const book = {
+    course: { id: "zz" },
+    categories: [{ id: "q", kind: "pregunta", items: [linked, loose] }, { id: "i", kind: "informe", items: [report] }],
+    students: [{ scores: [{ component_id: "a", raw_points: 3 }, { component_id: "b", raw_points: 2 }, { component_id: "r", raw_points: 5 }] }],
+  };
+  assert.equal(affectsAttendance(book, [linked, loose]), true);
+  assert.equal(affectsAttendance(book, [linked]), true);
+  assert.equal(affectsAttendance(book, [loose]), false);
+  assert.equal(affectsAttendance(book, [report]), false);
+  assert.equal(affectsAttendance({ ...book, students: [] }, [linked]), false);
+  assert.equal(deleteQuestion("el ítem", 1, false, true), `¿Borrar el ítem? Se pierden 1 nota cargada. ${ATTENDANCE_NOTICE}`);
 });
 
 test("deleteQuestion antepone el aviso de resultado publicado", async () => {

@@ -5,11 +5,15 @@ import {
 import { fetchJson, postJson, putJson, deleteJson } from "./api.js";
 import { escapeHtml, format, canReview, studentTotals } from "./lib.js";
 import { showToast } from "./toast.js";
+import { studentAttendanceHtml, correctionMark, reapplyCorrections } from "./attendance.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
 export async function loadGrades() {
-  state.gradebooks = await fetchJson("/api/grades");
+  const since = correctionMark();
+  const books = await fetchJson("/api/grades");
+  reapplyCorrections(books, since);
+  state.gradebooks = books;
   if (canReview(state.user)) renderGradeCourseOptions();
 }
 
@@ -252,10 +256,11 @@ function categoryFields(category) {
   `;
 }
 
-function practiceOptions({ course, linked }, selected) {
-  const practices = (course?.practices ?? []).filter(
-    (practice) => practice.id === selected || (practice.status === "publicada" && !linked.has(practice.id)),
-  );
+export function practiceOptions({ course, linked }, selected, kind = "informe") {
+  const linkable = (practice) => (kind === "informe"
+    ? practice.status === "publicada" && !linked.has(practice.id)
+    : practice.status === "publicada" || practice.status === "archivada");
+  const practices = (course?.practices ?? []).filter((practice) => practice.id === selected || linkable(practice));
   if (selected && !practices.some((practice) => practice.id === selected)) {
     practices.push({ id: selected, name: state.practices.find((practice) => practice.id === selected)?.name ?? "Práctica deshabilitada" });
   }
@@ -271,7 +276,7 @@ function itemFields(category, item, schema) {
     ${category.equal_items
       ? `<p class="submission-meta">Aporta ${format(item ? item.weight_points : category.total_points / (category.items.length + 1))}</p>`
       : `<label>Aporte <input name="weight_points" type="number" required min="0.01" step="any" value="${item ? Number(item.weight_points.toFixed(9)) : ""}" data-exact="${item?.weight_points ?? ""}" placeholder="5" /></label>`}
-    ${category.kind === "informe" ? `<label>Práctica <select name="practice_id">${practiceOptions(schema, item?.practice_id)}</select></label>` : ""}
+    ${category.kind === "informe" || category.kind === "pregunta" ? `<label>Práctica <select name="practice_id">${practiceOptions(schema, item?.practice_id, category.kind)}</select></label>` : ""}
   `;
 }
 
@@ -362,7 +367,8 @@ function renderSchema(book, submitted) {
   const drafts = schemaDrafts(submitted);
   const listDrafts = courseListDrafts(gradeSchema.querySelectorAll("form[data-dirty]"), book.course.id, submitted);
   const course = state.academic.courses.find((item) => item.id === book.course.id);
-  const schema = { course, linked: new Set(gradeItems(book).map((item) => item.practice_id).filter(Boolean)) };
+  const reportItems = book.categories.filter((category) => category.kind === "informe").flatMap((category) => category.items);
+  const schema = { course, linked: new Set(reportItems.map((item) => item.practice_id).filter(Boolean)) };
   if (!course?.can_manage) {
     gradeSchema.innerHTML = "";
     gradeSchema.classList.add("hidden");
@@ -434,13 +440,13 @@ function renderSchema(book, submitted) {
       const category = book.categories.find((item) => item.id === button.dataset.categoryDelete);
       const notes = scoreCount(currentBook(book), category.items.map((item) => item.id));
       const published = book.course.results_published && category.min_pct != null;
-      deleteSchema(`/api/grades/categories/${encodeURIComponent(category.id)}`, `la categoría "${category.name}" y sus ítems`, notes, "Categoría borrada", published);
+      deleteSchema(`/api/grades/categories/${encodeURIComponent(category.id)}`, `la categoría "${category.name}" y sus ítems`, notes, "Categoría borrada", published, affectsAttendance(book, category.items));
     });
   });
   gradeSchema.querySelectorAll("[data-item-delete]").forEach((button) => {
     button.addEventListener("click", () => {
       const item = gradeItems(book).find((entry) => entry.id === button.dataset.itemDelete);
-      deleteSchema(`/api/grades/components/${encodeURIComponent(item.id)}`, `el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]), "Ítem borrado");
+      deleteSchema(`/api/grades/components/${encodeURIComponent(item.id)}`, `el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]), "Ítem borrado", false, affectsAttendance(book, [item]));
     });
   });
 }
@@ -453,12 +459,22 @@ function reportNoteCount(book, itemIds) {
   );
 }
 
+export const ATTENDANCE_NOTICE = "La asistencia a esa práctica se recalcula con los registros restantes.";
+
 const confirmed = (notes, question) => (notes === 0 || window.confirm(question) ? notes : null);
 
 export function confirmRelink(book, form) {
   const item = form.dataset.itemEdit && gradeItems(book).find((entry) => entry.id === form.dataset.itemEdit);
   const practice = form.elements.practice_id?.value;
   if (!item?.practice_id || practice === item.practice_id) return 0;
+  const kind = book.categories.find((category) => category.items.includes(item))?.kind;
+  if (kind === "pregunta") {
+    if (scoreCount(currentBook(book), [item.id]) === 0) return 0;
+    return window.confirm(
+      `¿${practice ? "Cambiar" : "Quitar"} la práctica de "${item.name}"? ${ATTENDANCE_NOTICE}`,
+    ) ? 0 : null;
+  }
+  if (kind !== "informe") return 0;
   if (!practice) {
     const report = reportNoteCount(book, [item.id]);
     return confirmed(report, `¿Desvincular "${item.name}" de su práctica? Se ${report === 1 ? "borra 1 nota" : `borran ${report} notas`} del informe.`);
@@ -469,6 +485,13 @@ export function confirmRelink(book, form) {
 
 export function confirmKindChange(book, form) {
   const category = form.dataset.categoryEdit && book.categories.find((entry) => entry.id === form.dataset.categoryEdit);
+  if (category?.kind === "pregunta" && form.elements.kind.value !== "pregunta") {
+    const questions = category.items.filter((item) => item.practice_id).length;
+    if (questions === 0) return 0;
+    return window.confirm(
+      `¿Cambiar el tipo de "${category.name}"? ${questions === 1 ? "1 ítem deja de estar vinculado" : `${questions} ítems dejan de estar vinculados`} a su práctica y sus notas dejan de contar para la asistencia.`,
+    ) ? 0 : null;
+  }
   if (category?.kind !== "informe" || form.elements.kind.value === "informe") return 0;
   const linked = category.items.filter((item) => item.practice_id).length;
   const notes = reportNoteCount(book, category.items.map((item) => item.id));
@@ -478,8 +501,8 @@ export function confirmKindChange(book, form) {
   ) ? notes : null;
 }
 
-function deleteSchema(url, what, notes, message, published = false) {
-  if (!window.confirm(deleteQuestion(what, notes, published))) return;
+function deleteSchema(url, what, notes, message, published = false, attendance = false) {
+  if (!window.confirm(deleteQuestion(what, notes, published, attendance))) return;
   schemaAction(async () => {
     try {
       await deleteJson(`${url}?expected_scores=${notes}`);
@@ -491,9 +514,14 @@ function deleteSchema(url, what, notes, message, published = false) {
   }, message);
 }
 
-export function deleteQuestion(what, notes, published = false) {
+export function deleteQuestion(what, notes, published = false, attendance = false) {
   const lost = notes === 0 ? "No tiene notas cargadas." : `Se pierden ${notes} ${notes === 1 ? "nota cargada" : "notas cargadas"}.`;
-  return `${published ? `${PUBLISHED_NOTICE} ` : ""}¿Borrar ${what}? ${lost}`;
+  return `${published ? `${PUBLISHED_NOTICE} ` : ""}¿Borrar ${what}? ${lost}${attendance ? ` ${ATTENDANCE_NOTICE}` : ""}`;
+}
+
+export function affectsAttendance(book, items) {
+  const linked = items.filter((item) => item.practice_id && book.categories.find((category) => category.items.includes(item))?.kind === "pregunta");
+  return linked.length > 0 && scoreCount(currentBook(book), linked.map((item) => item.id)) > 0;
 }
 
 async function schemaAction(action, message, submitted = null) {
@@ -767,6 +795,8 @@ export function renderStudentGrades() {
               ${book.course.results_published ? `<p class="grade-judgment">${judgmentHtml(summary, book.outcomes.length > 0)}</p>` : ""}
               ${renderKindTotals(summary)}
               ${summary.scores.length ? renderStudentGradeTable(summary) : `<p class="submission-meta">Todavía no hay ítems evaluables.</p>`}
+              <h4>Asistencia</h4>
+              ${studentAttendanceHtml(book, summary)}
             </section>
           `;
         })

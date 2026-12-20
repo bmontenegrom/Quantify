@@ -66,6 +66,7 @@
 
         <button class="tab teacher-only" data-view="submissions">Entregas</button>
         <button class="tab teacher-only" data-view="gradebook">Cargar notas</button>
+        <button class="tab teacher-only" data-view="attendance">Asistencia</button>
         <button class="tab teacher-only" data-view="students">Estudiantes</button>
         <button class="tab teacher-only" data-view="groups">Grupos</button>
         <button class="tab teacher-only" data-view="courses">Cursos</button>
@@ -176,6 +177,23 @@
           <h3>Estudiantes</h3>
           <div id="teacher-gradebook" class="gradebook-list"></div>
         </section>
+      </section>
+
+      <section id="attendance-view" class="view">
+        <div class="section-head">
+          <h2>Asistencia</h2>
+          <p>Se deduce de las entregas y de las preguntas vinculadas a cada práctica. Clic en una celda para corregirla.</p>
+        </div>
+
+        <div class="attendance-filters">
+          <label>Curso <select id="attendance-course"></select></label>
+          <label>Grupo <select id="attendance-group"></select></label>
+          <label>Faltó a la práctica <select id="attendance-missed-practice"></select></label>
+          <label><input id="attendance-missed-any" type="checkbox" /> Faltó a alguna práctica</label>
+          <label><input id="attendance-closed-only" type="checkbox" checked /> Contar faltas solo de prácticas cerradas</label>
+        </div>
+
+        <section id="attendance-grid" class="panel catalog-panel"></section>
       </section>
 
       <section id="grades-view" class="view">

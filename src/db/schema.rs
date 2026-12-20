@@ -863,6 +863,21 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     .await?;
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS attendance_overrides (
+            course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+            practice_id TEXT NOT NULL REFERENCES practices(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            present INTEGER NOT NULL CHECK(present IN (0, 1)),
+            updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(course_id, practice_id, user_id)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS reference_values (
             id TEXT PRIMARY KEY,
             course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,

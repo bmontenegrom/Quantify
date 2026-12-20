@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::db::Practice;
 use crate::users::{AuthUser, Role};
 
+mod attendance;
 mod duplicate;
 mod group;
 mod import;
@@ -14,6 +15,7 @@ mod references;
 mod schedule;
 mod subgroup;
 
+pub use attendance::*;
 pub use duplicate::*;
 pub use group::*;
 pub use import::*;

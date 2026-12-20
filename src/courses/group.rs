@@ -323,6 +323,7 @@ pub async fn unenroll_course_member(
                                LEFT JOIN lab_groups g ON g.id = s.group_id \
                                WHERE COALESCE(s.course_id, g.course_id) = ?1)",
         "DELETE FROM practice_subgroup_assignments WHERE course_id = ?1 AND user_id = ?2",
+        "DELETE FROM attendance_overrides WHERE course_id = ?1 AND user_id = ?2",
         "UPDATE users SET default_group_id = NULL WHERE id = ?2 \
          AND default_group_id IN (SELECT id FROM lab_groups WHERE course_id = ?1)",
     ] {

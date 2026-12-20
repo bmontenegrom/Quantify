@@ -330,6 +330,10 @@ button {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h9l3 3v15H6z'/%3E%3Cpath d='M9 11l2 2 4-4'/%3E%3C/svg%3E");
 }
 
+.nav > .tab[data-view="attendance"]::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='5' width='16' height='16' rx='2'/%3E%3Cpath d='M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4'/%3E%3C/svg%3E");
+}
+
 .nav > .tab[data-view="students"]::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='3.4'/%3E%3Cpath d='M5 20c1.2-4 4-6 7-6s5.8 2 7 6'/%3E%3C/svg%3E");
 }
@@ -2711,4 +2715,64 @@ button.back-link {
   display: grid;
   gap: 2px;
   justify-items: start;
+}
+
+.attendance-filters {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin: 14px 0;
+}
+
+.attendance-grid td {
+  padding: 4px;
+  text-align: center;
+}
+
+.attendance-cell {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-weight: 700;
+  min-height: 34px;
+  min-width: 72px;
+}
+
+.attendance-cell small {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.attendance-present {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.attendance-absent {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.attendance-pending {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.attendance-unclosed {
+  opacity: 0.55;
+  border-style: dotted;
+}
+
+.attendance-corrected {
+  border-color: var(--warn);
+  border-style: dashed;
+}
+
+.student-attendance .attendance-cell {
+  display: inline-block;
+  min-height: 0;
+  padding: 2px 10px;
 }
