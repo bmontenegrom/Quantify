@@ -138,6 +138,25 @@ export function renderAttendanceGrid() {
   `;
 }
 
+export const shouldRestoreFocus = (active, clicked, grid, body) => !active || active === clicked || active === body || grid.contains(active);
+
+const finished = new Map();
+let finishedSeq = 0;
+
+export const correctionMark = () => finishedSeq;
+
+export function recordCorrection(courseId, userId, cell) {
+  finished.set(attendanceKey(courseId, userId, cell.practice_id), { seq: ++finishedSeq, courseId, userId, cell });
+}
+
+export function reapplyCorrections(books, since) {
+  for (const { seq, courseId, userId, cell } of finished.values()) {
+    if (seq <= since) continue;
+    const summary = books.find((book) => book.course.id === courseId)?.students.find((item) => item.student.id === userId);
+    if (summary) replaceAttendanceCell(summary, cell);
+  }
+}
+
 export function focusAfterCorrection(grid, practiceId, userId) {
   const same = grid.querySelector(`button[data-practice-id="${CSS.escape(practiceId)}"][data-user-id="${CSS.escape(userId)}"]`);
   if (same) return same.focus();
@@ -163,11 +182,14 @@ async function toggleCell(button) {
       present: nextAttendanceOverride(current),
     });
     inFlight.delete(key);
+    recordCorrection(courseId, userId, cell);
     const summary = findSummary(courseId, userId);
     if (summary) replaceAttendanceCell(summary, cell);
     if (selectedBook()?.course.id !== courseId) return;
+    const grid = el("attendance-grid");
+    const restore = shouldRestoreFocus(document.activeElement, button, grid, document.body);
     renderAttendanceGrid();
-    focusAfterCorrection(el("attendance-grid"), practiceId, userId);
+    if (restore) focusAfterCorrection(grid, practiceId, userId);
   } catch (error) {
     showToast(error.message, "error");
   } finally {

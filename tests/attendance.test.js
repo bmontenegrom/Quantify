@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { nextAttendanceOverride, shownPresent, studentAttendanceHtml, focusAfterCorrection, renderAttendance, filterAttendanceRows, attendanceCellView, replaceAttendanceCell, renderAttendanceGrid, cellHtml, inFlight, attendanceKey } = await import("../static/attendance.js");
+const { nextAttendanceOverride, shouldRestoreFocus, shownPresent, studentAttendanceHtml, focusAfterCorrection, renderAttendance, filterAttendanceRows, attendanceCellView, replaceAttendanceCell, renderAttendanceGrid, cellHtml, inFlight, attendanceKey } = await import("../static/attendance.js");
 const { state } = await import("../static/state.js");
 
 const cell = (practice_id, present, computed = false, corrected = false) => ({ practice_id, present, computed, corrected, closed: true });
@@ -135,4 +135,30 @@ test("renderAttendance sin cursos vacía también los filtros de grupo y prácti
   renderAttendance();
   for (const id of ["attendance-course", "attendance-group", "attendance-missed-practice"]) assert.equal(nodes[id].innerHTML, "", id);
   assert.match(nodes["attendance-grid"].innerHTML, /No hay cursos cargados/);
+});
+
+test("una carga de notas iniciada antes de que termine una corrección no la pisa", async () => {
+  const { correctionMark, recordCorrection, reapplyCorrections } = await import("../static/attendance.js");
+  const books = () => [{ course: { id: "c1" }, students: [{ student: { id: "u" }, attendance: [cell("p", false), cell("q", true)] }] }];
+  recordCorrection("c1", "u", cell("q", false, true, true));
+  const since = correctionMark();
+  recordCorrection("c1", "u", cell("p", true, false, true));
+  const stale = books();
+  reapplyCorrections(stale, since);
+  assert.deepEqual(stale[0].students[0].attendance.map((c) => c.present), [true, true]);
+  const fresh = books();
+  reapplyCorrections(fresh, correctionMark());
+  assert.deepEqual(fresh[0].students[0].attendance.map((c) => c.present), [false, true]);
+});
+
+test("shouldRestoreFocus solo devuelve el foco si sigue en la celda, la grilla o el body", () => {
+  const clicked = {};
+  const inside = {};
+  const body = {};
+  const grid = { contains: (node) => node === inside || node === grid };
+  assert.equal(shouldRestoreFocus(clicked, clicked, grid, body), true);
+  assert.equal(shouldRestoreFocus(inside, clicked, grid, body), true);
+  assert.equal(shouldRestoreFocus(grid, clicked, grid, body), true);
+  assert.equal(shouldRestoreFocus(body, clicked, grid, body), true);
+  assert.equal(shouldRestoreFocus({}, clicked, grid, body), false);
 });

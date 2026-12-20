@@ -5,12 +5,15 @@ import {
 import { fetchJson, postJson, putJson, deleteJson } from "./api.js";
 import { escapeHtml, format, canReview, studentTotals } from "./lib.js";
 import { showToast } from "./toast.js";
-import { studentAttendanceHtml } from "./attendance.js";
+import { studentAttendanceHtml, correctionMark, reapplyCorrections } from "./attendance.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
 export async function loadGrades() {
-  state.gradebooks = await fetchJson("/api/grades");
+  const since = correctionMark();
+  const books = await fetchJson("/api/grades");
+  reapplyCorrections(books, since);
+  state.gradebooks = books;
   if (canReview(state.user)) renderGradeCourseOptions();
 }
 
