@@ -474,15 +474,15 @@ async fn check_report_link(
     practice_id: Option<&str>,
     kept_link: bool,
     max_points: f64,
-) -> anyhow::Result<()> {
-    let Some(practice_id) = practice_id else {
-        return Ok(());
-    };
+) -> anyhow::Result<String> {
     let (kind, course_id): (String, String) =
         sqlx::query_as("SELECT kind, course_id FROM grade_categories WHERE id = ?1")
             .bind(category_id)
             .fetch_one(&mut *conn)
             .await?;
+    let Some(practice_id) = practice_id else {
+        return Ok(kind);
+    };
     if kind != "informe" && kind != "pregunta" {
         anyhow::bail!("solo los ítems de informe o de pregunta se vinculan a una práctica");
     }
@@ -490,17 +490,18 @@ async fn check_report_link(
         "SELECT EXISTS (SELECT 1 FROM course_practices cp \
          JOIN practices p ON p.id = cp.practice_id \
          WHERE cp.course_id = ?1 AND cp.practice_id = ?2 AND cp.enabled = 1 \
-         AND p.status = 'publicada')",
+         AND (p.status = 'publicada' OR (?3 = 'pregunta' AND p.status <> 'borrador')))",
     )
     .bind(&course_id)
     .bind(practice_id)
+    .bind(&kind)
     .fetch_one(&mut *conn)
     .await?;
     if !enabled && !kept_link {
         anyhow::bail!("la práctica no está habilitada en el curso");
     }
     if kind == "pregunta" {
-        return Ok(());
+        return Ok(kind);
     }
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM grade_components gc \
@@ -542,7 +543,7 @@ async fn check_report_link(
             reviews.join("; ")
         );
     }
-    Ok(())
+    Ok(kind)
 }
 
 pub async fn create_grade_component(
@@ -603,7 +604,7 @@ pub async fn update_grade_component(
     };
     require_weight(&mut tx, &old.category_id, fields.weight_points, 0.0).await?;
     let practice_id = chosen_practice(fields.practice_id, old.practice_id.clone());
-    check_report_link(
+    let kind = check_report_link(
         &mut tx,
         &old.category_id,
         id,
@@ -612,10 +613,6 @@ pub async fn update_grade_component(
         fields.max_points,
     )
     .await?;
-    let kind: String = sqlx::query_scalar("SELECT kind FROM grade_categories WHERE id = ?1")
-        .bind(&old.category_id)
-        .fetch_one(&mut *tx)
-        .await?;
     let relinked = old.practice_id != practice_id && kind == "informe";
     if relinked {
         let (seen, sql) = match (&old.practice_id, &practice_id) {

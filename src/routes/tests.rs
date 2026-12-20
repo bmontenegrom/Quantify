@@ -10840,3 +10840,41 @@ async fn an_archived_practice_keeps_its_attendance_column_and_corrections() {
         cell
     );
 }
+
+#[tokio::test]
+async fn a_question_links_to_an_archived_practice_enabled_in_the_course() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    sqlx::query("UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let mut answers = Vec::new();
+    for kind in ["pregunta", "informe"] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": kind, "name": kind, "equal_items": false }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        answers.push(
+            app.post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category["id"], "name": "I", "max_points": 10.0,
+                        "weight_points": 5.0, "practice_id": "p1-partes" }),
+            )
+            .await,
+        );
+    }
+    assert_eq!(answers[0].0, StatusCode::OK, "{}", answers[0].1);
+    assert_eq!(answers[0].1["practice_id"], "p1-partes");
+    assert_eq!(answers[1].0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answers[1].1["error"],
+        "la práctica no está habilitada en el curso"
+    );
+}
