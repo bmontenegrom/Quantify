@@ -75,19 +75,26 @@ fn write_csv(header: Vec<String>, rows: Vec<Vec<String>>) -> anyhow::Result<Vec<
 pub async fn gradebook_csv(pool: &SqlitePool, course: super::Course) -> anyhow::Result<Vec<u8>> {
     let course_id = course.id.clone();
     let book = crate::submissions::course_gradebook(pool, course, None).await?;
-    let people: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT u.id, u.document, (SELECT GROUP_CONCAT(name, ', ') FROM ( \
-            SELECT g.name FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
-            WHERE gm.user_id = u.id AND g.course_id = ?1 AND g.name <> 'General' ORDER BY g.name)) \
-         FROM course_members cm JOIN users u ON u.id = cm.user_id WHERE cm.course_id = ?1",
+    let documents: HashMap<String, Option<String>> = sqlx::query_as(
+        "SELECT u.id, u.document FROM course_members cm JOIN users u ON u.id = cm.user_id \
+         WHERE cm.course_id = ?1",
+    )
+    .bind(&course_id)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+    let memberships: Vec<(String, String)> = sqlx::query_as(
+        "SELECT gm.user_id, g.name FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
+         WHERE g.course_id = ?1 AND g.name <> 'General' ORDER BY g.name",
     )
     .bind(&course_id)
     .fetch_all(pool)
     .await?;
-    let people: HashMap<String, (Option<String>, Option<String>)> = people
-        .into_iter()
-        .map(|(id, document, groups)| (id, (document, groups)))
-        .collect();
+    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+    for (user, group) in memberships {
+        groups.entry(user).or_default().push(group);
+    }
 
     let mut header: Vec<String> = ["Cédula", "Nombre", "Email", "Grupos"]
         .map(String::from)
@@ -118,12 +125,17 @@ pub async fn gradebook_csv(pool: &SqlitePool, course: super::Course) -> anyhow::
         .iter()
         .map(|summary| {
             let student = &summary.student;
-            let (document, groups) = people.get(&student.id).cloned().unwrap_or_default();
+            let document = documents.get(&student.id).cloned().flatten();
             let mut row = vec![
                 csv_text(&document.unwrap_or_default()),
                 csv_text(&student.display_name),
                 csv_text(student.email.as_deref().unwrap_or_default()),
-                csv_text(&groups.unwrap_or_default()),
+                csv_text(
+                    &groups
+                        .get(&student.id)
+                        .map(|g| g.join(", "))
+                        .unwrap_or_default(),
+                ),
             ];
             for category in &book.categories {
                 for item in &category.items {
@@ -204,7 +216,7 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
          LEFT JOIN lab_groups g ON g.id = s.group_id \
          LEFT JOIN users u ON u.id = s.submitted_by_user_id \
          WHERE COALESCE(s.course_id, g.course_id) = ?1 \
-         ORDER BY p.name, g.created_at IS NULL, g.created_at, group_name, s.subgroup_number, s.submitted_at",
+         ORDER BY p.name, group_name, s.subgroup_number, s.submitted_at",
     )
     .bind(course_id)
     .fetch_all(pool)

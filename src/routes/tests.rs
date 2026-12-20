@@ -11256,7 +11256,7 @@ async fn an_empty_course_exports_only_the_headers() {
 }
 
 #[tokio::test]
-async fn submissions_follow_the_group_creation_order() {
+async fn exports_list_groups_by_name() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
     let (course_id, group_id) = app.course_with_student(&teacher).await;
@@ -11269,19 +11269,28 @@ async fn submissions_follow_the_group_creation_order() {
         .await;
     assert_eq!(status, StatusCode::OK, "{later}");
     let later_id = later["id"].as_str().unwrap().to_string();
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{later_id}/members"),
+            &teacher,
+            json!({ "user_id": student_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
     let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
     app.enroll(&teacher, &course_id, &later_id, &partner_id)
         .await;
+    let student = app.login(STUDENT).await;
+    let (status, _) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK);
     let partner = app
         .login(("companero@quantify.local", "clave-segura"))
         .await;
     let (status, _) = app
         .form_submission(&partner, &course_id, &later_id, 1)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let student = app.login(STUDENT).await;
-    let (status, _) = app
-        .form_submission(&student, &course_id, &group_id, 1)
         .await;
     assert_eq!(status, StatusCode::OK);
     let (_, _, rows) = csv_get(
@@ -11291,5 +11300,13 @@ async fn submissions_follow_the_group_creation_order() {
     )
     .await;
     let groups: Vec<&str> = rows[1..].iter().map(|r| r[1].as_str()).collect();
-    assert_eq!(groups, ["Grupo 1", "Grupo 0"]);
+    assert_eq!(groups, ["Grupo 0", "Grupo 1"]);
+    let (_, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/libreta.csv"),
+        &teacher,
+    )
+    .await;
+    let row = rows.iter().find(|r| r[2] == STUDENT.0).unwrap();
+    assert_eq!(row[3], "Grupo 0, Grupo 1");
 }
