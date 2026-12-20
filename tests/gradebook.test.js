@@ -113,6 +113,15 @@ test("confirmRelink y confirmKindChange devuelven las notas que el docente confi
   const before = asked.length;
   assert.equal(confirmRelink(questions, move), 0);
   assert.equal(asked.length, before);
+  const scored = { ...questions, students: [{ scores: [{ component_id: "a", raw_points: 4, source: "manual" }] }] };
+  answer = false;
+  assert.equal(confirmRelink(scored, move), null);
+  assert.match(asked.at(-1), /^¿Cambiar la práctica de "Q1"\? La asistencia a esa práctica se recalcula/);
+  answer = true;
+  const unlink = { dataset: { itemEdit: "a" }, elements: { practice_id: { value: "" } } };
+  assert.equal(confirmRelink(scored, unlink), 0);
+  assert.match(asked.at(-1), /^¿Quitar la práctica/);
+  assert.equal(confirmRelink(scored, { dataset: { itemEdit: "a" }, elements: { practice_id: { value: "p1" } } }), 0);
 });
 
 test("practiceOptions: preguntas aceptan archivadas y repetidas; informes solo publicadas libres", async () => {

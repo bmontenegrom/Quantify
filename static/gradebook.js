@@ -461,7 +461,14 @@ export function confirmRelink(book, form) {
   const item = form.dataset.itemEdit && gradeItems(book).find((entry) => entry.id === form.dataset.itemEdit);
   const practice = form.elements.practice_id?.value;
   if (!item?.practice_id || practice === item.practice_id) return 0;
-  if (book.categories.find((category) => category.items.includes(item))?.kind !== "informe") return 0;
+  const kind = book.categories.find((category) => category.items.includes(item))?.kind;
+  if (kind === "pregunta") {
+    if (scoreCount(currentBook(book), [item.id]) === 0) return 0;
+    return window.confirm(
+      `¿${practice ? "Cambiar" : "Quitar"} la práctica de "${item.name}"? La asistencia a esa práctica se recalcula con los registros restantes.`,
+    ) ? 0 : null;
+  }
+  if (kind !== "informe") return 0;
   if (!practice) {
     const report = reportNoteCount(book, [item.id]);
     return confirmed(report, `¿Desvincular "${item.name}" de su práctica? Se ${report === 1 ? "borra 1 nota" : `borran ${report} notas`} del informe.`);

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { nextAttendanceOverride, shownPresent, filterAttendanceRows, attendanceCellView, replaceAttendanceCell, renderAttendanceGrid } = await import("../static/attendance.js");
+const { nextAttendanceOverride, shownPresent, filterAttendanceRows, attendanceCellView, replaceAttendanceCell, renderAttendanceGrid, cellHtml, inFlight, attendanceKey } = await import("../static/attendance.js");
 const { state } = await import("../static/state.js");
 
 const cell = (practice_id, present, computed = false, corrected = false) => ({ practice_id, present, computed, corrected, closed: true });
@@ -17,7 +17,7 @@ test("nextAttendanceOverride en una práctica abierta permite registrar la falta
   const open = (present, computed = false, corrected = false) => ({ ...cell("p", present, computed, corrected), closed: false });
   assert.equal(nextAttendanceOverride(open(null)), true);
   assert.equal(nextAttendanceOverride(open(true, false, true)), false);
-  assert.equal(nextAttendanceOverride(open(false, false, true)), true);
+  assert.equal(nextAttendanceOverride(open(false, false, true)), null);
   assert.equal(nextAttendanceOverride(open(false, true, true)), null);
   assert.equal(nextAttendanceOverride(cell("p", false, false, true)), true);
   assert.equal(nextAttendanceOverride(open(true, false, true), false), null);
@@ -63,4 +63,20 @@ test("renderAttendanceGrid sin cursos deja el estado vacío en vez de romper", (
   state.gradebooks = [];
   renderAttendanceGrid();
   assert.match(nodes["attendance-grid"].innerHTML, /No hay cursos cargados/);
+});
+
+test("una celda pendiente cicla Pendiente → ✓ → ✗ → Pendiente", () => {
+  const open = (present, corrected = present != null) => ({ ...cell("p", present, false, corrected), closed: false });
+  assert.equal(nextAttendanceOverride(open(null)), true);
+  assert.equal(nextAttendanceOverride(open(true)), false);
+  assert.equal(nextAttendanceOverride(open(false)), null);
+});
+
+test("una celda con un pedido en curso se dibuja deshabilitada aunque la grilla se redibuje", (t) => {
+  const summary = { student: { id: "u", display_name: "Ana" } };
+  t.after(() => inFlight.clear());
+  assert.doesNotMatch(cellHtml(summary, cell("p", true), true), /disabled/);
+  inFlight.add(attendanceKey("u", "p"));
+  assert.match(cellHtml(summary, cell("p", true), true), / disabled>/);
+  assert.doesNotMatch(cellHtml(summary, cell("q", true), true), /disabled/);
 });

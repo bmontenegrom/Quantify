@@ -9,8 +9,10 @@ export function shownPresent(cell, closedOnly = true) {
 }
 
 export function nextAttendanceOverride(cell, closedOnly = true) {
-  const next = shownPresent(cell, closedOnly) !== true;
+  const shown = shownPresent(cell, closedOnly);
   const recorded = shownPresent({ ...cell, present: cell.computed ? true : cell.closed ? false : null }, closedOnly);
+  if (recorded === null) return shown === null ? true : shown ? false : null;
+  const next = shown !== true;
   return recorded === next ? null : next;
 }
 
@@ -62,10 +64,14 @@ function filters(book) {
 const options = (items, selected, empty) =>
   [`<option value="">${empty}</option>`, ...items.map(({ id, name }) => `<option value="${escapeHtml(id)}" ${id === selected ? "selected" : ""}>${escapeHtml(name)}</option>`)].join("");
 
-function cellHtml(summary, cell, closedOnly) {
+export const inFlight = new Set();
+
+export const attendanceKey = (userId, practiceId) => `${userId}|${practiceId}`;
+
+export function cellHtml(summary, cell, closedOnly) {
   const view = attendanceCellView(cell, closedOnly);
   return `<td><button type="button" class="${view.className}" title="${escapeHtml(view.title)}" aria-label="${escapeHtml(`${summary.student.display_name}: ${view.title}`)}"
-    data-user-id="${escapeHtml(summary.student.id)}" data-practice-id="${escapeHtml(cell.practice_id)}">${view.text}${cell.corrected ? `<small>corregida</small>` : ""}</button></td>`;
+    data-user-id="${escapeHtml(summary.student.id)}" data-practice-id="${escapeHtml(cell.practice_id)}"${inFlight.has(attendanceKey(summary.student.id, cell.practice_id)) ? " disabled" : ""}>${view.text}${cell.corrected ? `<small>corregida</small>` : ""}</button></td>`;
 }
 
 export function renderAttendance() {
@@ -122,24 +128,32 @@ export function renderAttendanceGrid() {
   `;
 }
 
+const findSummary = (courseId, userId) =>
+  state.gradebooks.find((book) => book.course.id === courseId)?.students.find((item) => item.student.id === userId);
+
 async function toggleCell(button) {
-  const book = selectedBook();
-  const summary = book.students.find((item) => item.student.id === button.dataset.userId);
-  const index = summary?.attendance.findIndex((cell) => cell.practice_id === button.dataset.practiceId) ?? -1;
-  if (index < 0 || button.disabled) return;
+  const { userId, practiceId } = button.dataset;
+  const key = attendanceKey(userId, practiceId);
+  const courseId = selectedBook()?.course.id;
+  const current = findSummary(courseId, userId)?.attendance.find((cell) => cell.practice_id === practiceId);
+  if (!current || inFlight.has(key)) return;
   const closedOnly = el("attendance-closed-only").checked;
+  inFlight.add(key);
   button.disabled = true;
   try {
-    const cell = await postJson(`/api/academic/courses/${encodeURIComponent(book.course.id)}/attendance`, {
-      practice_id: button.dataset.practiceId,
-      user_id: button.dataset.userId,
-      present: nextAttendanceOverride(summary.attendance[index], closedOnly),
+    const cell = await postJson(`/api/academic/courses/${encodeURIComponent(courseId)}/attendance`, {
+      practice_id: practiceId,
+      user_id: userId,
+      present: nextAttendanceOverride(current, closedOnly),
     });
-    replaceAttendanceCell(summary, cell);
+    inFlight.delete(key);
+    const summary = findSummary(courseId, userId);
+    if (summary) replaceAttendanceCell(summary, cell);
+    if (selectedBook()?.course.id !== courseId) return;
     renderAttendanceGrid();
     const grid = el("attendance-grid");
-    const cellSelector = `button[data-practice-id="${CSS.escape(cell.practice_id)}"]`;
-    const next = grid.querySelector(`${cellSelector}[data-user-id="${CSS.escape(summary.student.id)}"]`) ?? grid.querySelector(cellSelector);
+    const cellSelector = `button[data-practice-id="${CSS.escape(practiceId)}"]`;
+    const next = grid.querySelector(`${cellSelector}[data-user-id="${CSS.escape(userId)}"]`) ?? grid.querySelector(`${cellSelector}:not([disabled])`);
     if (next) next.focus();
     else {
       grid.tabIndex = -1;
@@ -148,7 +162,9 @@ async function toggleCell(button) {
   } catch (error) {
     showToast(error.message, "error");
   } finally {
-    button.disabled = false;
+    inFlight.delete(key);
+    const live = el("attendance-grid")?.querySelector(`button[data-practice-id="${CSS.escape(practiceId)}"][data-user-id="${CSS.escape(userId)}"]`);
+    if (live) live.disabled = false;
   }
 }
 
