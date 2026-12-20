@@ -66,12 +66,12 @@ const options = (items, selected, empty) =>
 
 export const inFlight = new Set();
 
-export const attendanceKey = (userId, practiceId) => `${userId}|${practiceId}`;
+export const attendanceKey = (courseId, userId, practiceId) => `${courseId}|${userId}|${practiceId}`;
 
-export function cellHtml(summary, cell, closedOnly) {
+export function cellHtml(courseId, summary, cell, closedOnly) {
   const view = attendanceCellView(cell, closedOnly);
   return `<td><button type="button" class="${view.className}" title="${escapeHtml(view.title)}" aria-label="${escapeHtml(`${summary.student.display_name}: ${view.title}`)}"
-    data-user-id="${escapeHtml(summary.student.id)}" data-practice-id="${escapeHtml(cell.practice_id)}"${inFlight.has(attendanceKey(summary.student.id, cell.practice_id)) ? " disabled" : ""}>${view.text}${cell.corrected ? `<small>corregida</small>` : ""}</button></td>`;
+    data-user-id="${escapeHtml(summary.student.id)}" data-practice-id="${escapeHtml(cell.practice_id)}"${inFlight.has(attendanceKey(courseId, summary.student.id, cell.practice_id)) ? " disabled" : ""}>${view.text}${cell.corrected ? `<small>corregida</small>` : ""}</button></td>`;
 }
 
 export function renderAttendance() {
@@ -119,7 +119,7 @@ export function renderAttendanceGrid() {
           ${rows
             .map(
               (summary) => `<tr><th scope="row" class="grade-student-col">${escapeHtml(summary.student.display_name)}<small>${escapeHtml(summary.student.email)}</small></th>
-                ${summary.attendance.map((cell) => cellHtml(summary, cell, active.closedOnly)).join("")}</tr>`,
+                ${summary.attendance.map((cell) => cellHtml(book.course.id, summary, cell, active.closedOnly)).join("")}</tr>`,
             )
             .join("") || `<tr><td colspan="${practices.length + 1}" class="submission-meta">Ningún estudiante cumple los filtros.</td></tr>`}
         </tbody>
@@ -133,8 +133,8 @@ const findSummary = (courseId, userId) =>
 
 async function toggleCell(button) {
   const { userId, practiceId } = button.dataset;
-  const key = attendanceKey(userId, practiceId);
   const courseId = selectedBook()?.course.id;
+  const key = attendanceKey(courseId, userId, practiceId);
   const current = findSummary(courseId, userId)?.attendance.find((cell) => cell.practice_id === practiceId);
   if (!current || inFlight.has(key)) return;
   const closedOnly = el("attendance-closed-only").checked;
@@ -163,7 +163,7 @@ async function toggleCell(button) {
     showToast(error.message, "error");
   } finally {
     inFlight.delete(key);
-    const live = el("attendance-grid")?.querySelector(`button[data-practice-id="${CSS.escape(practiceId)}"][data-user-id="${CSS.escape(userId)}"]`);
+    const live = selectedBook()?.course.id === courseId && el("attendance-grid")?.querySelector(`button[data-practice-id="${CSS.escape(practiceId)}"][data-user-id="${CSS.escape(userId)}"]`);
     if (live) live.disabled = false;
   }
 }

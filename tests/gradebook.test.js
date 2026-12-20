@@ -251,6 +251,24 @@ test("changedMinimum compara números, no texto", async () => {
   assert.deepEqual(changedMinimum(field("0", "")), { min_pct: 0 });
 });
 
+test("borrar preguntas vinculadas con notas avisa que se recalcula la asistencia", async () => {
+  const { deleteQuestion, affectsAttendance, ATTENDANCE_NOTICE } = await import("../static/gradebook.js");
+  const linked = { id: "a", name: "Q1", practice_id: "p1" };
+  const loose = { id: "b", name: "Q2", practice_id: null };
+  const report = { id: "r", name: "I", practice_id: "p1" };
+  const book = {
+    course: { id: "zz" },
+    categories: [{ id: "q", kind: "pregunta", items: [linked, loose] }, { id: "i", kind: "informe", items: [report] }],
+    students: [{ scores: [{ component_id: "a", raw_points: 3 }, { component_id: "b", raw_points: 2 }, { component_id: "r", raw_points: 5 }] }],
+  };
+  assert.equal(affectsAttendance(book, [linked, loose]), true);
+  assert.equal(affectsAttendance(book, [linked]), true);
+  assert.equal(affectsAttendance(book, [loose]), false);
+  assert.equal(affectsAttendance(book, [report]), false);
+  assert.equal(affectsAttendance({ ...book, students: [] }, [linked]), false);
+  assert.equal(deleteQuestion("el ítem", 1, false, true), `¿Borrar el ítem? Se pierden 1 nota cargada. ${ATTENDANCE_NOTICE}`);
+});
+
 test("deleteQuestion antepone el aviso de resultado publicado", async () => {
   const { deleteQuestion, PUBLISHED_NOTICE } = await import("../static/gradebook.js");
   assert.equal(deleteQuestion("la categoría", 0), "¿Borrar la categoría? No tiene notas cargadas.");

@@ -436,13 +436,13 @@ function renderSchema(book, submitted) {
       const category = book.categories.find((item) => item.id === button.dataset.categoryDelete);
       const notes = scoreCount(currentBook(book), category.items.map((item) => item.id));
       const published = book.course.results_published && category.min_pct != null;
-      deleteSchema(`/api/grades/categories/${encodeURIComponent(category.id)}`, `la categoría "${category.name}" y sus ítems`, notes, "Categoría borrada", published);
+      deleteSchema(`/api/grades/categories/${encodeURIComponent(category.id)}`, `la categoría "${category.name}" y sus ítems`, notes, "Categoría borrada", published, affectsAttendance(book, category.items));
     });
   });
   gradeSchema.querySelectorAll("[data-item-delete]").forEach((button) => {
     button.addEventListener("click", () => {
       const item = gradeItems(book).find((entry) => entry.id === button.dataset.itemDelete);
-      deleteSchema(`/api/grades/components/${encodeURIComponent(item.id)}`, `el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]), "Ítem borrado");
+      deleteSchema(`/api/grades/components/${encodeURIComponent(item.id)}`, `el ítem "${item.name}"`, scoreCount(currentBook(book), [item.id]), "Ítem borrado", false, affectsAttendance(book, [item]));
     });
   });
 }
@@ -455,6 +455,8 @@ function reportNoteCount(book, itemIds) {
   );
 }
 
+export const ATTENDANCE_NOTICE = "La asistencia a esa práctica se recalcula con los registros restantes.";
+
 const confirmed = (notes, question) => (notes === 0 || window.confirm(question) ? notes : null);
 
 export function confirmRelink(book, form) {
@@ -465,7 +467,7 @@ export function confirmRelink(book, form) {
   if (kind === "pregunta") {
     if (scoreCount(currentBook(book), [item.id]) === 0) return 0;
     return window.confirm(
-      `¿${practice ? "Cambiar" : "Quitar"} la práctica de "${item.name}"? La asistencia a esa práctica se recalcula con los registros restantes.`,
+      `¿${practice ? "Cambiar" : "Quitar"} la práctica de "${item.name}"? ${ATTENDANCE_NOTICE}`,
     ) ? 0 : null;
   }
   if (kind !== "informe") return 0;
@@ -495,8 +497,8 @@ export function confirmKindChange(book, form) {
   ) ? notes : null;
 }
 
-function deleteSchema(url, what, notes, message, published = false) {
-  if (!window.confirm(deleteQuestion(what, notes, published))) return;
+function deleteSchema(url, what, notes, message, published = false, attendance = false) {
+  if (!window.confirm(deleteQuestion(what, notes, published, attendance))) return;
   schemaAction(async () => {
     try {
       await deleteJson(`${url}?expected_scores=${notes}`);
@@ -508,9 +510,14 @@ function deleteSchema(url, what, notes, message, published = false) {
   }, message);
 }
 
-export function deleteQuestion(what, notes, published = false) {
+export function deleteQuestion(what, notes, published = false, attendance = false) {
   const lost = notes === 0 ? "No tiene notas cargadas." : `Se pierden ${notes} ${notes === 1 ? "nota cargada" : "notas cargadas"}.`;
-  return `${published ? `${PUBLISHED_NOTICE} ` : ""}¿Borrar ${what}? ${lost}`;
+  return `${published ? `${PUBLISHED_NOTICE} ` : ""}¿Borrar ${what}? ${lost}${attendance ? ` ${ATTENDANCE_NOTICE}` : ""}`;
+}
+
+export function affectsAttendance(book, items) {
+  const linked = items.filter((item) => item.practice_id && book.categories.find((category) => category.items.includes(item))?.kind === "pregunta");
+  return linked.length > 0 && scoreCount(currentBook(book), linked.map((item) => item.id)) > 0;
 }
 
 async function schemaAction(action, message, submitted = null) {

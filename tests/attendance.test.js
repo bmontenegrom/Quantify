@@ -75,8 +75,9 @@ test("una celda pendiente cicla Pendiente → ✓ → ✗ → Pendiente", () => 
 test("una celda con un pedido en curso se dibuja deshabilitada aunque la grilla se redibuje", (t) => {
   const summary = { student: { id: "u", display_name: "Ana" } };
   t.after(() => inFlight.clear());
-  assert.doesNotMatch(cellHtml(summary, cell("p", true), true), /disabled/);
-  inFlight.add(attendanceKey("u", "p"));
-  assert.match(cellHtml(summary, cell("p", true), true), / disabled>/);
-  assert.doesNotMatch(cellHtml(summary, cell("q", true), true), /disabled/);
+  assert.doesNotMatch(cellHtml("c1", summary, cell("p", true), true), /disabled/);
+  inFlight.add(attendanceKey("c1", "u", "p"));
+  assert.match(cellHtml("c1", summary, cell("p", true), true), / disabled>/);
+  assert.doesNotMatch(cellHtml("c1", summary, cell("q", true), true), /disabled/);
+  assert.doesNotMatch(cellHtml("c2", summary, cell("p", true), true), /disabled/);
 });
