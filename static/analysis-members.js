@@ -28,7 +28,7 @@ export function membersEditorMarkup(submission) {
     ? available.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.display_name)}</option>`).join("")
     : `<option value="" disabled>Sin alumnos disponibles</option>`;
   return `
-    <section class="panel members-editor">
+    <section class="panel members-editor" data-pdf-skip>
       <h4>Integrantes del informe</h4>
       <div class="data-table-wrap">
         <table class="data-table">

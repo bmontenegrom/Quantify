@@ -276,3 +276,26 @@ test("downloadPdf carga pdfmake una vez, reintenta si falló, avisa los errores 
   assert.equal(button.disabled, false);
   assert.deepEqual(saved, ["b.pdf"]);
 });
+
+test("domToPdf: una entrega sin regresión no lleva gráfico ni avisos de edición", () => {
+  const nodes = domToPdf(
+    el("section", {},
+      el("div", { class: "workspace-head" }, el("button", {}, "Volver al listado"), el("button", { "data-pdf-skip": "" }, "Descargar PDF")),
+      el("div", {},
+        el("div", {}, el("h3", {}, "Estadística"), el("p", {}, "Ana ★ — Grupo 1"), el("span", { class: "status" }, "pendiente")),
+        el("div", { class: "edit-banner", "data-pdf-skip": "" }, "Podés editar esta entrega"),
+        el("p", {}, "El docente todavía no habilitó los resultados de esta entrega."))),
+  );
+  assert.ok(nodes.every((node) => !("svg" in node)));
+  assert.deepEqual(nodes.map((node) => node.text), [
+    "Estadística", "Ana ★ — Grupo 1", "pendiente", "El docente todavía no habilitó los resultados de esta entrega.",
+  ]);
+});
+
+test("pdfDocument no deja un título solo al pie de la hoja", () => {
+  const { pageBreakBefore } = pdfDocument({ title: "", header: "", content: [] });
+  const followedBy = (...nodes) => ({ getFollowingNodesOnPage: () => nodes });
+  assert.equal(pageBreakBefore({ style: "h3" }, followedBy()), true);
+  assert.equal(pageBreakBefore({ style: "h3" }, followedBy({})), false);
+  assert.equal(pageBreakBefore({}, followedBy()), false);
+});

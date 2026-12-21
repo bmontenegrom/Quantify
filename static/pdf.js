@@ -116,7 +116,7 @@ function fitTable(node, usable) {
   };
 }
 
-function uruguayDateTime(date) {
+export function uruguayDateTime(date) {
   const [day, time] = new Date(date.getTime() - 3 * 3_600_000).toISOString().split("T");
   return `${day.split("-").reverse().join("/")} ${time.slice(0, 5)}`;
 }
@@ -136,6 +136,7 @@ export function pdfDocument({ title, header, orientation = "portrait", content, 
     pageOrientation: orientation,
     pageMargins: MARGINS,
     info: { title: pdfText(title) },
+    pageBreakBefore: (node, { getFollowingNodesOnPage }) => TITLES.has(node.style) && !getFollowingNodesOnPage().length,
     defaultStyle: { font: FONT, fontSize: 9 },
     styles: {
       h2: { fontSize: 15, bold: true, margin: [0, 4, 0, 6] },

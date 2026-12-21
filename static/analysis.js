@@ -334,7 +334,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
   return `
     <form class="student-results-form detail-form">
       <h3>${title}</h3>
-      <p class="submission-meta">${helpText}</p>
+      <p class="submission-meta" data-pdf-skip>${helpText}</p>
       <div class="data-table-wrap">
         <table class="data-table">
           <thead><tr><th>Mensurando</th><th>Valor</th><th>${ks.size > 1 ? "U" : labelFor(measurands.find(hasUncertainty) ?? {})}</th></tr></thead>
@@ -342,7 +342,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
         </table>
       </div>
       ${pointResultsEntryMarkup(submission, definition, saved, locked)}
-      <span class="student-results-status submission-meta"></span>
+      <span class="student-results-status submission-meta" data-pdf-skip></span>
       ${locked ? "" : `<div class="detail-actions"><button type="submit">Guardar</button></div>`}
     </form>
   `;
