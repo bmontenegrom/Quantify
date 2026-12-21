@@ -11301,6 +11301,21 @@ async fn exports_list_groups_by_name() {
     .await;
     let groups: Vec<&str> = rows[1..].iter().map(|r| r[1].as_str()).collect();
     assert_eq!(groups, ["Grupo 0", "Grupo 1"]);
+    let student_name: String = sqlx::query_scalar(
+        "DELETE FROM report_members WHERE user_id = ?1 RETURNING \
+         (SELECT student_name FROM submissions WHERE id = submission_id)",
+    )
+    .bind(&partner_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let (_, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/entregas.csv"),
+        &teacher,
+    )
+    .await;
+    assert_eq!(rows[1][3..5], [student_name.as_str(), "—"]);
     let (_, _, rows) = csv_get(
         &app,
         &format!("/academic/courses/{course_id}/export/libreta.csv"),

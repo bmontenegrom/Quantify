@@ -54,9 +54,16 @@ pub fn uy_datetime(dt: DateTime<Utc>) -> String {
 /// ```
 /// use quantify::courses::export_file_name;
 /// assert_eq!(export_file_name("libreta", "Física I/II", "2026"), "libreta-Física I-II-2026.csv");
+/// assert_eq!(export_file_name("entregas", "A:B*C?\"D<E>F|G", "1/2"), "entregas-A-B-C--D-E-F-G-1-2.csv");
+/// assert_eq!(export_file_name("libreta", "Curso", ""), "libreta-Curso.csv");
 /// ```
 pub fn export_file_name(kind: &str, course: &str, term: &str) -> String {
-    format!("{kind}-{course}-{term}.csv").replace(['/', '\\'], "-")
+    let name = if term.is_empty() {
+        format!("{kind}-{course}.csv")
+    } else {
+        format!("{kind}-{course}-{term}.csv")
+    };
+    name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-")
 }
 
 fn write_csv(header: Vec<String>, rows: Vec<Vec<String>>) -> anyhow::Result<Vec<u8>> {
@@ -185,6 +192,7 @@ struct SubmissionRow {
     subgroup_number: Option<i64>,
     subgroup_name: Option<String>,
     sender: String,
+    student_name: String,
     status: String,
     submitted_at: DateTime<Utc>,
     score: Option<f64>,
@@ -206,7 +214,7 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
          s.subgroup_number, \
          (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id \
           AND sn.number = s.subgroup_number) AS subgroup_name, \
-         COALESCE(u.display_name, s.student_name) AS sender, s.status, s.submitted_at, s.score, \
+         COALESCE(u.display_name, s.student_name) AS sender, s.student_name, s.status, s.submitted_at, s.score, \
          (SELECT gc.max_points FROM grade_components gc \
           JOIN grade_categories cat ON cat.id = gc.category_id \
           WHERE cat.course_id = ?1 AND cat.kind = 'informe' AND gc.practice_id = s.practice_id) \
@@ -257,7 +265,9 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
     let rows = submissions
         .into_iter()
         .map(|s| {
-            let (names, documents) = by_submission.remove(&s.id).unwrap_or_default();
+            let (names, documents) = by_submission
+                .remove(&s.id)
+                .unwrap_or_else(|| (vec![s.student_name.clone()], vec!["—".into()]));
             let subgroup = match (s.subgroup_number, s.subgroup_name) {
                 (Some(n), Some(name)) => format!("{n} · {name}"),
                 (Some(n), None) => n.to_string(),
