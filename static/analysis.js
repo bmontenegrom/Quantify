@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
-import { openSubmissionWorkspace } from "./submissions.js";
+import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
 import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
@@ -378,9 +378,12 @@ function pointResultsEntryMarkup(submission, definition, saved, locked) {
     </div>`;
 }
 
-async function saveStudentResults(event, submissionId) {
+function saveStudentResults(event, submissionId) {
   event.preventDefault();
-  const form = event.currentTarget;
+  return trackWorkspaceTask(postStudentResults(event.currentTarget, submissionId));
+}
+
+async function postStudentResults(form, submissionId) {
   const results = [];
   form.querySelectorAll(".student-value").forEach((input) => {
     const value = input.value.trim();

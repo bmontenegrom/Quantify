@@ -360,20 +360,30 @@ test("renderGradeCourseOptions mantiene el curso elegido al recargar las opcione
   state.highlightedCourseId = null;
 });
 
-test("loadGrades: una respuesta vieja que llega tarde no pisa la más nueva", async (t) => {
+test("loadGrades: cada llamada recibe su respuesta y una vieja no pisa una más nueva ya aplicada", async (t) => {
   const { state } = await import("../static/state.js");
   const { loadGrades } = await import("../static/gradebook.js");
   const replies = [];
-  t.mock.method(globalThis, "fetch", () => new Promise((resolve) => replies.push(resolve)));
-  const reply = (books) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => books, text: async () => JSON.stringify(books) });
+  t.mock.method(globalThis, "fetch", () => new Promise((resolve, reject) => replies.push({ resolve, reject })));
+  const reply = (id) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => [{ course: { id }, students: [] }] });
+  const ids = () => state.gradebooks.map((book) => book.course.id);
   state.user = { role: "estudiante" };
+
   const older = loadGrades();
   const newer = loadGrades();
-  replies[1](reply([{ course: { id: "nuevo" }, students: [] }]));
-  await newer;
-  replies[0](reply([{ course: { id: "viejo" }, students: [] }]));
-  await older;
-  assert.deepEqual(state.gradebooks.map((book) => book.course.id), ["nuevo"]);
+  replies[1].reject(new Error("caído"));
+  await assert.rejects(newer);
+  replies[0].resolve(reply("viejo"));
+  assert.deepEqual((await older).map((book) => book.course.id), ["viejo"]);
+  assert.deepEqual(ids(), ["viejo"]);
+
+  const first = loadGrades();
+  const second = loadGrades();
+  replies[3].resolve(reply("nuevo"));
+  await second;
+  replies[2].resolve(reply("tardío"));
+  assert.deepEqual((await first).map((book) => book.course.id), ["tardío"]);
+  assert.deepEqual(ids(), ["nuevo"]);
 });
 
 test("studentSheetContent pone el nombre del alumno debajo del título del curso", async () => {

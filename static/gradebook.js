@@ -11,19 +11,19 @@ import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfT
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
-let gradesRequest = 0;
-let latestGrades = null;
+let gradesRequested = 0;
+let gradesApplied = 0;
 
-export function loadGrades() {
-  const request = ++gradesRequest;
+export async function loadGrades() {
+  const request = ++gradesRequested;
   const since = correctionMark();
-  latestGrades = fetchJson("/api/grades").then((books) => {
-    if (request !== gradesRequest) return latestGrades;
-    reapplyCorrections(books, since);
-    state.gradebooks = books;
-    if (canReview(state.user)) renderGradeCourseOptions();
-  });
-  return latestGrades;
+  const books = await fetchJson("/api/grades");
+  if (request < gradesApplied) return books;
+  gradesApplied = request;
+  reapplyCorrections(books, since);
+  state.gradebooks = books;
+  if (canReview(state.user)) renderGradeCourseOptions();
+  return books;
 }
 
 export function renderGradeCourseOptions() {

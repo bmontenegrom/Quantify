@@ -308,15 +308,10 @@ function addPdfButton() {
   button.id = "submission-pdf";
   button.dataset.pdfSkip = "";
   button.textContent = "Descargar PDF";
-  button.addEventListener("click", async () => {
-    const id = state.activeSubmissionId;
-    button.disabled = true;
-    await attachmentsLoaded;
-    button.disabled = false;
-    if (state.activeSubmissionId !== id) return;
+  button.disabled = workspaceTasks.size > 0;
+  button.addEventListener("click", () => {
     const submission = state.activeSubmission;
-    const current = submissionWorkspace.querySelector("#submission-pdf") ?? button;
-    downloadPdf(current, () => submissionPdf(submission), submissionPdfName(submission)).catch(showError);
+    downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission)).catch(showError).finally(syncPdfButton);
   });
   submissionWorkspace.querySelector(".workspace-head").append(button);
 }
@@ -334,7 +329,11 @@ async function renderSubmission(id, submission, definition) {
   addPdfButton();
 }
 
-async function retryDefinition(id) {
+function retryDefinition(id) {
+  return trackWorkspaceTask(reloadDefinition(id));
+}
+
+async function reloadDefinition(id) {
   let definition;
   try {
     definition = await fetchJson(`/api/submissions/${encodeURIComponent(id)}/definition`);
@@ -348,7 +347,11 @@ async function retryDefinition(id) {
   restoreReviewForm(values);
 }
 
-export async function openSubmissionWorkspace(id) {
+export function openSubmissionWorkspace(id) {
+  return trackWorkspaceTask(loadSubmissionWorkspace(id));
+}
+
+async function loadSubmissionWorkspace(id) {
   if (!canLeaveBoard(null)) return;
   state.activeSubmissionId = id;
   const { selectView } = await import("./navigation.js");
@@ -542,7 +545,11 @@ function saveReview(event, id, definition = null) {
   return sendReview(form, id, payload, definition);
 }
 
-async function sendReview(form, id, payload, definition) {
+function sendReview(form, id, payload, definition) {
+  return trackWorkspaceTask(postReview(form, id, payload, definition));
+}
+
+async function postReview(form, id, payload, definition) {
   let updated;
   try {
     updated = await postJson(`/api/submissions/${id}/review`, payload);
@@ -566,7 +573,6 @@ async function sendReview(form, id, payload, definition) {
 }
 
 const uploadingAttachments = new Set();
-let attachmentsLoaded = Promise.resolve();
 const lastSubmissionFiles = new Map();
 
 function setFilesBusy(box, busy) {
@@ -577,14 +583,26 @@ function setFilesBusy(box, busy) {
   }
 }
 
-function trackAttachments(task) {
-  const running = task();
-  attachmentsLoaded = running.catch(() => {});
-  return running;
+const workspaceTasks = new Set();
+
+function syncPdfButton() {
+  const button = submissionWorkspace?.querySelector("#submission-pdf");
+  if (button) button.disabled = workspaceTasks.size > 0;
+}
+
+export function trackWorkspaceTask(promise) {
+  workspaceTasks.add(promise);
+  syncPdfButton();
+  const settle = () => {
+    workspaceTasks.delete(promise);
+    syncPdfButton();
+  };
+  promise.then(settle, settle);
+  return promise;
 }
 
 function refreshSubmissionFiles(id, options) {
-  return trackAttachments(() => reloadSubmissionFiles(id, options));
+  return trackWorkspaceTask(reloadSubmissionFiles(id, options));
 }
 
 async function reloadSubmissionFiles(id, { recheck = false } = {}) {
@@ -602,9 +620,7 @@ async function reloadSubmissionFiles(id, { recheck = false } = {}) {
 }
 
 export function renderSubmissionFiles(box, submission) {
-  const loading = loadSubmissionFiles(box, submission);
-  attachmentsLoaded = loading.catch(() => {});
-  return loading;
+  return trackWorkspaceTask(loadSubmissionFiles(box, submission));
 }
 
 async function loadSubmissionFiles(box, submission) {
@@ -650,7 +666,7 @@ async function loadSubmissionFiles(box, submission) {
       const name = files.find((f) => f.id === btn.dataset.fileDelete)?.original_name ?? "este adjunto";
       if (!window.confirm(`¿Borrar ${name}? Esta acción no se puede deshacer.`)) return;
       btn.disabled = true;
-      await trackAttachments(async () => {
+      await trackWorkspaceTask((async () => {
         try {
           await deleteJson(`${url}/${encodeURIComponent(btn.dataset.fileDelete)}`);
           lastSubmissionFiles.set(id, (lastSubmissionFiles.get(id) ?? files).filter((f) => f.id !== btn.dataset.fileDelete));
@@ -660,7 +676,7 @@ async function loadSubmissionFiles(box, submission) {
           showError(error);
         }
         await refresh();
-      });
+      })());
     });
   });
   box.querySelector(".submission-file-form")?.addEventListener("submit", async (event) => {
@@ -673,7 +689,7 @@ async function loadSubmissionFiles(box, submission) {
     }
     uploadingAttachments.add(id);
     form.querySelector('button[type="submit"]').disabled = true;
-    await trackAttachments(async () => {
+    await trackWorkspaceTask((async () => {
       try {
         const file = await postForm(url, new FormData(form));
         lastSubmissionFiles.set(id, [...(lastSubmissionFiles.get(id) ?? files), file]);
@@ -685,7 +701,7 @@ async function loadSubmissionFiles(box, submission) {
         uploadingAttachments.delete(id);
       }
       await refresh();
-    });
+    })());
   });
 }
 

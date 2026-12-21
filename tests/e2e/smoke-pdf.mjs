@@ -136,7 +136,7 @@ try {
     const final = definition.results.find((r) => r.is_final);
     await apiPost(sPage, `/api/submissions/${id}/student-results`, { results: [{ symbol: final.symbol, value: 0.00123, u_expanded: 0.00004 }] });
 
-    step("estudiante: el PDF pedido mientras sube un adjunto lo incluye, aunque la entrega se reemplace");
+    step("estudiante: mientras sube un adjunto el PDF queda deshabilitado y después lo incluye");
     await openSubmission(sPage, id);
     await sPage.route("**/api/submissions/*/files", async (route) => {
       if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -144,18 +144,15 @@ try {
     });
     await sPage.setInputFiles(".submission-file-form input[name=file]", { name: "segundo-adjunto.txt", mimeType: "text/plain", buffer: Buffer.from("más datos") });
     await sPage.click('.submission-file-form button[type="submit"]');
-    const uploading = downloadPdf(sPage);
-    await sPage.evaluate(async () => {
-      const { state } = await import("/state.js");
-      state.activeSubmission = { ...state.activeSubmission };
-    });
-    (await uploading).shows("planilla-medidas.txt", "segundo-adjunto.txt");
+    await sPage.waitForSelector("#submission-pdf:disabled");
+    (await downloadPdf(sPage)).shows("planilla-medidas.txt", "segundo-adjunto.txt");
     await sPage.unroute("**/api/submissions/*/files");
 
     step("docente: el PDF trae resultados, gráfico y corrección guardada, sin borradores ni controles de edición");
     const { page } = await login(TEACHER, "docente");
     await slowAttachments(page);
     await openSubmission(page, id);
+    await page.waitForSelector("#submission-pdf:disabled");
     const practiceName = await page.locator("#submission-detail-body h3").first().textContent();
     await page.fill('.review-form textarea[name="teacher_comment"]', DRAFT);
     const teacher = await downloadPdf(page);
@@ -172,13 +169,27 @@ try {
     step("estudiante: sin publicar no salen análisis, puntos ni lo que el docente no guardó");
     await slowAttachments(sPage);
     await openSubmission(sPage, id);
+    await sPage.waitForSelector("#submission-pdf:disabled");
     const pending = await downloadPdf(sPage);
     await sPage.unroute("**/api/submissions/*/files");
     pending.shows("planilla-medidas.txt", HIDDEN, "Resultado final", "0,00123");
     pending.hides(DRAFT, "±", "Ajuste lineal", "Comentario", "Nota:", "Podés editar", "Cancelar entrega", "Opcional: ingresá", "0 de 10", "Subir");
 
+    step("docente: mientras guarda la corrección el PDF queda deshabilitado y después trae lo guardado");
+    await page.route("**/api/submissions/*/review", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.continue();
+    });
+    await page.selectOption('.review-form select[name="status"]', "observada");
+    await page.fill('.review-form textarea[name="teacher_comment"]', COMMENT);
+    await page.click('.review-form button[type="submit"]');
+    await page.waitForSelector("#submission-pdf:disabled");
+    const saved = await downloadPdf(page);
+    await page.unroute("**/api/submissions/*/review");
+    saved.shows(COMMENT, "observada");
+    saved.hides(DRAFT);
+
     step("estudiante: con la revisión guardada sin habilitar resultados, el PDF coincide con la pantalla");
-    await apiPost(page, `/api/submissions/${id}/review`, { status: "observada", teacher_comment: COMMENT, results_visible: false });
     await openSubmission(sPage, id);
     const onScreen = (await sPage.locator("#submission-detail-body").textContent()).includes(COMMENT);
     const observed = await downloadPdf(sPage);
@@ -202,21 +213,6 @@ try {
     assert((await sPage.locator("#submission-pdf").count()) === 1, "debía haber un solo «Descargar PDF»");
     const shown = await sPage.locator("#submission-detail-body h3").first().textContent();
     assert(shown !== demo.practice_name, `debía quedar abierta la última entrega: ${shown}`);
-
-    step("estudiante: si abre otra entrega mientras esperaba los adjuntos, no baja nada ni avisa");
-    await slowAttachments(sPage);
-    await openSubmission(sPage, id);
-    let downloaded = false;
-    const onDownload = () => (downloaded = true);
-    sPage.on("download", onDownload);
-    await sPage.click("#submission-pdf");
-    await sPage.evaluate(async (other) => (await import("/submissions.js")).openSubmissionWorkspace(other), demo.id);
-    await sPage.waitForTimeout(2500);
-    sPage.off("download", onDownload);
-    await sPage.unroute("**/api/submissions/*/files");
-    assert(!downloaded, "no debía bajar el PDF de la entrega que se cerró");
-    assert((await sPage.locator(".toast").count()) === 0, "no debía aparecer ningún aviso");
-    assert(await sPage.locator("#submission-pdf").isEnabled(), "el botón de la entrega nueva debía quedar habilitado");
 
     step("estudiante: si pdfmake no carga avisa y el botón vuelve a servir");
     await openSubmission(sPage, id);
