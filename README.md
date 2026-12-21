@@ -546,7 +546,8 @@ los puntos de alguna revisión se rechaza nombrando esas revisiones.
 
 El personal del curso baja dos CSV desde la ficha del curso (sección **Exportar**): la
 **libreta** (una fila por alumno con puntos por ítem, totales, nota, estado y asistencia) y las
-**entregas** (una fila por entrega con integrantes, estado y puntos). En **Cargar notas**, junto
+**entregas** (una fila por entrega con integrantes, estado y puntos, que solo salen si está
+aprobada). Las cédulas solo las ve el admin; para el resto del personal esa columna sale vacía. En **Cargar notas**, junto
 al selector de curso, «Descargar libreta (CSV)» baja la del curso elegido. Van con `;`, coma
 decimal y UTF-8 con BOM para abrirse con doble clic en Excel o LibreOffice en español; el texto
 que empieza con `=`, `+`, `-` o `@` lleva `'` delante para que no se ejecute como fórmula.

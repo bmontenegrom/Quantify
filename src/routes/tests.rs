@@ -11423,13 +11423,32 @@ async fn gradebook_export_shows_points_and_percentages_like_the_app() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{score}");
+    let (status, empty) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "parcial", "name": "Vacía", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
     let (_, _, rows) = csv_get(
         &app,
         &format!("/academic/courses/{course_id}/export/libreta.csv"),
         &teacher,
     )
     .await;
-    assert_eq!(rows[0][4], "Parciales · P1 (/10)");
+    assert_eq!(
+        rows[0][4..9],
+        [
+            "Parciales · P1 (/10)",
+            "Parciales (pts)",
+            "Parciales %",
+            "Total (pts)",
+            "Total %"
+        ]
+    );
+    assert!(!rows[0].iter().any(|h| h.contains("Vacía")));
     let row = rows.iter().find(|r| r[2] == STUDENT.0).unwrap();
+    assert_eq!(row.len(), rows[0].len());
     assert_eq!(row[4..9], ["7,9996", "7,9996", "79,99", "7,9996", "79,99"]);
 }

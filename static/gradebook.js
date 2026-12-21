@@ -535,7 +535,10 @@ async function schemaAction(action, message, submitted = null) {
 
 const gradebookExport = document.querySelector("#gradebook-export");
 gradebookExport.addEventListener("click", () =>
-  whileDisabled(gradebookExport, () => downloadFile(courseExportUrl(state.highlightedCourseId, "libreta"))).catch(showError),
+  whileDisabled(gradebookExport, async () => {
+    await gradeSavesSettled();
+    await downloadFile(courseExportUrl(state.highlightedCourseId, "libreta"));
+  }).catch(showError),
 );
 
 export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
@@ -737,7 +740,23 @@ function refreshGradeTotals(courseId, studentId, saved, submitted) {
   });
 }
 
+const savingGrades = new Set();
+
+export function gradeSavesSettled() {
+  return Promise.allSettled([...savingGrades]);
+}
+
 export async function saveGradeInput(input) {
+  const saving = saveGrade(input);
+  savingGrades.add(saving);
+  try {
+    await saving;
+  } finally {
+    savingGrades.delete(saving);
+  }
+}
+
+async function saveGrade(input) {
   if (input.validity.badInput) {
     input.value = input.defaultValue;
     input.setCustomValidity("La nota no es un número válido: no se guardó.");

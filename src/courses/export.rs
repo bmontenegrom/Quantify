@@ -151,10 +151,15 @@ pub async fn gradebook_csv(
         groups.entry(user).or_default().push(group);
     }
 
+    let categories: Vec<_> = book
+        .categories
+        .iter()
+        .filter(|c| !c.items.is_empty())
+        .collect();
     let mut header: Vec<String> = ["Cédula", "Nombre", "Email", "Grupos"]
         .map(String::from)
         .into();
-    for category in &book.categories {
+    for category in &categories {
         for item in &category.items {
             header.push(format!(
                 "{} · {} (/{})",
@@ -164,7 +169,7 @@ pub async fn gradebook_csv(
             ));
         }
     }
-    for category in &book.categories {
+    for category in &categories {
         header.push(format!("{} (pts)", category.name));
         header.push(format!("{} %", category.name));
     }
@@ -192,7 +197,7 @@ pub async fn gradebook_csv(
                         .unwrap_or_default(),
                 ),
             ];
-            for category in &book.categories {
+            for category in &categories {
                 for item in &category.items {
                     let raw = summary
                         .scores
@@ -202,9 +207,13 @@ pub async fn gradebook_csv(
                     row.push(csv_number(raw));
                 }
             }
-            for total in &summary.totals_by_category {
-                row.push(csv_number(Some(total.points)));
-                row.push(csv_pct(total.pct));
+            for category in &categories {
+                let total = summary
+                    .totals_by_category
+                    .iter()
+                    .find(|t| t.category_id == category.id);
+                row.push(csv_number(total.map(|t| t.points)));
+                row.push(csv_pct(total.and_then(|t| t.pct)));
             }
             row.push(csv_number(Some(summary.total_points)));
             row.push(csv_pct(summary.total_pct));
