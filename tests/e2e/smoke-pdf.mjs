@@ -207,6 +207,11 @@ try {
     assert(libreta.name === `libreta-${course.name}-${course.term}.pdf`, `nombre inesperado: ${libreta.name}`);
     libreta.shows("Libreta", `${course.name} (${course.term})`, "Alumno", "Grupos", "Parciales", "Faltas", me.display_name, "7,5 / 10");
     libreta.hides("Primer parcial");
+    await apiPost(page, "/api/grades/scores", { component_id: item.id, student_id: me.id, raw_points: 8.25 });
+    const reloaded = await downloadPdf(page, "#gradebook-export-pdf");
+    reloaded.shows("8,25 / 10");
+    reloaded.hides("7,5 / 10");
+    await apiPost(page, "/api/grades/scores", { component_id: item.id, student_id: me.id, raw_points: 7.5 });
     await page.click('.tab[data-view="courses"]:visible');
     await page.click(`[data-course-open][data-course-id="${course.id}"]`);
     const fromCourse = await downloadPdf(page, "#course-export-pdf");

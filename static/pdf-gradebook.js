@@ -40,7 +40,7 @@ export function gradebookPdfContent(book, groups = []) {
 export function downloadGradebookPdf(button, course) {
   const build = async () => {
     await gradeSavesSettled();
-    if (!state.gradebooks.some((book) => book.course.id === course.id)) await loadGrades();
+    await loadGrades();
     const book = state.gradebooks.find((item) => item.course.id === course.id);
     return pdfDocument({
       title: "Libreta",
