@@ -43,7 +43,7 @@ export function downloadGradebookPdf(button, courseId) {
   return whileDisabled(button, async () => {
     await Promise.all([gradeSavesSettled(), attendanceSavesSettled()]);
     await loadGrades();
-    if (document.querySelector("#gradebook-view")?.classList.contains("active") && gradebookIdle()) renderGradebookAdmin();
+    if (document.querySelector("#gradebook-view")?.classList.contains("active") && gradebookIdle()) renderGradebookAdmin({ schema: false });
     const book = state.gradebooks.find((item) => item.course.id === courseId);
     if (!book) return showToast("No se encontró la libreta del curso.", "error");
     const { course } = book;

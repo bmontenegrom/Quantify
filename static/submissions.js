@@ -281,9 +281,9 @@ function submissionPdf(submission) {
   });
 }
 
-function submissionPdfName({ practice_name, group_name, subgroup_number, subgroup_name }) {
+function submissionPdfName({ practice_name, group_name, subgroup_number, subgroup_name, student_name }) {
   const subgroup = subgroup_number == null ? "" : ` ${subgroup_name ? `${subgroup_number} · ${subgroup_name}` : `Subgrupo ${subgroup_number}`}`;
-  return pdfFileName("entrega", pdfText(practice_name), pdfText(`${group_name}${subgroup}`));
+  return pdfFileName("entrega", pdfText(practice_name), pdfText(`${group_name}${subgroup}`), subgroup_number == null ? pdfText(student_name) : "");
 }
 
 function renderWorkspaceShell(notice, retry) {

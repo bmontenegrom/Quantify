@@ -488,7 +488,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     ve, sin los controles de edición; cubre `smoke-pdf.mjs`.
     **Hecho (notas):** «Descargar libreta (PDF)» junto a los CSV (ficha del curso y «Cargar notas»)
     arma la libreta A4 apaisada desde el gradebook (`static/pdf-gradebook.js`: Alumno, Grupos,
-    puntos por categoría, Total, Nota, Estado y Faltas), después de `gradeSavesSettled`. En «Notas»
+    puntos por categoría, Total, Nota, Estado (si el curso tiene estados) y Faltas), después de `gradeSavesSettled`. En «Notas»
     el alumno baja su hoja de cada curso con «Descargar PDF» (lo que ve en pantalla). Cubre
     `smoke-pdf.mjs`. **PR 23 hecha.**
 24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia

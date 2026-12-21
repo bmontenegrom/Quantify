@@ -81,7 +81,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       .querySelector(".cancel-submission-btn")
       ?.addEventListener("click", (event) => {
         const banner = event.currentTarget.closest(".edit-banner");
-        import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner));
+        trackWorkspaceTask(submission.id, import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner)));
       });
     wireReviewForm(target.querySelector(".review-form"), submission, definition);
     const studentForm = target.querySelector(".student-results-form");

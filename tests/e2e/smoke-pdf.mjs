@@ -112,7 +112,7 @@ try {
     await openSubmission(sPage, demo.id);
     assert(!(await pdfmakeLoaded()), "pdfmake no debía cargarse antes de pedir un PDF");
     const plain = await downloadPdf(sPage);
-    assert(plain.name === `entrega-${demo.practice_name}-${group.name}.pdf`, `nombre inesperado: ${plain.name}`);
+    assert(plain.name === `entrega-${demo.practice_name}-${group.name}-${demo.student_name}.pdf`, `nombre inesperado: ${plain.name}`);
     plain.shows(demo.practice_name, group.name, HIDDEN, `${course.name} (${course.term})`, "Quantify", "Página 1 de 1", "Entregada: ");
 
     step("estudiante: entrega una práctica con regresión");

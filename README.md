@@ -560,7 +560,7 @@ que empieza con `=`, `+`, `-` o `@` lleva `'` delante para que no se ejecute com
 
 También hay PDF, que se arma en el navegador y baja de a uno: «Descargar PDF» en la entrega
 abierta (alumno y docente, con lo que esa persona ve), «Descargar libreta (PDF)» junto a los CSV
-(una hoja A4 apaisada con Alumno, Grupos, puntos por categoría, Total, Nota, Estado y Faltas) y
+(una hoja A4 apaisada con Alumno, Grupos, puntos por categoría, Total, Nota, Estado (si el curso tiene estados) y Faltas) y
 «Descargar PDF» en cada curso de la pestaña **Notas** del alumno (su hoja, tal como la ve).
 
 ## Deploy simple en Ubuntu
