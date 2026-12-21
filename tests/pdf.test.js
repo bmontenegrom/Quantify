@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { domToPdf, downloadPdf, loadPdfMake, pdfDocument, pdfFileName } from "../static/pdf.js";
+import { domToPdf, downloadPdf, loadPdfMake, pdfDocument, pdfFileName, svgLabel } from "../static/pdf.js";
 
 const text = (value) => ({ nodeType: 3, textContent: value, childNodes: [] });
 const el = (tag, attrs = {}, ...childNodes) => ({
   nodeType: 1,
   tagName: tag.toUpperCase(),
   childNodes: childNodes.map((child) => (typeof child === "string" ? text(child) : child)),
+  isConnected: true,
   getAttribute: (name) => attrs[name] ?? null,
   hasAttribute: (name) => name in attrs,
   classList: { contains: (name) => (attrs.class ?? "").split(" ").includes(name) },
@@ -25,7 +26,7 @@ test("pdfDocument arma la hoja A4 con encabezado y pie", () => {
   assert.equal(dd.pageSize, "A4");
   assert.equal(dd.pageOrientation, "portrait");
   assert.equal(dd.info.title, "T");
-  assert.deepEqual(dd.defaultStyle, { font: "Roboto", fontSize: 9 });
+  assert.deepEqual(dd.defaultStyle, { font: "DejaVuSans", fontSize: 9 });
   assert.deepEqual(dd.footer(2, 5).columns.map((c) => c.text), ["Generado 21/12/2026 15:02", "Página 2 de 5"]);
   assert.deepEqual(dd.header(1, 5).columns.map((c) => c.text), ["Física (2026)", "Quantify"]);
   assert.equal(pdfDocument({ ...options, orientation: "landscape" }).pageOrientation, "landscape");
@@ -81,14 +82,14 @@ test("domToPdf respeta colspan y rowspan en encabezados de dos filas", () => {
 });
 
 test("domToPdf conserva subíndices, exponentes, saltos del comentario y contenido plegado", () => {
-  const texts = (root) => domToPdf(root).map((node) => node.text);
+  const preWrap = (value) => Object.assign(el("p", {}, value), { style: { whiteSpace: "pre-wrap" } });
   assert.deepEqual(texts(el("div", {}, el("p", {}, "τ", el("sub", {}, "c"), " en 10", el("sup", {}, "2")))), [
     [{ text: "τ" }, { text: "c", sub: true }, { text: " en 10" }, { text: "2", sup: true }],
   ]);
-  assert.deepEqual(texts(el("div", {}, el("p", { class: "teacher-comment-body" }, "uno\ndos"), el("p", {}, "tres\n   cuatro"))), ["uno\ndos", "tres cuatro"]);
+  assert.deepEqual(texts(el("div", {}, preWrap("uno\ndos"), el("p", {}, "tres\n   cuatro"))), ["uno\ndos", "tres cuatro"]);
   assert.deepEqual(texts(el("details", {}, el("summary", {}, "Detalle"), el("p", {}, "adentro"))), ["Detalle", "adentro"]);
   assert.deepEqual(texts(el("div", { class: "warnings" }, el("strong", {}, "Advertencias"), el("span", {}, "a"), el("span", {}, "b"))), ["Advertencias", "a", "b"]);
-  assert.deepEqual(texts(el("p", {}, "✓ compatibles, Ana ★")), ["√ compatibles, Ana *"]);
+  assert.deepEqual(texts(el("p", {}, "✓ compatibles, Ana ★")), ["✓ compatibles, Ana ★"]);
 });
 
 const field = (tag, attrs, props) => Object.assign(el(tag, attrs), props);
@@ -104,7 +105,7 @@ test("domToPdf imprime el valor de los campos de un formulario, no sus botones",
     el("p", {}, field("input", { type: "checkbox" }, { value: "on", checked: false }), "Final"),
     ...["hidden", "submit", "file", "password"].map((type) => field("input", { type }, { value: "secreto" })),
     el("button", {}, "Guardar"));
-  assert.deepEqual(texts(el("div", {}, form)), ["Valor 1,23 kg", "U 0,05", "Estado Aprobada", "uno\ndos", "√ Ausente", "Final"]);
+  assert.deepEqual(texts(el("div", {}, form)), ["Valor 1,23 kg", "U 0,05", "Estado Aprobada", "uno\ndos", "✓ Ausente", "Final"]);
   const [{ table }] = domToPdf(el("table", {}, el("tr", {}, el("td", {}, field("input", {}, { value: "1,23" })))));
   assert.equal(table.body[0][0].text, "1,23");
 });
@@ -123,11 +124,48 @@ test("domToPdf saltea lo que el CSS no muestra", (t) => {
   assert.deepEqual(texts(el("div", {}, el("p", { class: "manager-only" }, "secreto"), el("p", {}, "a", el("span", { class: "manager-only" }, "secreto")))), ["a"]);
 });
 
-test("los símbolos que Roboto no tiene se reemplazan en el texto, el encabezado y el título", () => {
-  assert.deepEqual(texts(el("p", {}, "a → b ← c ⇒ d, vₓ, tₘₐₓ, x\u0304, y\u0304, cafe\u0301, m₁")), ["a -> b <- c => d, v_x, t_max, x, y, café, m₁"]);
-  const dd = pdfDocument({ title: "A → B", header: "Curso ★", content: [] });
-  assert.equal(dd.header().columns[0].text, "Curso *");
-  assert.equal(dd.info.title, "A -> B");
+test("los símbolos que la fuente tiene se conservan y los que no se reemplazan", () => {
+  const symbols = "x\u0304 ȳ ∝ ⊥ ≡ ∥ → ✓ ✗ ⅔ ℏ vₓ «»";
+  assert.deepEqual(texts(el("p", {}, `${symbols} cafe\u0301 ✅ ❌ ⭐`)), [`${symbols} café ✓ ✗ ★`]);
+  const dd = pdfDocument({ title: "A ⭐", header: "Curso ✅", content: [] });
+  assert.equal(dd.header().columns[0].text, "Curso ✓");
+  assert.equal(dd.info.title, "A ★");
+});
+
+test("svgLabel dibuja sueltos los signos combinados que el SVG de pdfmake saltea", () => {
+  assert.deepEqual(svgLabel("x\u0304 m", 10), { text: "x¯ m", dx: "0.00 -5.46 0.46 0.00" });
+  assert.deepEqual(svgLabel("cafe\u0301", 10), { text: "café", dx: null });
+});
+
+test("domToPdf conserva el texto de los botones de ordenar en los títulos, sin la flecha", () => {
+  const sort = el("button", { class: "table-sort" }, "Nombre", el("span", { "aria-hidden": "true" }, "▲"));
+  const [{ table }] = domToPdf(el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, sort))), el("tbody", {}, el("tr", {}, el("td", {}, "Ana", el("button", {}, "Borrar"))))));
+  assert.deepEqual(table.body.map((cells) => cells[0].text), ["Nombre", "Ana"]);
+});
+
+test("domToPdf separa las celdas de una tabla anidada", () => {
+  const inner = el("table", {}, el("tbody", {}, row("td", "a", "1"), row("td", "b", "2")));
+  const [{ table }] = domToPdf(el("table", {}, el("tr", {}, el("td", {}, inner))));
+  assert.equal(table.body[0][0].text, "a | 1\nb | 2");
+});
+
+test("domToPdf muestra las fechas como DD/MM/AAAA", () => {
+  const value = (type, date) => texts(el("p", {}, "Fecha", field("input", { type }, { value: date })));
+  assert.deepEqual(value("date", "2026-12-21"), ["Fecha 21/12/2026"]);
+  assert.deepEqual(value("datetime-local", "2026-12-21T09:05:30"), ["Fecha 21/12/2026 09:05"]);
+  assert.deepEqual(value("date", ""), ["Fecha"]);
+});
+
+test("domToPdf respeta los espacios según white-space", () => {
+  const spaced = (whiteSpace, value) => domToPdf(Object.assign(el("p", {}, value), { style: { whiteSpace } }))[0].text;
+  assert.deepEqual(spaced("pre-wrap", "  a  b\n    c"), [{ text: "  a  b\n    c", preserveLeadingSpaces: true }]);
+  assert.deepEqual(spaced("pre", "a\r\n\n\tb"), [{ text: "a\n\n    b", preserveLeadingSpaces: true }]);
+  assert.equal(spaced("pre-line", " a  b\n   c "), "a b\nc");
+  assert.equal(spaced("normal", " a  b\n   c "), "a b c");
+});
+
+test("domToPdf rechaza un elemento fuera de la página", () => {
+  assert.throws(() => domToPdf({ ...el("div"), isConnected: false }), { message: "domToPdf necesita un elemento visible en la página" });
 });
 
 test("pdfDocument achica las tablas anchas para que entren en la hoja", () => {
@@ -149,23 +187,39 @@ test("pdfDocument achica las tablas anchas para que entren en la hoja", () => {
   assert.ok(width(fitted(20, "landscape")) <= 761.9);
 });
 
-test("downloadPdf carga pdfmake una vez, reintenta si falló y rehabilita el botón", async (t) => {
-  const scripts = [];
-  let fail = true;
+test("downloadPdf carga pdfmake una vez, reintenta si falló, avisa los errores y rehabilita el botón", async (t) => {
+  const loaded = [];
+  let failing = "DejaVuSans-Bold.ttf";
+  let broken = false;
+  let fonts = null;
   const pdfMake = {
+    addVirtualFileSystem: (files) => assert.deepEqual([...files["DejaVuSans.ttf"].data], [1, 2]),
+    setFonts: (value) => (fonts = value),
     setUrlAccessPolicy: (policy) => assert.equal(policy("https://x"), false),
-    createPdf: () => ({ getBlob: async () => new Blob(["%PDF-"]) }),
+    createPdf: () => ({
+      getBlob: async () => {
+        if (broken) throw new Error("interno");
+        return new Blob(["%PDF-"]);
+      },
+    }),
   };
   const saved = [];
   const link = { click: () => saved.push(link.download), remove() {} };
+  const request = (url) => {
+    const file = String(url).split("/").pop();
+    loaded.push(file);
+    return file !== failing;
+  };
+  t.mock.method(globalThis, "fetch", async (url) => ({ ok: request(url), arrayBuffer: async () => new Uint8Array([1, 2]).buffer }));
+  const logged = t.mock.method(console, "error", () => {});
   globalThis.window = {};
   globalThis.document = {
     createElement: (tag) => (tag === "a" ? link : { remove() {} }),
     head: {
       append(script) {
-        scripts.push(script.src.split("/").pop());
+        const ok = request(script.src);
         queueMicrotask(() => {
-          if (fail) return script.onerror();
+          if (!ok) return script.onerror();
           window.pdfMake = pdfMake;
           script.onload();
         });
@@ -180,17 +234,26 @@ test("downloadPdf carga pdfmake una vez, reintenta si falló y rehabilita el bot
   });
 
   const button = { disabled: false };
-  assert.deepEqual(scripts, []);
-  const failed = downloadPdf(button, () => ({}), "a.pdf");
-  assert.equal(button.disabled, true);
-  await assert.rejects(failed, { message: "No se pudo cargar el generador de PDF." });
-  assert.equal(button.disabled, false);
+  assert.deepEqual(loaded, []);
+  for (failing of ["DejaVuSans-Bold.ttf", "pdfmake.min.js"]) {
+    const failed = downloadPdf(button, () => ({}), "a.pdf");
+    assert.equal(button.disabled, true);
+    await assert.rejects(failed, { message: "No se pudo cargar el generador de PDF." });
+    assert.equal(button.disabled, false);
+  }
 
-  fail = false;
-  scripts.length = 0;
+  failing = null;
+  loaded.length = 0;
   await Promise.all([loadPdfMake(), loadPdfMake()]);
   await downloadPdf(button, () => ({}), "b.pdf");
-  assert.deepEqual(scripts, ["pdfmake.min.js", "vfs_fonts.js"]);
+  assert.equal(loaded.length, 5);
+  assert.equal(new Set(loaded).size, 5);
+  assert.equal(fonts.DejaVuSans.bold, "DejaVuSans-Bold.ttf");
   assert.deepEqual(saved, ["b.pdf"]);
+
+  broken = true;
+  await assert.rejects(downloadPdf(button, () => ({}), "c.pdf"), { message: "No se pudo generar el PDF." });
+  assert.equal(logged.mock.calls[0].arguments[0].message, "interno");
   assert.equal(button.disabled, false);
+  assert.deepEqual(saved, ["b.pdf"]);
 });

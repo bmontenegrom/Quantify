@@ -1,32 +1,29 @@
 import { downloadBlob, whileDisabled } from "./lib.js";
 
-const VENDOR = new URL("./vendor/pdfmake/", import.meta.url);
+const VENDOR = new URL("./vendor/", import.meta.url);
+const FONT = "DejaVuSans";
+const FACES = {
+  normal: "DejaVuSans.ttf",
+  bold: "DejaVuSans-Bold.ttf",
+  italics: "DejaVuSans-Oblique.ttf",
+  bolditalics: "DejaVuSans-BoldOblique.ttf",
+};
 const TEXT = 3;
 const ELEMENT = 1;
-const SKIPPED = new Set(["button", "datalist", "script", "style", "template"]);
+const SKIPPED = new Set(["datalist", "script", "style", "template"]);
 const FIELDS = new Set(["input", "select", "textarea"]);
 const SILENT_INPUTS = new Set(["button", "file", "hidden", "image", "password", "reset", "submit"]);
-const INLINE = new Set(["a", "abbr", "b", "br", "code", "em", "i", "label", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u"]);
+const INLINE = new Set(["a", "abbr", "b", "br", "button", "code", "em", "i", "label", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u"]);
 const TITLES = new Set(["h2", "h3", "h4"]);
 const LABELS = ["metric-label", "teacher-comment-head"];
 const BREAK = "\u0000";
-const GLYPHS = {
-  "✓": "√", "✔": "√", "✗": "×", "✘": "×", "✕": "×", "★": "*", "☆": "*",
-  "←": "<-", "→": "->", "↔": "<->", "⇐": "<=", "⇒": "=>", "⇔": "<=>", "↑": "^", "↓": "v",
-  "≪": "<<", "≫": ">>", "≃": "≈", "≅": "≈", "∓": "-/+", "⋅": "·", "∙": "·", "∘": "°", "℃": "°C", "℧": "Ω⁻¹",
-  "∇": "grad ", "‴": "′′′", "ⁱ": "^i", "ϕ": "φ", "ϵ": "ε", "⅓": "1/3", "⟨": "<", "⟩": ">", "\u202f": "\u00a0",
-  "ȳ": "y", "ẋ": "x", "ẏ": "y", "\u0302": "", "\u0304": "", "\u0305": "", "\u0307": "", "\u20d7": "",
-};
-const SUBSCRIPTS = {
-  "ₐ": "a", "ₑ": "e", "ₒ": "o", "ₓ": "x", "ₔ": "ə", "ₕ": "h", "ₖ": "k", "ₗ": "l", "ₘ": "m", "ₙ": "n",
-  "ₚ": "p", "ₛ": "s", "ₜ": "t", "ᵢ": "i", "ⱼ": "j", "ᵣ": "r", "ᵤ": "u", "ᵥ": "v",
-};
-const GLYPH_PATTERN = new RegExp(`[${Object.keys(GLYPHS).join("")}]`, "gu");
-const SUBSCRIPT_PATTERN = new RegExp(`[${Object.keys(SUBSCRIPTS).join("")}]+`, "gu");
+const GLYPHS = { "✅": "✓", "❌": "✗", "⭐": "★" };
+// ponytail: el SVG de pdfmake no dibuja glifos de ancho cero; se centra el signo suelto (0,5 em) sobre una letra de 0,59 em (x, v)
+const SPACING_MARKS = { "\u0302": "ˆ", "\u0304": "¯", "\u0305": "¯", "\u0307": "˙" };
 const PAGE = { portrait: 595.28, landscape: 841.89 };
 const MARGINS = [40, 52, 40, 48];
 const TABLE_STEPS = [[9, 8], [8, 5], [7, 3], [6, 2]];
-const CHAR_WIDTH = 0.6;
+const CHAR_WIDTH = 0.68;
 const SVG_STYLES = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "font-size", "text-anchor"];
 
 let loading = null;
@@ -44,9 +41,19 @@ function loadScript(file) {
   });
 }
 
+async function loadFont(file) {
+  const response = await fetch(new URL(`fonts/${file}`, VENDOR));
+  if (!response.ok) throw new Error(file);
+  return [file, { data: new Uint8Array(await response.arrayBuffer()) }];
+}
+
 async function loadScripts() {
-  await loadScript("pdfmake.min.js");
-  await loadScript("vfs_fonts.js");
+  const [fonts] = await Promise.all([
+    Promise.all(Object.values(FACES).map(loadFont)),
+    loadScript("pdfmake/pdfmake.min.js"),
+  ]);
+  window.pdfMake.addVirtualFileSystem(Object.fromEntries(fonts));
+  window.pdfMake.setFonts({ [FONT]: FACES });
   window.pdfMake.setUrlAccessPolicy(() => false);
   return window.pdfMake;
 }
@@ -60,10 +67,7 @@ export function loadPdfMake() {
 }
 
 export function pdfText(value) {
-  return String(value ?? "")
-    .normalize("NFC")
-    .replace(SUBSCRIPT_PATTERN, (letters) => `_${[...letters].map((letter) => SUBSCRIPTS[letter]).join("")}`)
-    .replace(GLYPH_PATTERN, (glyph) => GLYPHS[glyph]);
+  return String(value ?? "").normalize("NFC").replace(/[✅❌⭐]/gu, (glyph) => GLYPHS[glyph]);
 }
 
 const plainText = (text) => (Array.isArray(text) ? text.map((run) => run.text ?? run).join("") : String(text ?? ""));
@@ -132,7 +136,7 @@ export function pdfDocument({ title, header, orientation = "portrait", content, 
     pageOrientation: orientation,
     pageMargins: MARGINS,
     info: { title: pdfText(title) },
-    defaultStyle: { font: "Roboto", fontSize: 9 },
+    defaultStyle: { font: FONT, fontSize: 9 },
     styles: {
       h2: { fontSize: 15, bold: true, margin: [0, 4, 0, 6] },
       h3: { fontSize: 12, bold: true, margin: [0, 8, 0, 4] },
@@ -150,7 +154,8 @@ export function pdfFileName(...parts) {
 }
 
 const tagOf = (node) => (node.nodeType === ELEMENT ? node.tagName.toLowerCase() : "");
-const children = (node) => [...(node.childNodes ?? [])].filter((child) => !isSkipped(child));
+const children = (node, withButtons = false) =>
+  [...(node.childNodes ?? [])].filter((child) => !isSkipped(child) && (withButtons || tagOf(child) !== "button"));
 
 function isSkipped(node) {
   if (node.nodeType === TEXT) return false;
@@ -158,9 +163,11 @@ function isSkipped(node) {
   return SKIPPED.has(tagOf(node)) || node.hasAttribute("hidden") || node.hasAttribute("data-pdf-skip") || node.classList.contains("hidden") || displayOf(node) === "none";
 }
 
-function displayOf(node) {
-  return (typeof getComputedStyle === "function" ? getComputedStyle(node).display : node.style?.display) ?? "";
+function styleOf(node, name) {
+  return (typeof getComputedStyle === "function" ? getComputedStyle(node) : node.style)?.[name] ?? "";
 }
+
+const displayOf = (node) => styleOf(node, "display");
 
 function fieldText(node) {
   const tag = tagOf(node);
@@ -168,24 +175,40 @@ function fieldText(node) {
   if (tag === "textarea") return node.value;
   const type = (node.getAttribute("type") ?? "text").toLowerCase();
   if (SILENT_INPUTS.has(type)) return "";
-  if (type === "checkbox" || type === "radio") return node.checked ? "√" : "";
+  if (type === "checkbox" || type === "radio") return node.checked ? "✓" : "";
+  if (type === "date" || type === "datetime-local") {
+    const [day, time] = node.value.split("T");
+    return [day.split("-").reverse().join("/"), time?.slice(0, 5)].filter(Boolean).join(" ");
+  }
   return type === "number" ? node.value.replace(".", ",") : node.value;
 }
 
 const isInline = (node) => node.nodeType === TEXT || FIELDS.has(tagOf(node)) || (INLINE.has(tagOf(node)) && children(node).every(isInline));
 
-function textRuns(node, style = {}, pre = false) {
-  if (node.nodeType === TEXT) {
-    const text = pre ? node.textContent : node.textContent.replace(/\s+/g, " ");
-    return [{ text: pdfText(text), ...style }];
-  }
+function spacedRun(text, whiteSpace, style) {
+  const clean = pdfText(text).replace(/\r\n?/g, "\n");
+  if (whiteSpace === "pre-line") return { text: clean.replace(/[ \t\f]+/g, " "), ...style };
+  if (!/^(pre|pre-wrap|break-spaces)$/.test(whiteSpace)) return { text: clean.replace(/[ \t\n\f]+/g, " "), ...style };
+  const kept = clean.replaceAll("\t", "    ");
+  return { text: kept, ...style, ...(/(^|\n) | {2}/.test(kept) && { preserveLeadingSpaces: true }) };
+}
+
+function textRuns(node, { style = {}, whiteSpace = "", heading = false } = {}) {
+  if (node.nodeType === TEXT) return [spacedRun(node.textContent, whiteSpace, style)];
   const tag = tagOf(node);
   if (tag === "br") return [{ text: "\n" }];
-  if (FIELDS.has(tag)) return [{ text: ` ${pdfText(fieldText(node))} `, ...style }];
+  if (FIELDS.has(tag)) return [{ text: " " }, spacedRun(fieldText(node), tag === "textarea" ? "pre-wrap" : "", style), { text: " " }];
   if (tag === "svg") return [];
-  const own = tag === "sub" || tag === "sup" ? { [tag]: true } : style;
-  const keep = pre || node.classList.contains("teacher-comment-body");
-  const runs = children(node).flatMap((child) => textRuns(child, own, keep));
+  const context = {
+    style: tag === "sub" || tag === "sup" ? { [tag]: true } : style,
+    whiteSpace: styleOf(node, "whiteSpace") || whiteSpace,
+    heading: heading || tag === "th",
+  };
+  const inside = children(node, context.heading).filter((child) => tag !== "button" || child.nodeType === TEXT || child.getAttribute("aria-hidden") !== "true");
+  const runs = inside.flatMap((child, i) => {
+    const separator = tag === "tr" && i > 0 && ["td", "th"].includes(tagOf(child)) ? [{ text: " | " }] : [];
+    return [...separator, ...textRuns(child, context)];
+  });
   const inline = tag === "td" || tag === "th" || (INLINE.has(tag) && !/^(block|flex|grid|list-item)$/.test(displayOf(node)));
   return inline ? runs : [{ text: BREAK }, ...runs, { text: BREAK }];
 }
@@ -194,16 +217,22 @@ function joinRuns(runs) {
   const merged = [];
   for (const run of runs) {
     const last = merged.at(-1);
-    if (last && last.sub === run.sub && last.sup === run.sup) last.text += run.text;
+    if (last && ["sub", "sup", "preserveLeadingSpaces"].every((key) => last[key] === run[key])) last.text += run.text;
     else merged.push({ ...run });
   }
-  for (const run of merged) run.text = run.text.replace(/ {2,}/g, " ").replace(/[ \u0000]*\u0000[ \u0000]*/g, "\n").replace(/ *\n */g, "\n");
+  for (const run of merged.filter((item) => !item.preserveLeadingSpaces)) {
+    run.text = run.text.replace(/ {2,}/g, " ").replace(/[ \u0000]*\u0000[ \u0000]*/g, "\n").replace(/ *\n */g, "\n");
+  }
+  const blank = (run) => run && !run.preserveLeadingSpaces && !run.text.trim();
+  while (blank(merged[0])) merged.shift();
+  while (blank(merged.at(-1))) merged.pop();
   if (merged.length) {
-    merged[0].text = merged[0].text.trimStart();
-    merged.at(-1).text = merged.at(-1).text.trimEnd();
+    const [first, last] = [merged[0], merged.at(-1)];
+    if (!first.preserveLeadingSpaces) first.text = first.text.trimStart();
+    last.text = last.text.trimEnd();
   }
   const filled = merged.filter((run) => run.text);
-  return filled.some((run) => run.sub || run.sup) ? filled : (filled[0]?.text ?? "");
+  return filled.some((run) => run.sub || run.sup || run.preserveLeadingSpaces) ? filled : (filled[0]?.text ?? "");
 }
 
 const textOf = (...nodes) => joinRuns(nodes.flatMap((node) => textRuns(node)));
@@ -251,6 +280,19 @@ function tableNode(table) {
   };
 }
 
+export function svgLabel(text, fontSize) {
+  let afterMark = false;
+  let marked = false;
+  const chars = [...pdfText(text)].map((char) => {
+    const mark = SPACING_MARKS[char];
+    const shift = mark ? -0.546 : afterMark ? 0.046 : 0;
+    afterMark = Boolean(mark);
+    marked ||= afterMark;
+    return { char: mark ?? char, dx: (shift * fontSize).toFixed(2) };
+  });
+  return { text: chars.map(({ char }) => char).join(""), dx: marked ? chars.map(({ dx }) => dx).join(" ") : null };
+}
+
 export function inlineSvg(svg) {
   const clone = svg.cloneNode(true);
   const targets = [clone, ...clone.querySelectorAll("*")];
@@ -265,8 +307,12 @@ export function inlineSvg(svg) {
         const value = computed.getPropertyValue(name);
         if (value) target.setAttribute(name, value.replace(/currentcolor/gi, computed.color));
       }
-      if (target.tagName.toLowerCase() === "text") target.setAttribute("font-family", "Roboto");
-      for (const child of target.childNodes) if (child.nodeType === TEXT) child.textContent = pdfText(child.textContent);
+      if (target.tagName.toLowerCase() === "text") {
+        const { text, dx } = svgLabel(target.textContent, parseFloat(computed.fontSize));
+        target.setAttribute("font-family", FONT);
+        target.textContent = text;
+        if (dx) target.setAttribute("dx", dx);
+      }
       target.removeAttribute("class");
       target.removeAttribute("style");
     });
@@ -294,10 +340,11 @@ function blockNodes(node) {
 }
 
 export function domToPdf(root) {
+  if (root.isConnected === false) throw new Error("domToPdf necesita un elemento visible en la página");
   if (isSkipped(root)) return [];
   if (["svg", "table"].includes(tagOf(root))) return blockNodes(root);
   const nodes = [];
-  const pre = root.classList.contains("teacher-comment-body");
+  const whiteSpace = styleOf(root, "whiteSpace");
   const eachOnItsLine = root.classList.contains("warnings");
   const isLabel = LABELS.some((name) => root.classList.contains(name));
   let line = [];
@@ -312,7 +359,7 @@ export function domToPdf(root) {
       nodes.push(...blockNodes(child));
       continue;
     }
-    line.push(...textRuns(child, {}, pre));
+    line.push(...textRuns(child, { whiteSpace }));
     if (eachOnItsLine) flush();
   }
   flush();
@@ -323,6 +370,13 @@ export function downloadPdf(button, build, fileName) {
   return whileDisabled(button, async () => {
     const definition = build();
     const pdfMake = await loadPdfMake();
-    downloadBlob(await pdfMake.createPdf(definition).getBlob(), fileName);
+    let blob;
+    try {
+      blob = await pdfMake.createPdf(definition).getBlob();
+    } catch (error) {
+      console.error(error);
+      throw new Error("No se pudo generar el PDF.");
+    }
+    downloadBlob(blob, fileName);
   });
 }

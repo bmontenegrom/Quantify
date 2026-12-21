@@ -201,8 +201,8 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 9. **`feat(resultados): expresión del resultado por curso`**.
    - `courses.u_sig_figs` (`1`, `2`, `auto`) y `courses.notation`; editable en el curso.
-   - JS: `measureText` usa la regla (extiende `exactNumber`); Rust: `format_measure` para el PDF.
-     Fixture `tests/fixtures/formato.json` probado por `node --test` y `cargo test`.
+   - JS: `measureText` usa la regla (extiende `exactNumber`), también en el PDF.
+     Fixture `tests/fixtures/formato.json` probado por `node --test`.
    - Aplica a resultados, agregados, regresión y tabla de magnitudes (mean/u/U).
    **Hecho:** `courses.u_sig_figs` (`auto` | `1` | `2`) y `courses.notation` (`auto` | `decimal` |
    `cientifica`), ambos `auto` por defecto; se editan en "Datos del curso", archivar no los pisa y
