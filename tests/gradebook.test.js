@@ -339,3 +339,23 @@ test("gradebookPdfContent: sin alumnos ni categorías arma solo los encabezados"
   assert.equal(content[1].table.body.length, 1);
   assert.deepEqual(pdfHead(gradebookPdfContent({ ...pdfBook([], []), outcomes: [] })), ["Alumno", "Grupos", "Total", "Nota", "Faltas"]);
 });
+
+test("renderGradeCourseOptions mantiene el curso elegido al recargar las opciones", async () => {
+  const { state } = await import("../static/state.js");
+  const { gradebookCourseFilter: select } = await import("../static/dom.js");
+  Object.defineProperty(select, "innerHTML", {
+    configurable: true,
+    set(html) {
+      this.value = /value="([^"]*)"/.exec(html)?.[1] ?? "";
+    },
+  });
+  const { renderGradeCourseOptions } = await import("../static/gradebook.js");
+  state.academic = { courses: [{ id: "a", name: "A", term: "1" }, { id: "b", name: "B", term: "1" }] };
+  state.highlightedCourseId = "b";
+  renderGradeCourseOptions();
+  assert.equal(select.value, "b");
+  state.highlightedCourseId = "borrado";
+  renderGradeCourseOptions();
+  assert.equal(select.value, "a");
+  state.highlightedCourseId = null;
+});

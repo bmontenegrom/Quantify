@@ -20,9 +20,11 @@ export async function loadGrades() {
 }
 
 export function renderGradeCourseOptions() {
+  const selected = state.highlightedCourseId || gradebookCourseFilter.value;
   gradebookCourseFilter.innerHTML = state.academic.courses
     .map((course) => `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})${course.active === false ? " (archivado)" : ""}</option>`)
     .join("");
+  if (state.academic.courses.some((course) => course.id === selected)) gradebookCourseFilter.value = selected;
 }
 
 export function gradeItems(book) {
