@@ -136,6 +136,22 @@ try {
     const final = definition.results.find((r) => r.is_final);
     await apiPost(sPage, `/api/submissions/${id}/student-results`, { results: [{ symbol: final.symbol, value: 0.00123, u_expanded: 0.00004 }] });
 
+    step("estudiante: el PDF pedido mientras sube un adjunto lo incluye, aunque la entrega se reemplace");
+    await openSubmission(sPage, id);
+    await sPage.route("**/api/submissions/*/files", async (route) => {
+      if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.continue();
+    });
+    await sPage.setInputFiles(".submission-file-form input[name=file]", { name: "segundo-adjunto.txt", mimeType: "text/plain", buffer: Buffer.from("más datos") });
+    await sPage.click('.submission-file-form button[type="submit"]');
+    const uploading = downloadPdf(sPage);
+    await sPage.evaluate(async () => {
+      const { state } = await import("/state.js");
+      state.activeSubmission = { ...state.activeSubmission };
+    });
+    (await uploading).shows("planilla-medidas.txt", "segundo-adjunto.txt");
+    await sPage.unroute("**/api/submissions/*/files");
+
     step("docente: el PDF trae resultados, gráfico y corrección guardada, sin borradores ni controles de edición");
     const { page } = await login(TEACHER, "docente");
     await slowAttachments(page);

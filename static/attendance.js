@@ -167,6 +167,22 @@ export function focusAfterCorrection(grid, practiceId, userId) {
 const findSummary = (courseId, userId) =>
   state.gradebooks.find((book) => book.course.id === courseId)?.students.find((item) => item.student.id === userId);
 
+const savingAttendance = new Set();
+
+export function attendanceSavesSettled() {
+  return Promise.allSettled([...savingAttendance]);
+}
+
+export async function saveAttendanceCell(button) {
+  const saving = toggleCell(button);
+  savingAttendance.add(saving);
+  try {
+    await saving;
+  } finally {
+    savingAttendance.delete(saving);
+  }
+}
+
 async function toggleCell(button) {
   const { userId, practiceId } = button.dataset;
   const courseId = selectedBook()?.course.id;
@@ -210,6 +226,6 @@ if (typeof document !== "undefined" && el("attendance-view")) {
   );
   el("attendance-grid").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-practice-id]");
-    if (button) toggleCell(button);
+    if (button) saveAttendanceCell(button);
   });
 }

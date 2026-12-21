@@ -390,3 +390,21 @@ test("studentSheetContent pone el nombre del alumno debajo del título del curso
   const content = studentSheetContent(node("section", node("h3", "Física (2026)"), node("p", "7,5 / 10")), { display_name: "Ana ✅" });
   assert.deepEqual(content.map((item) => item.text), ["Física (2026)", "Alumno: Ana ✓", "7,5 / 10"]);
 });
+
+test("attendanceSavesSettled espera las correcciones de asistencia en curso", async (t) => {
+  const { state } = await import("../static/state.js");
+  const { saveAttendanceCell, attendanceSavesSettled } = await import("../static/attendance.js");
+  globalThis.CSS ??= { escape: (value) => value };
+  state.gradebooks = [{ course: { id: "c" }, students: [{ student: { id: "s" }, attendance: [{ practice_id: "p", present: null }] }] }];
+  let reject;
+  t.mock.method(globalThis, "fetch", () => new Promise((_, r) => (reject = r)));
+  const saving = saveAttendanceCell({ disabled: false, dataset: { userId: "s", practiceId: "p" } });
+  let settled = false;
+  const waiting = attendanceSavesSettled().then(() => (settled = true));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(settled, false);
+  reject(new Error("caído"));
+  await waiting;
+  assert.equal(settled, true);
+  await saving;
+});

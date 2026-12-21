@@ -8,6 +8,7 @@ import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { groupMembersHtml, openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
 import { gradeSavesSettled } from "./gradebook.js";
+import { attendanceSavesSettled } from "./attendance.js";
 import { downloadGradebookPdf } from "./pdf-gradebook.js";
 
 document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
@@ -276,7 +277,7 @@ export function renderCoursesPage() {
   courseWorkspace.querySelectorAll("[data-export-url]").forEach((button) => {
     button.addEventListener("click", () =>
       whileDisabled(button, async () => {
-        await gradeSavesSettled();
+        await Promise.all([gradeSavesSettled(), attendanceSavesSettled()]);
         await downloadFile(button.dataset.exportUrl);
       }).catch(showError),
     );

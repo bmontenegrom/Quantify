@@ -1,7 +1,8 @@
 import { state } from "./state.js";
 import { format, whileDisabled } from "./lib.js";
 import { showToast } from "./toast.js";
-import { gradePct, gradeSavesSettled, loadGrades, missingText, outcomeText, scaleText } from "./gradebook.js";
+import { attendanceSavesSettled } from "./attendance.js";
+import { gradePct, gradeSavesSettled, loadGrades, missingText, outcomeText, renderGradebookAdmin, scaleText } from "./gradebook.js";
 import { downloadPdf, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
 const cell = (value, extra = {}) => ({ text: pdfText(value), ...extra });
@@ -40,8 +41,9 @@ export function gradebookPdfContent(book, groups = []) {
 
 export function downloadGradebookPdf(button, courseId) {
   return whileDisabled(button, async () => {
-    await gradeSavesSettled();
+    await Promise.all([gradeSavesSettled(), attendanceSavesSettled()]);
     await loadGrades();
+    if (document.querySelector("#gradebook-view")?.classList.contains("active")) renderGradebookAdmin();
     const book = state.gradebooks.find((item) => item.course.id === courseId);
     if (!book) return showToast("No se encontró la libreta del curso.", "error");
     const { course } = book;

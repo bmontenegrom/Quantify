@@ -309,14 +309,14 @@ function addPdfButton() {
   button.dataset.pdfSkip = "";
   button.textContent = "Descargar PDF";
   button.addEventListener("click", async () => {
-    const submission = state.activeSubmission;
+    const id = state.activeSubmissionId;
     button.disabled = true;
     await attachmentsLoaded;
-    if (!button.isConnected || state.activeSubmission !== submission) {
-      button.disabled = false;
-      return;
-    }
-    downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission)).catch(showError);
+    button.disabled = false;
+    if (state.activeSubmissionId !== id) return;
+    const submission = state.activeSubmission;
+    const current = submissionWorkspace.querySelector("#submission-pdf") ?? button;
+    downloadPdf(current, () => submissionPdf(submission), submissionPdfName(submission)).catch(showError);
   });
   submissionWorkspace.querySelector(".workspace-head").append(button);
 }
@@ -577,10 +577,14 @@ function setFilesBusy(box, busy) {
   }
 }
 
+function trackAttachments(task) {
+  const running = task();
+  attachmentsLoaded = running.catch(() => {});
+  return running;
+}
+
 function refreshSubmissionFiles(id, options) {
-  const refreshing = reloadSubmissionFiles(id, options);
-  attachmentsLoaded = refreshing.catch(() => {});
-  return refreshing;
+  return trackAttachments(() => reloadSubmissionFiles(id, options));
 }
 
 async function reloadSubmissionFiles(id, { recheck = false } = {}) {
@@ -646,15 +650,17 @@ async function loadSubmissionFiles(box, submission) {
       const name = files.find((f) => f.id === btn.dataset.fileDelete)?.original_name ?? "este adjunto";
       if (!window.confirm(`¿Borrar ${name}? Esta acción no se puede deshacer.`)) return;
       btn.disabled = true;
-      try {
-        await deleteJson(`${url}/${encodeURIComponent(btn.dataset.fileDelete)}`);
-        lastSubmissionFiles.set(id, (lastSubmissionFiles.get(id) ?? files).filter((f) => f.id !== btn.dataset.fileDelete));
-        showToast("Adjunto borrado", "success");
-      } catch (error) {
-        failed = true;
-        showError(error);
-      }
-      await refresh();
+      await trackAttachments(async () => {
+        try {
+          await deleteJson(`${url}/${encodeURIComponent(btn.dataset.fileDelete)}`);
+          lastSubmissionFiles.set(id, (lastSubmissionFiles.get(id) ?? files).filter((f) => f.id !== btn.dataset.fileDelete));
+          showToast("Adjunto borrado", "success");
+        } catch (error) {
+          failed = true;
+          showError(error);
+        }
+        await refresh();
+      });
     });
   });
   box.querySelector(".submission-file-form")?.addEventListener("submit", async (event) => {
@@ -667,17 +673,19 @@ async function loadSubmissionFiles(box, submission) {
     }
     uploadingAttachments.add(id);
     form.querySelector('button[type="submit"]').disabled = true;
-    try {
-      const file = await postForm(url, new FormData(form));
-      lastSubmissionFiles.set(id, [...(lastSubmissionFiles.get(id) ?? files), file]);
-      showToast(`Adjunto subido: ${file.original_name}`, "success");
-    } catch (error) {
-      failed = true;
-      showError(error);
-    } finally {
-      uploadingAttachments.delete(id);
-    }
-    await refresh();
+    await trackAttachments(async () => {
+      try {
+        const file = await postForm(url, new FormData(form));
+        lastSubmissionFiles.set(id, [...(lastSubmissionFiles.get(id) ?? files), file]);
+        showToast(`Adjunto subido: ${file.original_name}`, "success");
+      } catch (error) {
+        failed = true;
+        showError(error);
+      } finally {
+        uploadingAttachments.delete(id);
+      }
+      await refresh();
+    });
   });
 }
 

@@ -5,7 +5,7 @@ import {
 import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
 import { escapeHtml, format, canReview, studentTotals, courseExportUrl, whileDisabled } from "./lib.js";
 import { showError, showToast } from "./toast.js";
-import { studentAttendanceHtml, correctionMark, reapplyCorrections } from "./attendance.js";
+import { studentAttendanceHtml, correctionMark, reapplyCorrections, attendanceSavesSettled } from "./attendance.js";
 import { downloadGradebookPdf } from "./pdf-gradebook.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
@@ -547,7 +547,7 @@ async function schemaAction(action, message, submitted = null) {
 const gradebookExport = document.querySelector("#gradebook-export");
 gradebookExport.addEventListener("click", () =>
   whileDisabled(gradebookExport, async () => {
-    await gradeSavesSettled();
+    await Promise.all([gradeSavesSettled(), attendanceSavesSettled()]);
     await downloadFile(courseExportUrl(state.highlightedCourseId, "libreta"));
   }).catch(showError),
 );
