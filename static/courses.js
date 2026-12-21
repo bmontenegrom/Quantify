@@ -7,6 +7,7 @@ import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { groupMembersHtml, openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
+import { gradeSavesSettled } from "./gradebook.js";
 
 document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -271,7 +272,12 @@ export function renderCoursesPage() {
   courseCatalog.closest(".panel")?.classList.add("hidden");
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
   courseWorkspace.querySelectorAll("[data-export-url]").forEach((button) => {
-    button.addEventListener("click", () => whileDisabled(button, () => downloadFile(button.dataset.exportUrl)).catch(showError));
+    button.addEventListener("click", () =>
+      whileDisabled(button, async () => {
+        await gradeSavesSettled();
+        await downloadFile(button.dataset.exportUrl);
+      }).catch(showError),
+    );
   });
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));
