@@ -459,7 +459,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     `sep=;`), coma decimal con hasta 2 decimales (`csv_number`), fechas `DD/MM/AAAA HH:MM` en UTC−3
     (`uy_datetime`) y `'` delante del texto que empieza con `=`, `+`, `-`, `@`, tab, CR, LF o sus
     variantes de ancho completo (`csv_text`; los números nunca). `GET
-    /academic/courses/{id}/export/libreta.csv` (una fila por alumno: cédula, nombre, email, grupos
+    /academic/courses/{id}/export/libreta.csv` (una fila por alumno: cédula («—» si falta), nombre, email, grupos
     sin General, por nombre, puntos por ítem, puntos y % por categoría, total, nota, estado aunque no esté
     publicado, asistencia «Asistió»/«Faltó»/«Pendiente» por práctica y «Faltas») sale de la misma
     libreta que `/grades` arma para el personal (`course_gradebook`). `GET

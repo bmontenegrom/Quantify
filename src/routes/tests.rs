@@ -11214,6 +11214,7 @@ async fn a_course_without_scheme_still_lists_its_students() {
         ]
     );
     assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1][0], "—");
     assert_eq!(rows[1][2], STUDENT.0);
     assert_eq!(rows[1][3], "Grupo 1");
     assert_eq!(rows[1][4..], ["0", "", "", "", "Pendiente", "0"]);

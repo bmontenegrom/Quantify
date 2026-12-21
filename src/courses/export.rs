@@ -134,7 +134,7 @@ pub async fn gradebook_csv(pool: &SqlitePool, course: super::Course) -> anyhow::
             let student = &summary.student;
             let document = documents.get(&student.id).cloned().flatten();
             let mut row = vec![
-                csv_text(&document.unwrap_or_default()),
+                csv_text(&document.unwrap_or_else(|| "—".into())),
                 csv_text(&student.display_name),
                 csv_text(student.email.as_deref().unwrap_or_default()),
                 csv_text(
