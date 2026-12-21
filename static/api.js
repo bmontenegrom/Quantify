@@ -1,4 +1,4 @@
-import { downloadBlob } from "./lib.js";
+import { downloadBlob, dispositionFilename } from "./lib.js";
 
 let csrfToken = null;
 
@@ -83,7 +83,7 @@ export async function errorText(response) {
 export async function downloadFile(url, filename) {
   const response = await send(url);
   if (!response.ok) throw new Error(await errorText(response));
-  downloadBlob(await response.blob(), filename);
+  downloadBlob(await response.blob(), filename || dispositionFilename(response.headers.get("content-disposition"), url));
 }
 
 export function wireFileDownloads(root, onError) {

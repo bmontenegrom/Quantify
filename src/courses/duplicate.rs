@@ -210,14 +210,9 @@ pub async fn duplicate_course(
         }
     }
 
-    let course = sqlx::query_as::<_, Course>(
-        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published FROM courses WHERE id = ?1",
-    )
-    .bind(&id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let course = super::course_by_id(&mut *tx, &id).await?;
     tx.commit().await?;
-    Ok(Some(course))
+    Ok(course)
 }
 
 async fn ids(

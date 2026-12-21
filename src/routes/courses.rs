@@ -1181,3 +1181,53 @@ pub(super) async fn set_attendance(
         .map_err(AppError::from_domain_or_db)?,
     ))
 }
+
+async fn export_course(
+    state: &SharedState,
+    headers: &HeaderMap,
+    course_id: &str,
+) -> Result<(db::Course, bool), AppError> {
+    let user = require_course_staff(state, headers, course_id).await?;
+    let course = db::course_by_id(&state.pool, course_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("el curso no existe"))?;
+    Ok((course, user.role == crate::users::Role::Admin))
+}
+
+fn csv_download(name: String, bytes: Vec<u8>) -> axum::response::Response {
+    use axum::{http::header, response::IntoResponse};
+    (
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                crate::files::content_disposition(&name),
+            ),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+pub(super) async fn export_gradebook(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    let (course, include_documents) = export_course(&state, &headers, &course_id).await?;
+    let name = db::export_file_name("libreta", &course.name, &course.term);
+    let bytes = db::gradebook_csv(&state.pool, course, include_documents).await?;
+    Ok(csv_download(name, bytes))
+}
+
+pub(super) async fn export_submissions(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    let (course, include_documents) = export_course(&state, &headers, &course_id).await?;
+    let name = db::export_file_name("entregas", &course.name, &course.term);
+    let bytes = db::submissions_csv(&state.pool, &course.id, include_documents).await?;
+    Ok(csv_download(name, bytes))
+}

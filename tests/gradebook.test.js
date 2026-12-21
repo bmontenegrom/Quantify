@@ -17,7 +17,7 @@ globalThis.requestAnimationFrame = () => {};
 globalThis.window = globalThis;
 globalThis.addEventListener = () => {};
 globalThis.document = { body: { ...element(), contains: () => true }, querySelector: element, querySelectorAll: () => [], addEventListener() {}, createElement: element };
-const { renderStudentGradeTable, saveGradeInput } = await import("../static/gradebook.js");
+const { renderStudentGradeTable, saveGradeInput, gradeSavesSettled } = await import("../static/gradebook.js");
 
 test("renderStudentGradeTable marca «del informe» solo en las notas que vienen del informe", () => {
   const score = { category_id: "c", name: "Informe P1", raw_points: 7, max_points: 10, normalized_points: 7, weight_points: 10 };
@@ -273,4 +273,20 @@ test("deleteQuestion antepone el aviso de resultado publicado", async () => {
   const { deleteQuestion, PUBLISHED_NOTICE } = await import("../static/gradebook.js");
   assert.equal(deleteQuestion("la categoría", 0), "¿Borrar la categoría? No tiene notas cargadas.");
   assert.equal(deleteQuestion("la categoría", 2, true), `${PUBLISHED_NOTICE} ¿Borrar la categoría? Se pierden 2 notas cargadas.`);
+});
+
+test("gradeSavesSettled espera los guardados de notas en curso", async (t) => {
+  const input = { value: "7", defaultValue: "5", validity: { badInput: false }, dataset: { componentId: "c", studentId: "s" } };
+  let reject;
+  t.mock.method(globalThis, "fetch", () => new Promise((_, r) => (reject = r)));
+  const saving = saveGradeInput(input);
+  let settled = false;
+  const waiting = gradeSavesSettled().then(() => (settled = true));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(settled, false);
+  reject(new Error("caído"));
+  await waiting;
+  assert.equal(settled, true);
+  await saving;
+  await gradeSavesSettled();
 });

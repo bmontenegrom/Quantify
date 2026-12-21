@@ -2,9 +2,9 @@ import { state } from "./state.js";
 import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
-import { fetchJson, postJson, putJson, deleteJson } from "./api.js";
-import { escapeHtml, format, canReview, studentTotals } from "./lib.js";
-import { showToast } from "./toast.js";
+import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
+import { escapeHtml, format, canReview, studentTotals, courseExportUrl, whileDisabled } from "./lib.js";
+import { showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections } from "./attendance.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
@@ -533,7 +533,16 @@ async function schemaAction(action, message, submitted = null) {
   });
 }
 
+const gradebookExport = document.querySelector("#gradebook-export");
+gradebookExport.addEventListener("click", () =>
+  whileDisabled(gradebookExport, async () => {
+    await gradeSavesSettled();
+    await downloadFile(courseExportUrl(state.highlightedCourseId, "libreta"));
+  }).catch(showError),
+);
+
 export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
+  gradebookExport.classList.toggle("hidden", state.gradebooks.length === 0);
   if (state.gradebooks.length === 0) {
     gradeSchema.classList.add("hidden");
     teacherGradebook.innerHTML = `<section class="detail-empty">No hay cursos cargados.</section>`;
@@ -731,7 +740,23 @@ function refreshGradeTotals(courseId, studentId, saved, submitted) {
   });
 }
 
+const savingGrades = new Set();
+
+export function gradeSavesSettled() {
+  return Promise.allSettled([...savingGrades]);
+}
+
 export async function saveGradeInput(input) {
+  const saving = saveGrade(input);
+  savingGrades.add(saving);
+  try {
+    await saving;
+  } finally {
+    savingGrades.delete(saving);
+  }
+}
+
+async function saveGrade(input) {
   if (input.validity.badInput) {
     input.value = input.defaultValue;
     input.setCustomValidity("La nota no es un número válido: no se guardó.");

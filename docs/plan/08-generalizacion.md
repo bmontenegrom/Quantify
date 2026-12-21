@@ -455,6 +455,27 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     plazo. Los docentes no tienen límite. Fecha de apertura: fuera. Cubre
     `smoke-fechas-entrega.mjs`.
 22. **`feat(exportar): notas y entregas a CSV`**.
+    **Hecho (backend):** `src/courses/export.rs` arma los CSV con `;`, CRLF, UTF-8 con BOM (sin
+    `sep=;`), coma decimal con las mismas cifras que la app (hasta 5 significativas, `csv_number`; los % truncados a 2 decimales como `gradePct`, `csv_pct`), fechas `DD/MM/AAAA HH:MM` en UTC−3
+    (`uy_datetime`) y `'` delante del texto que empieza con `=`, `+`, `-`, `@`, tab, CR, LF o sus
+    variantes de ancho completo (`csv_text`; los números nunca). `GET
+    /academic/courses/{id}/export/libreta.csv` (una fila por alumno: cédula, nombre, email, grupos
+    sin General, por nombre, puntos por ítem, puntos y % por categoría (las categorías sin ítems no salen, como en la grilla), total, nota, estado aunque no esté
+    publicado, asistencia «Asistió»/«Faltó»/«Pendiente» por práctica y «Faltas») sale de la misma
+    libreta que `/grades` arma para el personal (`course_gradebook`). `GET
+    /academic/courses/{id}/export/entregas.csv` (una fila por entrega con integrantes aceptados,
+    cédulas en el mismo orden, quién la envió, estado, fecha, puntos solo si está aprobada, máximo del
+    ítem de informe y modo; si quien la envió fue sacado del informe y no queda nadie aceptado,
+    Integrantes y Cédulas van con «—»), ordenada por práctica, grupo (por nombre, como en la vista de grupos), subgrupo y fecha.
+    Solo personal del curso (`require_course_staff`); el curso se lee al chequear el permiso y una vez más para armar el archivo (si desaparece en el medio, 404); archivo
+    `libreta-<curso>-<periodo>.csv` / `entregas-<curso>-<periodo>.csv` con `content_disposition`.
+    Las cédulas solo le llegan al admin («—» si el alumno no tiene); para el resto del personal la
+    columna Cédula/Cédulas queda, pero con las celdas vacías.
+    **Hecho (front):** sección «Exportar» en la ficha del curso (personal) con «Descargar libreta
+    (CSV)» y «Descargar entregas (CSV)», y «Descargar libreta (CSV)» junto al selector de «Cargar
+    notas». Bajan con `downloadFile` (fetch + Blob; un error va al toast) y el nombre sale del
+    `Content-Disposition` (`dispositionFilename`). El botón de «Cargar notas» espera a que terminen
+    de guardarse las notas recién tipeadas (`gradeSavesSettled`) antes de bajar. Cubre `smoke-exportar.mjs`.
 23. **`feat(exportar): PDF de entrega y de notas`**: Typst embebido; informe de entrega
     (datos, resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG) y
     libreta del curso. Primero un spike del tamaño del binario y las fuentes.

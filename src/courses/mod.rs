@@ -8,6 +8,7 @@ use crate::users::{AuthUser, Role};
 
 mod attendance;
 mod duplicate;
+mod export;
 mod group;
 mod import;
 mod institute;
@@ -17,6 +18,7 @@ mod subgroup;
 
 pub use attendance::*;
 pub use duplicate::*;
+pub use export::*;
 pub use group::*;
 pub use import::*;
 pub use institute::*;
@@ -170,11 +172,20 @@ pub async fn create_course(pool: &SqlitePool, input: CreateCourse) -> anyhow::Re
     .execute(pool)
     .await?;
 
+    course_by_id(pool, &id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("el curso no existe"))
+}
+
+pub async fn course_by_id<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
+    id: &str,
+) -> anyhow::Result<Option<Course>> {
     Ok(sqlx::query_as::<_, Course>(
         "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published FROM courses WHERE id = ?1",
     )
     .bind(id)
-    .fetch_one(pool)
+    .fetch_optional(executor)
     .await?)
 }
 
@@ -212,14 +223,7 @@ pub async fn update_course(
         return Ok(None);
     }
 
-    Ok(Some(
-        sqlx::query_as::<_, Course>(
-            "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published FROM courses WHERE id = ?1",
-        )
-        .bind(course_id)
-        .fetch_one(pool)
-        .await?,
-    ))
+    course_by_id(pool, course_id).await
 }
 
 pub async fn add_course_member(

@@ -165,10 +165,13 @@
           <p>Arma el esquema de calificación del curso y carga las notas de cada estudiante.</p>
         </div>
 
-        <label class="grade-course-filter">
-          Curso
-          <select id="gradebook-course-filter"></select>
-        </label>
+        <div class="grade-course-bar">
+          <label class="grade-course-filter">
+            Curso
+            <select id="gradebook-course-filter"></select>
+          </label>
+          <button type="button" id="gradebook-export" class="hidden">Descargar libreta (CSV)</button>
+        </div>
         <p id="grade-status" class="submission-meta" role="status"></p>
 
         <section id="grade-schema" class="panel manager-only hidden"></section>

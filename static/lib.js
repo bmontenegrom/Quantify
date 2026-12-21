@@ -1064,6 +1064,29 @@ export function downloadJson(data, filename) {
   downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), filename);
 }
 
+export function courseExportUrl(courseId, kind) {
+  return `/api/academic/courses/${encodeURIComponent(courseId)}/export/${kind}.csv`;
+}
+
+export async function whileDisabled(button, task) {
+  button.disabled = true;
+  try {
+    return await task();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+export function dispositionFilename(header, url = "") {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header ?? "")?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded.trim());
+    } catch {}
+  }
+  return /filename="([^"]*)"/i.exec(header ?? "")?.[1] || url.split("?")[0].split("/").pop() || "descarga";
+}
+
 export function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -1072,7 +1095,7 @@ export function downloadBlob(blob, filename) {
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export async function readJsonFile(file) {
