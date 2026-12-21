@@ -103,9 +103,10 @@ test("domToPdf imprime el valor de los campos de un formulario, no sus botones",
     field("textarea", {}, { value: "uno\ndos" }),
     el("p", {}, field("input", { type: "checkbox" }, { value: "on", checked: true }), "Ausente"),
     el("p", {}, field("input", { type: "checkbox" }, { value: "on", checked: false }), "Final"),
+    el("p", {}, field("input", { type: "radio" }, { value: "a", checked: true }), "Uno", field("input", { type: "radio" }, { value: "b", checked: false }), "Dos"),
     ...["hidden", "submit", "file", "password"].map((type) => field("input", { type }, { value: "secreto" })),
     el("button", {}, "Guardar"));
-  assert.deepEqual(texts(el("div", {}, form)), ["Valor 1,23 kg", "U 0,05", "Estado Aprobada", "uno\ndos", "✓ Ausente", "Final"]);
+  assert.deepEqual(texts(el("div", {}, form)), ["Valor 1,23 kg", "U 0,05", "Estado Aprobada", "uno\ndos", "☑ Ausente", "☐ Final", "☑ Uno ☐ Dos"]);
   const [{ table }] = domToPdf(el("table", {}, el("tr", {}, el("td", {}, field("input", {}, { value: "1,23" })))));
   assert.equal(table.body[0][0].text, "1,23");
 });
@@ -139,12 +140,19 @@ test("svgLabel dibuja sueltos los signos combinados que el SVG de pdfmake saltea
 
 test("domToPdf conserva el texto de los botones de ordenar en los títulos, sin la flecha", () => {
   const sort = el("button", { class: "table-sort" }, "Nombre", el("span", { "aria-hidden": "true" }, "▲"));
-  const [{ table }] = domToPdf(el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, sort))), el("tbody", {}, el("tr", {}, el("td", {}, "Ana", el("button", {}, "Borrar"))))));
+  const [{ table }] = domToPdf(el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, sort))), el("tbody", {}, el("tr", {}, el("td", {}, "Ana", el("button", { "data-pdf-skip": "" }, "Borrar"))))));
   assert.deepEqual(table.body.map((cells) => cells[0].text), ["Nombre", "Ana"]);
 });
 
+test("domToPdf conserva los botones que llevan el dato de una celda", () => {
+  const attendance = el("td", {}, "\n  ", el("button", { class: "attendance-cell attendance-present" }, "✓"), "\n");
+  const [{ table }] = domToPdf(el("table", {}, el("tr", {}, el("td", {}, "Ana"), attendance)));
+  assert.deepEqual(table.body[0].map((cell) => cell.text), ["Ana", "✓"]);
+});
+
 test("domToPdf separa las celdas de una tabla anidada", () => {
-  const inner = el("table", {}, el("tbody", {}, row("td", "a", "1"), row("td", "b", "2")));
+  const spacedRow = (...cells) => el("tr", {}, "\n  ", ...cells.flatMap((cell) => [el("td", {}, cell), "\n  "]));
+  const inner = el("table", {}, "\n", el("tbody", {}, "\n", spacedRow("a", "1"), "\n", spacedRow("b", "2"), "\n"), "\n");
   const [{ table }] = domToPdf(el("table", {}, el("tr", {}, el("td", {}, inner))));
   assert.equal(table.body[0][0].text, "a | 1\nb | 2");
 });
@@ -164,7 +172,11 @@ test("domToPdf respeta los espacios según white-space", () => {
   assert.equal(spaced("normal", " a  b\n   c "), "a b c");
 });
 
-test("domToPdf rechaza un elemento fuera de la página", () => {
+test("domToPdf rechaza un elemento fuera de la página o que no se ve", () => {
+  const message = "domToPdf necesita un elemento visible en la página";
+  assert.throws(() => domToPdf({ ...el("div"), checkVisibility: () => false }), { message });
+  const folded = { ...el("p", {}, "adentro"), checkVisibility: () => false };
+  assert.deepEqual(texts({ ...el("details", {}, folded), checkVisibility: () => true }), ["adentro"]);
   assert.throws(() => domToPdf({ ...el("div"), isConnected: false }), { message: "domToPdf necesita un elemento visible en la página" });
 });
 
@@ -246,14 +258,21 @@ test("downloadPdf carga pdfmake una vez, reintenta si falló, avisa los errores 
   loaded.length = 0;
   await Promise.all([loadPdfMake(), loadPdfMake()]);
   await downloadPdf(button, () => ({}), "b.pdf");
-  assert.equal(loaded.length, 5);
-  assert.equal(new Set(loaded).size, 5);
-  assert.equal(fonts.DejaVuSans.bold, "DejaVuSans-Bold.ttf");
+  assert.deepEqual(loaded.sort(), ["DejaVuSans-Bold.ttf", "DejaVuSans.ttf", "pdfmake.min.js"]);
+  assert.deepEqual(fonts.DejaVuSans, {
+    normal: "DejaVuSans.ttf",
+    bold: "DejaVuSans-Bold.ttf",
+    italics: "DejaVuSans.ttf",
+    bolditalics: "DejaVuSans-Bold.ttf",
+  });
   assert.deepEqual(saved, ["b.pdf"]);
 
   broken = true;
   await assert.rejects(downloadPdf(button, () => ({}), "c.pdf"), { message: "No se pudo generar el PDF." });
   assert.equal(logged.mock.calls[0].arguments[0].message, "interno");
+  const failedBuild = downloadPdf(button, () => { throw new Error("armado"); }, "d.pdf");
+  await assert.rejects(failedBuild, { message: "No se pudo generar el PDF." });
+  assert.equal(logged.mock.calls[1].arguments[0].message, "armado");
   assert.equal(button.disabled, false);
   assert.deepEqual(saved, ["b.pdf"]);
 });

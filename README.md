@@ -145,7 +145,7 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - **Frontend**: HTML/CSS/JS estático (`static/`) servido por el backend con `ServeDir`. La lógica
   pura y los selectores se extraen a `static/lib.js` (ES module) para poder testearlos.
 - **PDF**: [pdfmake](https://pdfmake.github.io/docs/) 0.3.16 (MIT) en `static/vendor/pdfmake/` y las
-  fuentes DejaVu Sans 2.37 (libres, con griego, flechas y símbolos matemáticos) en
+  fuentes DejaVu Sans 2.37 (Regular y Bold; libres, con griego, flechas y símbolos matemáticos) en
   `static/vendor/fonts/`, cada uno con su `LICENSE`. `static/pdf.js` los carga solo al pedir el primer
   PDF. Para actualizar pdfmake, bajar `build/pdfmake.min.js` y `LICENSE` de
   `https://cdn.jsdelivr.net/npm/pdfmake@<versión>/` y cambiar la versión acá; `vfs_fonts.js` (Roboto)

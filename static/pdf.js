@@ -5,8 +5,8 @@ const FONT = "DejaVuSans";
 const FACES = {
   normal: "DejaVuSans.ttf",
   bold: "DejaVuSans-Bold.ttf",
-  italics: "DejaVuSans-Oblique.ttf",
-  bolditalics: "DejaVuSans-BoldOblique.ttf",
+  italics: "DejaVuSans.ttf",
+  bolditalics: "DejaVuSans-Bold.ttf",
 };
 const TEXT = 3;
 const ELEMENT = 1;
@@ -49,7 +49,7 @@ async function loadFont(file) {
 
 async function loadScripts() {
   const [fonts] = await Promise.all([
-    Promise.all(Object.values(FACES).map(loadFont)),
+    Promise.all([...new Set(Object.values(FACES))].map(loadFont)),
     loadScript("pdfmake/pdfmake.min.js"),
   ]);
   window.pdfMake.addVirtualFileSystem(Object.fromEntries(fonts));
@@ -154,6 +154,7 @@ export function pdfFileName(...parts) {
 }
 
 const tagOf = (node) => (node.nodeType === ELEMENT ? node.tagName.toLowerCase() : "");
+const isCell = (node) => ["td", "th"].includes(tagOf(node));
 const children = (node, withButtons = false) =>
   [...(node.childNodes ?? [])].filter((child) => !isSkipped(child) && (withButtons || tagOf(child) !== "button"));
 
@@ -175,7 +176,7 @@ function fieldText(node) {
   if (tag === "textarea") return node.value;
   const type = (node.getAttribute("type") ?? "text").toLowerCase();
   if (SILENT_INPUTS.has(type)) return "";
-  if (type === "checkbox" || type === "radio") return node.checked ? "✓" : "";
+  if (type === "checkbox" || type === "radio") return node.checked ? "☑" : "☐";
   if (type === "date" || type === "datetime-local") {
     const [day, time] = node.value.split("T");
     return [day.split("-").reverse().join("/"), time?.slice(0, 5)].filter(Boolean).join(" ");
@@ -193,7 +194,7 @@ function spacedRun(text, whiteSpace, style) {
   return { text: kept, ...style, ...(/(^|\n) | {2}/.test(kept) && { preserveLeadingSpaces: true }) };
 }
 
-function textRuns(node, { style = {}, whiteSpace = "", heading = false } = {}) {
+function textRuns(node, { style = {}, whiteSpace = "", inCell = false } = {}) {
   if (node.nodeType === TEXT) return [spacedRun(node.textContent, whiteSpace, style)];
   const tag = tagOf(node);
   if (tag === "br") return [{ text: "\n" }];
@@ -202,14 +203,15 @@ function textRuns(node, { style = {}, whiteSpace = "", heading = false } = {}) {
   const context = {
     style: tag === "sub" || tag === "sup" ? { [tag]: true } : style,
     whiteSpace: styleOf(node, "whiteSpace") || whiteSpace,
-    heading: heading || tag === "th",
+    inCell: inCell || isCell(node),
   };
-  const inside = children(node, context.heading).filter((child) => tag !== "button" || child.nodeType === TEXT || child.getAttribute("aria-hidden") !== "true");
-  const runs = inside.flatMap((child, i) => {
-    const separator = tag === "tr" && i > 0 && ["td", "th"].includes(tagOf(child)) ? [{ text: " | " }] : [];
+  const inside = children(node, context.inCell).filter((child) => tag !== "button" || child.nodeType === TEXT || child.getAttribute("aria-hidden") !== "true");
+  const firstCell = inside.find(isCell);
+  const runs = inside.flatMap((child) => {
+    const separator = tag === "tr" && isCell(child) && child !== firstCell ? [{ text: " | " }] : [];
     return [...separator, ...textRuns(child, context)];
   });
-  const inline = tag === "td" || tag === "th" || (INLINE.has(tag) && !/^(block|flex|grid|list-item)$/.test(displayOf(node)));
+  const inline = isCell(node) || (INLINE.has(tag) && !/^(block|flex|grid|list-item)$/.test(displayOf(node)));
   return inline ? runs : [{ text: BREAK }, ...runs, { text: BREAK }];
 }
 
@@ -256,7 +258,7 @@ function tableNode(table) {
   const span = (cell, name) => Math.max(1, Number(cell.getAttribute(name)) || 1);
   rows.forEach((row, r) => {
     let c = 0;
-    for (const cell of children(row).filter((node) => ["td", "th"].includes(tagOf(node)))) {
+    for (const cell of children(row).filter(isCell)) {
       while (body[r][c]) c++;
       const colSpan = span(cell, "colspan");
       const rowSpan = Math.min(span(cell, "rowspan"), (r < headerRows ? headerRows : rows.length) - r);
@@ -336,11 +338,17 @@ function blockNodes(node) {
     const text = textOf(node);
     return text.length ? [{ text, style: tag }] : [];
   }
-  return domToPdf(node);
+  return treeNodes(node);
 }
 
 export function domToPdf(root) {
-  if (root.isConnected === false) throw new Error("domToPdf necesita un elemento visible en la página");
+  if (root.isConnected === false || root.checkVisibility?.() === false) {
+    throw new Error("domToPdf necesita un elemento visible en la página");
+  }
+  return treeNodes(root);
+}
+
+function treeNodes(root) {
   if (isSkipped(root)) return [];
   if (["svg", "table"].includes(tagOf(root))) return blockNodes(root);
   const nodes = [];
@@ -366,17 +374,19 @@ export function domToPdf(root) {
   return nodes;
 }
 
+async function generating(task) {
+  try {
+    return await task();
+  } catch (error) {
+    console.error(error);
+    throw new Error("No se pudo generar el PDF.");
+  }
+}
+
 export function downloadPdf(button, build, fileName) {
   return whileDisabled(button, async () => {
-    const definition = build();
+    const definition = await generating(build);
     const pdfMake = await loadPdfMake();
-    let blob;
-    try {
-      blob = await pdfMake.createPdf(definition).getBlob();
-    } catch (error) {
-      console.error(error);
-      throw new Error("No se pudo generar el PDF.");
-    }
-    downloadBlob(blob, fileName);
+    downloadBlob(await generating(() => pdfMake.createPdf(definition).getBlob()), fileName);
   });
 }
