@@ -144,6 +144,11 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - **Backend**: Rust + Axum 0.8, SQLite vía `sqlx` 0.9, Tokio.
 - **Frontend**: HTML/CSS/JS estático (`static/`) servido por el backend con `ServeDir`. La lógica
   pura y los selectores se extraen a `static/lib.js` (ES module) para poder testearlos.
+- **PDF**: [pdfmake](https://pdfmake.github.io/docs/) 0.3.16 (MIT) con las fuentes Roboto (SIL OFL
+  1.1), vendorizado en `static/vendor/pdfmake/` y cargado por `static/pdf.js` solo al pedir el primer
+  PDF. Para actualizarlo, bajar `build/pdfmake.min.js` y `build/vfs_fonts.js` de
+  `https://cdn.jsdelivr.net/npm/pdfmake@<versión>/`, revisar `LICENSE` (el de pdfmake más el de las
+  fuentes) y cambiar la versión acá.
 - **Auth**: sesiones por cookie `quantify_session` (12 h); hash de contraseña Argon2id (re-hash
   transparente de hashes SHA-256 legacy en el primer login).
 - **Motor de cálculo**: `src/uncertainty.rs` (tipo A/B/combinada/expandida y combinación de fuentes)
