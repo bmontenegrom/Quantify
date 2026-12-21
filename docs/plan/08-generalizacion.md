@@ -483,7 +483,10 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     `static/analysis*.js`, y servía para lotes, que quedan fuera.
     **Hecho (base):** `static/pdf.js` carga pdfmake al primer pedido, arma la hoja A4 con encabezado
     y pie, y convierte lo que está en pantalla (`domToPdf`), así el PDF no muestra nada que la
-    persona no vea. Faltan los botones.
+    persona no vea.
+    **Hecho (entrega):** «Descargar PDF» en la entrega abierta (alumno y docente) convierte lo que se
+    ve, sin los controles de edición; cubre `smoke-pdf.mjs`. Faltan la libreta del docente y la hoja
+    de notas del alumno.
 24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia
     grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
     **Archivar (hecho):** quien administra el curso lo archiva o reactiva desde "Datos del curso"

@@ -74,16 +74,18 @@ const plainText = (text) => (Array.isArray(text) ? text.map((run) => run.text ??
 
 function columnSizes(body, columns) {
   const longest = (parts) => Math.max(0, ...parts.map((part) => part.length));
-  return Array.from({ length: columns }, (_, c) => {
-    const size = { word: 1, line: 1 };
-    for (const row of body) {
-      const text = plainText(row[c]?.text ?? row[c]);
-      const span = row[c]?.colSpan ?? 1;
-      size.word = Math.max(size.word, longest(text.split(/\s+/)) / span);
-      size.line = Math.max(size.line, longest(text.split("\n")) / span);
-    }
-    return size;
-  });
+  const sizes = Array.from({ length: columns }, () => ({ word: 1, line: 1 }));
+  for (const row of body) {
+    row.forEach((cell, c) => {
+      const text = plainText(cell?.text ?? cell);
+      const span = cell?.colSpan ?? 1;
+      for (const size of sizes.slice(c, c + span)) {
+        size.word = Math.max(size.word, longest(text.split(/\s+/)) / span);
+        size.line = Math.max(size.line, longest(text.split("\n")) / span);
+      }
+    });
+  }
+  return sizes;
 }
 
 function fitTable(node, usable) {
@@ -147,6 +149,12 @@ export function pdfDocument({ title, header, orientation = "portrait", content, 
     footer: (page, pages) => band(generated, `Página ${page} de ${pages}`, [40, 16, 40, 0]),
     content: content.map((node) => (node.table?.widths.every((width) => width === "auto") ? fitTable(node, usable) : node)),
   };
+}
+
+export function insertAfterTitle(content, node) {
+  const title = content.findIndex((item) => TITLES.has(item.style));
+  if (title < 0) throw new Error("el documento no tiene título");
+  return content.toSpliced(title + 1, 0, node);
 }
 
 export function pdfFileName(...parts) {

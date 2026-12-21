@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { domToPdf, downloadPdf, loadPdfMake, pdfDocument, pdfFileName, svgLabel } from "../static/pdf.js";
+import { domToPdf, downloadPdf, insertAfterTitle, loadPdfMake, pdfDocument, pdfFileName, svgLabel } from "../static/pdf.js";
 
 const text = (value) => ({ nodeType: 3, textContent: value, childNodes: [] });
 const el = (tag, attrs = {}, ...childNodes) => ({
@@ -298,4 +298,20 @@ test("pdfDocument no deja un título solo al pie de la hoja", () => {
   assert.equal(pageBreakBefore({ style: "h3" }, followedBy()), true);
   assert.equal(pageBreakBefore({ style: "h3" }, followedBy({})), false);
   assert.equal(pageBreakBefore({}, followedBy()), false);
+});
+
+test("insertAfterTitle pone el nodo después del primer título y falla si no hay", () => {
+  const line = { text: "Entregada" };
+  assert.deepEqual(insertAfterTitle([{ text: "aviso" }, { text: "P", style: "h3" }, { text: "x" }], line).map((n) => n.text), ["aviso", "P", "Entregada", "x"]);
+  assert.throws(() => insertAfterTitle([{ text: "aviso" }], line), { message: "el documento no tiene título" });
+});
+
+test("pdfDocument reparte el ancho de una celda con colspan entre sus columnas", () => {
+  const long = Array(8).fill("Incertidumbreexpandida").join(" ");
+  const [node] = domToPdf(el("table", {},
+    el("thead", {}, el("tr", {}, el("th", { colspan: "2" }, long), el("th", {}, "c"))),
+    el("tbody", {}, row("td", "a", "b", "d"))));
+  const { widths } = pdfDocument({ title: "", header: "", content: [node] }).content[0].table;
+  assert.ok(widths[1] >= widths[0] * 0.9, String(widths));
+  assert.ok(widths[1] > widths[2] * 5, String(widths));
 });

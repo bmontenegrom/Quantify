@@ -7,7 +7,7 @@ import {
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
 import { escapeHtml, format, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
 import { showToast, showError } from "./toast.js";
-import { domToPdf, downloadPdf, pdfDocument, pdfFileName, pdfText, uruguayDateTime } from "./pdf.js";
+import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText, uruguayDateTime } from "./pdf.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
 const filterSubgroupEl = () => document.querySelector("#submission-filter-subgroup");
@@ -270,8 +270,7 @@ function restoreReviewForm(values) {
 
 function submissionPdf(submission) {
   const course = state.academic?.courses.find((c) => c.id === submission.course_id);
-  const content = domToPdf(submissionWorkspace);
-  content.splice(content.findIndex((node) => node.style === "h3") + 1, 0, {
+  const content = insertAfterTitle(domToPdf(submissionWorkspace), {
     text: pdfText(`Entregada: ${uruguayDateTime(new Date(submission.submitted_at))}`),
     margin: [0, 0, 0, 3],
   });
@@ -287,11 +286,10 @@ function submissionPdfName({ practice_name, group_name, subgroup_number }) {
   return pdfFileName("entrega", pdfText(practice_name), pdfText(`${group_name}${subgroup}`));
 }
 
-function renderWorkspaceShell(notice, retry, loaded = false) {
+function renderWorkspaceShell(notice, retry) {
   submissionWorkspace.innerHTML = `
     <div class="workspace-head">
       <button type="button" class="back-link" id="submission-workspace-back">Volver al listado</button>
-      ${loaded ? `<button type="button" id="submission-pdf" data-pdf-skip>Descargar PDF</button>` : ""}
     </div>
     ${notice ? `<div class="edit-banner" id="submission-load-error" role="alert">
       <span>${escapeHtml(notice)}</span>
@@ -301,10 +299,19 @@ function renderWorkspaceShell(notice, retry, loaded = false) {
   `;
   submissionWorkspace.querySelector("#submission-workspace-back").addEventListener("click", closeSubmissionWorkspace);
   submissionWorkspace.querySelector("#submission-load-retry")?.addEventListener("click", retry);
-  submissionWorkspace.querySelector("#submission-pdf")?.addEventListener("click", (event) => {
+}
+
+function addPdfButton() {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "submission-pdf";
+  button.dataset.pdfSkip = "";
+  button.textContent = "Descargar PDF";
+  button.addEventListener("click", () => {
     const submission = state.activeSubmission;
-    downloadPdf(event.currentTarget, () => submissionPdf(submission), submissionPdfName(submission)).catch(showError);
+    downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission)).catch(showError);
   });
+  submissionWorkspace.querySelector(".workspace-head").append(button);
 }
 
 async function renderSubmission(id, submission, definition) {
@@ -312,11 +319,11 @@ async function renderSubmission(id, submission, definition) {
   renderWorkspaceShell(
     definitionFailed ? "No se pudo cargar la definición de la práctica: algunos resultados pueden verse incompletos." : null,
     () => retryDefinition(id),
-    true,
   );
   const detailBody = submissionWorkspace.querySelector("#submission-detail-body");
   const { renderAnalysis } = await import("./analysis.js");
   renderAnalysis(detailBody, submission, canReview(state.user), definition);
+  addPdfButton();
 }
 
 async function retryDefinition(id) {
@@ -490,7 +497,7 @@ export function renderReviewForm(submission) {
       </label>
       <div class="review-actions">
         <button type="submit">Guardar correccion</button>
-        <span class="submission-meta">${submission.reviewed_at ? `Revisada: ${new Date(submission.reviewed_at).toLocaleString()}` : ""}</span>
+        <span class="submission-meta">${submission.reviewed_at ? `Revisada: ${uruguayDateTime(new Date(submission.reviewed_at))}` : ""}</span>
         <span class="review-status inline-status" role="status" data-pdf-skip></span>
       </div>
     </form>
