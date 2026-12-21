@@ -485,8 +485,12 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     y pie, y convierte lo que está en pantalla (`domToPdf`), así el PDF no muestra nada que la
     persona no vea.
     **Hecho (entrega):** «Descargar PDF» en la entrega abierta (alumno y docente) convierte lo que se
-    ve, sin los controles de edición; cubre `smoke-pdf.mjs`. Faltan la libreta del docente y la hoja
-    de notas del alumno.
+    ve, sin los controles de edición; cubre `smoke-pdf.mjs`.
+    **Hecho (notas):** «Descargar libreta (PDF)» junto a los CSV (ficha del curso y «Cargar notas»)
+    arma la libreta A4 apaisada desde el gradebook (`static/pdf-gradebook.js`: Alumno, Grupos,
+    puntos por categoría, Total, Nota, Estado y Faltas), después de `gradeSavesSettled`. En «Notas»
+    el alumno baja su hoja de cada curso con «Descargar PDF» (lo que ve en pantalla). Cubre
+    `smoke-pdf.mjs`. **PR 23 hecha.**
 24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia
     grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
     **Archivar (hecho):** quien administra el curso lo archiva o reactiva desde "Datos del curso"

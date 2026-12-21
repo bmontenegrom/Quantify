@@ -558,6 +558,11 @@ al selector de curso, «Descargar libreta (CSV)» baja la del curso elegido. Van
 decimal y UTF-8 con BOM para abrirse con doble clic en Excel o LibreOffice en español; el texto
 que empieza con `=`, `+`, `-` o `@` lleva `'` delante para que no se ejecute como fórmula.
 
+También hay PDF, que se arma en el navegador y baja de a uno: «Descargar PDF» en la entrega
+abierta (alumno y docente, con lo que esa persona ve), «Descargar libreta (PDF)» junto a los CSV
+(una hoja A4 apaisada con Alumno, Grupos, puntos por categoría, Total, Nota, Estado y Faltas) y
+«Descargar PDF» en cada curso de la pestaña **Notas** del alumno (su hoja, tal como la ve).
+
 ## Deploy simple en Ubuntu
 
 Con Docker y Docker Compose:

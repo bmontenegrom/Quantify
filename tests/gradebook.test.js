@@ -290,3 +290,52 @@ test("gradeSavesSettled espera los guardados de notas en curso", async (t) => {
   await saving;
   await gradeSavesSettled();
 });
+
+const { gradebookPdfContent } = await import("../static/pdf-gradebook.js");
+
+const pdfBook = (categories, students) => ({ categories, outcomes: [{ label: "Exonera" }], students });
+const pdfHead = (content) => content.find((node) => node.table).table.body[0].map((cell) => cell.text);
+const summaryOf = (id, name, extra) => ({
+  student: { id, display_name: name },
+  totals_by_category: [],
+  total_pct: null,
+  scale_label: null,
+  outcome: null,
+  attendance: [],
+  ...extra,
+});
+
+test("gradebookPdfContent: una columna por categoría con ítems, totales y faltas", () => {
+  const content = gradebookPdfContent(
+    pdfBook(
+      [
+        { id: "p", name: "Parciales", items: [{ id: "a" }, { id: "b" }] },
+        { id: "c", name: "Concepto", items: [] },
+      ],
+      [
+        summaryOf("s1", "Ana", {
+          totals_by_category: [{ category_id: "p", points: 7.875, possible: 10, pct: 78.75 }],
+          total_pct: 78.75,
+          scale_label: "Bueno",
+          passing: true,
+          outcome: "Exonera",
+          attendance: [{ present: false }, { present: true }, { present: null }],
+        }),
+        summaryOf("s2", "Beto"),
+      ],
+    ),
+    [{ name: "General", members: [{ id: "s1" }] }, { name: "Grupo 2", members: [{ id: "s1" }] }],
+  );
+  assert.deepEqual(content[0], { text: "Libreta", style: "h2" });
+  assert.deepEqual(pdfHead(content), ["Alumno", "Grupos", "Parciales", "Total", "Nota", "Estado", "Faltas"]);
+  const [, ana, beto] = content[1].table.body.map((row) => row.map((cell) => cell.text));
+  assert.deepEqual(ana, ["Ana", "Grupo 2", "7,875 / 10", "78,75 %", "Bueno (aprobatoria)", "Exonera", "1"]);
+  assert.deepEqual(beto, ["Beto", "", "-", "-", "-", "-", "0"]);
+});
+
+test("gradebookPdfContent: sin alumnos ni categorías arma solo los encabezados", () => {
+  const content = gradebookPdfContent(pdfBook([], []));
+  assert.deepEqual(pdfHead(content), ["Alumno", "Grupos", "Total", "Nota", "Estado", "Faltas"]);
+  assert.equal(content[1].table.body.length, 1);
+  assert.deepEqual(pdfHead(gradebookPdfContent({ ...pdfBook([], []), outcomes: [] })), ["Alumno", "Grupos", "Total", "Nota", "Faltas"]);
+});

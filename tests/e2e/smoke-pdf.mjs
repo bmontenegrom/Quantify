@@ -66,13 +66,13 @@ function pdfPages(bytes) {
   });
 }
 
-async function downloadPdf(page) {
-  const [file] = await Promise.all([page.waitForEvent("download"), page.click('#submission-workspace button:has-text("Descargar PDF")')]);
+async function downloadPdf(page, button = "#submission-pdf") {
+  const [file] = await Promise.all([page.waitForEvent("download"), page.click(button)]);
   const path = join(downloads, file.suggestedFilename());
   await file.saveAs(path);
   const bytes = readFileSync(path);
   assert(bytes.subarray(0, 5).toString() === "%PDF-", `${file.suggestedFilename()} debía empezar con %PDF-`);
-  await page.waitForSelector("#submission-pdf:enabled");
+  await page.waitForSelector(`${button}:enabled`);
   const pages = pdfPages(bytes);
   const text = pages.join("");
   if (process.env.E2E_PDF_DEBUG) console.log(path, pages);
@@ -193,6 +193,35 @@ try {
     await sPage.waitForSelector('text=No se pudo cargar el generador de PDF.');
     await sPage.unroute("**/vendor/pdfmake/**");
     await downloadPdf(sPage);
+
+    step("docente: carga 7,5 y baja la libreta en PDF desde «Cargar notas» y desde la ficha del curso");
+    const me = await sPage.evaluate(async () => (await (await fetch("/api/auth/me")).json()).user);
+    const category = await apiPost(page, "/api/grades/categories", { course_id: course.id, kind: "parcial", name: "Parciales", equal_items: true, total_points: 10 });
+    const item = await apiPost(page, "/api/grades/components", { category_id: category.id, name: "Primer parcial", max_points: 10 });
+    await apiPost(page, "/api/grades/scores", { component_id: item.id, student_id: me.id, raw_points: 7.5 });
+    await page.reload();
+    await page.waitForSelector("#app-shell:not(.hidden)");
+    await page.click('.tab[data-view="gradebook"]:visible');
+    await page.selectOption("#gradebook-course-filter", course.id);
+    const libreta = await downloadPdf(page, "#gradebook-export-pdf");
+    assert(libreta.name === `libreta-${course.name}-${course.term}.pdf`, `nombre inesperado: ${libreta.name}`);
+    libreta.shows("Libreta", `${course.name} (${course.term})`, "Alumno", "Grupos", "Parciales", "Faltas", me.display_name, "7,5 / 10");
+    libreta.hides("Primer parcial");
+    await page.click('.tab[data-view="courses"]:visible');
+    await page.click(`[data-course-open][data-course-id="${course.id}"]`);
+    const fromCourse = await downloadPdf(page, "#course-export-pdf");
+    assert(fromCourse.name === libreta.name, `la ficha debía bajar ${libreta.name}, bajó ${fromCourse.name}`);
+    fromCourse.shows("Libreta", me.display_name, "7,5 / 10");
+
+    step("estudiante: baja su hoja de notas y no ve la libreta del docente");
+    await sPage.reload();
+    await sPage.waitForSelector("#app-shell:not(.hidden)");
+    await sPage.click('.tab[data-view="grades"]:visible');
+    const notes = await downloadPdf(sPage, `[data-grade-pdf="${course.id}"]`);
+    assert(notes.name === `notas-${me.display_name}-${course.name}.pdf`, `nombre inesperado: ${notes.name}`);
+    notes.shows(`${course.name} (${course.term})`, "Primer parcial", "7,5", "Asistencia");
+    notes.hides("Descargar PDF", "Libreta");
+    assert((await sPage.locator("#gradebook-export-pdf:visible, #course-export-pdf").count()) === 0, "el estudiante no debía ver la libreta en PDF");
   });
 } finally {
   if (!process.env.E2E_PDF_DEBUG) rmSync(downloads, { recursive: true, force: true });
