@@ -359,3 +359,34 @@ test("renderGradeCourseOptions mantiene el curso elegido al recargar las opcione
   assert.equal(select.value, "a");
   state.highlightedCourseId = null;
 });
+
+test("loadGrades: una respuesta vieja que llega tarde no pisa la más nueva", async (t) => {
+  const { state } = await import("../static/state.js");
+  const { loadGrades } = await import("../static/gradebook.js");
+  const replies = [];
+  t.mock.method(globalThis, "fetch", () => new Promise((resolve) => replies.push(resolve)));
+  const reply = (books) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => books, text: async () => JSON.stringify(books) });
+  state.user = { role: "estudiante" };
+  const older = loadGrades();
+  const newer = loadGrades();
+  replies[1](reply([{ course: { id: "nuevo" }, students: [] }]));
+  await newer;
+  replies[0](reply([{ course: { id: "viejo" }, students: [] }]));
+  await older;
+  assert.deepEqual(state.gradebooks.map((book) => book.course.id), ["nuevo"]);
+});
+
+test("studentSheetContent pone el nombre del alumno debajo del título del curso", async () => {
+  const { studentSheetContent } = await import("../static/gradebook.js");
+  const node = (tag, ...childNodes) => ({
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    isConnected: true,
+    childNodes: childNodes.map((child) => (typeof child === "string" ? { nodeType: 3, textContent: child, childNodes: [] } : child)),
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    classList: { contains: () => false },
+  });
+  const content = studentSheetContent(node("section", node("h3", "Física (2026)"), node("p", "7,5 / 10")), { display_name: "Ana ✅" });
+  assert.deepEqual(content.map((item) => item.text), ["Física (2026)", "Alumno: Ana ✓", "7,5 / 10"]);
+});

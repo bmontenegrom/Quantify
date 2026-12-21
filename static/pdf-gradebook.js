@@ -1,5 +1,6 @@
 import { state } from "./state.js";
-import { format } from "./lib.js";
+import { format, whileDisabled } from "./lib.js";
+import { showToast } from "./toast.js";
 import { gradePct, gradeSavesSettled, loadGrades, missingText, outcomeText, scaleText } from "./gradebook.js";
 import { downloadPdf, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
@@ -37,17 +38,20 @@ export function gradebookPdfContent(book, groups = []) {
   ];
 }
 
-export function downloadGradebookPdf(button, course) {
-  const build = async () => {
+export function downloadGradebookPdf(button, courseId) {
+  return whileDisabled(button, async () => {
     await gradeSavesSettled();
     await loadGrades();
-    const book = state.gradebooks.find((item) => item.course.id === course.id);
-    return pdfDocument({
-      title: "Libreta",
-      header: `${course.name} (${course.term})`,
-      orientation: "landscape",
-      content: gradebookPdfContent(book, course.groups),
-    });
-  };
-  return downloadPdf(button, build, pdfFileName("libreta", pdfText(course.name), pdfText(course.term)));
+    const book = state.gradebooks.find((item) => item.course.id === courseId);
+    if (!book) return showToast("No se encontró la libreta del curso.", "error");
+    const { course } = book;
+    const build = () =>
+      pdfDocument({
+        title: "Libreta",
+        header: `${course.name} (${course.term})`,
+        orientation: "landscape",
+        content: gradebookPdfContent(book, state.academic?.courses.find((item) => item.id === courseId)?.groups),
+      });
+    await downloadPdf(button, build, pdfFileName("libreta", pdfText(course.name), pdfText(course.term)));
+  });
 }

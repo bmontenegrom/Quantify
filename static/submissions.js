@@ -312,6 +312,10 @@ function addPdfButton() {
     const submission = state.activeSubmission;
     button.disabled = true;
     await attachmentsLoaded;
+    if (!button.isConnected || state.activeSubmission !== submission) {
+      button.disabled = false;
+      return;
+    }
     downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission)).catch(showError);
   });
   submissionWorkspace.querySelector(".workspace-head").append(button);
@@ -573,7 +577,13 @@ function setFilesBusy(box, busy) {
   }
 }
 
-async function refreshSubmissionFiles(id, { recheck = false } = {}) {
+function refreshSubmissionFiles(id, options) {
+  const refreshing = reloadSubmissionFiles(id, options);
+  attachmentsLoaded = refreshing.catch(() => {});
+  return refreshing;
+}
+
+async function reloadSubmissionFiles(id, { recheck = false } = {}) {
   const boxes = () => [...document.querySelectorAll(".submission-files-box")].filter((b) => b.dataset.submissionId === id);
   boxes().forEach((b) => setFilesBusy(b, true));
   let canAttach = null;
@@ -584,7 +594,7 @@ async function refreshSubmissionFiles(id, { recheck = false } = {}) {
       canAttach = false;
     }
   }
-  return Promise.all(boxes().map((b) => renderSubmissionFiles(b, { id, can_attach: canAttach ?? b.dataset.canAttach === "true" })));
+  return Promise.all(boxes().map((b) => loadSubmissionFiles(b, { id, can_attach: canAttach ?? b.dataset.canAttach === "true" })));
 }
 
 export function renderSubmissionFiles(box, submission) {

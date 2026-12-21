@@ -136,7 +136,7 @@ try {
     const final = definition.results.find((r) => r.is_final);
     await apiPost(sPage, `/api/submissions/${id}/student-results`, { results: [{ symbol: final.symbol, value: 0.00123, u_expanded: 0.00004 }] });
 
-    step("docente: el PDF trae resultados, gráfico y corrección, sin los controles de edición");
+    step("docente: el PDF trae resultados, gráfico y corrección guardada, sin borradores ni controles de edición");
     const { page } = await login(TEACHER, "docente");
     await slowAttachments(page);
     await openSubmission(page, id);
@@ -144,10 +144,11 @@ try {
     await page.fill('.review-form textarea[name="teacher_comment"]', DRAFT);
     const teacher = await downloadPdf(page);
     assert(teacher.name === `entrega-${practiceName}-${group.name} Subgrupo 1.pdf`, `nombre inesperado: ${teacher.name}`);
-    teacher.shows("planilla-medidas.txt", "Ajuste lineal", "±", "0,00123", "Resultado final entregado", "Comentario docente", DRAFT, `Página 1 de ${teacher.pages.length}`);
+    teacher.shows("planilla-medidas.txt", "Ajuste lineal", "±", "0,00123", "Resultado final entregado", "Comentario docente", `Página 1 de ${teacher.pages.length}`);
     const slope = await page.locator("#submission-detail-body svg text").first().textContent();
     teacher.shows(slope);
     teacher.hides(
+      DRAFT,
       "Descargar PDF", "Volver al listado", "Guardar", "Integrantes del informe", "Quitar", "Mover informe",
       "Pasa a la libreta", "vinculalo para calificar", "Cargá o corregí",
     );
@@ -185,6 +186,21 @@ try {
     assert((await sPage.locator("#submission-pdf").count()) === 1, "debía haber un solo «Descargar PDF»");
     const shown = await sPage.locator("#submission-detail-body h3").first().textContent();
     assert(shown !== demo.practice_name, `debía quedar abierta la última entrega: ${shown}`);
+
+    step("estudiante: si abre otra entrega mientras esperaba los adjuntos, no baja nada ni avisa");
+    await slowAttachments(sPage);
+    await openSubmission(sPage, id);
+    let downloaded = false;
+    const onDownload = () => (downloaded = true);
+    sPage.on("download", onDownload);
+    await sPage.click("#submission-pdf");
+    await sPage.evaluate(async (other) => (await import("/submissions.js")).openSubmissionWorkspace(other), demo.id);
+    await sPage.waitForTimeout(2500);
+    sPage.off("download", onDownload);
+    await sPage.unroute("**/api/submissions/*/files");
+    assert(!downloaded, "no debía bajar el PDF de la entrega que se cerró");
+    assert((await sPage.locator(".toast").count()) === 0, "no debía aparecer ningún aviso");
+    assert(await sPage.locator("#submission-pdf").isEnabled(), "el botón de la entrega nueva debía quedar habilitado");
 
     step("estudiante: si pdfmake no carga avisa y el botón vuelve a servir");
     await openSubmission(sPage, id);
@@ -224,7 +240,7 @@ try {
     await sPage.click('.tab[data-view="grades"]:visible');
     const notes = await downloadPdf(sPage, `[data-grade-pdf="${course.id}"]`);
     assert(notes.name === `notas-${me.display_name}-${course.name}.pdf`, `nombre inesperado: ${notes.name}`);
-    notes.shows(`${course.name} (${course.term})`, "Primer parcial", "7,5", "Asistencia");
+    notes.shows(`${course.name} (${course.term})`, `Alumno: ${me.display_name}`, "Primer parcial", "7,5", "Asistencia");
     notes.hides("Descargar PDF", "Libreta");
     assert((await sPage.locator("#gradebook-export-pdf:visible, #course-export-pdf").count()) === 0, "el estudiante no debía ver la libreta en PDF");
   });

@@ -7,16 +7,23 @@ import { escapeHtml, format, canReview, studentTotals, courseExportUrl, whileDis
 import { showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections } from "./attendance.js";
 import { downloadGradebookPdf } from "./pdf-gradebook.js";
-import { domToPdf, downloadPdf, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
+import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
-export async function loadGrades() {
+let gradesRequest = 0;
+let latestGrades = null;
+
+export function loadGrades() {
+  const request = ++gradesRequest;
   const since = correctionMark();
-  const books = await fetchJson("/api/grades");
-  reapplyCorrections(books, since);
-  state.gradebooks = books;
-  if (canReview(state.user)) renderGradeCourseOptions();
+  latestGrades = fetchJson("/api/grades").then((books) => {
+    if (request !== gradesRequest) return latestGrades;
+    reapplyCorrections(books, since);
+    state.gradebooks = books;
+    if (canReview(state.user)) renderGradeCourseOptions();
+  });
+  return latestGrades;
 }
 
 export function renderGradeCourseOptions() {
@@ -546,10 +553,7 @@ gradebookExport.addEventListener("click", () =>
 );
 
 const gradebookExportPdf = document.querySelector("#gradebook-export-pdf");
-gradebookExportPdf.addEventListener("click", () => {
-  const course = state.academic.courses.find((item) => item.id === state.highlightedCourseId);
-  downloadGradebookPdf(gradebookExportPdf, course).catch(showError);
-});
+gradebookExportPdf.addEventListener("click", () => downloadGradebookPdf(gradebookExportPdf, state.highlightedCourseId).catch(showError));
 
 export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   gradebookExport.classList.toggle("hidden", state.gradebooks.length === 0);
@@ -816,6 +820,10 @@ export async function withGradeError(action) {
   }
 }
 
+export function studentSheetContent(section, user) {
+  return insertAfterTitle(domToPdf(section), { text: pdfText(`Alumno: ${user.display_name}`), margin: [0, 0, 0, 3] });
+}
+
 export function renderStudentGrades() {
   const books = state.gradebooks.filter((book) => book.students.length > 0);
   studentGrades.innerHTML = books.length
@@ -842,7 +850,7 @@ export function renderStudentGrades() {
   studentGrades.querySelectorAll("[data-grade-pdf]").forEach((button) => {
     const { course } = books.find((book) => book.course.id === button.dataset.gradePdf);
     const build = () =>
-      pdfDocument({ title: "Notas", header: `${course.name} (${course.term})`, content: domToPdf(button.closest(".grade-course")) });
+      pdfDocument({ title: "Notas", header: `${course.name} (${course.term})`, content: studentSheetContent(button.closest(".grade-course"), state.user) });
     const name = pdfFileName("notas", pdfText(state.user.display_name), pdfText(course.name));
     button.addEventListener("click", () => downloadPdf(button, build, name).catch(showError));
   });

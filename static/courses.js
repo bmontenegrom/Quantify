@@ -282,7 +282,7 @@ export function renderCoursesPage() {
     );
   });
   const libretaPdf = courseWorkspace.querySelector("#course-export-pdf");
-  libretaPdf?.addEventListener("click", () => downloadGradebookPdf(libretaPdf, course).catch(showError));
+  libretaPdf?.addEventListener("click", () => downloadGradebookPdf(libretaPdf, course.id).catch(showError));
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("input", (event) => {

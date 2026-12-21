@@ -185,16 +185,21 @@ const displayOf = (node) => styleOf(node, "display");
 
 function fieldText(node) {
   const tag = tagOf(node);
-  if (tag === "select") return [...node.selectedOptions].map((option) => option.textContent.trim()).join(", ");
-  if (tag === "textarea") return node.value;
+  if (tag === "select") {
+    const options = [...node.options];
+    const stored = options.filter((option) => option.defaultSelected);
+    return (stored.length || node.multiple ? stored : options.slice(0, 1)).map((option) => option.textContent.trim()).join(", ");
+  }
+  if (tag === "textarea") return node.defaultValue;
   const type = (node.getAttribute("type") ?? "text").toLowerCase();
   if (SILENT_INPUTS.has(type)) return "";
-  if (type === "checkbox" || type === "radio") return node.checked ? "☑" : "☐";
+  if (type === "checkbox" || type === "radio") return node.defaultChecked ? "☑" : "☐";
+  const value = node.defaultValue;
   if (type === "date" || type === "datetime-local") {
-    const [day, time] = node.value.split("T");
+    const [day, time] = value.split("T");
     return [day.split("-").reverse().join("/"), time?.slice(0, 5)].filter(Boolean).join(" ");
   }
-  return type === "number" ? node.value.replace(".", ",") : node.value;
+  return type === "number" ? value.replace(".", ",") : value;
 }
 
 const isInline = (node) => node.nodeType === TEXT || FIELDS.has(tagOf(node)) || (INLINE.has(tagOf(node)) && children(node).every(isInline));

@@ -94,19 +94,20 @@ test("domToPdf conserva subíndices, exponentes, saltos del comentario y conteni
 const field = (tag, attrs, props) => Object.assign(el(tag, attrs), props);
 const texts = (root) => domToPdf(root).map((node) => node.text);
 
-test("domToPdf imprime el valor de los campos de un formulario, no sus botones", () => {
+test("domToPdf imprime el valor guardado de los campos, no el borrador ni los botones", () => {
   const form = el("form", {},
-    el("p", {}, "Valor", field("input", { type: "text" }, { value: "1,23" }), "kg"),
-    el("p", {}, "U", field("input", { type: "number" }, { value: "0.05" })),
-    el("p", {}, "Estado", field("select", {}, { selectedOptions: [{ textContent: " Aprobada " }] })),
-    field("textarea", {}, { value: "uno\ndos" }),
-    el("p", {}, field("input", { type: "checkbox" }, { value: "on", checked: true }), "Ausente"),
-    el("p", {}, field("input", { type: "checkbox" }, { value: "on", checked: false }), "Final"),
-    el("p", {}, field("input", { type: "radio" }, { value: "a", checked: true }), "Uno", field("input", { type: "radio" }, { value: "b", checked: false }), "Dos"),
-    ...["hidden", "submit", "file", "password"].map((type) => field("input", { type }, { value: "secreto" })),
+    el("p", {}, "Valor", field("input", { type: "text" }, { defaultValue: "1,23", value: "borrador" }), "kg"),
+    el("p", {}, "U", field("input", { type: "number" }, { defaultValue: "0.05", value: "borrador" })),
+    el("p", {}, "Estado", field("select", {}, { options: [{ textContent: "Pendiente" }, { textContent: " Aprobada ", defaultSelected: true }] })),
+    el("p", {}, "Tipo", field("select", {}, { options: [{ textContent: "Parcial" }, { textContent: "Otro" }] })),
+    field("textarea", {}, { defaultValue: "uno\ndos", value: "borrador" }),
+    el("p", {}, field("input", { type: "checkbox" }, { defaultChecked: true, checked: false }), "Ausente"),
+    el("p", {}, field("input", { type: "checkbox" }, { defaultChecked: false, checked: true }), "Final"),
+    el("p", {}, field("input", { type: "radio" }, { defaultChecked: true, checked: false }), "Uno", field("input", { type: "radio" }, { defaultChecked: false, checked: true }), "Dos"),
+    ...["hidden", "submit", "file", "password"].map((type) => field("input", { type }, { defaultValue: "secreto", value: "borrador" })),
     el("button", {}, "Guardar"));
-  assert.deepEqual(texts(el("div", {}, form)), ["Valor 1,23 kg", "U 0,05", "Estado Aprobada", "uno\ndos", "☑ Ausente", "☐ Final", "☑ Uno ☐ Dos"]);
-  const [{ table }] = domToPdf(el("table", {}, el("tr", {}, el("td", {}, field("input", {}, { value: "1,23" })))));
+  assert.deepEqual(texts(el("div", {}, form)), ["Valor 1,23 kg", "U 0,05", "Estado Aprobada", "Tipo Parcial", "uno\ndos", "☑ Ausente", "☐ Final", "☑ Uno ☐ Dos"]);
+  const [{ table }] = domToPdf(el("table", {}, el("tr", {}, el("td", {}, field("input", {}, { defaultValue: "1,23", value: "borrador" })))));
   assert.equal(table.body[0][0].text, "1,23");
 });
 
@@ -157,7 +158,7 @@ test("domToPdf separa las celdas de una tabla anidada", () => {
 });
 
 test("domToPdf muestra las fechas como DD/MM/AAAA", () => {
-  const value = (type, date) => texts(el("p", {}, "Fecha", field("input", { type }, { value: date })));
+  const value = (type, date) => texts(el("p", {}, "Fecha", field("input", { type }, { defaultValue: date, value: "" })));
   assert.deepEqual(value("date", "2026-12-21"), ["Fecha 21/12/2026"]);
   assert.deepEqual(value("datetime-local", "2026-12-21T09:05:30"), ["Fecha 21/12/2026 09:05"]);
   assert.deepEqual(value("date", ""), ["Fecha"]);
