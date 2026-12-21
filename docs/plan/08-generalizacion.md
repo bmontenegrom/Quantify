@@ -456,7 +456,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     `smoke-fechas-entrega.mjs`.
 22. **`feat(exportar): notas y entregas a CSV`**.
     **Hecho (backend):** `src/courses/export.rs` arma los CSV con `;`, CRLF, UTF-8 con BOM (sin
-    `sep=;`), coma decimal con hasta 2 decimales (`csv_number`), fechas `DD/MM/AAAA HH:MM` en UTC−3
+    `sep=;`), coma decimal con las mismas cifras que la app (hasta 5 significativas, `csv_number`; los % truncados a 2 decimales como `gradePct`, `csv_pct`), fechas `DD/MM/AAAA HH:MM` en UTC−3
     (`uy_datetime`) y `'` delante del texto que empieza con `=`, `+`, `-`, `@`, tab, CR, LF o sus
     variantes de ancho completo (`csv_text`; los números nunca). `GET
     /academic/courses/{id}/export/libreta.csv` (una fila por alumno: cédula («—» si falta), nombre, email, grupos

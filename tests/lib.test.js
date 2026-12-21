@@ -1406,14 +1406,16 @@ test("courseExportUrl arma la ruta de exportación del curso", () => {
   assert.equal(courseExportUrl("a b/c", "entregas"), "/api/academic/courses/a%20b%2Fc/export/entregas.csv");
 });
 
-test("dispositionFilename prefiere filename* en UTF-8 y cae al nombre ASCII", () => {
+test("dispositionFilename prefiere filename* en UTF-8, cae al nombre ASCII y luego al de la URL", () => {
   assert.equal(
     dispositionFilename(`attachment; filename="libreta-F_sica I-2026.csv"; filename*=UTF-8''libreta-F%C3%ADsica%20I-2026.csv`),
     "libreta-Física I-2026.csv",
   );
   assert.equal(dispositionFilename(`attachment; filename="entregas.csv"`), "entregas.csv");
   assert.equal(dispositionFilename(`attachment; filename="x.csv"; filename*=UTF-8''%E0%A4%A`), "x.csv");
-  assert.equal(dispositionFilename(null), "");
+  assert.equal(dispositionFilename(null), "descarga");
+  assert.equal(dispositionFilename(null, "/api/academic/courses/c1/export/libreta.csv?x=1"), "libreta.csv");
+  assert.equal(dispositionFilename("attachment", "/api/academic/courses/c1/export/entregas.csv"), "entregas.csv");
 });
 
 test("whileDisabled deshabilita el botón mientras dura la tarea, también si falla", async () => {

@@ -11352,3 +11352,44 @@ async fn exports_list_groups_by_name() {
     let row = rows.iter().find(|r| r[2] == STUDENT.0).unwrap();
     assert_eq!(row[3], "Grupo 0, Grupo 1");
 }
+
+#[tokio::test]
+async fn gradebook_export_shows_points_and_percentages_like_the_app() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (status, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "parcial", "name": "Parciales", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let (status, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "P1", "max_points": 10.0, "weight_points": 10.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{component}");
+    let (status, score) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": component["id"], "student_id": student_id, "raw_points": 7.9996 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{score}");
+    let (_, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/libreta.csv"),
+        &teacher,
+    )
+    .await;
+    assert_eq!(rows[0][4], "Parciales · P1 (/10)");
+    let row = rows.iter().find(|r| r[2] == STUDENT.0).unwrap();
+    assert_eq!(row[4..9], ["7,9996", "7,9996", "79,99", "7,9996", "79,99"]);
+}

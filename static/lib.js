@@ -1077,14 +1077,14 @@ export async function whileDisabled(button, task) {
   }
 }
 
-export function dispositionFilename(header) {
+export function dispositionFilename(header, url = "") {
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header ?? "")?.[1];
   if (encoded) {
     try {
       return decodeURIComponent(encoded.trim());
     } catch {}
   }
-  return /filename="([^"]*)"/i.exec(header ?? "")?.[1] ?? "";
+  return /filename="([^"]*)"/i.exec(header ?? "")?.[1] || url.split("?")[0].split("/").pop() || "descarga";
 }
 
 export function downloadBlob(blob, filename) {
@@ -1095,7 +1095,7 @@ export function downloadBlob(blob, filename) {
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export async function readJsonFile(file) {

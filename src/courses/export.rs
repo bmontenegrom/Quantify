@@ -5,22 +5,48 @@ use std::collections::HashMap;
 /// ```
 /// use quantify::courses::csv_number;
 /// assert_eq!(csv_number(Some(7.5)), "7,5");
+/// assert_eq!(csv_number(Some(7.125)), "7,125");
+/// assert_eq!(csv_number(Some(59.996)), "59,996");
 /// assert_eq!(csv_number(Some(10.0)), "10");
-/// assert_eq!(csv_number(Some(1.0 / 3.0)), "0,33");
+/// assert_eq!(csv_number(Some(1.0 / 3.0)), "0,33333");
+/// assert_eq!(csv_number(Some(1234.567)), "1234,6");
+/// assert_eq!(csv_number(Some(1234567.0)), "1234600");
+/// assert_eq!(csv_number(Some(1.03125)), "1,0313");
+/// assert_eq!(csv_number(Some(2.00005)), "2,0001");
+/// assert_eq!(csv_number(Some(99999.5)), "100000");
+/// assert_eq!(csv_number(Some(0.000012345)), "0,000012345");
+/// assert_eq!(csv_number(Some(-7.125)), "-7,125");
 /// assert_eq!(csv_number(Some(-2.0)), "-2");
-/// assert_eq!(csv_number(Some(-0.001)), "0");
+/// assert_eq!(csv_number(Some(-0.0)), "0");
 /// assert_eq!(csv_number(None), "");
 /// ```
 pub fn csv_number(value: Option<f64>) -> String {
     let Some(value) = value.filter(|v| v.is_finite()) else {
         return String::new();
     };
-    let fixed = format!("{value:.2}");
-    let trimmed = fixed.trim_end_matches('0').trim_end_matches('.');
-    match trimmed {
-        "-0" => "0".into(),
-        other => other.replace('.', ","),
+    if value == 0.0 {
+        return "0".into();
     }
+    let shift = 4 - value.abs().log10().floor() as i32;
+    let rounded = if shift >= 0 {
+        let scale = 10f64.powi(shift);
+        (value * scale).round() / scale
+    } else {
+        let scale = 10f64.powi(-shift);
+        (value / scale).round() * scale
+    };
+    rounded.to_string().replace('.', ",")
+}
+
+/// ```
+/// use quantify::courses::csv_pct;
+/// assert_eq!(csv_pct(Some(79.996)), "79,99");
+/// assert_eq!(csv_pct(Some(75.0)), "75");
+/// assert_eq!(csv_pct(Some(33.333333)), "33,33");
+/// assert_eq!(csv_pct(None), "");
+/// ```
+pub fn csv_pct(value: Option<f64>) -> String {
+    csv_number(value.map(|v| (v * 100.0 + 1e-9).floor() / 100.0))
 }
 
 /// ```
@@ -156,10 +182,10 @@ pub async fn gradebook_csv(pool: &SqlitePool, course: super::Course) -> anyhow::
             }
             for total in &summary.totals_by_category {
                 row.push(csv_number(Some(total.points)));
-                row.push(csv_number(total.pct));
+                row.push(csv_pct(total.pct));
             }
             row.push(csv_number(Some(summary.total_points)));
-            row.push(csv_number(summary.total_pct));
+            row.push(csv_pct(summary.total_pct));
             row.push(csv_text(summary.scale_label.as_deref().unwrap_or_default()));
             row.push(csv_text(summary.outcome.as_deref().unwrap_or_default()));
             for cell in &summary.attendance {
@@ -330,7 +356,7 @@ mod tests {
         }
         assert_eq!(csv_number(Some(-3.5)), "-3,5");
         assert_eq!(csv_number(Some(0.0)), "0");
-        assert_eq!(csv_number(Some(1234.567)), "1234,57");
+        assert_eq!(csv_number(Some(1234.567)), "1234,6");
     }
 
     #[test]
