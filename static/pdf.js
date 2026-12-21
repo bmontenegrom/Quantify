@@ -118,7 +118,7 @@ function fitTable(node, usable) {
   };
 }
 
-export function uruguayDateTime(date) {
+function uruguayDateTime(date) {
   const [day, time] = new Date(date.getTime() - 3 * 3_600_000).toISOString().split("T");
   return `${day.split("-").reverse().join("/")} ${time.slice(0, 5)}`;
 }
@@ -170,7 +170,7 @@ const children = (node, withButtons = false) =>
 function isSkipped(node) {
   if (node.nodeType === TEXT) return false;
   if (node.nodeType !== ELEMENT) return true;
-  return SKIPPED.has(tagOf(node)) || node.hasAttribute("hidden") || node.hasAttribute("data-pdf-skip") || node.classList.contains("hidden") || displayOf(node) === "none";
+  return SKIPPED.has(tagOf(node)) || node.hasAttribute("hidden") || node.hasAttribute("data-pdf-skip") || node.classList.contains("hidden") || displayOf(node) === "none" || ["hidden", "collapse"].includes(styleOf(node, "visibility"));
 }
 
 function styleOf(node, name) {

@@ -7,7 +7,7 @@ import {
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
 import { escapeHtml, format, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
 import { showToast, showError } from "./toast.js";
-import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText, uruguayDateTime } from "./pdf.js";
+import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
 const filterSubgroupEl = () => document.querySelector("#submission-filter-subgroup");
@@ -271,7 +271,7 @@ function restoreReviewForm(values) {
 function submissionPdf(submission) {
   const course = state.academic?.courses.find((c) => c.id === submission.course_id);
   const content = insertAfterTitle(domToPdf(submissionWorkspace), {
-    text: pdfText(`Entregada: ${uruguayDateTime(new Date(submission.submitted_at))}`),
+    text: pdfText(`Entregada: ${formatDate(submission.submitted_at)}`),
     margin: [0, 0, 0, 3],
   });
   return pdfDocument({
@@ -302,6 +302,7 @@ function renderWorkspaceShell(notice, retry) {
 }
 
 function addPdfButton() {
+  if (submissionWorkspace.querySelector("#submission-pdf")) return;
   const button = document.createElement("button");
   button.type = "button";
   button.id = "submission-pdf";
@@ -322,6 +323,7 @@ async function renderSubmission(id, submission, definition) {
   );
   const detailBody = submissionWorkspace.querySelector("#submission-detail-body");
   const { renderAnalysis } = await import("./analysis.js");
+  if (!detailBody.isConnected || state.activeSubmissionId !== id) return;
   renderAnalysis(detailBody, submission, canReview(state.user), definition);
   addPdfButton();
 }
@@ -497,7 +499,7 @@ export function renderReviewForm(submission) {
       </label>
       <div class="review-actions">
         <button type="submit">Guardar correccion</button>
-        <span class="submission-meta">${submission.reviewed_at ? `Revisada: ${uruguayDateTime(new Date(submission.reviewed_at))}` : ""}</span>
+        <span class="submission-meta">${submission.reviewed_at ? `Revisada: ${escapeHtml(formatDate(submission.reviewed_at))}` : ""}</span>
         <span class="review-status inline-status" role="status" data-pdf-skip></span>
       </div>
     </form>

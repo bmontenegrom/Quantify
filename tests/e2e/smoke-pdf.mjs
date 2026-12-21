@@ -160,6 +160,16 @@ try {
     published.shows("Ajuste lineal", "±", "Comentario del docente", COMMENT, "aprobada");
     published.hides(HIDDEN, "Mostrar el calculo automatico");
 
+    step("estudiante: abrir dos entregas seguidas deja un solo botón, en la última");
+    await sPage.evaluate(async ([first, second]) => {
+      const { openSubmissionWorkspace } = await import("/submissions.js");
+      await Promise.all([openSubmissionWorkspace(first), openSubmissionWorkspace(second)]);
+    }, [demo.id, id]);
+    await sPage.waitForSelector("#submission-pdf");
+    assert((await sPage.locator("#submission-pdf").count()) === 1, "debía haber un solo «Descargar PDF»");
+    const shown = await sPage.locator("#submission-detail-body h3").first().textContent();
+    assert(shown !== demo.practice_name, `debía quedar abierta la última entrega: ${shown}`);
+
     step("estudiante: si pdfmake no carga avisa y el botón vuelve a servir");
     await openSubmission(sPage, id);
     await sPage.route("**/vendor/pdfmake/**", (route) => route.abort());

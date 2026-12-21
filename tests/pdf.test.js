@@ -315,3 +315,9 @@ test("pdfDocument reparte el ancho de una celda con colspan entre sus columnas",
   assert.ok(widths[1] >= widths[0] * 0.9, String(widths));
   assert.ok(widths[1] > widths[2] * 5, String(widths));
 });
+
+test("domToPdf saltea lo que tiene visibility: hidden", (t) => {
+  globalThis.getComputedStyle = (node) => ({ visibility: node.classList.contains("invisible") ? "hidden" : "visible" });
+  t.after(() => delete globalThis.getComputedStyle);
+  assert.deepEqual(texts(el("div", {}, el("p", { class: "invisible" }, "secreto"), el("p", {}, "a", el("span", { class: "invisible" }, "secreto")))), ["a"]);
+});
