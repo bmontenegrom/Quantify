@@ -308,8 +308,10 @@ function addPdfButton() {
   button.id = "submission-pdf";
   button.dataset.pdfSkip = "";
   button.textContent = "Descargar PDF";
-  button.addEventListener("click", () => {
+  button.addEventListener("click", async () => {
     const submission = state.activeSubmission;
+    button.disabled = true;
+    await attachmentsLoaded;
     downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission)).catch(showError);
   });
   submissionWorkspace.querySelector(".workspace-head").append(button);
@@ -560,6 +562,7 @@ async function sendReview(form, id, payload, definition) {
 }
 
 const uploadingAttachments = new Set();
+let attachmentsLoaded = Promise.resolve();
 const lastSubmissionFiles = new Map();
 
 function setFilesBusy(box, busy) {
@@ -584,7 +587,13 @@ async function refreshSubmissionFiles(id, { recheck = false } = {}) {
   return Promise.all(boxes().map((b) => renderSubmissionFiles(b, { id, can_attach: canAttach ?? b.dataset.canAttach === "true" })));
 }
 
-export async function renderSubmissionFiles(box, submission) {
+export function renderSubmissionFiles(box, submission) {
+  const loading = loadSubmissionFiles(box, submission);
+  attachmentsLoaded = loading.catch(() => {});
+  return loading;
+}
+
+async function loadSubmissionFiles(box, submission) {
   if (!box) return;
   const id = submission.id;
   const url = `/api/submissions/${encodeURIComponent(id)}/files`;

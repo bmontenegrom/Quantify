@@ -90,7 +90,13 @@ async function openSubmission(page, id) {
   await page.click('.tab[data-view="submissions"]:visible');
   await page.click(`.submission-item[data-id="${id}"]`);
   await page.waitForSelector("#submission-pdf");
-  await page.waitForSelector(".submission-files-box:not([aria-busy])", { state: "attached" });
+}
+
+async function slowAttachments(page) {
+  await page.route("**/api/submissions/*/files", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
 }
 
 try {
@@ -120,17 +126,25 @@ try {
       subgroup_number: 1,
       measurements: definition.quantities.map((q) => ({ quantity_id: q.id, instrument_id: null, scale_id: null, values: [], given_u: null, ...DATA[q.symbol] })),
     });
+    await sPage.evaluate(async (id) => {
+      const me = await (await fetch("/api/auth/me")).json();
+      const form = new FormData();
+      form.append("file", new File(["datos"], "planilla-medidas.txt", { type: "text/plain" }));
+      const r = await fetch(`/api/submissions/${id}/files`, { method: "POST", headers: { "x-csrf-token": me.csrf_token }, body: form });
+      if (!r.ok) throw new Error(await r.text());
+    }, id);
     const final = definition.results.find((r) => r.is_final);
     await apiPost(sPage, `/api/submissions/${id}/student-results`, { results: [{ symbol: final.symbol, value: 0.00123, u_expanded: 0.00004 }] });
 
     step("docente: el PDF trae resultados, gráfico y corrección, sin los controles de edición");
     const { page } = await login(TEACHER, "docente");
+    await slowAttachments(page);
     await openSubmission(page, id);
     const practiceName = await page.locator("#submission-detail-body h3").first().textContent();
     await page.fill('.review-form textarea[name="teacher_comment"]', DRAFT);
     const teacher = await downloadPdf(page);
     assert(teacher.name === `entrega-${practiceName}-${group.name} Subgrupo 1.pdf`, `nombre inesperado: ${teacher.name}`);
-    teacher.shows("Ajuste lineal", "±", "0,00123", "Resultado final entregado", "Comentario docente", DRAFT, `Página 1 de ${teacher.pages.length}`);
+    teacher.shows("planilla-medidas.txt", "Ajuste lineal", "±", "0,00123", "Resultado final entregado", "Comentario docente", DRAFT, `Página 1 de ${teacher.pages.length}`);
     const slope = await page.locator("#submission-detail-body svg text").first().textContent();
     teacher.shows(slope);
     teacher.hides(
@@ -139,9 +153,11 @@ try {
     );
 
     step("estudiante: sin publicar no salen análisis, puntos ni lo que el docente no guardó");
+    await slowAttachments(sPage);
     await openSubmission(sPage, id);
     const pending = await downloadPdf(sPage);
-    pending.shows(HIDDEN, "Resultado final", "0,00123");
+    await sPage.unroute("**/api/submissions/*/files");
+    pending.shows("planilla-medidas.txt", HIDDEN, "Resultado final", "0,00123");
     pending.hides(DRAFT, "±", "Ajuste lineal", "Comentario", "Nota:", "Podés editar", "Cancelar entrega", "Opcional: ingresá", "0 de 10", "Subir");
 
     step("estudiante: con la revisión guardada sin habilitar resultados, el PDF coincide con la pantalla");

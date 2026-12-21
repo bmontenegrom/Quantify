@@ -1,4 +1,4 @@
-import { downloadBlob, whileDisabled } from "./lib.js";
+import { downloadBlob, formatDate, whileDisabled } from "./lib.js";
 
 const VENDOR = new URL("./vendor/", import.meta.url);
 const FONT = "DejaVuSans";
@@ -27,6 +27,15 @@ const CHAR_WIDTH = 0.68;
 const SVG_STYLES = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "font-size", "text-anchor"];
 
 let loading = null;
+const pending = new Map();
+
+function once(key, load) {
+  if (!pending.has(key)) pending.set(key, load().catch((error) => {
+    pending.delete(key);
+    throw error;
+  }));
+  return pending.get(key);
+}
 
 function loadScript(file) {
   return new Promise((resolve, reject) => {
@@ -49,8 +58,8 @@ async function loadFont(file) {
 
 async function loadScripts() {
   const [fonts] = await Promise.all([
-    Promise.all([...new Set(Object.values(FACES))].map(loadFont)),
-    loadScript("pdfmake/pdfmake.min.js"),
+    Promise.all([...new Set(Object.values(FACES))].map((file) => once(file, () => loadFont(file)))),
+    window.pdfMake ?? once("pdfmake", () => loadScript("pdfmake/pdfmake.min.js")),
   ]);
   window.pdfMake.addVirtualFileSystem(Object.fromEntries(fonts));
   window.pdfMake.setFonts({ [FONT]: FACES });
@@ -118,11 +127,6 @@ function fitTable(node, usable) {
   };
 }
 
-function uruguayDateTime(date) {
-  const [day, time] = new Date(date.getTime() - 3 * 3_600_000).toISOString().split("T");
-  return `${day.split("-").reverse().join("/")} ${time.slice(0, 5)}`;
-}
-
 export function pdfDocument({ title, header, orientation = "portrait", content, now = new Date() }) {
   const band = (left, right, margin) => ({
     columns: [{ text: pdfText(left), width: "*" }, { text: right, width: "auto", alignment: "right" }],
@@ -132,7 +136,7 @@ export function pdfDocument({ title, header, orientation = "portrait", content, 
     color: "#5f6b7e",
   });
   const usable = PAGE[orientation] - MARGINS[0] - MARGINS[2];
-  const generated = `Generado ${uruguayDateTime(now)}`;
+  const generated = `Generado ${formatDate(now)}`;
   return {
     pageSize: "A4",
     pageOrientation: orientation,

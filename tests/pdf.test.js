@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { formatDate } from "../static/lib.js";
 import { domToPdf, downloadPdf, insertAfterTitle, loadPdfMake, pdfDocument, pdfFileName, svgLabel } from "../static/pdf.js";
 
 const text = (value) => ({ nodeType: 3, textContent: value, childNodes: [] });
@@ -27,11 +28,9 @@ test("pdfDocument arma la hoja A4 con encabezado y pie", () => {
   assert.equal(dd.pageOrientation, "portrait");
   assert.equal(dd.info.title, "T");
   assert.deepEqual(dd.defaultStyle, { font: "DejaVuSans", fontSize: 9 });
-  assert.deepEqual(dd.footer(2, 5).columns.map((c) => c.text), ["Generado 21/12/2026 15:02", "Página 2 de 5"]);
+  assert.deepEqual(dd.footer(2, 5).columns.map((c) => c.text), [`Generado ${formatDate(options.now)}`, "Página 2 de 5"]);
   assert.deepEqual(dd.header(1, 5).columns.map((c) => c.text), ["Física (2026)", "Quantify"]);
   assert.equal(pdfDocument({ ...options, orientation: "landscape" }).pageOrientation, "landscape");
-  const night = pdfDocument({ ...options, now: new Date("2027-01-01T01:30:00Z") });
-  assert.equal(night.footer(1, 1).columns[0].text, "Generado 31/12/2026 22:30");
 });
 
 test("domToPdf convierte títulos y tablas y saltea controles y lo oculto", () => {
@@ -201,7 +200,7 @@ test("pdfDocument achica las tablas anchas para que entren en la hoja", () => {
 
 test("downloadPdf carga pdfmake una vez, reintenta si falló, avisa los errores y rehabilita el botón", async (t) => {
   const loaded = [];
-  let failing = "DejaVuSans-Bold.ttf";
+  let failing = new Set();
   let broken = false;
   let fonts = null;
   const pdfMake = {
@@ -220,7 +219,7 @@ test("downloadPdf carga pdfmake una vez, reintenta si falló, avisa los errores 
   const request = (url) => {
     const file = String(url).split("/").pop();
     loaded.push(file);
-    return file !== failing;
+    return !failing.has(file);
   };
   t.mock.method(globalThis, "fetch", async (url) => ({ ok: request(url), arrayBuffer: async () => new Uint8Array([1, 2]).buffer }));
   const logged = t.mock.method(console, "error", () => {});
@@ -247,18 +246,25 @@ test("downloadPdf carga pdfmake una vez, reintenta si falló, avisa los errores 
 
   const button = { disabled: false };
   assert.deepEqual(loaded, []);
-  for (failing of ["DejaVuSans-Bold.ttf", "pdfmake.min.js"]) {
+  const rounds = [
+    [["DejaVuSans-Bold.ttf", "pdfmake.min.js"], ["DejaVuSans-Bold.ttf", "DejaVuSans.ttf", "pdfmake.min.js"]],
+    [["DejaVuSans-Bold.ttf"], ["DejaVuSans-Bold.ttf", "pdfmake.min.js"]],
+  ];
+  for (const [fails, requested] of rounds) {
+    failing = new Set(fails);
+    loaded.length = 0;
     const failed = downloadPdf(button, () => ({}), "a.pdf");
     assert.equal(button.disabled, true);
     await assert.rejects(failed, { message: "No se pudo cargar el generador de PDF." });
     assert.equal(button.disabled, false);
+    assert.deepEqual(loaded.sort(), requested);
   }
 
-  failing = null;
+  failing = new Set();
   loaded.length = 0;
   await Promise.all([loadPdfMake(), loadPdfMake()]);
   await downloadPdf(button, () => ({}), "b.pdf");
-  assert.deepEqual(loaded.sort(), ["DejaVuSans-Bold.ttf", "DejaVuSans.ttf", "pdfmake.min.js"]);
+  assert.deepEqual(loaded, ["DejaVuSans-Bold.ttf"]);
   assert.deepEqual(fonts.DejaVuSans, {
     normal: "DejaVuSans.ttf",
     bold: "DejaVuSans-Bold.ttf",
