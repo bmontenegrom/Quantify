@@ -3,7 +3,7 @@ import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
 import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
-import { escapeHtml, format, canReview, studentTotals, courseExportUrl } from "./lib.js";
+import { escapeHtml, format, canReview, studentTotals, courseExportUrl, whileDisabled } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections } from "./attendance.js";
 
@@ -534,7 +534,9 @@ async function schemaAction(action, message, submitted = null) {
 }
 
 const gradebookExport = document.querySelector("#gradebook-export");
-gradebookExport.addEventListener("click", () => downloadFile(courseExportUrl(state.highlightedCourseId, "libreta")).catch(showError));
+gradebookExport.addEventListener("click", () =>
+  whileDisabled(gradebookExport, () => downloadFile(courseExportUrl(state.highlightedCourseId, "libreta"))).catch(showError),
+);
 
 export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   gradebookExport.classList.toggle("hidden", state.gradebooks.length === 0);

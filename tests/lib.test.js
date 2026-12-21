@@ -67,6 +67,7 @@ import {
   submissionFilesHtml,
   courseExportUrl,
   dispositionFilename,
+  whileDisabled,
 } from "../static/lib.js";
 
 function academicFixture() {
@@ -1413,4 +1414,14 @@ test("dispositionFilename prefiere filename* en UTF-8 y cae al nombre ASCII", ()
   assert.equal(dispositionFilename(`attachment; filename="entregas.csv"`), "entregas.csv");
   assert.equal(dispositionFilename(`attachment; filename="x.csv"; filename*=UTF-8''%E0%A4%A`), "x.csv");
   assert.equal(dispositionFilename(null), "");
+});
+
+test("whileDisabled deshabilita el botón mientras dura la tarea, también si falla", async () => {
+  const button = { disabled: false };
+  let during;
+  assert.equal(await whileDisabled(button, async () => ((during = button.disabled), "ok")), "ok");
+  assert.equal(during, true);
+  assert.equal(button.disabled, false);
+  await assert.rejects(whileDisabled(button, async () => { throw new Error("falló"); }), /falló/);
+  assert.equal(button.disabled, false);
 });

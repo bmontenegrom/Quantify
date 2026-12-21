@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
-import { canReview, courseExportUrl, changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { canReview, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -271,7 +271,7 @@ export function renderCoursesPage() {
   courseCatalog.closest(".panel")?.classList.add("hidden");
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
   courseWorkspace.querySelectorAll("[data-export-url]").forEach((button) => {
-    button.addEventListener("click", () => downloadFile(button.dataset.exportUrl).catch(showError));
+    button.addEventListener("click", () => whileDisabled(button, () => downloadFile(button.dataset.exportUrl)).catch(showError));
   });
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));

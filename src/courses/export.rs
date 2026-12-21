@@ -192,6 +192,8 @@ struct SubmissionRow {
     subgroup_number: Option<i64>,
     subgroup_name: Option<String>,
     sender: String,
+    sender_known: bool,
+    sender_document: Option<String>,
     student_name: String,
     status: String,
     submitted_at: DateTime<Utc>,
@@ -214,7 +216,8 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
          s.subgroup_number, \
          (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id \
           AND sn.number = s.subgroup_number) AS subgroup_name, \
-         COALESCE(u.display_name, s.student_name) AS sender, s.student_name, s.status, s.submitted_at, s.score, \
+         COALESCE(u.display_name, s.student_name) AS sender, \
+         u.id IS NOT NULL AS sender_known, u.document AS sender_document, s.student_name, s.status, s.submitted_at, s.score, \
          (SELECT gc.max_points FROM grade_components gc \
           JOIN grade_categories cat ON cat.id = gc.category_id \
           WHERE cat.course_id = ?1 AND cat.kind = 'informe' AND gc.practice_id = s.practice_id) \
@@ -265,9 +268,16 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
     let rows = submissions
         .into_iter()
         .map(|s| {
-            let (names, documents) = by_submission
-                .remove(&s.id)
-                .unwrap_or_else(|| (vec![s.student_name.clone()], vec!["—".into()]));
+            let (names, documents) = by_submission.remove(&s.id).unwrap_or_else(|| {
+                if s.sender_known {
+                    (
+                        vec![s.sender.clone()],
+                        vec![s.sender_document.clone().unwrap_or_else(|| "—".into())],
+                    )
+                } else {
+                    (vec![s.student_name.clone()], vec!["—".into()])
+                }
+            });
             let subgroup = match (s.subgroup_number, s.subgroup_name) {
                 (Some(n), Some(name)) => format!("{n} · {name}"),
                 (Some(n), None) => n.to_string(),

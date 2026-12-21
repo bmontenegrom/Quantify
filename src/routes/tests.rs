@@ -11315,6 +11315,32 @@ async fn exports_list_groups_by_name() {
         &teacher,
     )
     .await;
+    assert_eq!(rows[1][3..5], ["companero@quantify.local", "—"]);
+    sqlx::query("UPDATE users SET document = '45678901' WHERE id = ?1")
+        .bind(&partner_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/entregas.csv"),
+        &teacher,
+    )
+    .await;
+    assert_eq!(rows[1][3..5], ["companero@quantify.local", "45678901"]);
+    sqlx::query(
+        "UPDATE submissions SET submitted_by_user_id = NULL WHERE submitted_by_user_id = ?1",
+    )
+    .bind(&partner_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (_, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/entregas.csv"),
+        &teacher,
+    )
+    .await;
     assert_eq!(rows[1][3..5], [student_name.as_str(), "—"]);
     let (_, _, rows) = csv_get(
         &app,

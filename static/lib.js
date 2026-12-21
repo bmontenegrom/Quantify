@@ -1068,6 +1068,15 @@ export function courseExportUrl(courseId, kind) {
   return `/api/academic/courses/${encodeURIComponent(courseId)}/export/${kind}.csv`;
 }
 
+export async function whileDisabled(button, task) {
+  button.disabled = true;
+  try {
+    return await task();
+  } finally {
+    button.disabled = false;
+  }
+}
+
 export function dispositionFilename(header) {
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header ?? "")?.[1];
   if (encoded) {
