@@ -11092,7 +11092,8 @@ async fn staff_export_the_gradebook_and_the_submissions_as_csv() {
     assert_eq!(graded[10], mine["outcome"].as_str().unwrap_or_default());
     assert_eq!(graded[11..], ["Asistió", "0"]);
     let partner = row("'=Malo");
-    assert_eq!(partner[0], "12345678");
+    assert_eq!(partner[0], "");
+    assert_eq!(graded[0], "");
     assert_eq!(partner[4], "");
     assert_eq!(partner[5..9], ["0", "0", "0", "0"]);
     assert_eq!(partner[11..], ["Faltó", "1"]);
@@ -11143,6 +11144,12 @@ async fn staff_export_the_gradebook_and_the_submissions_as_csv() {
             .unwrap();
     }
     let (_, _, rows) = csv_get(&app, &entregas, &teacher).await;
+    assert_eq!(rows[1][4], "");
+    let admin = app.login(ADMIN).await;
+    let (_, _, book_rows) = csv_get(&app, &libreta, &admin).await;
+    let partner = book_rows.iter().find(|r| r[1] == "'=Malo").unwrap();
+    assert_eq!(partner[0], "12345678");
+    let (_, _, rows) = csv_get(&app, &entregas, &admin).await;
     let names: Vec<&str> = rows[1][3].trim_start_matches('\'').split(", ").collect();
     let documents: Vec<&str> = rows[1][4].split(", ").collect();
     let at = |name: &str| names.iter().position(|n| *n == name).unwrap();
@@ -11158,7 +11165,6 @@ async fn staff_export_the_gradebook_and_the_submissions_as_csv() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, _) = csv_get(&app, &entregas, &student).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let admin = app.login(ADMIN).await;
     app.new_user(&admin, "otro@quantify.local", "docente").await;
     let other = app.login(("otro@quantify.local", "clave-segura")).await;
     let (status, _, _) = csv_get(&app, &libreta, &other).await;
@@ -11214,7 +11220,7 @@ async fn a_course_without_scheme_still_lists_its_students() {
         ]
     );
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[1][0], "—");
+    assert_eq!(rows[1][0], "");
     assert_eq!(rows[1][2], STUDENT.0);
     assert_eq!(rows[1][3], "Grupo 1");
     assert_eq!(rows[1][4..], ["0", "", "", "", "Pendiente", "0"]);
@@ -11310,25 +11316,17 @@ async fn exports_list_groups_by_name() {
     .fetch_one(&app.pool)
     .await
     .unwrap();
-    let (_, _, rows) = csv_get(
-        &app,
-        &format!("/academic/courses/{course_id}/export/entregas.csv"),
-        &teacher,
-    )
-    .await;
-    assert_eq!(rows[1][3..5], ["companero@quantify.local", "—"]);
+    let entregas = format!("/academic/courses/{course_id}/export/entregas.csv");
+    let admin = app.login(ADMIN).await;
     sqlx::query("UPDATE users SET document = '45678901' WHERE id = ?1")
         .bind(&partner_id)
         .execute(&app.pool)
         .await
         .unwrap();
-    let (_, _, rows) = csv_get(
-        &app,
-        &format!("/academic/courses/{course_id}/export/entregas.csv"),
-        &teacher,
-    )
-    .await;
-    assert_eq!(rows[1][3..5], ["companero@quantify.local", "45678901"]);
+    let (_, _, rows) = csv_get(&app, &entregas, &teacher).await;
+    assert_eq!(rows[1][3..6], ["—", "", "companero@quantify.local"]);
+    let (_, _, rows) = csv_get(&app, &entregas, &admin).await;
+    assert_eq!(rows[1][3..5], ["—", "—"]);
     sqlx::query(
         "UPDATE submissions SET submitted_by_user_id = NULL WHERE submitted_by_user_id = ?1",
     )
@@ -11336,12 +11334,9 @@ async fn exports_list_groups_by_name() {
     .execute(&app.pool)
     .await
     .unwrap();
-    let (_, _, rows) = csv_get(
-        &app,
-        &format!("/academic/courses/{course_id}/export/entregas.csv"),
-        &teacher,
-    )
-    .await;
+    let (_, _, rows) = csv_get(&app, &entregas, &teacher).await;
+    assert_eq!(rows[1][3..5], [student_name.as_str(), ""]);
+    let (_, _, rows) = csv_get(&app, &entregas, &admin).await;
     assert_eq!(rows[1][3..5], [student_name.as_str(), "—"]);
     let (_, _, rows) = csv_get(
         &app,
@@ -11351,6 +11346,51 @@ async fn exports_list_groups_by_name() {
     .await;
     let row = rows.iter().find(|r| r[2] == STUDENT.0).unwrap();
     assert_eq!(row[3], "Grupo 0, Grupo 1");
+}
+
+#[tokio::test]
+async fn submissions_export_shows_points_only_when_approved() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informes", "equal_items": false }),
+        )
+        .await;
+    let (status, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "Informe P1", "max_points": 10.0,
+                    "weight_points": 10.0, "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{component}");
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let entregas = format!("/academic/courses/{course_id}/export/entregas.csv");
+    for (status, label, shown) in [
+        ("observada", "Observada", ""),
+        ("aprobada", "Aprobada", "4"),
+    ] {
+        let (code, body) = app
+            .post(
+                &format!("/submissions/{id}/review"),
+                &teacher,
+                json!({ "status": status, "teacher_comment": "", "score": 4.0 }),
+            )
+            .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let (_, _, rows) = csv_get(&app, &entregas, &teacher).await;
+        assert_eq!(rows[1][6], label);
+        assert_eq!(rows[1][8..10], [shown, "10"]);
+    }
 }
 
 #[tokio::test]

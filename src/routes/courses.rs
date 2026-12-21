@@ -1186,11 +1186,12 @@ async fn export_course(
     state: &SharedState,
     headers: &HeaderMap,
     course_id: &str,
-) -> Result<db::Course, AppError> {
-    require_course_staff(state, headers, course_id).await?;
-    db::course_by_id(&state.pool, course_id)
+) -> Result<(db::Course, bool), AppError> {
+    let user = require_course_staff(state, headers, course_id).await?;
+    let course = db::course_by_id(&state.pool, course_id)
         .await?
-        .ok_or_else(|| AppError::not_found("el curso no existe"))
+        .ok_or_else(|| AppError::not_found("el curso no existe"))?;
+    Ok((course, user.role == crate::users::Role::Admin))
 }
 
 fn csv_download(name: String, bytes: Vec<u8>) -> axum::response::Response {
@@ -1214,9 +1215,9 @@ pub(super) async fn export_gradebook(
     headers: HeaderMap,
     Path(course_id): Path<String>,
 ) -> Result<axum::response::Response, AppError> {
-    let course = export_course(&state, &headers, &course_id).await?;
+    let (course, include_documents) = export_course(&state, &headers, &course_id).await?;
     let name = db::export_file_name("libreta", &course.name, &course.term);
-    let bytes = db::gradebook_csv(&state.pool, course).await?;
+    let bytes = db::gradebook_csv(&state.pool, course, include_documents).await?;
     Ok(csv_download(name, bytes))
 }
 
@@ -1225,8 +1226,8 @@ pub(super) async fn export_submissions(
     headers: HeaderMap,
     Path(course_id): Path<String>,
 ) -> Result<axum::response::Response, AppError> {
-    let course = export_course(&state, &headers, &course_id).await?;
+    let (course, include_documents) = export_course(&state, &headers, &course_id).await?;
     let name = db::export_file_name("entregas", &course.name, &course.term);
-    let bytes = db::submissions_csv(&state.pool, &course.id).await?;
+    let bytes = db::submissions_csv(&state.pool, &course.id, include_documents).await?;
     Ok(csv_download(name, bytes))
 }

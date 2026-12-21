@@ -115,7 +115,19 @@ fn write_csv(header: Vec<String>, rows: Vec<Vec<String>>) -> anyhow::Result<Vec<
     Ok(writer.into_inner().map_err(|e| e.into_error())?)
 }
 
-pub async fn gradebook_csv(pool: &SqlitePool, course: super::Course) -> anyhow::Result<Vec<u8>> {
+fn document_cell(document: Option<String>, include_documents: bool) -> String {
+    if include_documents {
+        document.unwrap_or_else(|| "—".into())
+    } else {
+        String::new()
+    }
+}
+
+pub async fn gradebook_csv(
+    pool: &SqlitePool,
+    course: super::Course,
+    include_documents: bool,
+) -> anyhow::Result<Vec<u8>> {
     let course_id = course.id.clone();
     let book = crate::submissions::course_gradebook(pool, course, None).await?;
     let documents: HashMap<String, Option<String>> = sqlx::query_as(
@@ -170,7 +182,7 @@ pub async fn gradebook_csv(pool: &SqlitePool, course: super::Course) -> anyhow::
             let student = &summary.student;
             let document = documents.get(&student.id).cloned().flatten();
             let mut row = vec![
-                csv_text(&document.unwrap_or_else(|| "—".into())),
+                csv_text(&document_cell(document, include_documents)),
                 csv_text(&student.display_name),
                 csv_text(student.email.as_deref().unwrap_or_default()),
                 csv_text(
@@ -229,7 +241,6 @@ struct SubmissionRow {
     subgroup_name: Option<String>,
     sender: String,
     sender_known: bool,
-    sender_document: Option<String>,
     student_name: String,
     status: String,
     submitted_at: DateTime<Utc>,
@@ -246,14 +257,18 @@ fn capitalized(value: &str) -> String {
         .unwrap_or_default()
 }
 
-pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Result<Vec<u8>> {
+pub async fn submissions_csv(
+    pool: &SqlitePool,
+    course_id: &str,
+    include_documents: bool,
+) -> anyhow::Result<Vec<u8>> {
     let submissions: Vec<SubmissionRow> = sqlx::query_as(
         "SELECT s.id, p.name AS practice, COALESCE(g.name, s.group_name) AS group_name, \
          s.subgroup_number, \
          (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id \
           AND sn.number = s.subgroup_number) AS subgroup_name, \
          COALESCE(u.display_name, s.student_name) AS sender, \
-         u.id IS NOT NULL AS sender_known, u.document AS sender_document, s.student_name, s.status, s.submitted_at, s.score, \
+         u.id IS NOT NULL AS sender_known, s.student_name, s.status, s.submitted_at, s.score, \
          (SELECT gc.max_points FROM grade_components gc \
           JOIN grade_categories cat ON cat.id = gc.category_id \
           WHERE cat.course_id = ?1 AND cat.kind = 'informe' AND gc.practice_id = s.practice_id) \
@@ -279,11 +294,11 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
     .bind(course_id)
     .fetch_all(pool)
     .await?;
-    let mut by_submission: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
+    let mut by_submission: HashMap<String, (Vec<String>, Vec<Option<String>>)> = HashMap::new();
     for (submission, name, document) in members {
         let entry = by_submission.entry(submission).or_default();
         entry.0.push(name);
-        entry.1.push(document.unwrap_or_else(|| "—".into()));
+        entry.1.push(document);
     }
 
     let header = [
@@ -305,15 +320,22 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
         .into_iter()
         .map(|s| {
             let (names, documents) = by_submission.remove(&s.id).unwrap_or_else(|| {
-                if s.sender_known {
-                    (
-                        vec![s.sender.clone()],
-                        vec![s.sender_document.clone().unwrap_or_else(|| "—".into())],
-                    )
+                let name = if s.sender_known {
+                    "—".into()
                 } else {
-                    (vec![s.student_name.clone()], vec!["—".into()])
-                }
+                    s.student_name.clone()
+                };
+                (vec![name], vec![None])
             });
+            let documents = if include_documents {
+                documents
+                    .into_iter()
+                    .map(|d| d.unwrap_or_else(|| "—".into()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                String::new()
+            };
             let subgroup = match (s.subgroup_number, s.subgroup_name) {
                 (Some(n), Some(name)) => format!("{n} · {name}"),
                 (Some(n), None) => n.to_string(),
@@ -324,11 +346,11 @@ pub async fn submissions_csv(pool: &SqlitePool, course_id: &str) -> anyhow::Resu
                 csv_text(&s.group_name),
                 csv_text(&subgroup),
                 csv_text(&names.join(", ")),
-                csv_text(&documents.join(", ")),
+                csv_text(&documents),
                 csv_text(&s.sender),
                 csv_text(&capitalized(&s.status)),
                 uy_datetime(s.submitted_at),
-                csv_number(s.score),
+                csv_number(s.score.filter(|_| s.status == "aprobada")),
                 csv_number(s.max_points),
                 if s.entry_mode == "form" {
                     "Formulario"
