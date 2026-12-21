@@ -2,9 +2,9 @@ import { state } from "./state.js";
 import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
-import { fetchJson, postJson, putJson, deleteJson } from "./api.js";
-import { escapeHtml, format, canReview, studentTotals } from "./lib.js";
-import { showToast } from "./toast.js";
+import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
+import { escapeHtml, format, canReview, studentTotals, courseExportUrl } from "./lib.js";
+import { showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections } from "./attendance.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
@@ -533,7 +533,11 @@ async function schemaAction(action, message, submitted = null) {
   });
 }
 
+const gradebookExport = document.querySelector("#gradebook-export");
+gradebookExport.addEventListener("click", () => downloadFile(courseExportUrl(state.highlightedCourseId, "libreta")).catch(showError));
+
 export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
+  gradebookExport.classList.toggle("hidden", state.gradebooks.length === 0);
   if (state.gradebooks.length === 0) {
     gradeSchema.classList.add("hidden");
     teacherGradebook.innerHTML = `<section class="detail-empty">No hay cursos cargados.</section>`;

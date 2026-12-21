@@ -1,8 +1,8 @@
 import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
-import { deleteJson, fetchJson, postForm, postJson } from "./api.js";
-import { changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
+import { canReview, courseExportUrl, changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -220,6 +220,19 @@ export function renderCoursesPage() {
       ${renderCourseProfileForm(course)}
     </section>
 
+    ${
+      canReview(state.user)
+        ? `<section class="panel workspace-panel" id="course-export">
+            <h3>Exportar</h3>
+            <p class="submission-meta">CSV para abrir en Excel o LibreOffice.</p>
+            <div class="detail-actions">
+              <button type="button" data-export-url="${escapeHtml(courseExportUrl(course.id, "libreta"))}">Descargar libreta (CSV)</button>
+              <button type="button" data-export-url="${escapeHtml(courseExportUrl(course.id, "entregas"))}">Descargar entregas (CSV)</button>
+            </div>
+          </section>`
+        : ""
+    }
+
     ${courseFold(course, "group", "Nuevo grupo", "", renderCourseGroupForm(course), "manager-only open-only")}
 
     ${courseFold(course, "staff", "Personal docente", `${course.staff.length} ${course.staff.length === 1 ? "docente" : "docentes"}`, renderCourseStaffPanel(course))}
@@ -257,6 +270,9 @@ export function renderCoursesPage() {
   courseWorkspace.classList.remove("hidden");
   courseCatalog.closest(".panel")?.classList.add("hidden");
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
+  courseWorkspace.querySelectorAll("[data-export-url]").forEach((button) => {
+    button.addEventListener("click", () => downloadFile(button.dataset.exportUrl).catch(showError));
+  });
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("input", (event) => {

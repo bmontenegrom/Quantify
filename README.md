@@ -542,6 +542,15 @@ los puntos de alguna revisión se rechaza nombrando esas revisiones.
 - Pasar el ítem a otra práctica reemplaza todas sus notas (también las manuales) por las de la
   nueva (la app pide confirmar).
 
+### Exportar
+
+El personal del curso baja dos CSV desde la ficha del curso (sección **Exportar**): la
+**libreta** (una fila por alumno con puntos por ítem, totales, nota, estado y asistencia) y las
+**entregas** (una fila por entrega con integrantes, estado y puntos). En **Cargar notas**, junto
+al selector de curso, «Descargar libreta (CSV)» baja la del curso elegido. Van con `;`, coma
+decimal y UTF-8 con BOM para abrirse con doble clic en Excel o LibreOffice en español; el texto
+que empieza con `=`, `+`, `-` o `@` lleva `'` delante para que no se ejecute como fórmula.
+
 ## Deploy simple en Ubuntu
 
 Con Docker y Docker Compose:
@@ -571,6 +580,8 @@ Los datos persistentes quedan en `./data`. Ver `deploy/ubuntu.md` para más deta
   `POST /grades/components`, `PUT/DELETE /grades/components/{id}`, `POST /grades/scores`
   (`raw_points: null` borra la nota), `PUT /grades/courses/{id}/scale` y
   `PUT /grades/courses/{id}/outcomes` (reemplazan la lista completa)
+- **Exportar** (personal del curso): `GET /academic/courses/{id}/export/libreta.csv`,
+  `GET /academic/courses/{id}/export/entregas.csv`
 - **Prácticas**: `GET /practices`, `GET /practices/{id}/definition`, y edición de
   `analysis-kind`, `regression-formulas`, `quantities` y `results`
 - **Instrumentos**: `GET/POST /instruments`, `POST/DELETE /instruments/{id}`, escalas

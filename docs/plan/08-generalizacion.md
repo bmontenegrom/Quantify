@@ -468,6 +468,10 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     ítem de informe y modo), ordenada por práctica, grupo (por nombre, como en la vista de grupos), subgrupo y fecha.
     Solo personal del curso (`require_course_staff`); el curso se lee al chequear el permiso y una vez más para armar el archivo (si desaparece en el medio, 404); archivo
     `libreta-<curso>-<periodo>.csv` / `entregas-<curso>-<periodo>.csv` con `content_disposition`.
+    **Hecho (front):** sección «Exportar» en la ficha del curso (personal) con «Descargar libreta
+    (CSV)» y «Descargar entregas (CSV)», y «Descargar libreta (CSV)» junto al selector de «Cargar
+    notas». Bajan con `downloadFile` (fetch + Blob; un error va al toast) y el nombre sale del
+    `Content-Disposition` (`dispositionFilename`). Cubre `smoke-exportar.mjs`.
 23. **`feat(exportar): PDF de entrega y de notas`**: Typst embebido; informe de entrega
     (datos, resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG) y
     libreta del curso. Primero un spike del tamaño del binario y las fuentes.

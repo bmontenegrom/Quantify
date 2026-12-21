@@ -65,6 +65,8 @@ import {
   fileSizeText,
   practiceFilesHtml,
   submissionFilesHtml,
+  courseExportUrl,
+  dispositionFilename,
 } from "../static/lib.js";
 
 function academicFixture() {
@@ -1396,4 +1398,19 @@ test("formSnapshot y restoreSnapshot conservan casillas y textos", async () => {
   assert.equal(name.value, "Física");
   assert.equal(box.checked, true);
   assert.deepEqual(formSnapshot(null), []);
+});
+
+test("courseExportUrl arma la ruta de exportación del curso", () => {
+  assert.equal(courseExportUrl("fisica-2026", "libreta"), "/api/academic/courses/fisica-2026/export/libreta.csv");
+  assert.equal(courseExportUrl("a b/c", "entregas"), "/api/academic/courses/a%20b%2Fc/export/entregas.csv");
+});
+
+test("dispositionFilename prefiere filename* en UTF-8 y cae al nombre ASCII", () => {
+  assert.equal(
+    dispositionFilename(`attachment; filename="libreta-F_sica I-2026.csv"; filename*=UTF-8''libreta-F%C3%ADsica%20I-2026.csv`),
+    "libreta-Física I-2026.csv",
+  );
+  assert.equal(dispositionFilename(`attachment; filename="entregas.csv"`), "entregas.csv");
+  assert.equal(dispositionFilename(`attachment; filename="x.csv"; filename*=UTF-8''%E0%A4%A`), "x.csv");
+  assert.equal(dispositionFilename(null), "");
 });

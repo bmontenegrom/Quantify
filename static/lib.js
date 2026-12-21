@@ -1064,6 +1064,20 @@ export function downloadJson(data, filename) {
   downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), filename);
 }
 
+export function courseExportUrl(courseId, kind) {
+  return `/api/academic/courses/${encodeURIComponent(courseId)}/export/${kind}.csv`;
+}
+
+export function dispositionFilename(header) {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header ?? "")?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded.trim());
+    } catch {}
+  }
+  return /filename="([^"]*)"/i.exec(header ?? "")?.[1] ?? "";
+}
+
 export function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
