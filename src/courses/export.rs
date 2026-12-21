@@ -13,6 +13,8 @@ use std::collections::HashMap;
 /// assert_eq!(csv_number(Some(1234567.0)), "1234600");
 /// assert_eq!(csv_number(Some(1.03125)), "1,0313");
 /// assert_eq!(csv_number(Some(2.00005)), "2,0001");
+/// assert_eq!(csv_number(Some(1.00185)), "1,0019");
+/// assert_eq!(csv_number(Some(-1.00185)), "-1,0019");
 /// assert_eq!(csv_number(Some(99999.5)), "100000");
 /// assert_eq!(csv_number(Some(0.000012345)), "0,000012345");
 /// assert_eq!(csv_number(Some(-7.125)), "-7,125");
@@ -27,13 +29,21 @@ pub fn csv_number(value: Option<f64>) -> String {
     if value == 0.0 {
         return "0".into();
     }
-    let shift = 4 - value.abs().log10().floor() as i32;
-    let rounded = if shift >= 0 {
-        let scale = 10f64.powi(shift);
-        (value * scale).round() / scale
+    let shortest = format!("{:e}", value.abs());
+    let (mantissa, exp) = shortest.split_once('e').expect("formato exponencial");
+    let digits = mantissa.replace('.', "");
+    let rounded = if digits.len() <= 5 {
+        value
     } else {
-        let scale = 10f64.powi(-shift);
-        (value / scale).round() * scale
+        let exp: i32 = exp.parse().expect("exponente entero");
+        let mut kept: u64 = digits[..5].parse().expect("dígitos");
+        if digits.as_bytes()[5] >= b'5' {
+            kept += 1;
+        }
+        let magnitude: f64 = format!("{kept}e{}", exp - 4)
+            .parse()
+            .expect("número válido");
+        magnitude.copysign(value)
     };
     rounded.to_string().replace('.', ",")
 }
