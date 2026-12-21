@@ -418,3 +418,30 @@ test("attendanceSavesSettled espera las correcciones de asistencia en curso", as
   assert.equal(settled, true);
   await saving;
 });
+
+test("PDF de la entrega: solo lo traban las tareas de la entrega abierta y la generación en curso", async () => {
+  const { state } = await import("../static/state.js");
+  const { trackWorkspaceTask, pdfBlocked, downloadSubmissionPdf } = await import("../static/submissions.js");
+  let finishA;
+  let finishB;
+  state.activeSubmissionId = "B";
+  const a = trackWorkspaceTask("A", new Promise((resolve) => (finishA = resolve)));
+  assert.equal(pdfBlocked(), false);
+  const b = trackWorkspaceTask("B", new Promise((resolve) => (finishB = resolve)));
+  assert.equal(pdfBlocked(), true);
+  finishB();
+  await b;
+  await Promise.resolve();
+  assert.equal(pdfBlocked(), false);
+
+  state.activeSubmission = { practice_name: "P", group_name: "G" };
+  const generating = downloadSubmissionPdf({ disabled: false });
+  assert.equal(pdfBlocked(), true);
+  finishA();
+  await a;
+  await Promise.resolve();
+  assert.equal(pdfBlocked(), true);
+  await generating;
+  assert.equal(pdfBlocked(), false);
+  state.activeSubmissionId = null;
+});

@@ -308,11 +308,8 @@ function addPdfButton() {
   button.id = "submission-pdf";
   button.dataset.pdfSkip = "";
   button.textContent = "Descargar PDF";
-  button.disabled = workspaceTasks.size > 0;
-  button.addEventListener("click", () => {
-    const submission = state.activeSubmission;
-    downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission)).catch(showError).finally(syncPdfButton);
-  });
+  button.disabled = pdfBlocked();
+  button.addEventListener("click", () => downloadSubmissionPdf(button));
   submissionWorkspace.querySelector(".workspace-head").append(button);
 }
 
@@ -330,7 +327,7 @@ async function renderSubmission(id, submission, definition) {
 }
 
 function retryDefinition(id) {
-  return trackWorkspaceTask(reloadDefinition(id));
+  return trackWorkspaceTask(id, reloadDefinition(id));
 }
 
 async function reloadDefinition(id) {
@@ -348,7 +345,7 @@ async function reloadDefinition(id) {
 }
 
 export function openSubmissionWorkspace(id) {
-  return trackWorkspaceTask(loadSubmissionWorkspace(id));
+  return trackWorkspaceTask(id, loadSubmissionWorkspace(id));
 }
 
 async function loadSubmissionWorkspace(id) {
@@ -546,7 +543,7 @@ function saveReview(event, id, definition = null) {
 }
 
 function sendReview(form, id, payload, definition) {
-  return trackWorkspaceTask(postReview(form, id, payload, definition));
+  return trackWorkspaceTask(id, postReview(form, id, payload, definition));
 }
 
 async function postReview(form, id, payload, definition) {
@@ -583,15 +580,29 @@ function setFilesBusy(box, busy) {
   }
 }
 
-const workspaceTasks = new Set();
+const workspaceTasks = new Map();
+let generating = false;
+
+export const pdfBlocked = () => generating || [...workspaceTasks.values()].includes(state.activeSubmissionId);
 
 function syncPdfButton() {
   const button = submissionWorkspace?.querySelector("#submission-pdf");
-  if (button) button.disabled = workspaceTasks.size > 0;
+  if (button) button.disabled = pdfBlocked();
 }
 
-export function trackWorkspaceTask(promise) {
-  workspaceTasks.add(promise);
+export function downloadSubmissionPdf(button) {
+  const submission = state.activeSubmission;
+  generating = true;
+  return downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission))
+    .catch(showError)
+    .finally(() => {
+      generating = false;
+      syncPdfButton();
+    });
+}
+
+export function trackWorkspaceTask(id, promise) {
+  workspaceTasks.set(promise, id);
   syncPdfButton();
   const settle = () => {
     workspaceTasks.delete(promise);
@@ -602,7 +613,7 @@ export function trackWorkspaceTask(promise) {
 }
 
 function refreshSubmissionFiles(id, options) {
-  return trackWorkspaceTask(reloadSubmissionFiles(id, options));
+  return trackWorkspaceTask(id, reloadSubmissionFiles(id, options));
 }
 
 async function reloadSubmissionFiles(id, { recheck = false } = {}) {
@@ -620,7 +631,7 @@ async function reloadSubmissionFiles(id, { recheck = false } = {}) {
 }
 
 export function renderSubmissionFiles(box, submission) {
-  return trackWorkspaceTask(loadSubmissionFiles(box, submission));
+  return trackWorkspaceTask(submission.id, loadSubmissionFiles(box, submission));
 }
 
 async function loadSubmissionFiles(box, submission) {
@@ -666,7 +677,7 @@ async function loadSubmissionFiles(box, submission) {
       const name = files.find((f) => f.id === btn.dataset.fileDelete)?.original_name ?? "este adjunto";
       if (!window.confirm(`¿Borrar ${name}? Esta acción no se puede deshacer.`)) return;
       btn.disabled = true;
-      await trackWorkspaceTask((async () => {
+      await trackWorkspaceTask(id, (async () => {
         try {
           await deleteJson(`${url}/${encodeURIComponent(btn.dataset.fileDelete)}`);
           lastSubmissionFiles.set(id, (lastSubmissionFiles.get(id) ?? files).filter((f) => f.id !== btn.dataset.fileDelete));
@@ -689,7 +700,7 @@ async function loadSubmissionFiles(box, submission) {
     }
     uploadingAttachments.add(id);
     form.querySelector('button[type="submit"]').disabled = true;
-    await trackWorkspaceTask((async () => {
+    await trackWorkspaceTask(id, (async () => {
       try {
         const file = await postForm(url, new FormData(form));
         lastSubmissionFiles.set(id, [...(lastSubmissionFiles.get(id) ?? files), file]);

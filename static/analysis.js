@@ -380,7 +380,7 @@ function pointResultsEntryMarkup(submission, definition, saved, locked) {
 
 function saveStudentResults(event, submissionId) {
   event.preventDefault();
-  return trackWorkspaceTask(postStudentResults(event.currentTarget, submissionId));
+  return trackWorkspaceTask(submissionId, postStudentResults(event.currentTarget, submissionId));
 }
 
 async function postStudentResults(form, submissionId) {
