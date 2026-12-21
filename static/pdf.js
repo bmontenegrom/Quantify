@@ -24,6 +24,8 @@ const PAGE = { portrait: 595.28, landscape: 841.89 };
 const MARGINS = [40, 52, 40, 48];
 const TABLE_STEPS = [[9, 8], [8, 5], [7, 3], [6, 2]];
 const CHAR_WIDTH = 0.68;
+// ponytail: «auto» solo si entra aun con el glifo más ancho de DejaVu Sans Bold (~1,1 em); si no, anchos fijos que suman la hoja y pdfmake corta las líneas
+const WIDEST_CHAR = 1.1;
 const SVG_STYLES = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "font-size", "text-anchor"];
 
 let loading = null;
@@ -102,11 +104,11 @@ function fitTable(node, usable) {
   const columns = widths.length;
   const sizes = columnSizes(body, columns);
   const total = (key) => sizes.reduce((sum, size) => sum + size[key], 0);
-  const room = ([fontSize, padding]) => (usable - 2 * padding * (columns - 1)) / (fontSize * CHAR_WIDTH);
-  if (total("line") <= room(TABLE_STEPS[0])) return node;
+  const room = ([fontSize, padding], charWidth = CHAR_WIDTH) => (usable - 2 * padding * (columns - 1)) / (fontSize * charWidth);
+  if (total("line") <= room(TABLE_STEPS[0], WIDEST_CHAR)) return node;
   const step = TABLE_STEPS.find((candidate) => total("word") <= room(candidate)) ?? TABLE_STEPS.at(-1);
   const [fontSize, padding] = step;
-  const available = Math.max(columns, room(step));
+  const available = room(step);
   const words = total("word");
   const spare = available - words;
   const slack = total("line") - words;

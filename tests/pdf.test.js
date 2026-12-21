@@ -197,6 +197,11 @@ test("pdfDocument achica las tablas anchas para que entren en la hoja", () => {
   assert.equal(wide.table.headerRows, 1);
   assert.ok(fitted(10).fontSize > 6);
   assert.ok(width(fitted(20, "landscape")) <= 761.9);
+  const wide5 = pdfDocument({ title: "", header: "", content: domToPdf(el("table", {}, el("thead", {}, row("th", ...Array(5).fill("WWWWWWWWWWWWWW"))))) }).content[0];
+  assert.ok(wide5.table.widths.every(Number.isFinite), String(wide5.table.widths));
+  assert.ok(width(wide5) <= 515.29, String(width(wide5)));
+  const many = pdfDocument({ title: "", header: "", content: domToPdf(el("table", {}, row("td", ...Array(90).fill("WWWWWWWWWWWWWW")))) }).content[0];
+  assert.ok(width(many) <= 515.29, String(width(many)));
 });
 
 test("downloadPdf carga pdfmake una vez, reintenta si falló, avisa los errores y rehabilita el botón", async (t) => {
