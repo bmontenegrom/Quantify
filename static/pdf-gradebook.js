@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { format, whileDisabled } from "./lib.js";
 import { showToast } from "./toast.js";
 import { attendanceSavesSettled } from "./attendance.js";
-import { gradePct, gradeSavesSettled, loadGrades, missingText, outcomeText, renderGradebookAdmin, scaleText } from "./gradebook.js";
+import { gradePct, gradeSavesSettled, gradebookIdle, loadGrades, missingText, outcomeText, renderGradebookAdmin, scaleText } from "./gradebook.js";
 import { downloadPdf, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
 const cell = (value, extra = {}) => ({ text: pdfText(value), ...extra });
@@ -11,7 +11,7 @@ const judged = (text, summary, withMissing) => [text, withMissing && missingText
 export function gradebookPdfContent(book, groups = []) {
   const categories = book.categories.filter((category) => category.items.length > 0);
   const withOutcome = book.outcomes.length > 0;
-  const named = groups.filter((group) => group.name !== "General").toSorted((a, b) => a.name.localeCompare(b.name));
+  const named = groups.filter((group) => group.name !== "General").sort((a, b) => a.name.localeCompare(b.name));
   const head = ["Alumno", "Grupos", ...categories.map((category) => category.name), "Total", "Nota", ...(withOutcome ? ["Estado"] : []), "Faltas"];
   const rows = book.students.map((summary) => {
     const id = summary.student.id;
@@ -43,7 +43,7 @@ export function downloadGradebookPdf(button, courseId) {
   return whileDisabled(button, async () => {
     await Promise.all([gradeSavesSettled(), attendanceSavesSettled()]);
     await loadGrades();
-    if (document.querySelector("#gradebook-view")?.classList.contains("active")) renderGradebookAdmin();
+    if (document.querySelector("#gradebook-view")?.classList.contains("active") && gradebookIdle()) renderGradebookAdmin();
     const book = state.gradebooks.find((item) => item.course.id === courseId);
     if (!book) return showToast("No se encontró la libreta del curso.", "error");
     const { course } = book;

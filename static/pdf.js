@@ -160,7 +160,7 @@ export function pdfDocument({ title, header, orientation = "portrait", content, 
 export function insertAfterTitle(content, node) {
   const title = content.findIndex((item) => TITLES.has(item.style));
   if (title < 0) throw new Error("el documento no tiene título");
-  return content.toSpliced(title + 1, 0, node);
+  return [...content.slice(0, title + 1), node, ...content.slice(title + 1)];
 }
 
 export function pdfFileName(...parts) {

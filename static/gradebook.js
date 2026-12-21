@@ -757,6 +757,10 @@ function refreshGradeTotals(courseId, studentId, saved, submitted) {
 
 const savingGrades = new Set();
 
+export function gradebookIdle(active = document.activeElement) {
+  return savingGrades.size === 0 && !(active?.matches?.("input, select, textarea") && teacherGradebook.contains(active));
+}
+
 export function gradeSavesSettled() {
   return Promise.allSettled([...savingGrades]);
 }
@@ -851,7 +855,7 @@ export function renderStudentGrades() {
     const { course } = books.find((book) => book.course.id === button.dataset.gradePdf);
     const build = () =>
       pdfDocument({ title: "Notas", header: `${course.name} (${course.term})`, content: studentSheetContent(button.closest(".grade-course"), state.user) });
-    const name = pdfFileName("notas", pdfText(state.user.display_name), pdfText(course.name));
+    const name = pdfFileName("notas", pdfText(state.user.display_name), pdfText(course.name), pdfText(course.term));
     button.addEventListener("click", () => downloadPdf(button, build, name).catch(showError));
   });
 }

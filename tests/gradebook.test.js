@@ -445,3 +445,31 @@ test("PDF de la entrega: solo lo traban las tareas de la entrega abierta y la ge
   assert.equal(pdfBlocked(), false);
   state.activeSubmissionId = null;
 });
+
+test("gradebookIdle: no se redibuja la grilla con un guardado en curso o un campo de la grilla enfocado", async (t) => {
+  const { gradebookIdle, saveGradeInput } = await import("../static/gradebook.js");
+  const { state } = await import("../static/state.js");
+  state.gradebooks = [];
+  const { teacherGradebook } = await import("../static/dom.js");
+  const inside = { matches: () => true };
+  const outside = { matches: () => true };
+  teacherGradebook.contains = (node) => node === inside;
+  assert.equal(gradebookIdle(outside), true);
+  assert.equal(gradebookIdle({ matches: () => false }), true);
+  assert.equal(gradebookIdle(inside), false);
+  let reject;
+  t.mock.method(globalThis, "fetch", () => new Promise((_, r) => (reject = r)));
+  const saving = saveGradeInput({ value: "7", defaultValue: "5", validity: { badInput: false }, dataset: { componentId: "c", studentId: "s" } });
+  assert.equal(gradebookIdle(outside), false);
+  reject(new Error("caído"));
+  await saving;
+  assert.equal(gradebookIdle(outside), true);
+});
+
+test("downloadSubmissionPdf: un error al armar el nombre igual libera el botón", async () => {
+  const { state } = await import("../static/state.js");
+  const { downloadSubmissionPdf, pdfBlocked } = await import("../static/submissions.js");
+  state.activeSubmission = null;
+  await downloadSubmissionPdf({ disabled: false });
+  assert.equal(pdfBlocked(), false);
+});

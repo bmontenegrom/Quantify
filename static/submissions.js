@@ -281,8 +281,8 @@ function submissionPdf(submission) {
   });
 }
 
-function submissionPdfName({ practice_name, group_name, subgroup_number }) {
-  const subgroup = subgroup_number != null ? ` Subgrupo ${subgroup_number}` : "";
+function submissionPdfName({ practice_name, group_name, subgroup_number, subgroup_name }) {
+  const subgroup = subgroup_number == null ? "" : ` ${subgroup_name ? `${subgroup_number} · ${subgroup_name}` : `Subgrupo ${subgroup_number}`}`;
   return pdfFileName("entrega", pdfText(practice_name), pdfText(`${group_name}${subgroup}`));
 }
 
@@ -593,7 +593,8 @@ function syncPdfButton() {
 export function downloadSubmissionPdf(button) {
   const submission = state.activeSubmission;
   generating = true;
-  return downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission))
+  return Promise.resolve()
+    .then(() => downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission)))
     .catch(showError)
     .finally(() => {
       generating = false;

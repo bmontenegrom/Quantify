@@ -251,7 +251,7 @@ try {
     await sPage.waitForSelector("#app-shell:not(.hidden)");
     await sPage.click('.tab[data-view="grades"]:visible');
     const notes = await downloadPdf(sPage, `[data-grade-pdf="${course.id}"]`);
-    assert(notes.name === `notas-${me.display_name}-${course.name}.pdf`, `nombre inesperado: ${notes.name}`);
+    assert(notes.name === `notas-${me.display_name}-${course.name}-${course.term}.pdf`, `nombre inesperado: ${notes.name}`);
     notes.shows(`${course.name} (${course.term})`, `Alumno: ${me.display_name}`, "Primer parcial", "7,5", "Asistencia");
     notes.hides("Descargar PDF", "Libreta");
     assert((await sPage.locator("#gradebook-export-pdf:visible, #course-export-pdf").count()) === 0, "el estudiante no debía ver la libreta en PDF");

@@ -227,7 +227,7 @@ export function renderCoursesPage() {
       canReview(state.user)
         ? `<section class="panel workspace-panel" id="course-export">
             <h3>Exportar</h3>
-            <p class="submission-meta">CSV para abrir en Excel o LibreOffice.</p>
+            <p class="submission-meta">CSV para abrir en Excel o LibreOffice, y la libreta en PDF.</p>
             <div class="detail-actions">
               <button type="button" data-export-url="${escapeHtml(courseExportUrl(course.id, "libreta"))}">Descargar libreta (CSV)</button>
               <button type="button" data-export-url="${escapeHtml(courseExportUrl(course.id, "entregas"))}">Descargar entregas (CSV)</button>
