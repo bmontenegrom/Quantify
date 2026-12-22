@@ -240,7 +240,7 @@ pub(super) async fn check_instruments(
         let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
             continue;
         };
-        for (instrument_id, scale_id) in m.all_instruments() {
+        for (k, (instrument_id, scale_id)) in m.all_instruments().enumerate() {
             let problem = match (instrument_id, scale_id) {
                 (None, None) => continue,
                 (None, Some(_)) => "elegiste una escala sin instrumento",
@@ -268,7 +268,11 @@ pub(super) async fn check_instruments(
                     }
                 }
             };
-            anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol);
+            let determination = match k {
+                0 => String::new(),
+                k => format!(", determinación {k}"),
+            };
+            anyhow::bail!("\"{}\" ({}){determination}: {problem}.", q.name, q.symbol);
         }
     }
     Ok(())
@@ -650,12 +654,9 @@ pub async fn update_form_submission(
         validate_student_results(&definition, results)?;
     }
 
-    let course_id: Option<(Option<String>,)> =
-        sqlx::query_as("SELECT course_id FROM submissions WHERE id = ?1")
-            .bind(submission_id)
-            .fetch_optional(pool)
-            .await?;
-    let course_id = course_id.and_then(|(c,)| c);
+    let course_id = crate::courses::submission_course_row(pool, submission_id)
+        .await?
+        .flatten();
     let prepared = prepare(pool, course_id.as_deref(), &definition, measurements, meta).await?;
 
     rewrite_submission(

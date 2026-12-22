@@ -1169,8 +1169,16 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
         let id = detail.id.clone();
         async move { update_form_submission(pool, &id, &m, None, None, None, false).await }
     };
+    let name = def.quantities[t].name.clone();
     let foreign_clock = instrument(&other.id, true).await;
-    edit(measurement(Some(foreign_clock.clone())))
+    assert_eq!(
+        edit(measurement(Some(foreign_clock.clone())))
+            .await
+            .unwrap_err()
+            .to_string(),
+        format!("\"{name}\" (T): el instrumento elegido no es de este curso.")
+    );
+    submission::check_instruments(&pool, None, &def, &measurement(Some(foreign_clock.clone())))
         .await
         .unwrap();
     let wrong = edit(measurement(Some(instrument(&course.id, false).await)))
@@ -1178,10 +1186,7 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
         .unwrap_err();
     assert_eq!(
         wrong.to_string(),
-        format!(
-            "\"{}\" (T): el instrumento elegido no mide esa magnitud.",
-            def.quantities[t].name
-        )
+        format!("\"{name}\" (T): el instrumento elegido no mide esa magnitud.")
     );
 
     let mut per_operator = measurement(None);
@@ -1200,7 +1205,7 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
     );
     assert_eq!(
         edit(per_operator).await.unwrap_err().to_string(),
-        wrong.to_string()
+        format!("\"{name}\" (T), determinación 2: el instrumento elegido no mide esa magnitud.")
     );
 
     def.quantities[t].quantity = None;
