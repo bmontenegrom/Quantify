@@ -130,7 +130,14 @@ pub async fn create_form_submission(
     } = crate::practices::version_for_form(pool, &input.practice_id, input.practice_version)
         .await?;
     validate_student_results(&definition, &input.student_results)?;
-    let prepared = prepare(pool, &definition, &input.measurements, input.meta.as_ref()).await?;
+    let prepared = prepare(
+        pool,
+        Some(&input.course_id),
+        &definition,
+        &input.measurements,
+        input.meta.as_ref(),
+    )
+    .await?;
     let student_comment = input
         .student_comment
         .as_deref()
@@ -221,14 +228,98 @@ struct Prepared {
     series: std::collections::HashSet<String>,
 }
 
+pub(super) async fn check_instruments(
+    pool: &sqlx::SqlitePool,
+    course_id: Option<&str>,
+    definition: &crate::practices::PracticeDefinition,
+    measurements: &[MeasurementInput],
+) -> anyhow::Result<()> {
+    let mut instruments: std::collections::HashMap<&str, Option<(String, String)>> =
+        Default::default();
+    for m in measurements {
+        let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
+            continue;
+        };
+        let determinations = definition.quantity_determinations(&q.symbol);
+        let label = determinations
+            .map(|d| d.label.trim())
+            .filter(|l| !l.is_empty())
+            .unwrap_or("determinación");
+        let operators = m.operator_instruments.as_deref().unwrap_or_default();
+        let filled = m.operator_replicas.as_ref().map(|groups| {
+            groups
+                .iter()
+                .enumerate()
+                .filter(|(_, reps)| !reps.is_empty())
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
+        });
+        let common_used = match &filled {
+            Some(f) => f.iter().any(|&k| k >= operators.len()),
+            None => match &m.point_replicas {
+                Some(groups) => groups.iter().any(|reps| !reps.is_empty()),
+                None => !m.values.is_empty(),
+            },
+        };
+        let pairs = std::iter::once((0, m.instrument_id.as_deref(), m.scale_id.as_deref()))
+            .filter(|_| common_used)
+            .chain(filled.iter().flatten().filter_map(|&k| {
+                operators
+                    .get(k)
+                    .map(|c| (k + 1, c.instrument_id.as_deref(), c.scale_id.as_deref()))
+            }));
+        for (k, instrument_id, scale_id) in pairs {
+            let problem = match (instrument_id, scale_id) {
+                (None, None) => continue,
+                (None, Some(_)) => "elegiste una escala sin instrumento",
+                (Some(id), _) => {
+                    if !instruments.contains_key(id) {
+                        let row = sqlx::query_as(
+                            "SELECT course_id, quantity FROM instruments WHERE id = ?1",
+                        )
+                        .bind(id)
+                        .fetch_optional(pool)
+                        .await?;
+                        instruments.insert(id, row);
+                    }
+                    match &instruments[id] {
+                        None => "el instrumento elegido no existe",
+                        Some((c, _)) if course_id.is_some_and(|course| course != c) => {
+                            "el instrumento elegido no es de este curso"
+                        }
+                        Some((_, quantity))
+                            if q.quantity
+                                .as_deref()
+                                .map(crate::magnitudes::canonical)
+                                .filter(|s| !s.is_empty())
+                                .is_some_and(|q| q != crate::magnitudes::canonical(quantity)) =>
+                        {
+                            "el instrumento elegido no mide esa magnitud"
+                        }
+                        Some(_) => continue,
+                    }
+                }
+            };
+            let determination = match k {
+                0 => String::new(),
+                k => format!(", {label} {k}"),
+            };
+            anyhow::bail!("\"{}\" ({}){determination}: {problem}.", q.name, q.symbol);
+        }
+    }
+    Ok(())
+}
+
 async fn prepare(
     pool: &sqlx::SqlitePool,
+    course_id: Option<&str>,
     definition: &crate::practices::PracticeDefinition,
     measurements: &[MeasurementInput],
     meta: Option<&serde_json::Value>,
 ) -> anyhow::Result<Prepared> {
     let measurements = super::with_fixed_values(&definition.quantities, measurements);
     let analysis = analyze_definition(pool, definition, &measurements).await?;
+    check_instruments(pool, course_id, definition, &measurements).await?;
     check_determination_groups(definition, &measurements)?;
     Ok(Prepared {
         analysis_json: serde_json::to_string(&analysis)?,
@@ -595,7 +686,10 @@ pub async fn update_form_submission(
         validate_student_results(&definition, results)?;
     }
 
-    let prepared = prepare(pool, &definition, measurements, meta).await?;
+    let course_id = crate::courses::submission_course_row(pool, submission_id)
+        .await?
+        .flatten();
+    let prepared = prepare(pool, course_id.as_deref(), &definition, measurements, meta).await?;
 
     rewrite_submission(
         pool,

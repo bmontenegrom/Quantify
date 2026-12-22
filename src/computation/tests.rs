@@ -983,15 +983,17 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
         .await
         .unwrap()
         .unwrap();
-    db::seed_academic(&pool).await.unwrap();
-    crate::instruments::seed_instruments(&pool, "fisica-experimental-i-2026")
+    crate::instruments::seed_instruments(&pool, &course.id)
         .await
         .unwrap();
-    let (instrument_id, scale_id): (String, String) =
-        sqlx::query_as("SELECT instrument_id, id FROM instrument_scales WHERE unit = 's' LIMIT 1")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (instrument_id, scale_id): (String, String) = sqlx::query_as(
+        "SELECT s.instrument_id, s.id FROM instrument_scales s \
+         JOIN instruments i ON i.id = s.instrument_id \
+         WHERE i.quantity = 'tiempo' AND s.unit = 's' LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let t_id = def
         .quantities
         .iter()
@@ -1064,6 +1066,277 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
     assert_eq!(t_of(0)["result"]["u_b"], 0.0);
     assert_eq!(t_of(1)["scale_id"], scale_id.as_str());
     assert!(t_of(1)["result"]["u_b"].as_f64().unwrap() > 0.0);
+}
+
+#[tokio::test]
+async fn instruments_are_checked_by_quantity_even_without_a_course() {
+    let (pool, _dir) = setup().await;
+    let new_course = |name: &str| {
+        db::create_course(
+            &pool,
+            db::CreateCourse {
+                name: name.into(),
+                term: "2026".into(),
+                institute_id: None,
+            },
+        )
+    };
+    let course = new_course("Curso").await.unwrap();
+    let other = new_course("Otro").await.unwrap();
+    let group = db::create_group(
+        &pool,
+        &course.id,
+        db::CreateGroup {
+            name: "Grupo 1".into(),
+            subgroup_count: Some(4),
+            group_type: None,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let user = db::users(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
+        .unwrap();
+    for c in [&course.id, &other.id] {
+        crate::instruments::seed_instruments(&pool, c)
+            .await
+            .unwrap();
+    }
+    let instrument = |course_id: &str, tiempo: bool| {
+        let pool = &pool;
+        let course_id = course_id.to_string();
+        async move {
+            let row: (String, String) = sqlx::query_as(
+                "SELECT s.instrument_id, s.id FROM instrument_scales s \
+                 JOIN instruments i ON i.id = s.instrument_id \
+                 WHERE i.course_id = ?1 AND (i.quantity = 'tiempo') = ?2 LIMIT 1",
+            )
+            .bind(course_id)
+            .bind(tiempo)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            row
+        }
+    };
+    let mut def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    let t = def.quantities.iter().position(|q| q.symbol == "T").unwrap();
+    let t_id = def.quantities[t].id.clone();
+    let measurement = |choice: Option<(String, String)>| {
+        let (instrument_id, scale_id) = choice.unzip();
+        vec![MeasurementInput {
+            quantity_id: t_id.clone(),
+            instrument_id,
+            scale_id,
+            values: vec![],
+            given_u: None,
+            point_replicas: None,
+            operator_replicas: Some(vec![vec![1.0, 1.1], vec![2.0, 2.1, 2.2]]),
+            operator_instruments: None,
+        }]
+    };
+    let detail = create_form_submission(
+        &pool,
+        &user,
+        FormSubmissionInput {
+            course_id: course.id.clone(),
+            group_id: group.id.clone(),
+            practice_id: "p1-estadistica".into(),
+            measurements: measurement(None),
+            meta: None,
+            subgroup_number: None,
+            student_results: vec![],
+            student_comment: None,
+            practice_version: None,
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+        .bind(&detail.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let edit = |m: Vec<MeasurementInput>| {
+        let pool = &pool;
+        let id = detail.id.clone();
+        async move { update_form_submission(pool, &id, &m, None, None, None, false).await }
+    };
+    let name = def.quantities[t].name.clone();
+    let foreign_clock = instrument(&other.id, true).await;
+    assert_eq!(
+        edit(measurement(Some(foreign_clock.clone())))
+            .await
+            .unwrap_err()
+            .to_string(),
+        format!("\"{name}\" (T): el instrumento elegido no es de este curso.")
+    );
+    submission::check_instruments(&pool, None, &def, &measurement(Some(foreign_clock.clone())))
+        .await
+        .unwrap();
+    let wrong = edit(measurement(Some(instrument(&course.id, false).await)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        wrong.to_string(),
+        format!("\"{name}\" (T): el instrumento elegido no mide esa magnitud.")
+    );
+
+    let mut per_operator = measurement(None);
+    per_operator[0].operator_instruments = Some(
+        [
+            instrument(&course.id, true).await,
+            instrument(&course.id, false).await,
+        ]
+        .map(
+            |(instrument_id, scale_id)| crate::computation::InstrumentChoice {
+                instrument_id: Some(instrument_id),
+                scale_id: Some(scale_id),
+            },
+        )
+        .into(),
+    );
+    assert_eq!(
+        edit(per_operator.clone()).await.unwrap_err().to_string(),
+        format!("\"{name}\" (T), Operador 2: el instrumento elegido no mide esa magnitud.")
+    );
+    let mut unlabeled = def.clone();
+    unlabeled.determinations.as_mut().unwrap().label = " ".into();
+    assert_eq!(
+        submission::check_instruments(&pool, Some(&course.id), &unlabeled, &per_operator)
+            .await
+            .unwrap_err()
+            .to_string(),
+        format!("\"{name}\" (T), determinación 2: el instrumento elegido no mide esa magnitud.")
+    );
+
+    let (clock, clock_scale) = instrument(&course.id, true).await;
+    let mut covered = measurement(Some(instrument(&course.id, false).await));
+    covered[0].operator_instruments = Some(vec![
+        crate::computation::InstrumentChoice {
+            instrument_id: Some(clock),
+            scale_id: Some(clock_scale),
+        };
+        3
+    ]);
+    submission::check_instruments(&pool, Some(&course.id), &def, &covered)
+        .await
+        .unwrap();
+    covered[0].operator_instruments.as_mut().unwrap().pop();
+    submission::check_instruments(&pool, Some(&course.id), &def, &covered)
+        .await
+        .unwrap();
+    covered[0].operator_instruments.as_mut().unwrap().pop();
+    assert_eq!(
+        submission::check_instruments(&pool, Some(&course.id), &def, &covered)
+            .await
+            .unwrap_err()
+            .to_string(),
+        wrong.to_string()
+    );
+    let choice =
+        |(instrument_id, scale_id): (String, String)| crate::computation::InstrumentChoice {
+            instrument_id: Some(instrument_id),
+            scale_id: Some(scale_id),
+        };
+    let mut one_empty = measurement(None);
+    one_empty[0].operator_replicas = Some(vec![vec![1.0, 1.1], vec![]]);
+    one_empty[0].operator_instruments = Some(vec![
+        choice(instrument(&course.id, true).await),
+        choice(instrument(&course.id, false).await),
+    ]);
+    submission::check_instruments(&pool, Some(&course.id), &def, &one_empty)
+        .await
+        .unwrap();
+
+    def.quantities[t].quantity = Some(" Tiempo ".into());
+    submission::check_instruments(
+        &pool,
+        Some(&course.id),
+        &def,
+        &measurement(Some(instrument(&course.id, true).await)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        submission::check_instruments(
+            &pool,
+            Some(&course.id),
+            &def,
+            &measurement(Some(instrument(&course.id, false).await)),
+        )
+        .await
+        .unwrap_err()
+        .to_string(),
+        wrong.to_string()
+    );
+    let stored_clock = measurement(Some(instrument(&course.id, true).await));
+    let rename = |from: &'static str, to: &'static str| {
+        let pool = &pool;
+        let course_id = course.id.clone();
+        async move {
+            sqlx::query(
+                "UPDATE instruments SET quantity = ?1 WHERE quantity = ?2 AND course_id = ?3",
+            )
+            .bind(to)
+            .bind(from)
+            .bind(course_id)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+    };
+    rename("tiempo", "Tiempo").await;
+    submission::check_instruments(&pool, Some(&course.id), &def, &stored_clock)
+        .await
+        .unwrap();
+    rename("Tiempo", "tiempo").await;
+
+    let mut no_rows = measurement(Some(instrument(&course.id, false).await));
+    no_rows[0].operator_replicas = None;
+    submission::check_instruments(&pool, Some(&course.id), &def, &no_rows)
+        .await
+        .unwrap();
+    no_rows[0].values = vec![1.0];
+    assert_eq!(
+        submission::check_instruments(&pool, Some(&course.id), &def, &no_rows)
+            .await
+            .unwrap_err()
+            .to_string(),
+        wrong.to_string()
+    );
+
+    for magnitude in [None, Some(String::new())] {
+        def.quantities[t].quantity = magnitude;
+        submission::check_instruments(
+            &pool,
+            Some(&course.id),
+            &def,
+            &measurement(Some(instrument(&course.id, false).await)),
+        )
+        .await
+        .unwrap();
+    }
+    let err = submission::check_instruments(
+        &pool,
+        Some(&course.id),
+        &def,
+        &measurement(Some(foreign_clock)),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .ends_with("el instrumento elegido no es de este curso."),
+        "{err}"
+    );
 }
 
 #[tokio::test]
