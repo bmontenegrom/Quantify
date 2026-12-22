@@ -234,6 +234,8 @@ pub(super) async fn check_instruments(
     definition: &crate::practices::PracticeDefinition,
     measurements: &[MeasurementInput],
 ) -> anyhow::Result<()> {
+    let mut instruments: std::collections::HashMap<&str, Option<(String, String)>> =
+        Default::default();
     for m in measurements {
         let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
             continue;
@@ -243,17 +245,23 @@ pub(super) async fn check_instruments(
                 (None, None) => continue,
                 (None, Some(_)) => "elegiste una escala sin instrumento",
                 (Some(id), _) => {
-                    let row: Option<(String, String)> =
-                        sqlx::query_as("SELECT course_id, quantity FROM instruments WHERE id = ?1")
-                            .bind(id)
-                            .fetch_optional(pool)
-                            .await?;
-                    match row {
+                    if !instruments.contains_key(id) {
+                        let row = sqlx::query_as(
+                            "SELECT course_id, quantity FROM instruments WHERE id = ?1",
+                        )
+                        .bind(id)
+                        .fetch_optional(pool)
+                        .await?;
+                        instruments.insert(id, row);
+                    }
+                    match &instruments[id] {
                         None => "el instrumento elegido no existe",
                         Some((c, _)) if course_id.is_some_and(|course| course != c) => {
                             "el instrumento elegido no es de este curso"
                         }
-                        Some((_, quantity)) if q.quantity.as_deref() != Some(&quantity) => {
+                        Some((_, quantity))
+                            if q.quantity.as_ref().is_some_and(|q| q != quantity) =>
+                        {
                             "el instrumento elegido no mide esa magnitud"
                         }
                         Some(_) => continue,
@@ -273,9 +281,9 @@ async fn prepare(
     measurements: &[MeasurementInput],
     meta: Option<&serde_json::Value>,
 ) -> anyhow::Result<Prepared> {
-    check_instruments(pool, course_id, definition, measurements).await?;
     let measurements = super::with_fixed_values(&definition.quantities, measurements);
     let analysis = analyze_definition(pool, definition, &measurements).await?;
+    check_instruments(pool, course_id, definition, &measurements).await?;
     check_determination_groups(definition, &measurements)?;
     Ok(Prepared {
         analysis_json: serde_json::to_string(&analysis)?,

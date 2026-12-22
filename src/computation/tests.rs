@@ -1184,13 +1184,45 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
         )
     );
 
+    let mut per_operator = measurement(None);
+    per_operator[0].operator_instruments = Some(
+        [
+            instrument(&course.id, true).await,
+            instrument(&course.id, false).await,
+        ]
+        .map(
+            |(instrument_id, scale_id)| crate::computation::InstrumentChoice {
+                instrument_id: Some(instrument_id),
+                scale_id: Some(scale_id),
+            },
+        )
+        .into(),
+    );
+    assert_eq!(
+        edit(per_operator).await.unwrap_err().to_string(),
+        wrong.to_string()
+    );
+
     def.quantities[t].quantity = None;
-    let err = submission::check_instruments(&pool, None, &def, &measurement(Some(foreign_clock)))
-        .await
-        .unwrap_err();
+    submission::check_instruments(
+        &pool,
+        Some(&course.id),
+        &def,
+        &measurement(Some(instrument(&course.id, false).await)),
+    )
+    .await
+    .unwrap();
+    let err = submission::check_instruments(
+        &pool,
+        Some(&course.id),
+        &def,
+        &measurement(Some(foreign_clock)),
+    )
+    .await
+    .unwrap_err();
     assert!(
         err.to_string()
-            .ends_with("el instrumento elegido no mide esa magnitud."),
+            .ends_with("el instrumento elegido no es de este curso."),
         "{err}"
     );
 }

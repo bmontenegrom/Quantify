@@ -11652,13 +11652,6 @@ async fn a_form_submission_rejects_instruments_that_do_not_fit_the_quantity() {
             json!({ "instrument_id": scale_meter, "scale_id": scale_meter_scale }),
             "el instrumento elegido no mide esa magnitud.",
         ),
-        (
-            json!({ "operator_instruments": [
-                { "instrument_id": clock, "scale_id": clock_scale },
-                { "instrument_id": scale_meter, "scale_id": scale_meter_scale },
-            ] }),
-            "el instrumento elegido no mide esa magnitud.",
-        ),
     ] {
         let (status, body) = submit(extra.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}: {body}");
