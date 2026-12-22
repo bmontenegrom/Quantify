@@ -76,9 +76,11 @@ test("Quitar puntos: se deshabilita mientras se guarda y no cambia un comentario
 
 test("renderReviewForm: los puntos aceptan el máximo del ítem aunque tenga más de dos decimales", async () => {
   const { renderReviewForm } = await import("../static/submissions.js");
-  const html = renderReviewForm({ status: "aprobada", score: null, report_item: { name: "Informe", max_points: 7.333 } });
+  const html = renderReviewForm({ id: "s1", status: "aprobada", score: null, report_item: { name: "Informe", max_points: 7.333 } });
   assert.match(html, /<input name="score" type="number" min="0" max="7.333" step="any"/);
   assert.match(html, /El estudiante ve el comentario cuando la entrega está observada o aprobada\./);
+  assert.match(html, /<textarea name="teacher_comment" aria-describedby="review-comment-hint-s1">/);
+  assert.match(html, /<span class="submission-meta" id="review-comment-hint-s1"/);
 });
 
 test("confirmRelink y confirmKindChange devuelven las notas que el docente confirmó, o null si cancela", async (t) => {

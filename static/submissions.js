@@ -497,8 +497,8 @@ export function renderReviewForm(submission) {
       </div>
       <label>
         Comentario docente
-        <textarea name="teacher_comment">${escapeHtml(submission.teacher_comment ?? "")}</textarea>
-        <span class="submission-meta" data-pdf-skip>El estudiante ve el comentario cuando la entrega está observada o aprobada.</span>
+        <textarea name="teacher_comment" aria-describedby="review-comment-hint-${escapeHtml(submission.id)}">${escapeHtml(submission.teacher_comment ?? "")}</textarea>
+        <span class="submission-meta" id="review-comment-hint-${escapeHtml(submission.id)}" data-pdf-skip>El estudiante ve el comentario cuando la entrega está observada o aprobada.</span>
       </label>
       <label class="review-visibility">
         <input type="checkbox" name="results_visible" ${submission.results_visible_to_student ? "checked" : ""} />

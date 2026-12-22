@@ -45,8 +45,8 @@ cuerpo con la plantilla, README "Funcionalidades" actualizado en cada `feat`.
 - **Archivos:** axum con `multipart`; `UPLOAD_DIR` (`data/uploads`); límite por defecto 2 MB.
 - **Front:** sin paginación ni búsqueda; tablas con `innerHTML`; paleta de un acento (teal) con 39
   tokens y ~10 colores escritos a mano.
-- **Devolución:** `submissions.teacher_comment` ya existe y el alumno lo ve (`teacherCommentMarkup` en `static/submissions.js`) cuando la entrega deja de estar pendiente. No
-  se replanifica.
+- **Devolución:** `submissions.teacher_comment` ya existe y el alumno lo ve (`teacherCommentMarkup`
+  en `static/submissions.js`) cuando la entrega deja de estar pendiente. No se replanifica.
 - **ODS de bedelía:** una hoja, encabezado `Materia: 308 FÍSICA 103`, columnas
   `Horario | Dias dictado | Documento | Nombre` (apellidos primero, mayúsculas); horarios G1, G2, G3 y GX
   (`---`). Sin email.
