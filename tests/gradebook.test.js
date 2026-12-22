@@ -81,6 +81,9 @@ test("renderReviewForm: los puntos aceptan el máximo del ítem aunque tenga má
   assert.match(html, /El estudiante ve el comentario cuando la entrega está observada o aprobada\./);
   assert.match(html, /<textarea name="teacher_comment" aria-describedby="review-comment-hint-s1">/);
   assert.match(html, /<span class="submission-meta" id="review-comment-hint-s1"/);
+  const reviewed_at = "2026-01-01T00:00:00Z";
+  assert.doesNotMatch(renderReviewForm({ id: "s2", status: "pendiente", reviewed_at }), /Revisada:/);
+  assert.match(renderReviewForm({ id: "s3", status: "observada", reviewed_at }), /Revisada:/);
 });
 
 test("confirmRelink y confirmKindChange devuelven las notas que el docente confirmó, o null si cancela", async (t) => {

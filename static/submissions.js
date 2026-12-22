@@ -506,7 +506,7 @@ export function renderReviewForm(submission) {
       </label>
       <div class="review-actions">
         <button type="submit">Guardar correccion</button>
-        <span class="submission-meta">${submission.reviewed_at ? `Revisada: ${escapeHtml(formatDate(submission.reviewed_at))}` : ""}</span>
+        <span class="submission-meta">${submission.reviewed_at && submission.status !== "pendiente" ? `Revisada: ${escapeHtml(formatDate(submission.reviewed_at))}` : ""}</span>
         <span class="review-status inline-status" role="status" data-pdf-skip></span>
       </div>
     </form>

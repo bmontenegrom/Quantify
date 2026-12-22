@@ -1975,17 +1975,14 @@ pub async fn update_review(
         .into());
     }
     check_report_score(review.score, stored, item.map(|item| item.max_points))?;
+    let reviewed_at = (review.status != "pendiente").then(Utc::now);
     sqlx::query(
         r#"
         UPDATE submissions
-        SET reviewed_at = CASE
-                WHEN ?2 = 'pendiente' THEN NULL
-                WHEN status = ?2 AND reviewed_at IS NOT NULL THEN reviewed_at
-                ELSE ?5
-            END,
-            status = ?2,
+        SET status = ?2,
             teacher_comment = ?3,
             score = ?4,
+            reviewed_at = ?5,
             results_visible_to_student = COALESCE(?6, results_visible_to_student)
         WHERE id = ?1
         "#,
@@ -1994,7 +1991,7 @@ pub async fn update_review(
     .bind(review.status)
     .bind(review.teacher_comment)
     .bind(review.score)
-    .bind(Utc::now())
+    .bind(reviewed_at)
     .bind(review.results_visible)
     .execute(&mut *tx)
     .await?;
@@ -2480,6 +2477,7 @@ mod tests {
         assert!(reviewed.results_visible_to_student);
         assert!(reviewed.reviewed_at.is_some());
 
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         let retouched = update_review(
             &pool,
             &created.id,
@@ -2494,9 +2492,8 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(retouched.teacher_comment.as_deref(), Some("ok, corregido"));
-        assert_eq!(retouched.reviewed_at, reviewed.reviewed_at);
+        assert!(retouched.reviewed_at > reviewed.reviewed_at);
 
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         let again = update_review(
             &pool,
             &created.id,
@@ -2511,8 +2508,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(again.results_visible_to_student);
-        assert!(again.reviewed_at.is_some());
-        assert_ne!(again.reviewed_at, reviewed.reviewed_at);
+        assert!(again.reviewed_at >= retouched.reviewed_at);
 
         let draft = update_review(
             &pool,
