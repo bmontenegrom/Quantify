@@ -2922,6 +2922,46 @@ async fn a_reviewed_submission_is_locked_for_the_student() {
 }
 
 #[tokio::test]
+async fn a_pending_review_hides_the_teacher_comment_from_the_student() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+
+    for (state, visible, shown) in [
+        ("pendiente", false, false),
+        ("pendiente", true, false),
+        ("observada", false, true),
+        ("aprobada", false, true),
+        ("pendiente", false, false),
+    ] {
+        let (status, reviewed) = app
+            .post(
+                &format!("/submissions/{id}/review"),
+                &teacher,
+                json!({ "status": state, "teacher_comment": "borrador", "results_visible": visible }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{reviewed}");
+        assert_eq!(reviewed["teacher_comment"], "borrador");
+        let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+        let expected = if shown {
+            json!("borrador")
+        } else {
+            json!(null)
+        };
+        assert_eq!(detail["teacher_comment"], expected, "{state} {visible}");
+        assert_eq!(detail["analysis"].is_null(), !visible, "{state} {visible}");
+        let (_, staff) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+        assert_eq!(staff["teacher_comment"], "borrador");
+    }
+}
+
+#[tokio::test]
 async fn subgroup_members_and_staff_name_a_subgroup() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
