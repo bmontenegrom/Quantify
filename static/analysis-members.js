@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { postJson } from "./api.js";
 import { escapeHtml, formatDate, allStudents, subgroupLabel } from "./lib.js";
-import { openSubmissionWorkspace } from "./submissions.js";
+import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
 
 export function membersEditorMarkup(submission) {
   const members = submission.members ?? [];
@@ -28,7 +28,7 @@ export function membersEditorMarkup(submission) {
     ? available.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.display_name)}</option>`).join("")
     : `<option value="" disabled>Sin alumnos disponibles</option>`;
   return `
-    <section class="panel members-editor">
+    <section class="panel members-editor" data-pdf-skip>
       <h4>Integrantes del informe</h4>
       <div class="data-table-wrap">
         <table class="data-table">
@@ -91,36 +91,38 @@ export function wireMembersEditor(target, submissionId) {
     if (!subgroupSelect.value) return setStatus("Elegí un subgrupo.");
     button.disabled = true;
     setStatus("Moviendo...");
-    try {
-      await postJson(`/api/submissions/${submissionId}/report`, {
-        group_id: groupSelect.value,
-        subgroup_number: Number(subgroupSelect.value),
-      });
-    } catch (error) {
-      setStatus(error.message);
-      button.disabled = false;
-      return;
-    }
-    try {
-      const [{ loadAcademic }, { loadSubmissions }] = await Promise.all([import("./academic.js"), import("./submissions.js")]);
-      await Promise.all([loadAcademic(), loadSubmissions()]);
-      await openSubmissionWorkspace(submissionId);
-    } catch {
-      setStatus("Se movió el informe; recargá la página para ver los cambios.");
-    }
+    const target = { group_id: groupSelect.value, subgroup_number: Number(subgroupSelect.value) };
+    await trackWorkspaceTask(submissionId, (async () => {
+      try {
+        await postJson(`/api/submissions/${submissionId}/report`, target);
+      } catch (error) {
+        setStatus(error.message);
+        button.disabled = false;
+        return;
+      }
+      try {
+        const [{ loadAcademic }, { loadSubmissions }] = await Promise.all([import("./academic.js"), import("./submissions.js")]);
+        await Promise.all([loadAcademic(), loadSubmissions()]);
+        await openSubmissionWorkspace(submissionId);
+      } catch {
+        setStatus("Se movió el informe; recargá la página para ver los cambios.");
+      }
+    })());
   });
 
   editor.querySelectorAll(".remove-member-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       btn.disabled = true;
       setStatus("Quitando...");
-      try {
-        await postJson(`/api/submissions/${submissionId}/members/remove`, { user_id: btn.dataset.userId });
-        await openSubmissionWorkspace(submissionId);
-      } catch (error) {
-        setStatus(error.message);
-        btn.disabled = false;
-      }
+      await trackWorkspaceTask(submissionId, (async () => {
+        try {
+          await postJson(`/api/submissions/${submissionId}/members/remove`, { user_id: btn.dataset.userId });
+          await openSubmissionWorkspace(submissionId);
+        } catch (error) {
+          setStatus(error.message);
+          btn.disabled = false;
+        }
+      })());
     });
   });
 
@@ -129,11 +131,13 @@ export function wireMembersEditor(target, submissionId) {
     const userId = select?.value;
     if (!userId) { setStatus("Seleccioná un alumno."); return; }
     setStatus("Agregando...");
-    try {
-      await postJson(`/api/submissions/${submissionId}/members`, { user_id: userId, force_accept: true });
-      await openSubmissionWorkspace(submissionId);
-    } catch (error) {
-      setStatus(error.message);
-    }
+    await trackWorkspaceTask(submissionId, (async () => {
+      try {
+        await postJson(`/api/submissions/${submissionId}/members`, { user_id: userId, force_accept: true });
+        await openSubmissionWorkspace(submissionId);
+      } catch (error) {
+        setStatus(error.message);
+      }
+    })());
   });
 }

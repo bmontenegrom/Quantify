@@ -1031,6 +1031,106 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn migrate_groups_old_grade_components_into_categories_keeping_scores() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite:{}", dir.path().join("old.db").to_string_lossy());
+        let opts = SqliteConnectOptions::from_str(&url)
+            .unwrap()
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts)
+            .await
+            .unwrap();
+        for sql in [
+            "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, \
+             display_name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('estudiante', 'docente', 'admin')), \
+             password_hash TEXT NOT NULL, created_at TEXT NOT NULL)",
+            "CREATE TABLE courses (id TEXT PRIMARY KEY, name TEXT NOT NULL, term TEXT NOT NULL, \
+             active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)",
+            "CREATE TABLE grade_components (id TEXT PRIMARY KEY, \
+             course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE, \
+             kind TEXT NOT NULL CHECK(kind IN ('pregunta', 'informe', 'parcial')), name TEXT NOT NULL, \
+             max_points REAL NOT NULL, weight_points REAL NOT NULL, \
+             position INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)",
+            "CREATE TABLE grade_scores (\
+             component_id TEXT NOT NULL REFERENCES grade_components(id) ON DELETE CASCADE, \
+             student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, \
+             raw_points REAL NOT NULL, comment TEXT, updated_at TEXT NOT NULL, \
+             PRIMARY KEY(component_id, student_id))",
+            "INSERT INTO users VALUES ('e', 'estudiante', 'Estudiante', 'estudiante', 'x', '2026-01-01')",
+            "INSERT INTO courses VALUES ('c', 'Curso', '2026', 1, '2026-01-01')",
+            "INSERT INTO grade_components VALUES \
+             ('i1', 'c', 'informe', 'Informe 1', 10, 20, 1, '2026-01-01'), \
+             ('i2', 'c', 'informe', 'Informe 2', 10, 30, 2, '2026-01-01'), \
+             ('p1', 'c', 'parcial', 'Parcial 1', 100, 50, 3, '2026-01-01')",
+            "INSERT INTO grade_scores VALUES ('i1', 'e', 5, 'bien', '2026-01-01'), \
+             ('p1', 'e', 80, NULL, '2026-01-01')",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+
+        migrate(&pool).await.unwrap();
+        migrate(&pool).await.unwrap();
+
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM grade_categories WHERE course_id = 'c' AND equal_items = 0 \
+                 AND total_points IS NULL AND ((kind = 'informe' AND name = 'Informe' AND position = 2) \
+                 OR (kind = 'parcial' AND name = 'Parcial' AND position = 3))"
+            )
+            .await,
+            2
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM grade_components gc JOIN grade_categories cat ON cat.id = gc.category_id \
+                 WHERE (gc.id, cat.kind, gc.max_points, gc.weight_points, gc.position) IN \
+                 (VALUES ('i1', 'informe', 10, 20, 1), ('i2', 'informe', 10, 30, 2), ('p1', 'parcial', 100, 50, 3))"
+            )
+            .await,
+            3
+        );
+        sqlx::query("INSERT INTO course_members VALUES ('c', 'e', '2026-01-01')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let admin = AuthUser {
+            id: "a".into(),
+            username: "admin".into(),
+            email: None,
+            display_name: "Admin".into(),
+            role: Role::Admin,
+            document: None,
+        };
+        let book = gradebook_for_user(&pool, &admin).await.unwrap();
+        let summary = &book[0].students[0];
+        let normalized: Vec<(String, Option<f64>, f64)> = summary
+            .scores
+            .iter()
+            .map(|s| (s.component_id.clone(), s.raw_points, s.normalized_points))
+            .collect();
+        assert_eq!(
+            normalized,
+            vec![
+                ("i1".into(), Some(5.0), 10.0),
+                ("i2".into(), None, 0.0),
+                ("p1".into(), Some(80.0), 40.0),
+            ]
+        );
+        assert_eq!(summary.scores[0].comment.as_deref(), Some("bien"));
+        assert_eq!(summary.total_possible, 100.0);
+        sqlx::query("DELETE FROM grade_categories")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM grade_scores").await, 0);
+    }
+
+    #[tokio::test]
     async fn migrate_drops_general_for_students_with_a_group() {
         let (pool, _dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
@@ -1507,14 +1607,30 @@ mod tests {
         let (pool, _dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
         assert!(
-            user_can_submit(&pool, &student, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                == crate::courses::SubmitAccess::Allowed
         );
         assert!(
-            user_can_submit(&pool, &student, COURSE, GROUP, "p3-relajacion")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p3-relajacion",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                == crate::courses::SubmitAccess::Allowed
         );
         assert_eq!(practices_for_course(&pool, COURSE).await.unwrap().len(), 9);
 
@@ -1524,9 +1640,17 @@ mod tests {
         seed_academic(&pool).await.unwrap();
         assert_eq!(practices_for_course(&pool, COURSE).await.unwrap().len(), 8);
         assert!(
-            !user_can_submit(&pool, &student, COURSE, GROUP, "p1-estadistica")
-                .await
-                .unwrap()
+            crate::courses::submit_access(
+                &pool,
+                &student,
+                COURSE,
+                GROUP,
+                "p1-estadistica",
+                chrono::Utc::now()
+            )
+            .await
+            .unwrap()
+                != crate::courses::SubmitAccess::Allowed
         );
         enable_course_practice(
             &pool,

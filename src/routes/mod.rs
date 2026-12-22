@@ -116,8 +116,25 @@ pub fn api_router(state: SharedState) -> Router {
         .route("/users/{id}", post(update_user))
         .route("/users/{id}/password", post(reset_password))
         .route("/grades", get(grades))
+        .route("/grades/categories", post(create_grade_category))
+        .route(
+            "/grades/categories/{id}",
+            axum::routing::put(update_grade_category).delete(delete_grade_category),
+        )
         .route("/grades/components", post(create_grade_component))
+        .route(
+            "/grades/components/{id}",
+            axum::routing::put(update_grade_component).delete(delete_grade_component),
+        )
         .route("/grades/scores", post(upsert_grade_score))
+        .route(
+            "/grades/courses/{course_id}/scale",
+            axum::routing::put(replace_grade_scale),
+        )
+        .route(
+            "/grades/courses/{course_id}/outcomes",
+            axum::routing::put(replace_course_outcomes),
+        )
         .route("/academic/context", get(academic_context))
         .route("/academic/courses", post(create_course))
         .route("/academic/institutes", post(create_institute))
@@ -150,6 +167,27 @@ pub fn api_router(state: SharedState) -> Router {
         .route(
             "/academic/courses/{id}/practices/{pid}/show-reference",
             post(set_show_reference),
+        )
+        .route(
+            "/academic/courses/{id}/practices/{pid}/week",
+            post(set_practice_week),
+        )
+        .route("/academic/courses/{id}/attendance", post(set_attendance))
+        .route(
+            "/academic/courses/{id}/export/libreta.csv",
+            get(export_gradebook),
+        )
+        .route(
+            "/academic/courses/{id}/export/entregas.csv",
+            get(export_submissions),
+        )
+        .route(
+            "/academic/groups/{id}/practices/{pid}/dates",
+            post(set_group_practice_dates),
+        )
+        .route(
+            "/academic/groups/{id}/practice-dates",
+            get(group_practice_dates),
         )
         .route("/academic/courses/{id}/members", post(add_course_member))
         .route(

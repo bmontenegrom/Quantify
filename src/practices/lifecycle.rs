@@ -296,6 +296,13 @@ pub async fn delete_practice(
         return Ok(DeletePractice::HasSubmissions);
     }
     let mut tx = crate::db::begin_write(pool).await?;
+    sqlx::query(
+        "DELETE FROM grade_scores WHERE source = 'informe' AND component_id IN \
+         (SELECT id FROM grade_components WHERE practice_id = ?1)",
+    )
+    .bind(practice_id)
+    .execute(&mut *tx)
+    .await?;
     let deleted = sqlx::query(
         "DELETE FROM practices WHERE id = ?1 AND status = 'borrador' \
          AND NOT EXISTS (SELECT 1 FROM submissions WHERE practice_id = ?1)",

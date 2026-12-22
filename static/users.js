@@ -1,8 +1,9 @@
 import { state } from "./state.js";
 import { userList, userStatus, userForm, adminStatus } from "./dom.js";
 import { postJson } from "./api.js";
-import { escapeHtml, format, studentCourses, studentGroups, studentTotals } from "./lib.js";
+import { escapeHtml, format, studentCourses, studentGroups, studentTotals, mountTable, resetTableSearch, tableQuery } from "./lib.js";
 import { refreshAcademic, withAdminError } from "./academic.js";
+import { renderStudentDirectory } from "./students.js";
 
 export function renderUsers() {
   const roleSelect = userForm.querySelector('select[name="role"]');
@@ -10,10 +11,13 @@ export function renderUsers() {
   const chosen = roles.includes(roleSelect.value) ? roleSelect.value : "estudiante";
   roleSelect.innerHTML = roles.map((role) => `<option value="${role}">${role}</option>`).join("");
   roleSelect.value = chosen;
-  const rows = state.academic.users.flatMap((user) => {
-    const courses = studentCourses(state.academic, user.id);
-    const groups = studentGroups(state.academic, user.id);
-    const totals = studentTotals(state.gradebooks, user.id);
+  const users = state.academic.users.map((user) => ({
+    user,
+    courses: studentCourses(state.academic, user.id),
+    groups: studentGroups(state.academic, user.id),
+    totals: studentTotals(state.gradebooks, user.id),
+  }));
+  const row = ({ user, courses, groups, totals }) => {
     const baseRow = `
       <tr>
         <td class="directory-primary">
@@ -47,39 +51,34 @@ export function renderUsers() {
             </tr>
           `
         : "";
-    return [baseRow, detailRow];
-  });
+    return baseRow + detailRow;
+  };
 
-  userList.innerHTML = rows.length
-    ? `
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Usuario</th>
-                <th>Rol</th>
-                <th>Cursos</th>
-                <th>Grupos</th>
-                <th>Puntos</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.join("")}
-            </tbody>
-          </table>
-        </div>
-      `
-    : `<p class="submission-meta">No hay usuarios cargados.</p>`;
-
-  userList.querySelectorAll("[data-user-action]").forEach((button) => {
-    button.addEventListener("click", () => toggleUserAction(button.dataset.userId));
-  });
-  userList.querySelectorAll("[data-user-form='reset']").forEach((form) => {
-    form.addEventListener("submit", saveUserReset);
-  });
-  userList.querySelectorAll("[data-user-cancel]").forEach((button) => {
-    button.addEventListener("click", clearUserAction);
+  mountTable(userList, state.tables, "users", users, {
+    columns: [
+      { label: "Usuario", sort: (u) => u.user.display_name },
+      { label: "Rol", sort: (u) => u.user.role },
+      { label: "Cursos", sort: (u) => u.courses.length },
+      { label: "Grupos", sort: (u) => u.groups.length },
+      { label: "Puntos", sort: (u) => u.totals?.points },
+      { label: "Acciones" },
+    ],
+    fields: (u) => [u.user.display_name, u.user.email, u.user.role, u.courses.length, ...u.courses.map((c) => c.name), u.groups.length, ...u.groups.map((g) => g.name), u.totals ? `${format(u.totals.points)} / ${format(u.totals.possible)}` : ""],
+    row,
+    id: (u) => u.user.id,
+    noun: ["usuario", "usuarios"],
+    empty: "No hay usuarios cargados.",
+    wire: (box) => {
+      box.querySelectorAll("[data-user-action]").forEach((button) => {
+        button.addEventListener("click", () => toggleUserAction(button.dataset.userId));
+      });
+      box.querySelectorAll("[data-user-form='reset']").forEach((form) => {
+        form.addEventListener("submit", saveUserReset);
+      });
+      box.querySelectorAll("[data-user-cancel]").forEach((button) => {
+        button.addEventListener("click", clearUserAction);
+      });
+    },
   });
 }
 
@@ -118,19 +117,44 @@ export async function saveUserReset(event) {
   try {
     state.userActionStatus = "";
     await postJson(`/api/users/${payload.id}/password`, { password: payload.password });
-    state.userActionStatus = "Contrasena reseteada";
-    await refreshAcademic("Contrasena reseteada");
   } catch (error) {
     state.userActionStatus = error.message;
     renderUsers();
+    return;
   }
+  if (state.editingUserId === payload.id) state.editingUserId = null;
+  try {
+    await refreshAcademic("Contraseña reseteada");
+  } catch (error) {
+    reloadFailed("Contraseña reseteada", error);
+    renderUsers();
+  }
+}
+
+function reloadFailed(done, error) {
+  const message = `${done}, pero no se pudo actualizar la lista: ${error.message}`;
+  userStatus.textContent = message;
+  adminStatus.textContent = message;
 }
 
 userForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   await withAdminError(async () => {
-    await postJson("/api/users", Object.fromEntries(new FormData(userForm).entries()));
+    const query = tableQuery(state.tables, "users");
+    const studentQuery = tableQuery(state.tables, "students");
+    const created = await postJson("/api/users", Object.fromEntries(new FormData(userForm).entries()));
     userForm.reset();
-    await refreshAcademic("Usuario creado");
+    try {
+      await refreshAcademic("Usuario creado");
+    } catch (error) {
+      reloadFailed("Usuario creado", error);
+      return;
+    }
+    resetTableSearch(state.tables, "users", created.id, query);
+    renderUsers();
+    if (created.role === "estudiante") {
+      resetTableSearch(state.tables, "students", created.id, studentQuery);
+      renderStudentDirectory();
+    }
   });
 });

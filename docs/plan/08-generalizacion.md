@@ -60,9 +60,9 @@ cuerpo con la plantilla, README "Funcionalidades" actualizado en cada `feat`.
 | Incertidumbre expandida | Modo por práctica: **k fijo** (1, 2, 3) o **t de Student** con `ν_eff` (Welch–Satterthwaite) y nivel de confianza (68,27 / 90 / 95 / 95,45 / 99 %). Default: k = 2 (golden sin cambios). |
 | Compatibilidad | Prueba t de **una o dos colas** con nivel de significación, en medido vs teórico y contra el valor de referencia. Autocomparación: veredicto también para la U. |
 | Valor de referencia | Lo carga el docente **por subgrupo** (default por curso), oculto al alumno hasta que se habilite; muestra apartamiento % y prueba. |
-| Formato del resultado | **Por curso**: cifras significativas de U (1, 2, o "2 si empieza con 1 o 2"), notación (automática / decimal / científica); el valor con los mismos decimales que U. Misma lógica en Rust (PDF) y JS, con fixture compartido. |
+| Formato del resultado | **Por curso**: cifras significativas de U (1, 2, o "2 si empieza con 1 o 2"), notación (automática / decimal / científica); el valor con los mismos decimales que U. Lógica en JS, también para el PDF, con fixture. |
 | Importación | **ODS de bedelía** (no CSV). Usuario = cédula normalizada; **clave inicial = cédula**, cambio obligatorio y email en el primer ingreso; login por email o cédula. Cada Horario es un grupo (GX también); vista previa antes de confirmar. |
-| PDF | **Generado en el servidor** con Typst embebido (`typst` + `typst-pdf`), plantillas en el repo. |
+| PDF | **Generado en el navegador** con pdfmake 0.3.16 vendorizado (`static/vendor/pdfmake/`), de a uno. Typst en el servidor, descartado. |
 | Calificación | **Por curso.** Categorías (preguntas, informes, parciales, exámenes, concepto, otras) con puntaje total, cantidad de ítems y valor igual o individual por ítem; generación por práctica habilitada (N preguntas por práctica, un informe por práctica). Siempre se muestran puntos y % por categoría y sobre el total. **Escala** simbólica (UdelaR: Excelente, Muy bueno, Bueno, Aceptable / Insuficiente, Muy insuficiente) o numérica, con cortes en %. **Estados** (p. ej. Exonera, Gana el curso, Reprueba) con umbrales y **mínimos por categoría**. **Informe:** se califica al revisarlo, la nota se copia a los integrantes aceptados y se puede ajustar por alumno. |
 | Archivos | En disco bajo `UPLOAD_DIR/files/{uuid}`, metadatos en una tabla. Extensiones: pdf, png, jpg, jpeg, gif, doc, docx, odt, xls, xlsx, ods, csv, txt. 10 MB por archivo. Descarga como `attachment` con `nosniff`. |
 
@@ -201,8 +201,8 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 9. **`feat(resultados): expresión del resultado por curso`**.
    - `courses.u_sig_figs` (`1`, `2`, `auto`) y `courses.notation`; editable en el curso.
-   - JS: `measureText` usa la regla (extiende `exactNumber`); Rust: `format_measure` para el PDF.
-     Fixture `tests/fixtures/formato.json` probado por `node --test` y `cargo test`.
+   - JS: `measureText` usa la regla (extiende `exactNumber`), también en el PDF.
+     Fixture `tests/fixtures/formato.json` probado por `node --test`.
    - Aplica a resultados, agregados, regresión y tabla de magnitudes (mean/u/U).
    **Hecho:** `courses.u_sig_figs` (`auto` | `1` | `2`) y `courses.notation` (`auto` | `decimal` |
    `cientifica`), ambos `auto` por defecto; se editan en "Datos del curso", archivar no los pisa y
@@ -211,8 +211,8 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
    las vistas previas del editor). Aplica a resultados, agregados, regresión, comparaciones y, en
    la tabla de magnitudes, a la media y U; s, u_A, u_B y u_c siguen con 5 cifras. Lo que carga el
    estudiante se muestra tal cual (`plainMeasureText`) y la app no usa separador de miles. Fixture
-   `tests/fixtures/formato.json` probado por `node --test`. `format_measure` en Rust queda para la
-   PR 23, que lo prueba contra el mismo fixture.
+   `tests/fixtures/formato.json` probado por `node --test`. `format_measure` en Rust no hizo falta:
+   el PDF (PR 23) se arma en el navegador con el mismo formato.
 
 ### Fase 5 — Incertidumbres y comparación
 
@@ -367,19 +367,130 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 18. **`style(frontend): paleta y acentos`**: tokens nuevos (info, acento secundario, superficies de
     estado), fuera los colores escritos a mano, contraste AA en claro y oscuro.
+    **Hecho:** tokens nuevos en `:root` y `:root[data-theme="dark"]` de `static/app.css`:
+
+    | Token | Claro | Oscuro | Uso |
+    |---|---|---|---|
+    | `--info` | `#1d4ed8` | `#4f9cf9` | tinta informativa |
+    | `--info-soft` | `#e4edfd` | `#172a46` | superficie informativa (`.status-chip`, toast info) |
+    | `--accent-2` | `#4f46e5` | `#818cf8` | acento secundario (índigo) |
+    | `--accent-2-strong` | `#3730a3` | `#c7d2fe` | tinta del acento secundario (`.chip.accent`) |
+    | `--accent-2-soft` | `#eaeafd` | `#262a52` | superficie del acento secundario (`.chip.accent`) |
+    | `--success-soft` | `#edf8f0` | `#14301f` | `.status.aprobada`, toast de éxito, `.verdict-pass` |
+    | `--warn-soft` | `#fbf1dc` | `#362a0e` | `.status.pendiente`, `.warnings`, avisos de la práctica (`.practice-warnings`), aviso de importación |
+    | `--danger-soft` | `#fdeceb` | `#3b1d20` | `.status.observada`, toast de error, `.verdict-fail`, error de carga, problemas que bloquean la publicación, error de importación |
+    | `--accent-glow` | `rgba(15, 118, 110, 0.10)` | `rgba(45, 212, 191, 0.12)` | brillo del fondo |
+
+    Cada tinta de estado contrasta con su superficie sin tinta `--on-*` aparte. `--line-strong`
+    pasa a `#7a899c` / `#71839a` (3:1 sobre `--panel` y `--bg-soft`): oscurece a propósito el borde de botones,
+    pestañas y toasts, que ya la usaban, porque los componentes de UI piden 3:1; la usan también
+    los bordes de `input`, `select` y `textarea`. `--muted` claro pasa a `#5f6b7e` para llegar a
+    4,5:1 sobre la fila resaltada de las tablas (`--accent-soft`), y por lo mismo `--success` y `--warn`
+    claros pasan a `#147a3a` y `#985c06` y `--danger` oscuro a `#f98080`; el borde de `.btn-danger` es
+    `--danger`. El placeholder ya no baja la opacidad, `.chip` es neutro (`--bg-soft`, `--ink`, borde `--line`), `.chip.accent` lleva
+    borde `--accent-2` y la sombra del menú lateral angosto solo aparece con el menú abierto. Fuera los fallbacks fijos de `var()`, `--border` → `--line`,
+    `--text-muted` → `--muted`, y la sombra del menú lateral usa `--shadow-md`. `--replicas` es
+    un custom property de layout y queda. `tests/palette.test.js` parsea los dos temas (el oscuro
+    hereda del claro y debe redefinir todo token salvo `--primary`, `--radius` y `--radius-sm`),
+    exige 4,5:1 para texto sobre `--bg`, `--panel`, `--panel-raised`, las filas de tabla (par y
+    resaltada) y cada superficie `*-soft`, 3:1 para bordes y acentos gráficos, y que no haya literales de color
+    fuera de los tokens ni `var()` sin definir.
 19. **`feat(frontend): tablas con búsqueda, orden y paginación`**: un helper en `lib.js` que
     reciben usuarios, estudiantes, entregas, grupos, instrumentos y prácticas.
+    **Hecho:** `tableView` (función pura: búsqueda sin mayúsculas ni tildes con todas las palabras,
+    orden con `localeCompare("es")` y vacíos al final, páginas de 25) y `mountTable` en
+    `static/lib.js`, con el estado por tabla en `state.tables` (sobrevive a los redibujos, no se
+    persiste). Lo usan usuarios, estudiantes, grupos, instrumentos y el catálogo de prácticas:
+    buscador con total («n de m»), encabezados ordenables con `aria-sort`, paginador solo si hay más
+    de una página, y la fila de detalle abierta sigue pegada a su fila y conserva lo escrito. Entregas
+    suma un buscador fijo por alumno o práctica que respeta la agrupación curso/grupo/subgrupo y los
+    filtros. Los selectores de archivo visibles (guías, inscriptos ODS, adjuntos) usan
+    `::file-selector-button` con el aspecto de los botones secundarios. Smoke:
+    `tests/e2e/smoke-tablas.mjs`.
 20. **`feat(frontend): vistas densas`**: libreta de notas como grilla, miembros como conteo con
     desplegable, secciones colapsables en curso/práctica, menos texto pegado.
+    **Hecho:** helper único de plegables en `static/lib.js` (`foldHtml`, `wireFolds`, `revealFold`)
+    sobre `<details data-fold="<pantalla>:<id>:…">`, con el estado en memoria en `state.folds`. Regla
+    única: lo que el usuario abre o cierra se guarda y gana; la app guarda abierta una sección cuando
+    la abre sola (paso del modo guiado, problema nuevo que bloquea publicar, error de una acción,
+    volver de una entrega); el valor por defecto de la pantalla vale solo si no hay nada guardado.
+    Editor de práctica: cada sección es un plegable con conteo (abiertas las que tienen contenido o
+    problemas, «Guías» cerrada por defecto y sin abrirse al llegar la lista), ayudas largas en
+    «¿Cómo funciona?», unidades alternativas en un «+N» junto a la unidad; clic en un problema abre
+    su sección antes del scroll. Magnitudes de entrada: por decisión del usuario no se agrupan; van
+    en el orden real con un chip de color por tipo y subir/bajar como antes. Ficha del curso:
+    «Duplicar», «Personal docente», «Importar inscriptos» y «Nuevo grupo» plegables cerrados (se
+    abren si fallan); «Referencias» es un botón por práctica habilitada con un panel debajo (uno a la
+    vez, conserva lo tipeado). Entregas: filas compactas; las del docente dentro de plegables
+    por curso (por id, con su periodo), grupo y subgrupo, abiertos por defecto y forzados abiertos
+    mientras se busca; las del alumno en una lista simple con el mismo formato de fila. Catálogo de prácticas: descripción recortada a 2 renglones con el
+    texto en `title`. Instrumentos: `groupByBaseName` agrupa solo los nombres con sufijo entre
+    paréntesis (un instrumento con el nombre base exacto se suma a sus variantes); la fila-grupo dice
+    «N magnitudes» o «N variantes» si alguna magnitud se repite; se agrupa antes de `mountTable`
+    (opción `members`), así un grupo no se parte entre páginas, el contador cuenta instrumentos
+    individuales y una coincidencia parcial muestra el grupo entero con las sub-filas que coinciden
+    marcadas. Grupos: «N integrantes» desplegable («Sin estudiantes» con 0); buscar por integrante
+    agrega una línea «coincide: …» en vez de abrir la lista. Libreta: grilla alumnos × ítems con
+    encabezado de dos niveles, subtotal por categoría y total general, columna del alumno fija y
+    scroll horizontal dentro de la tabla; «sobre X · aporta Y» en el `title` del encabezado y lo que
+    lleva en el `title` de cada celda; guardar sigue actualizando los totales en el lugar (#224).
+    Queda abierto: `wireFolds` envuelve el setter de `HTMLDetailsElement.prototype.open` para
+    distinguir los cambios hechos por código de los del usuario; si molesta, reemplazarlo por un
+    aviso explícito desde cada llamador. Smoke: `tests/e2e/smoke-vistas-densas.mjs` (la libreta la
+    cubre `smoke-notas.mjs`).
 
 ### Fase 8 — Extras
 
 21. **`feat(cursos): fechas de apertura y cierre`** por práctica y grupo; `user_can_submit` las
     respeta; el docente ve el estado.
+    **Hecho (fechas de entrega por grupo):** cada grupo tiene día (`lab_groups.weekday`, 1 = lunes)
+    y horario (`start_time`/`end_time`); cada práctica habilitada, su semana
+    (`course_practices.week_start`, el lunes de la semana elegida, desde «Semana» en la ficha del
+    curso). Clase = semana + día del grupo; entrega hasta = clase + 7 días. En la vista del grupo,
+    «Fechas de las prácticas» permite mover la clase (la entrega se corre) o la fecha de entrega,
+    guardadas como overrides en `group_practice_dates`, con «Restablecer». Un alumno no puede crear
+    ni editar entregas, archivos o resultados pasado el día de entrega (hora de Uruguay, UTC−3; vale
+    todo ese día): «El plazo de entrega de esta práctica venció el DD/MM/AAAA.». En el selector de
+    práctica ve «Entrega hasta: martes 10/03» o «Plazo vencido». Sin semana o sin día, no hay
+    plazo. Los docentes no tienen límite. Fecha de apertura: fuera. Cubre
+    `smoke-fechas-entrega.mjs`.
 22. **`feat(exportar): notas y entregas a CSV`**.
-23. **`feat(exportar): PDF de entrega y de notas`**: Typst embebido; informe de entrega
-    (datos, resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG) y
-    libreta del curso. Primero un spike del tamaño del binario y las fuentes.
+    **Hecho (backend):** `src/courses/export.rs` arma los CSV con `;`, CRLF, UTF-8 con BOM (sin
+    `sep=;`), coma decimal con las mismas cifras que la app (hasta 5 significativas, `csv_number`; los % truncados a 2 decimales como `gradePct`, `csv_pct`), fechas `DD/MM/AAAA HH:MM` en UTC−3
+    (`uy_datetime`) y `'` delante del texto que empieza con `=`, `+`, `-`, `@`, tab, CR, LF o sus
+    variantes de ancho completo (`csv_text`; los números nunca). `GET
+    /academic/courses/{id}/export/libreta.csv` (una fila por alumno: cédula, nombre, email, grupos
+    sin General, por nombre, puntos por ítem, puntos y % por categoría (las categorías sin ítems no salen, como en la grilla), total, nota, estado aunque no esté
+    publicado, asistencia «Asistió»/«Faltó»/«Pendiente» por práctica y «Faltas») sale de la misma
+    libreta que `/grades` arma para el personal (`course_gradebook`). `GET
+    /academic/courses/{id}/export/entregas.csv` (una fila por entrega con integrantes aceptados,
+    cédulas en el mismo orden, quién la envió, estado, fecha, puntos solo si está aprobada, máximo del
+    ítem de informe y modo; si quien la envió fue sacado del informe y no queda nadie aceptado,
+    Integrantes y Cédulas van con «—»), ordenada por práctica, grupo (por nombre, como en la vista de grupos), subgrupo y fecha.
+    Solo personal del curso (`require_course_staff`); el curso se lee al chequear el permiso y una vez más para armar el archivo (si desaparece en el medio, 404); archivo
+    `libreta-<curso>-<periodo>.csv` / `entregas-<curso>-<periodo>.csv` con `content_disposition`.
+    Las cédulas solo le llegan al admin («—» si el alumno no tiene); para el resto del personal la
+    columna Cédula/Cédulas queda, pero con las celdas vacías.
+    **Hecho (front):** sección «Exportar» en la ficha del curso (personal) con «Descargar libreta
+    (CSV)» y «Descargar entregas (CSV)», y «Descargar libreta (CSV)» junto al selector de «Cargar
+    notas». Bajan con `downloadFile` (fetch + Blob; un error va al toast) y el nombre sale del
+    `Content-Disposition` (`dispositionFilename`). El botón de «Cargar notas» espera a que terminen
+    de guardarse las notas recién tipeadas (`gradeSavesSettled`) antes de bajar. Cubre `smoke-exportar.mjs`.
+23. **`feat(exportar): PDF de entrega y de notas`**: informe de entrega (datos,
+    resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG), libreta
+    del curso y hoja de notas del alumno. Se arma en el navegador con pdfmake y se descarga de a uno;
+    Typst en el servidor se descartó porque obligaba a rehacer en Rust el informe que ya arma
+    `static/analysis*.js`, y servía para lotes, que quedan fuera.
+    **Hecho (base):** `static/pdf.js` carga pdfmake al primer pedido, arma la hoja A4 con encabezado
+    y pie, y convierte lo que está en pantalla (`domToPdf`), así el PDF no muestra nada que la
+    persona no vea.
+    **Hecho (entrega):** «Descargar PDF» en la entrega abierta (alumno y docente) convierte lo que se
+    ve, sin los controles de edición; cubre `smoke-pdf.mjs`.
+    **Hecho (notas):** «Descargar libreta (PDF)» junto a los CSV (ficha del curso y «Cargar notas»)
+    arma la libreta A4 apaisada desde el gradebook (`static/pdf-gradebook.js`: Alumno, Grupos,
+    puntos por categoría, Total, Nota, Estado (si el curso tiene estados) y Faltas), después de `gradeSavesSettled`. En «Notas»
+    el alumno baja su hoja de cada curso con «Descargar PDF» (lo que ve en pantalla). Cubre
+    `smoke-pdf.mjs`. **PR 23 hecha.**
 24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia
     grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
     **Archivar (hecho):** quien administra el curso lo archiva o reactiva desde "Datos del curso"
@@ -445,18 +556,48 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     - Borrar una nota en la libreta (dejar la celda vacía borra la fila de `grade_scores`). Del
       review de #204: hoy una nota cargada por error no se puede quitar, y la baja de un alumno
       se rechaza mientras tenga notas en el curso.
+    **Hecho:** `grade_categories` por curso (ítems iguales con total repartido al leer, o aporte
+    propio por ítem y total = suma); cada ítem guarda su escala (`max_points`). La migración pasa
+    los componentes viejos a una categoría por `kind`. `/grades/categories` y `/grades/components`
+    con alta, edición y borrado en cascada (el front confirma cuántas notas se pierden);
+    `raw_points: null` borra la nota. Panel «Esquema de calificación» en Cargar notas (quien
+    administra el curso), libreta y ficha agrupadas por categoría con totales y %, y vista
+    «Notas» del alumno. Duplicar curso copia el esquema sin notas. El asistente pasa a una PR
+    aparte; `min_pct` va en la PR 27 y `practice_id` con el asistente o la PR 26.
 26. **`feat(notas): informes calificados desde la revisión`**.
     - La revisión de una entrega pide puntos sobre el máximo del componente de informe de esa
       práctica (reemplaza el 0–100). Al guardar, se copia a los integrantes aceptados
       (`grade_scores.source = 'informe'`); un ajuste en la libreta queda `manual` y no se pisa.
     - Agregar o quitar integrantes actualiza sus notas de informe.
+    **Hecho:** `grade_components.practice_id` (solo ítems de categorías `informe`, práctica
+    publicada y habilitada, una por curso) y `grade_scores.source` (`manual` | `informe`).
+    `sync_report_grade` recalcula la nota de (práctica, alumno) desde la entrega aprobada más
+    reciente con puntos y se llama al revisar, al cambiar integrantes, al borrar la entrega, al
+    vincular el ítem y al vaciar la celda; una nota `manual` no se pisa. `submissions.score`
+    guarda los puntos sobre el máximo del ítem (400 si se pasan o si no hay ítem). Front: selector
+    «Práctica» en el esquema (confirma antes de reemplazar notas), «Puntos … de N» con aviso de
+    que pasa a la libreta al aprobar o el aviso de ítem faltante, marca «del informe» en la
+    libreta y «Nota: X / N» para el alumno. Smoke `smoke-informes-calificados.mjs`.
 27. **`feat(notas): escala de notas y estado del curso`**.
-    - `grade_scale(course_id, label, min_pct, passing, position)` con plantillas: UdelaR simbólica
+    - `grade_scale(course_id, label, min_pct, passing)` con plantillas: UdelaR simbólica
       (cortes editables, a confirmar con la cátedra) y numérica; o a mano.
     - `course_outcomes(course_id, label, min_pct, position)` (Exonera, Gana el curso, …). El estado
       es el primero cuyo umbral se cumple **y** con todos los mínimos por categoría cumplidos; si no,
       el último (Reprueba). Mínimos por estado distintos: solo si aparece el caso.
     - Libreta y vista del alumno con nota simbólica, estado y qué mínimo falta.
+
+    **Hecho:** `grade_scale(course_id, label, min_pct, passing)` ordenada por `min_pct`
+    descendente (sin `position`); sin filas, el curso usa la UdelaR en memoria (el arranque no
+    siembra nada). `course_outcomes(course_id, label, min_pct, position)`,
+    `grade_categories.min_pct` y `courses.results_published`. `PUT
+    /grades/courses/{id}/scale` y `/outcomes` reemplazan la lista entera en una transacción y
+    validan el conjunto. `StudentGradeSummary` suma `scale_label`, `passing` (solo la nota),
+    `outcome` (estado, también mira mínimos) y `missing_minimums`; al alumno sin publicar no le
+    llega nada de eso, ni la escala, los estados o los `min_pct`. Duplicar copia todo y nace sin
+    publicar. Front: «Mínimo %» por categoría, tablas editables «Escala» (plantillas UdelaR y
+    0–12) y «Estados del curso», columnas Nota y Estado en la libreta y la ficha, casilla
+    «Publicar resultado final» en los datos del curso, aviso fijo con confirmación al guardar
+    escala, estados o mínimos con el resultado publicado. Smoke `smoke-escala-estado.mjs`.
 28. **`feat(cursos): asistencia a las prácticas`** (después de la 26).
     - Asistió a una práctica si es integrante aceptado de una entrega de esa práctica en el curso,
       o si tiene nota en una pregunta de esa práctica (`grade_components.practice_id`). Se calcula
@@ -468,6 +609,26 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     - La vista se puede filtrar por fecha de cierre (PR 21): solo cuentan como faltas las prácticas
       ya cerradas para su grupo. Ausencia justificada o un mínimo de asistencia en el estado del
       curso: solo si aparece el caso.
+
+    **Hecho:** `attendance_overrides(course_id, practice_id, user_id, present, updated_by,
+    updated_at)` (PK de los tres, FKs `ON DELETE CASCADE`; nace vacía). Los ítems de categorías
+    `pregunta` también se vinculan a una práctica (varios por práctica); la unicidad, el chequeo de
+    puntos de revisión y la sincronización de notas (`report_item`, `sync_practice_grades`) quedan
+    solo para `informe`; cambiar una categoría de `pregunta` a otro tipo suelta sus vínculos.
+    `src/courses/attendance.rs` calcula al leer: asistió si es integrante aceptado de una entrega
+    de la práctica en el curso (cualquier estado) o tiene nota en una pregunta vinculada; cerrada
+    si pasó (hoy en UTC−3) la fecha de entrega más tardía entre sus grupos con fecha, sin ninguna
+    nunca cierra; estado = corrección, si no asistió, si no falta si cerrada, si no pendiente.
+    `GET /grades` suma `attendance_practices` (no borrador —publicadas o archivadas— y habilitadas) al curso y `attendance`
+    (`practice_id`, `present`, `computed`, `corrected`, `closed`) a cada alumno; el alumno ve la
+    suya aunque el resultado no esté publicado. `POST /academic/courses/{id}/attendance` con
+    `{practice_id, user_id, present: bool | null}` (personal del curso, también archivado; `null`
+    borra) devuelve la celda. Dar de baja borra las correcciones del alumno en el curso; duplicar
+    no las copia; una práctica deshabilitada sale de las columnas y su corrección vuelve al
+    rehabilitarla. Pestaña «Asistencia» del personal (✓ / ✗ / «Pendiente», marca «corregida»,
+    filtros por grupo, «Faltó a alguna», «Faltó a la práctica» y «Contar faltas solo de prácticas
+    cerradas»); el selector «Práctica» aparece también en ítems de pregunta. En «Notas» el alumno
+    ve por práctica «Asistió», «Faltó» o «Pendiente». Smoke `smoke-asistencia.mjs`.
 
 ### Fase 9b — Institutos o cátedras
 

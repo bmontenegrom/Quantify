@@ -86,6 +86,10 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 **Curso y revisión**
 - Cursos, grupos, subgrupos (con nombre opcional, que ponen sus integrantes o el docente; el docente los asigna en un tablero por grupo, con arrastrar, "Repartir" y excepciones por práctica), estudiantes y prácticas habilitadas por curso.
 - Mover un informe a otro grupo o subgrupo desde la entrega: sus integrantes se mueven con él para esa práctica y se invita al subgrupo de destino. Un estudiante que ya entregó una práctica queda en el subgrupo de ese informe aunque el docente le cambie el habitual. Cada estudiante integra un solo informe por práctica en el curso.
+- Fechas de entrega por grupo: cada grupo tiene día y horario, y cada práctica habilitada su
+  semana en el curso; de ahí salen la clase y la fecha máxima de entrega (una semana después),
+  que el docente puede cambiar para un grupo (p. ej. una clase recuperada otro día). Pasado ese
+  día (hora de Uruguay) el alumno ya no entrega ni edita; el docente sí.
 - Roles admin, docente y estudiante.
 - Importación de inscriptos desde el ODS de bedelía: vista previa (cuentas nuevas, alumnos que ya
   tienen cuenta, avisos y errores) y confirmación; cada horario es un grupo y reimportar no duplica.
@@ -101,7 +105,8 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   donde está asignado, y puede administrar uno y ser docente común en otro.
 - Duplicar un curso (el admin o quien administra su instituto), incluso archivado, con otro nombre
   y periodo: copia grupos, prácticas, instrumentos, personal y valores de referencia (salvo los de
-  resultados borrados), sin alumnos, entregas ni notas.
+  resultados borrados) y el esquema de calificación (categorías e ítems), sin alumnos, entregas
+  ni notas.
 - Revisión docente de cada entrega; el docente puede habilitar que el alumno vea el cálculo
   automático y compare sus propios resultados, con una tolerancia por mensurando para el valor y
   otra para U.
@@ -113,13 +118,38 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   subgrupo (vale el más específico), con U y k: la entrega muestra el apartamiento % y la prueba
   de compatibilidad del resultado de la app y del cargado por el alumno. El alumno la ve si el
   docente activa «Mostrar al alumno» y habilita los resultados de su entrega.
-- Notas por curso: preguntas, informes y parciales, con normalización a un total.
+- Esquema de calificación por curso: categorías (pregunta, informe, parcial, examen, concepto u
+  otro) con ítems que se cargan en su propia escala y aportan una parte del total; en una categoría
+  de ítems iguales el total se reparte entre ellos. Totales y porcentajes por categoría y del curso
+  en la libreta y en la pestaña Notas del alumno; dejar la nota vacía la borra.
+- Escala de notas configurable por curso (UdelaR por defecto, plantilla 0–12), estados del curso
+  por umbral de % y mínimo % opcional por categoría: cada alumno tiene nota, estado y mínimos
+  faltantes. El docente los ve siempre; el alumno, cuando el curso publica el resultado final.
+- Tablas de usuarios, estudiantes, grupos, instrumentos y prácticas con búsqueda (sin distinguir
+  mayúsculas ni tildes), orden por columna y paginación de a 25; la lista de entregas se busca por
+  alumno, grupo, subgrupo, curso o práctica, junto con los filtros.
+- Vistas densas: el editor de práctica y la ficha del curso se arman con secciones plegables con su
+  resumen (las que tienen contenido arrancan abiertas, las vacías y «Guías» cerradas; lo que el
+  usuario abre o cierra se recuerda mientras dure la sesión y los avisos y errores quedan siempre a
+  la vista). Las magnitudes de entrada siguen en el orden del formulario con un chip de color por
+  tipo; «Referencias» se abre desde la fila de cada práctica habilitada; las entregas son filas de un
+  renglón (el docente las ve dentro de plegables por curso, grupo y subgrupo; el alumno, en una
+  lista simple); los
+  instrumentos del mismo equipo («Tester EXTECH MN35 (voltaje)», «… (resistencia)») se muestran
+  agrupados; los grupos muestran «N integrantes» desplegable; y la libreta del docente es una grilla
+  alumnos × ítems con subtotal por categoría y total general.
 
 ## Stack
 
 - **Backend**: Rust + Axum 0.8, SQLite vía `sqlx` 0.9, Tokio.
 - **Frontend**: HTML/CSS/JS estático (`static/`) servido por el backend con `ServeDir`. La lógica
   pura y los selectores se extraen a `static/lib.js` (ES module) para poder testearlos.
+- **PDF**: [pdfmake](https://pdfmake.github.io/docs/) 0.3.16 (MIT) en `static/vendor/pdfmake/` y las
+  fuentes DejaVu Sans 2.37 (Regular y Bold; libres, con griego, flechas y símbolos matemáticos) en
+  `static/vendor/fonts/`, cada uno con su `LICENSE`. `static/pdf.js` los carga solo al pedir el primer
+  PDF. Para actualizar pdfmake, bajar `build/pdfmake.min.js` y `LICENSE` de
+  `https://cdn.jsdelivr.net/npm/pdfmake@<versión>/` y cambiar la versión acá; `vfs_fonts.js` (Roboto)
+  no hace falta.
 - **Auth**: sesiones por cookie `quantify_session` (12 h); hash de contraseña Argon2id (re-hash
   transparente de hashes SHA-256 legacy en el primer login).
 - **Motor de cálculo**: `src/uncertainty.rs` (tipo A/B/combinada/expandida y combinación de fuentes)
@@ -406,6 +436,11 @@ El docente o admin administra todo esto desde las pestañas **Cursos**, **Grupos
 contraseñas. El login es el email (único en la base, pensado para sumar notificaciones por correo
 más adelante). Cada usuario puede cambiar su propia contraseña desde la pestaña **Cuenta**.
 
+Las tablas de **Usuarios**, **Estudiantes**, **Grupos**, **Instrumentos** y el catálogo de
+**Prácticas** tienen buscador (sin distinguir mayúsculas ni tildes: «fisica» encuentra «Física»),
+orden al tocar el encabezado de una columna y páginas de 25 filas. En **Entregas** el buscador filtra
+por alumno, práctica, curso, grupo o subgrupo y se combina con los filtros de grupo y subgrupo.
+
 ## Instrumentos
 
 La pestaña **Instrumentos** (docente/admin) administra el catálogo de instrumentos por curso y sus
@@ -426,24 +461,107 @@ de Hidrostática: balanza digital (truncamiento `R = 0,1 g` ⊕ 3 % de calibraci
 
 ## Notas
 
-La pestaña **Cargar notas** permite a docentes definir componentes evaluables por curso:
+En la pestaña **Cargar notas**, quien administra el curso arma su **Esquema de calificación**
+(crear, editar y borrar categorías e ítems); las notas las carga cualquier docente del curso en
+las tarjetas de cada estudiante o en su ficha (también con el curso archivado).
 
-- preguntas
-- informes
-- parciales
+El esquema son **categorías** (tipo `pregunta`, `informe`, `parcial`, `examen`, `concepto` u
+`otro`, con un nombre libre) que agrupan **ítems**. Cada ítem tiene:
 
-Cada componente tiene:
-
-- `Sobre`: puntaje máximo usado al corregir ese ítem.
-- `Valor normalizado`: puntos que aporta al total del curso.
-
-La normalización es:
+- `max_points`: la escala en que se carga la nota (por ejemplo «sobre 10»).
+- un **aporte**: los puntos que suma al total del curso.
 
 ```text
-puntos_normalizados = puntos_obtenidos / sobre * valor_normalizado
+puntos = nota / max_points * aporte
 ```
 
-La sección **Notas** muestra al estudiante sus subtotales por tipo y su total normalizado.
+El aporte depende de la categoría:
+
+- **Ítems iguales**: la categoría tiene un total y cada ítem aporta `total / cantidad de ítems`;
+  agregar o quitar un ítem cambia el aporte de los demás. Por ejemplo, 3 preguntas con total 30
+  valen 10 cada una; con una cuarta, 7,5.
+- **Ítems no iguales**: cada ítem tiene su aporte y el total de la categoría es la suma. Al pasar
+  una categoría de iguales a no iguales cada ítem conserva el aporte que tenía.
+
+Un ítem sin nota suma 0 pero cuenta en lo posible. Dejar la nota vacía la borra; borrar un ítem o
+una categoría borra sus notas, y antes la app pide confirmar diciendo cuántas se pierden. No se puede bajar la escala de un ítem por debajo de una nota ya
+cargada.
+
+La pestaña **Notas** muestra al estudiante, por categoría, los puntos sobre lo posible y el
+porcentaje, y el total del curso, y su asistencia por práctica («Asistió», «Faltó» o
+«Pendiente»), aunque el curso no haya publicado el resultado final.
+
+### Asistencia
+
+La asistencia se calcula al leer, por alumno inscripto y práctica habilitada no borrador del
+curso. Asistió si es integrante aceptado de una entrega de esa práctica (en cualquier estado) o
+tiene nota en un ítem de una categoría `pregunta` vinculado a la práctica (varios ítems pueden
+vincularse a la misma). Si no, falta cuando la práctica ya cerró para él: pasó la fecha de entrega
+más tardía entre sus grupos con fecha; sin ningún grupo con fecha queda «Pendiente».
+
+La pestaña **Asistencia** (personal del curso) muestra la grilla alumnos × prácticas con ✓, ✗ o
+«Pendiente», filtros por grupo, «Faltó a la práctica», «Faltó a alguna práctica» y «Contar faltas
+solo de prácticas cerradas» (prendido; apagado, las pendientes cuentan como falta). Clic en una
+celda la corrige y queda marcada «corregida»; volver al valor calculado borra la corrección.
+
+### Escala de notas y estado del curso
+
+En el esquema de calificación, quien administra el curso edita:
+
+- **Escala**: cortes (nota, desde %, aprueba). La nota del alumno es el corte con mayor «Desde %»
+  que alcanza su % total. Debe haber un corte en 0 %, sin etiquetas ni % repetidos, y un corte
+  que aprueba no puede quedar por debajo de uno que no aprueba. Un curso sin escala guardada usa
+  la UdelaR (Excelente 90, Muy bueno 75, Bueno 60, Aceptable 50 aprueban; Insuficiente 30 y Muy
+  insuficiente 0 no). Los botones «Plantilla UdelaR» y «Plantilla 0–12» (aprueba desde 3) solo
+  rellenan la tabla; se guarda con «Guardar escala».
+- **Estados del curso** (p. ej. Exonera 80, Gana el curso 50, Reprueba 0): en orden, con «Desde %»
+  estrictamente decreciente y el último en 0 %. Al alumno le toca el primero que alcanza su %
+  total con todos los mínimos cumplidos; si ninguno, el último. Sin estados no se muestra estado.
+- **Mínimo %** por categoría (opcional). Falta el mínimo si la categoría tiene ítems y el % del
+  alumno queda por debajo.
+
+La libreta y la ficha del alumno muestran siempre la **Nota** (aprobatoria o no) y el **Estado**,
+con «Falta mínimo en …». Son independientes: un alumno puede tener Excelente y Reprobar por un
+mínimo. El estudiante los ve en **Notas** solo cuando el curso tiene marcado **Publicar resultado
+final** en los datos del curso; antes, el servidor no le manda ni la escala, ni los estados, ni los
+mínimos. Con el resultado publicado se puede seguir editando todo, pero la libreta y el esquema
+avisan «Resultado publicado: los alumnos ven los cambios.» y guardar la escala, los estados o un
+mínimo pide confirmar. Duplicar un curso copia escala, estados y mínimos, sin publicar.
+
+### Informes calificados desde la revisión
+
+Un ítem de una categoría `informe` se puede vincular a una práctica habilitada del curso (una
+práctica, a lo sumo un ítem). Al revisar una entrega de esa práctica, el docente pone los
+**puntos** sobre el máximo del ítem; cuando la revisión queda **aprobada**, la nota se copia a la
+libreta de cada integrante aceptado y la celda lleva la marca «del informe». En su entrega
+el alumno ve «Nota: 7 / 10» con la nota que tiene en la libreta para ese ítem (la que cuenta). Si la práctica no tiene ítem
+vinculado, la revisión no pide puntos y avisa que hay que vincularlo; si la entrega tenía puntos
+guardados los muestra con un botón «Quitar puntos». Vincular un ítem cuyo máximo es menor que
+los puntos de alguna revisión se rechaza nombrando esas revisiones.
+
+- Cambiar a mano una nota que vino del informe la deja manual: reeditar la revisión no la pisa.
+  Vaciar la celda vuelve a traer la nota del informe.
+- Solo es manual lo que el docente escribe en la libreta. Una nota del informe que pierde su
+  respaldo se borra: al desvincular el ítem, cuando la categoría deja de ser de informe, al borrar
+  la práctica, si la revisión deja de estar aprobada o pierde los puntos, si el alumno sale del
+  informe o se borra la entrega. Volver a vincular el ítem las trae de nuevo.
+- Pasar el ítem a otra práctica reemplaza todas sus notas (también las manuales) por las de la
+  nueva (la app pide confirmar).
+
+### Exportar
+
+El personal del curso baja dos CSV desde la ficha del curso (sección **Exportar**): la
+**libreta** (una fila por alumno con puntos por ítem, totales, nota, estado y asistencia) y las
+**entregas** (una fila por entrega con integrantes, estado y puntos, que solo salen si está
+aprobada). Las cédulas solo las ve el admin; para el resto del personal esa columna sale vacía. En **Cargar notas**, junto
+al selector de curso, «Descargar libreta (CSV)» baja la del curso elegido. Van con `;`, coma
+decimal y UTF-8 con BOM para abrirse con doble clic en Excel o LibreOffice en español; el texto
+que empieza con `=`, `+`, `-` o `@` lleva `'` delante para que no se ejecute como fórmula.
+
+También hay PDF, que se arma en el navegador y baja de a uno: «Descargar PDF» en la entrega
+abierta (alumno y docente, con lo que esa persona ve), «Descargar libreta (PDF)» junto a los CSV
+(una hoja A4 apaisada con Alumno, Grupos, puntos por categoría, Total, Nota, Estado (si el curso tiene estados) y Faltas) y
+«Descargar PDF» en cada curso de la pestaña **Notas** del alumno (su hoja, tal como la ve).
 
 ## Deploy simple en Ubuntu
 
@@ -470,7 +588,12 @@ Los datos persistentes quedan en `./data`. Ver `deploy/ubuntu.md` para más deta
 - **Usuarios**: `GET/POST /users`, `POST /users/{id}`, `POST /users/{id}/password`
 - **Académico**: `GET /academic/context`; CRUD de cursos, grupos, miembros, prácticas
   habilitadas y subgrupos (`/academic/courses…`, `/academic/groups…`)
-- **Notas**: `GET /grades`, `POST /grades/components`, `POST /grades/scores`
+- **Notas**: `GET /grades`, `POST /grades/categories`, `PUT/DELETE /grades/categories/{id}`,
+  `POST /grades/components`, `PUT/DELETE /grades/components/{id}`, `POST /grades/scores`
+  (`raw_points: null` borra la nota), `PUT /grades/courses/{id}/scale` y
+  `PUT /grades/courses/{id}/outcomes` (reemplazan la lista completa)
+- **Exportar** (personal del curso): `GET /academic/courses/{id}/export/libreta.csv`,
+  `GET /academic/courses/{id}/export/entregas.csv`
 - **Prácticas**: `GET /practices`, `GET /practices/{id}/definition`, y edición de
   `analysis-kind`, `regression-formulas`, `quantities` y `results`
 - **Instrumentos**: `GET/POST /instruments`, `POST/DELETE /instruments/{id}`, escalas

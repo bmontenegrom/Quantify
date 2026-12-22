@@ -198,20 +198,184 @@ pub(super) async fn grades(
     Ok(Json(db::gradebook_for_user(&state.pool, &user).await?))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct ListBody<T> {
+    items: Vec<T>,
+}
+
+pub(super) async fn replace_grade_scale(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Json(body): Json<ListBody<db::ScaleStep>>,
+) -> Result<Json<Vec<db::ScaleStep>>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    let items = db::normalize_scale(body.items);
+    db::validate_scale(&items).map_err(AppError::bad_request)?;
+    Ok(Json(
+        db::replace_scale(&state.pool, &course_id, &items).await?,
+    ))
+}
+
+pub(super) async fn replace_course_outcomes(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Json(body): Json<ListBody<db::CourseOutcome>>,
+) -> Result<Json<Vec<db::CourseOutcome>>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    let items = db::normalize_outcomes(body.items);
+    db::validate_outcomes(&items).map_err(AppError::bad_request)?;
+    Ok(Json(
+        db::replace_outcomes(&state.pool, &course_id, &items).await?,
+    ))
+}
+
+fn check_grade_category(fields: &mut db::GradeCategoryFields) -> Result<(), AppError> {
+    fields.min_pct = fields.min_pct.map(|min| min.map(db::round_pct));
+    if fields.name.trim().is_empty() || !db::GRADE_KINDS.contains(&fields.kind.as_str()) {
+        return Err(AppError::bad_request(
+            "la categoria necesita nombre y un tipo valido",
+        ));
+    }
+    if fields.equal_items
+        && fields
+            .total_points
+            .is_none_or(|total| !db::reaches_min_points(total))
+    {
+        return Err(AppError::bad_request(
+            "con items iguales el total tiene que ser al menos 0,01",
+        ));
+    }
+    if fields
+        .min_pct
+        .flatten()
+        .is_some_and(|min| !(0.0..=100.0).contains(&min))
+    {
+        return Err(AppError::bad_request(
+            "El mínimo de la categoría tiene que estar entre 0 y 100 %.",
+        ));
+    }
+    Ok(())
+}
+
+fn check_grade_component(fields: &db::GradeComponentFields) -> Result<(), AppError> {
+    if fields.name.trim().is_empty() || !db::reaches_min_points(fields.max_points) {
+        return Err(AppError::bad_request(
+            "el item necesita nombre y una escala de al menos 0,01",
+        ));
+    }
+    Ok(())
+}
+
+async fn manage_grade_category(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<(), AppError> {
+    let course = found(
+        db::course_of_grade_category(&state.pool, id).await?,
+        "la categoria no existe",
+    )?;
+    require_course_manager(state, headers, &course).await?;
+    Ok(())
+}
+
+async fn manage_grade_component(
+    state: &SharedState,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<(), AppError> {
+    let course = found(
+        db::course_of_grade_component(&state.pool, id).await?,
+        "el componente de nota no existe",
+    )?;
+    require_course_manager(state, headers, &course).await?;
+    Ok(())
+}
+
+pub(super) async fn create_grade_category(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(mut input): Json<db::CreateGradeCategory>,
+) -> Result<Json<db::GradeCategory>, AppError> {
+    require_course_manager(&state, &headers, &input.course_id).await?;
+    check_grade_category(&mut input.fields)?;
+    Ok(Json(db::create_grade_category(&state.pool, input).await?))
+}
+
+pub(super) async fn update_grade_category(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(mut fields): Json<db::GradeCategoryFields>,
+) -> Result<Json<db::GradeCategory>, AppError> {
+    manage_grade_category(&state, &headers, &id).await?;
+    check_grade_category(&mut fields)?;
+    let category = db::update_grade_category(&state.pool, &id, fields)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    Ok(Json(found(category, "la categoria no existe")?))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct DeleteGradesQuery {
+    #[serde(default)]
+    expected_scores: i64,
+}
+
+pub(super) async fn delete_grade_category(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<DeleteGradesQuery>,
+) -> Result<Json<Health>, AppError> {
+    manage_grade_category(&state, &headers, &id).await?;
+    db::delete_grade_category(&state.pool, &id, query.expected_scores)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    Ok(Json(Health { status: "ok" }))
+}
+
 pub(super) async fn create_grade_component(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Json(input): Json<db::CreateGradeComponent>,
 ) -> Result<Json<db::GradeComponent>, AppError> {
-    require_course_manager(&state, &headers, &input.course_id).await?;
-    if input.name.trim().is_empty()
-        || !matches!(input.kind.as_str(), "pregunta" | "informe" | "parcial")
-        || input.max_points <= 0.0
-        || input.weight_points <= 0.0
-    {
-        return Err(AppError::bad_request("datos de componente invalidos"));
-    }
-    Ok(Json(db::create_grade_component(&state.pool, input).await?))
+    manage_grade_category(&state, &headers, &input.category_id).await?;
+    check_grade_component(&input.fields)?;
+    Ok(Json(
+        db::create_grade_component(&state.pool, input)
+            .await
+            .map_err(AppError::from_domain_or_db)?,
+    ))
+}
+
+pub(super) async fn update_grade_component(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(fields): Json<db::GradeComponentFields>,
+) -> Result<Json<db::GradeComponent>, AppError> {
+    manage_grade_component(&state, &headers, &id).await?;
+    check_grade_component(&fields)?;
+    let component = db::update_grade_component(&state.pool, &id, fields)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    Ok(Json(found(component, "el componente de nota no existe")?))
+}
+
+pub(super) async fn delete_grade_component(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<DeleteGradesQuery>,
+) -> Result<Json<Health>, AppError> {
+    manage_grade_component(&state, &headers, &id).await?;
+    db::delete_grade_component(&state.pool, &id, query.expected_scores)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    Ok(Json(Health { status: "ok" }))
 }
 
 pub(super) async fn upsert_grade_score(
@@ -225,7 +389,7 @@ pub(super) async fn upsert_grade_score(
         "el componente de nota no existe",
     )?;
     require_course_staff(&state, &headers, &course).await?;
-    if input.raw_points < 0.0 {
+    if input.raw_points.is_some_and(|points| points < 0.0) {
         return Err(AppError::bad_request("la nota no puede ser negativa"));
     }
     db::upsert_grade_score(&state.pool, input)
@@ -422,6 +586,12 @@ pub(super) async fn create_group(
     if !valid_subgroup_count(input.subgroup_count.unwrap_or(4)) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
+    db::validate_group_schedule(
+        input.weekday,
+        input.start_time.as_deref(),
+        input.end_time.as_deref(),
+    )
+    .map_err(AppError::bad_request)?;
     Ok(Json(
         db::create_group(&state.pool, &course_id, input)
             .await
@@ -452,6 +622,12 @@ pub(super) async fn update_group(
     if !valid_subgroup_count(input.subgroup_count) {
         return Err(AppError::bad_request("cantidad de subgrupos invalida"));
     }
+    db::validate_group_schedule(
+        input.weekday,
+        input.start_time.as_deref(),
+        input.end_time.as_deref(),
+    )
+    .map_err(AppError::bad_request)?;
     let updated = db::update_group(&state.pool, &group_id, input)
         .await
         .map_err(AppError::from_domain_or_db)?
@@ -893,4 +1069,165 @@ mod tests {
         assert!(!valid_subgroup_count(0));
         assert!(!valid_subgroup_count(25));
     }
+}
+
+fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <Option<String> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+fn optional_date(text: Option<&str>) -> Result<Option<chrono::NaiveDate>, AppError> {
+    text.map(db::parse_iso_date)
+        .transpose()
+        .map_err(AppError::bad_request)
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct PracticeWeek {
+    week: Option<String>,
+}
+
+pub(super) async fn set_practice_week(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((course_id, practice_id)): Path<(String, String)>,
+    Json(input): Json<PracticeWeek>,
+) -> Result<Json<Health>, AppError> {
+    require_course_staff(&state, &headers, &course_id).await?;
+    let week = optional_date(input.week.as_deref())?;
+    if !db::set_practice_week(&state.pool, &course_id, &practice_id, week)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
+        return Err(AppError::not_found("la práctica no está en el curso"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct GroupPracticeDatesInput {
+    #[serde(default, deserialize_with = "present")]
+    session_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    due_date: Option<Option<String>>,
+}
+
+pub(super) async fn set_group_practice_dates(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path((group_id, practice_id)): Path<(String, String)>,
+    Json(input): Json<GroupPracticeDatesInput>,
+) -> Result<Json<Health>, AppError> {
+    let course_id = group_course(&state, &headers, &group_id).await?;
+    let user = require_course_staff(&state, &headers, &course_id).await?;
+    let change = db::DatesChange {
+        session_date: input
+            .session_date
+            .map(|date| optional_date(date.as_deref()))
+            .transpose()?,
+        due_date: input
+            .due_date
+            .map(|date| optional_date(date.as_deref()))
+            .transpose()?,
+    };
+    if !db::set_group_practice_dates(&state.pool, &user.id, &group_id, &practice_id, change)
+        .await
+        .map_err(AppError::from_domain_or_db)?
+    {
+        return Err(AppError::not_found("la práctica no está en el curso"));
+    }
+    Ok(Json(Health { status: "ok" }))
+}
+
+pub(super) async fn group_practice_dates(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(group_id): Path<String>,
+) -> Result<Json<Vec<db::PracticeDates>>, AppError> {
+    let course_id = group_course(&state, &headers, &group_id).await?;
+    require_course_staff(&state, &headers, &course_id).await?;
+    Ok(Json(
+        db::group_practice_dates(&mut *state.pool.acquire().await?, &group_id).await?,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct AttendanceInput {
+    practice_id: String,
+    user_id: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    present: Option<bool>,
+}
+
+pub(super) async fn set_attendance(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Json(input): Json<AttendanceInput>,
+) -> Result<Json<db::AttendanceCell>, AppError> {
+    let user = require_course_staff(&state, &headers, &course_id).await?;
+    Ok(Json(
+        db::set_attendance(
+            &state.pool,
+            &user.id,
+            &course_id,
+            &input.practice_id,
+            &input.user_id,
+            input.present,
+        )
+        .await
+        .map_err(AppError::from_domain_or_db)?,
+    ))
+}
+
+async fn export_course(
+    state: &SharedState,
+    headers: &HeaderMap,
+    course_id: &str,
+) -> Result<(db::Course, bool), AppError> {
+    let user = require_course_staff(state, headers, course_id).await?;
+    let course = db::course_by_id(&state.pool, course_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("el curso no existe"))?;
+    Ok((course, user.role == crate::users::Role::Admin))
+}
+
+fn csv_download(name: String, bytes: Vec<u8>) -> axum::response::Response {
+    use axum::{http::header, response::IntoResponse};
+    (
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                crate::files::content_disposition(&name),
+            ),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+pub(super) async fn export_gradebook(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    let (course, include_documents) = export_course(&state, &headers, &course_id).await?;
+    let name = db::export_file_name("libreta", &course.name, &course.term);
+    let bytes = db::gradebook_csv(&state.pool, course, include_documents).await?;
+    Ok(csv_download(name, bytes))
+}
+
+pub(super) async fn export_submissions(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    let (course, include_documents) = export_course(&state, &headers, &course_id).await?;
+    let name = db::export_file_name("entregas", &course.name, &course.term);
+    let bytes = db::submissions_csv(&state.pool, &course.id, include_documents).await?;
+    Ok(csv_download(name, bytes))
 }

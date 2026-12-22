@@ -4,10 +4,10 @@ import { postJson } from "./api.js";
 import {
   escapeHtml, format, canReview,
   studentCourses, studentGroups, studentTotals,
-  availableCoursesForStudent, availableGroupsForStudent, allStudents,
+  availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
-import { saveGradeInput, renderKindTotals, renderGradeField } from "./gradebook.js";
+import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
 import { removeGroupMember, unenrollStudent } from "./groups.js";
@@ -23,11 +23,13 @@ export function renderStudentPoints(totals) {
 export function renderStudentDirectory() {
   if (!studentDirectory || !state.academic) return;
 
-  const rows = allStudents(state.academic).map((student) => {
-    const courses = studentCourses(state.academic, student.id);
-    const groups = studentGroups(state.academic, student.id);
-    const totals = studentTotals(state.gradebooks, student.id);
-    return `
+  const students = allStudents(state.academic).map((student) => ({
+    student,
+    courses: studentCourses(state.academic, student.id),
+    groups: studentGroups(state.academic, student.id),
+    totals: studentTotals(state.gradebooks, student.id),
+  }));
+  const row = ({ student, courses, groups, totals }) => `
       <tr>
         <td class="directory-primary">
           <strong>${escapeHtml(student.display_name)}</strong>
@@ -49,31 +51,26 @@ export function renderStudentDirectory() {
           <button type="button" data-student-open="overview" data-student-id="${escapeHtml(student.id)}">Editar</button>
         </td>
       </tr>`;
-  });
 
-  studentDirectory.innerHTML = rows.length
-    ? `
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Estudiante</th>
-                <th>Rol</th>
-                <th>Cursos</th>
-                <th>Grupos</th>
-                <th>Puntos</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.join("")}
-            </tbody>
-          </table>
-        </div>
-      `
-    : `<p class="submission-meta">No hay estudiantes cargados.</p>`;
-  studentDirectory.querySelectorAll("[data-student-open]").forEach((button) => {
-    button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
+  mountTable(studentDirectory, state.tables, "students", students, {
+    columns: [
+      { label: "Estudiante", sort: (s) => s.student.display_name },
+      { label: "Rol", sort: (s) => s.student.role },
+      { label: "Cursos", sort: (s) => s.courses.length },
+      { label: "Grupos", sort: (s) => s.groups.length },
+      { label: "Puntos", sort: (s) => s.totals?.points },
+      { label: "Acciones" },
+    ],
+    fields: (s) => [s.student.display_name, s.student.email, s.student.role, s.courses.length, ...s.courses.map((c) => c.name), s.groups.length, ...s.groups.map((g) => `${g.courseName} / ${g.name}`), s.totals ? `${format(s.totals.points)} / ${format(s.totals.possible)}` : ""],
+    row,
+    id: (s) => s.student.id,
+    noun: ["estudiante", "estudiantes"],
+    empty: "No hay estudiantes cargados.",
+    wire: (box) => {
+      box.querySelectorAll("[data-student-open]").forEach((button) => {
+        button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
+      });
+    },
   });
 }
 
@@ -120,7 +117,7 @@ export function renderStudentEnrollmentPanel(student) {
       <div>
         <strong>Cursos actuales</strong>
         <div class="chips">
-          ${currentCourses.map((course) => `<span class="chip">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span>${course.can_manage && course.active !== false ? `<button type="button" class="btn-danger" data-unenroll data-course-id="${escapeHtml(course.id)}">Dar de baja</button>` : ""}`).join("") || `<span class="chip">Sin cursos</span>`}
+          ${currentCourses.map((course) => `<span class="chip accent">${escapeHtml(course.name)} (${escapeHtml(course.term)})</span>${course.can_manage && course.active !== false ? `<button type="button" class="btn-danger" data-unenroll data-course-id="${escapeHtml(course.id)}">Dar de baja</button>` : ""}`).join("") || `<span class="chip">Sin cursos</span>`}
         </div>
       </div>
 
@@ -150,7 +147,7 @@ export function renderStudentEnrollmentPanel(student) {
                   .map(
                     (group) => `
                       <div class="inline-row">
-                        <span class="chip">${escapeHtml(group.courseName)} - ${escapeHtml(group.name)}</span>
+                        <span class="chip accent">${escapeHtml(group.courseName)} - ${escapeHtml(group.name)}</span>
                         ${group.name === "General" || !group.courseActive ? "" : `<button type="button" class="btn-danger" data-remove-group-member data-group-id="${escapeHtml(group.id)}" data-student-id="${escapeHtml(student.id)}">Quitar</button>`}
                       </div>
                     `,
@@ -207,26 +204,27 @@ export function renderStudentGradeEditor(student) {
           </section>
         `;
       }
-      if (book.components.length === 0) {
+      if (gradeItems(book).length === 0) {
         return `
           <section class="grade-course">
             <div>
               <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
-              <p class="submission-meta">Este curso todavia no tiene componentes evaluables.</p>
+              <p class="submission-meta">Este curso todavía no tiene ítems evaluables.</p>
             </div>
+            ${renderKindTotals(summary)}
           </section>
         `;
       }
       return `
-        <section class="grade-course">
+        <section class="grade-course" data-grade-card="${escapeHtml(`${course.id}|${student.id}`)}">
           <div>
             <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
-            <p class="submission-meta">Total: ${format(summary.total_points)} / ${format(summary.total_possible)}</p>
+            <p class="submission-meta">Total: <span data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</span></p>
+            <p class="grade-judgment" data-grade-judgment>${judgmentHtml(summary, book.outcomes.length > 0)}</p>
+            ${publishedNotice(book)}
           </div>
           ${renderKindTotals(summary)}
-          <div class="student-grade-fields">
-            ${book.components.map((component) => renderGradeField(summary, component)).join("")}
-          </div>
+          ${renderGradeFields(book, summary)}
         </section>
       `;
     })
@@ -266,7 +264,7 @@ export function renderStudentsPage() {
         </div>
         <div class="metric">
           <div class="metric-label">Puntos</div>
-          <div class="metric-value">${totals ? `${format(totals.points)} / ${format(totals.possible)}` : "-"}</div>
+          <div class="metric-value" data-student-points="${escapeHtml(student.id)}">${studentPointsText(totals)}</div>
         </div>
       </div>
     </div>

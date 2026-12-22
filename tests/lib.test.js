@@ -65,6 +65,9 @@ import {
   fileSizeText,
   practiceFilesHtml,
   submissionFilesHtml,
+  courseExportUrl,
+  dispositionFilename,
+  whileDisabled,
 } from "../static/lib.js";
 
 function academicFixture() {
@@ -1374,4 +1377,53 @@ test("submissionFilesHtml: subir y borrar solo con can_attach, nada vacío sin �
   assert.match(full, /10 de 10/);
   assert.doesNotMatch(full, /<form/);
   assert.match(full, /borrá alguno/);
+});
+
+test("changedCheckbox solo devuelve el valor si la casilla cambió", async () => {
+  const { changedCheckbox } = await import("../static/lib.js");
+  assert.equal(changedCheckbox({ checked: true, defaultChecked: true }), undefined);
+  assert.equal(changedCheckbox({ checked: false, defaultChecked: false }), undefined);
+  assert.equal(changedCheckbox({ checked: true, defaultChecked: false }), true);
+  assert.equal(changedCheckbox({ checked: false, defaultChecked: true }), false);
+});
+
+test("formSnapshot y restoreSnapshot conservan casillas y textos", async () => {
+  const { formSnapshot, restoreSnapshot } = await import("../static/lib.js");
+  const name = { name: "name", type: "text", value: "Física" };
+  const box = { name: "results_published", type: "checkbox", checked: true, value: "on" };
+  const form = { elements: Object.assign([name, box, { name: "", type: "submit" }], { name, results_published: box }) };
+  const snapshot = formSnapshot(form);
+  name.value = "";
+  box.checked = false;
+  restoreSnapshot(form, snapshot);
+  assert.equal(name.value, "Física");
+  assert.equal(box.checked, true);
+  assert.deepEqual(formSnapshot(null), []);
+});
+
+test("courseExportUrl arma la ruta de exportación del curso", () => {
+  assert.equal(courseExportUrl("fisica-2026", "libreta"), "/api/academic/courses/fisica-2026/export/libreta.csv");
+  assert.equal(courseExportUrl("a b/c", "entregas"), "/api/academic/courses/a%20b%2Fc/export/entregas.csv");
+});
+
+test("dispositionFilename prefiere filename* en UTF-8, cae al nombre ASCII y luego al de la URL", () => {
+  assert.equal(
+    dispositionFilename(`attachment; filename="libreta-F_sica I-2026.csv"; filename*=UTF-8''libreta-F%C3%ADsica%20I-2026.csv`),
+    "libreta-Física I-2026.csv",
+  );
+  assert.equal(dispositionFilename(`attachment; filename="entregas.csv"`), "entregas.csv");
+  assert.equal(dispositionFilename(`attachment; filename="x.csv"; filename*=UTF-8''%E0%A4%A`), "x.csv");
+  assert.equal(dispositionFilename(null), "descarga");
+  assert.equal(dispositionFilename(null, "/api/academic/courses/c1/export/libreta.csv?x=1"), "libreta.csv");
+  assert.equal(dispositionFilename("attachment", "/api/academic/courses/c1/export/entregas.csv"), "entregas.csv");
+});
+
+test("whileDisabled deshabilita el botón mientras dura la tarea, también si falla", async () => {
+  const button = { disabled: false };
+  let during;
+  assert.equal(await whileDisabled(button, async () => ((during = button.disabled), "ok")), "ok");
+  assert.equal(during, true);
+  assert.equal(button.disabled, false);
+  await assert.rejects(whileDisabled(button, async () => { throw new Error("falló"); }), /falló/);
+  assert.equal(button.disabled, false);
 });

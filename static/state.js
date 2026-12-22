@@ -43,11 +43,16 @@ export const state = {
   chronoModes: new Map(),
   editingSubmissionId: null,
   editingPracticeId: null,
+  editingGroupId: null,
+  editingLate: null,
   prefillCourseId: null,
   draftPreviewPracticeId: null,
   editPrefill: null,
   invitations: [],
-  submissionFilters: { groupId: "", subgroupNumber: "" },
+  submissionFilters: { groupId: "", subgroupNumber: "", query: "" },
+  tables: {},
+  folds: {},
+  seenProblems: new Map(),
 };
 
 export function courseResultFormat(courseId) {

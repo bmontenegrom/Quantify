@@ -10,6 +10,7 @@ import { loadSubmissions } from "./submissions.js";
 import { loadInvitations } from "./invitations.js";
 
 import "./gradebook.js";
+import "./attendance.js";
 import "./users.js";
 import "./students.js";
 import "./groups.js";

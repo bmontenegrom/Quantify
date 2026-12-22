@@ -34,8 +34,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8214", dbName: "quantify-valor-re
   await page.waitForSelector(`[data-disable-practice][data-practice-id="${ID}"]`);
 
   step("docente: carga la referencia del curso y la del subgrupo 1 del grupo del estudiante");
-  const panel = page.locator(`details[data-references][data-practice-id="${ID}"]`);
-  await panel.locator("summary").click();
+  const panel = page.locator(`[data-references][data-practice-id="${ID}"]`);
+  await page.click(`[data-references-toggle][data-practice-id="${ID}"]`);
   const rows = panel.locator("tr[data-ref-row]");
   await rows.first().waitFor();
   const courseRow = rows.nth(0);
@@ -63,6 +63,15 @@ await withE2E({ port: process.env.E2E_PORT ?? "8214", dbName: "quantify-valor-re
   assert(savedK === "2", `la fila guardada debía mostrar k = 2: ${savedK}`);
   const saved = await getJson(page, `/api/academic/courses/${COURSE}/practices/${ID}/references`);
   assert(saved.references.length === 2 && saved.references.some((r) => r.subgroup_number === 1 && r.value === 2.02), `referencias inesperadas: ${JSON.stringify(saved)}`);
+
+  step("docente: lo tipeado sin guardar sobrevive a cerrar el panel y redibujar el curso");
+  await page.click(`[data-references-toggle][data-practice-id="${ID}"]`);
+  await page.click('#course-profile-form button[type="submit"]');
+  await page.waitForSelector('#course-profile-form .submission-meta:has-text("Cambios guardados")');
+  await page.click(`[data-references-toggle][data-practice-id="${ID}"]`);
+  await groupRow.locator('input[name="value"]').waitFor();
+  const redrawn = await groupRow.locator('input[name="value"]').inputValue();
+  assert(redrawn === "9", `lo tipeado debía seguir tras cerrar y redibujar: ${redrawn}`);
   await context.close();
 
   step("estudiante del subgrupo 1: entrega con su resultado");
@@ -109,7 +118,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8214", dbName: "quantify-valor-re
   const text = (await table.textContent()) ?? "";
   assert(text.includes("2,02 ± 0,02") && text.includes("subgrupo"), `debía usar la referencia del subgrupo: ${text}`);
   assert((await table.locator("td.verdict-pass, td.verdict-fail").count()) === 2, "debía haber veredicto para la app y el alumno");
-  await apiPost(tPage, `/api/submissions/${created.id}/review`, { status: "aprobada", score: 9, teacher_comment: "", results_visible: true });
+  await apiPost(tPage, `/api/submissions/${created.id}/review`, { status: "aprobada", teacher_comment: "", results_visible: true });
   await tContext.close();
 
   step("estudiante: con show_reference apagado no ve la referencia");
@@ -123,8 +132,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8214", dbName: "quantify-valor-re
   step("docente: activa «Mostrar al alumno»");
   const { page: t2, context: t2Context } = await login(TEACHER, "docente");
   await openCourse(t2);
-  const panel2 = t2.locator(`details[data-references][data-practice-id="${ID}"]`);
-  await panel2.locator("summary").click();
+  const panel2 = t2.locator(`[data-references][data-practice-id="${ID}"]`);
+  await t2.click(`[data-references-toggle][data-practice-id="${ID}"]`);
   const toggle = panel2.locator("[data-show-reference]");
   await toggle.waitFor();
   await toggle.check();

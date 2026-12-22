@@ -1,8 +1,8 @@
 import { state } from "./state.js";
-import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults } from "./lib.js";
+import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock } from "./lib.js";
 import { postJson } from "./api.js";
-import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, saveReview, renderSubmissionFiles } from "./submissions.js";
-import { openSubmissionWorkspace } from "./submissions.js";
+import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
+import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
 import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
@@ -81,12 +81,11 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       .querySelector(".cancel-submission-btn")
       ?.addEventListener("click", (event) => {
         const banner = event.currentTarget.closest(".edit-banner");
-        import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner));
+        trackWorkspaceTask(submission.id, import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner)));
       });
-    const reviewForm = target.querySelector(".review-form");
-    if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id, definition));
+    wireReviewForm(target.querySelector(".review-form"), submission, definition);
     const studentForm = target.querySelector(".student-results-form");
-    const studentLocked = submission.results_visible_to_student || submission.course_active === false;
+    const studentLocked = Boolean(studentResultsLock(submission));
     if (studentForm && (isTeacher || !studentLocked)) {
       studentForm.addEventListener("submit", (event) => saveStudentResults(event, submission.id));
     }
@@ -107,8 +106,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
   `;
   renderSubmissionFiles(target.querySelector(".submission-files-box"), submission);
 
-  const reviewForm = target.querySelector(".review-form");
-  if (reviewForm) reviewForm.addEventListener("submit", (event) => saveReview(event, submission.id));
+  wireReviewForm(target.querySelector(".review-form"), submission);
 }
 
 function csvAnalysisMarkup(analysis) {
@@ -305,8 +303,8 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
     ...finalAggregates,
   ];
   if (!measurands.length) return "";
-  const archived = submission.course_active === false;
-  const locked = (submission.results_visible_to_student || archived) && !isTeacher;
+  const lockReason = isTeacher ? null : studentResultsLock(submission);
+  const locked = Boolean(lockReason);
   const saved = new Map((submission.student_results ?? []).map((s) => [s.symbol, s]));
   const labelFor = (m) => uLabel(definitionExpansion(definition, symbolPart(definition, m.base ?? m.symbol)));
   const ks = new Set(measurands.filter(hasUncertainty).map(labelFor));
@@ -330,15 +328,13 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
   const title = isTeacher ? "Resultado final entregado" : "Resultado final";
   const helpText = isTeacher
     ? "Cargá o corregí el valor final que el alumno entregó (por ejemplo, en papel la semana siguiente)."
-    : archived
-      ? "El curso fue archivado; tu resultado final quedó congelado."
-      : locked
-      ? "El docente habilitó los resultados; tu resultado final quedó congelado."
+    : lockReason
+      ? escapeHtml(lockReason)
       : "Opcional: ingresá tu valor y tu U (podés hacerlo ahora o el docente lo carga más adelante). Editable hasta que el docente habilite los resultados.";
   return `
     <form class="student-results-form detail-form">
       <h3>${title}</h3>
-      <p class="submission-meta">${helpText}</p>
+      <p class="submission-meta" data-pdf-skip>${helpText}</p>
       <div class="data-table-wrap">
         <table class="data-table">
           <thead><tr><th>Mensurando</th><th>Valor</th><th>${ks.size > 1 ? "U" : labelFor(measurands.find(hasUncertainty) ?? {})}</th></tr></thead>
@@ -346,7 +342,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
         </table>
       </div>
       ${pointResultsEntryMarkup(submission, definition, saved, locked)}
-      <span class="student-results-status submission-meta"></span>
+      <span class="student-results-status submission-meta" data-pdf-skip></span>
       ${locked ? "" : `<div class="detail-actions"><button type="submit">Guardar</button></div>`}
     </form>
   `;
@@ -382,9 +378,12 @@ function pointResultsEntryMarkup(submission, definition, saved, locked) {
     </div>`;
 }
 
-async function saveStudentResults(event, submissionId) {
+function saveStudentResults(event, submissionId) {
   event.preventDefault();
-  const form = event.currentTarget;
+  return trackWorkspaceTask(submissionId, postStudentResults(event.currentTarget, submissionId));
+}
+
+async function postStudentResults(form, submissionId) {
   const results = [];
   form.querySelectorAll(".student-value").forEach((input) => {
     const value = input.value.trim();

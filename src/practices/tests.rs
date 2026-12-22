@@ -1767,6 +1767,35 @@ async fn practice_lifecycle_create_duplicate_status_and_delete() {
 }
 
 #[tokio::test]
+async fn deleting_a_linked_draft_deletes_its_report_scores() {
+    let (pool, _dir) = crate::computation::tests::setup().await;
+    db::seed_academic(&pool).await.unwrap();
+    let copy = duplicate_practice(&pool, "p2-cc", "Copia CC", "u1")
+        .await
+        .unwrap()
+        .unwrap();
+    for sql in [
+        "INSERT INTO grade_categories (id, course_id, kind, name, created_at) \
+         SELECT 'informes', id, 'informe', 'Informes', 'x' FROM courses LIMIT 1",
+        "INSERT INTO grade_components (id, category_id, name, max_points, created_at, practice_id) \
+         VALUES ('i1', 'informes', 'I1', 10, 'x', ?1)",
+        "INSERT INTO grade_scores (component_id, student_id, raw_points, updated_at, source) \
+         SELECT 'i1', id, 7, 'x', 'informe' FROM users LIMIT 1",
+    ] {
+        sqlx::query(sql).bind(&copy.id).execute(&pool).await.unwrap();
+    }
+    assert_eq!(
+        delete_practice(&pool, &copy.id).await.unwrap(),
+        DeletePractice::Deleted(Vec::new())
+    );
+    let scores: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grade_scores")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(scores, 0);
+}
+
+#[tokio::test]
 async fn only_published_practices_reach_courses_and_students() {
     let (pool, _dir) = crate::computation::tests::setup().await;
     db::seed_academic(&pool).await.unwrap();
@@ -1818,16 +1847,19 @@ async fn only_published_practices_reach_courses_and_students() {
         acceptance_window_hours: 0.0,
         u_sig_figs: "auto".into(),
         notation: "auto".into(),
+        results_published: false,
         institute_id: None,
         members: vec![],
         staff: vec![],
         can_manage: false,
         groups: vec![],
         practices: db::practices_for_course(&pool, course).await.unwrap(),
+        practice_weeks: [("borrador".to_string(), chrono::NaiveDate::MIN)].into(),
         subgroup_assignments: vec![],
     };
     crate::courses::hide_unpublished(&mut summary);
     assert!(summary.practices.iter().all(|p| p.id != "borrador"));
+    assert!(summary.practice_weeks.is_empty());
     for (id, role) in [("dentro", "docente"), ("fuera", "docente")] {
         sqlx::query(
             "INSERT INTO users (id, username, email, display_name, role, password_hash, created_at) \

@@ -85,6 +85,9 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         "TEXT NOT NULL DEFAULT 'regular'",
     )
     .await?;
+    add_column_if_missing(pool, "lab_groups", "weekday", "INTEGER").await?;
+    add_column_if_missing(pool, "lab_groups", "start_time", "TEXT").await?;
+    add_column_if_missing(pool, "lab_groups", "end_time", "TEXT").await?;
 
     sqlx::query(
         r#"
@@ -314,18 +317,53 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
 
     sqlx::query(
         r#"
-        CREATE TABLE IF NOT EXISTS grade_components (
+        CREATE TABLE IF NOT EXISTS grade_categories (
             id TEXT PRIMARY KEY,
             course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-            kind TEXT NOT NULL CHECK(kind IN ('pregunta', 'informe', 'parcial')),
+            kind TEXT NOT NULL CHECK(kind IN ('pregunta', 'informe', 'parcial', 'examen', 'concepto', 'otro')),
             name TEXT NOT NULL,
-            max_points REAL NOT NULL,
-            weight_points REAL NOT NULL,
+            equal_items INTEGER NOT NULL DEFAULT 0,
+            total_points REAL,
             position INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
         )
         "#,
     )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS grade_scale (
+            id TEXT PRIMARY KEY,
+            course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+            label TEXT NOT NULL,
+            min_pct REAL NOT NULL CHECK(min_pct >= 0 AND min_pct <= 100),
+            passing INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(course_id, min_pct)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS course_outcomes (
+            id TEXT PRIMARY KEY,
+            course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+            label TEXT NOT NULL,
+            min_pct REAL NOT NULL CHECK(min_pct >= 0 AND min_pct <= 100),
+            position INTEGER NOT NULL DEFAULT 0
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(sqlx::AssertSqlSafe(grade_components_sql(
+        "grade_components",
+    )))
     .execute(pool)
     .await?;
 
@@ -618,6 +656,14 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
     )
     .await?;
     add_column_if_missing(pool, "courses", "notation", "TEXT NOT NULL DEFAULT 'auto'").await?;
+    add_column_if_missing(
+        pool,
+        "courses",
+        "results_published",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    add_column_if_missing(pool, "grade_categories", "min_pct", "REAL").await?;
 
     sqlx::query(
         r#"
@@ -799,6 +845,37 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         "INTEGER NOT NULL DEFAULT 0",
     )
     .await?;
+    add_column_if_missing(pool, "course_practices", "week_start", "TEXT").await?;
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS group_practice_dates (
+            group_id TEXT NOT NULL REFERENCES lab_groups(id) ON DELETE CASCADE,
+            practice_id TEXT NOT NULL REFERENCES practices(id) ON DELETE CASCADE,
+            session_date TEXT,
+            due_date TEXT,
+            updated_by TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(group_id, practice_id)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS attendance_overrides (
+            course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+            practice_id TEXT NOT NULL REFERENCES practices(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            present INTEGER NOT NULL CHECK(present IN (0, 1)),
+            updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(course_id, practice_id, user_id)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS reference_values (
@@ -844,7 +921,84 @@ pub async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {
         .await?;
     create_institutes(pool).await?;
     assign_default_institute(pool).await?;
-    leave_general_when_grouped(pool).await
+    leave_general_when_grouped(pool).await?;
+    group_grade_components(pool).await?;
+    add_column_if_missing(
+        pool,
+        "grade_components",
+        "practice_id",
+        "TEXT REFERENCES practices(id) ON DELETE SET NULL",
+    )
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_grade_components_practice ON grade_components(practice_id)",
+    )
+    .execute(pool)
+    .await?;
+    add_column_if_missing(
+        pool,
+        "grade_scores",
+        "source",
+        "TEXT NOT NULL DEFAULT 'manual' CHECK(source IN ('manual', 'informe'))",
+    )
+    .await
+}
+
+fn grade_components_sql(table: &str) -> String {
+    format!(
+        "CREATE TABLE IF NOT EXISTS {table} (
+            id TEXT PRIMARY KEY,
+            category_id TEXT NOT NULL REFERENCES grade_categories(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            max_points REAL NOT NULL,
+            weight_points REAL,
+            position INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )"
+    )
+}
+
+async fn group_grade_components(pool: &SqlitePool) -> anyhow::Result<()> {
+    let mut tx = super::begin_write(pool).await?;
+    if !has_column(&mut tx, "grade_components", "kind").await? {
+        return Ok(());
+    }
+    let statements = [
+        "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, \
+         position, created_at) SELECT lower(hex(randomblob(16))), course_id, kind, \
+         upper(substr(kind, 1, 1)) || substr(kind, 2), 0, NULL, \
+         CASE kind WHEN 'pregunta' THEN 1 WHEN 'informe' THEN 2 ELSE 3 END, MIN(created_at) \
+         FROM grade_components GROUP BY course_id, kind"
+            .to_string(),
+        grade_components_sql("grade_components_v2"),
+        "INSERT INTO grade_components_v2 (id, category_id, name, max_points, weight_points, \
+         position, created_at) SELECT gc.id, cat.id, gc.name, gc.max_points, gc.weight_points, \
+         gc.position, gc.created_at FROM grade_components gc \
+         JOIN grade_categories cat ON cat.course_id = gc.course_id AND cat.kind = gc.kind"
+            .to_string(),
+        "CREATE TABLE grade_scores_v2 (
+            component_id TEXT NOT NULL REFERENCES grade_components_v2(id) ON DELETE CASCADE,
+            student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            raw_points REAL NOT NULL,
+            comment TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(component_id, student_id)
+        )"
+        .to_string(),
+        "INSERT INTO grade_scores_v2 SELECT component_id, student_id, raw_points, comment, updated_at FROM grade_scores"
+            .to_string(),
+        "DROP TABLE grade_scores".to_string(),
+        "DROP TABLE grade_components".to_string(),
+        "ALTER TABLE grade_components_v2 RENAME TO grade_components".to_string(),
+        "ALTER TABLE grade_scores_v2 RENAME TO grade_scores".to_string(),
+    ];
+    for sql in statements {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn leave_general_when_grouped(pool: &SqlitePool) -> anyhow::Result<()> {
