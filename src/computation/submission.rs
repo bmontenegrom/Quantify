@@ -246,8 +246,8 @@ pub(super) async fn check_instruments(
             .filter(|l| !l.is_empty())
             .unwrap_or("determinación");
         let operators = m.operator_instruments.as_deref().unwrap_or_default();
-        let used = determinations.map_or(operators.len(), |d| d.count.max(0) as usize);
-        let common_used = used > operators.len() || determinations.is_none();
+        let used = m.operator_replicas.as_ref().map_or(0, Vec::len);
+        let common_used = m.operator_replicas.is_none() || used > operators.len();
         let pairs = std::iter::once((0, m.instrument_id.as_deref(), m.scale_id.as_deref()))
             .filter(|_| common_used)
             .chain(
@@ -277,7 +277,11 @@ pub(super) async fn check_instruments(
                             "el instrumento elegido no es de este curso"
                         }
                         Some((_, quantity))
-                            if q.quantity.as_ref().is_some_and(|q| q != quantity) =>
+                            if q.quantity
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .is_some_and(|q| q != quantity) =>
                         {
                             "el instrumento elegido no mide esa magnitud"
                         }

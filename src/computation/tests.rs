@@ -1230,6 +1230,10 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
         .await
         .unwrap();
     covered[0].operator_instruments.as_mut().unwrap().pop();
+    submission::check_instruments(&pool, Some(&course.id), &def, &covered)
+        .await
+        .unwrap();
+    covered[0].operator_instruments.as_mut().unwrap().pop();
     assert_eq!(
         submission::check_instruments(&pool, Some(&course.id), &def, &covered)
             .await
@@ -1238,15 +1242,17 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
         wrong.to_string()
     );
 
-    def.quantities[t].quantity = None;
-    submission::check_instruments(
-        &pool,
-        Some(&course.id),
-        &def,
-        &measurement(Some(instrument(&course.id, false).await)),
-    )
-    .await
-    .unwrap();
+    for magnitude in [None, Some(String::new())] {
+        def.quantities[t].quantity = magnitude;
+        submission::check_instruments(
+            &pool,
+            Some(&course.id),
+            &def,
+            &measurement(Some(instrument(&course.id, false).await)),
+        )
+        .await
+        .unwrap();
+    }
     let err = submission::check_instruments(
         &pool,
         Some(&course.id),
