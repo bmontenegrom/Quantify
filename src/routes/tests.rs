@@ -2955,9 +2955,11 @@ async fn a_pending_review_hides_the_teacher_comment_from_the_student() {
             json!(null)
         };
         assert_eq!(detail["teacher_comment"], expected, "{state} {visible}");
+        assert_eq!(detail["reviewed_at"].is_null(), !shown, "{state} {visible}");
         assert_eq!(detail["analysis"].is_null(), !visible, "{state} {visible}");
         let (_, staff) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
         assert_eq!(staff["teacher_comment"], "borrador");
+        assert!(!staff["reviewed_at"].is_null());
     }
 }
 

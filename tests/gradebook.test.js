@@ -78,6 +78,7 @@ test("renderReviewForm: los puntos aceptan el máximo del ítem aunque tenga má
   const { renderReviewForm } = await import("../static/submissions.js");
   const html = renderReviewForm({ status: "aprobada", score: null, report_item: { name: "Informe", max_points: 7.333 } });
   assert.match(html, /<input name="score" type="number" min="0" max="7.333" step="any"/);
+  assert.match(html, /El estudiante ve el comentario cuando la entrega está observada o aprobada\./);
 });
 
 test("confirmRelink y confirmKindChange devuelven las notas que el docente confirmó, o null si cancela", async (t) => {

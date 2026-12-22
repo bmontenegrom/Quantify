@@ -95,6 +95,7 @@ async fn gate_analysis(
         submission.score = None;
         if submission.status == "pendiente" {
             submission.teacher_comment = None;
+            submission.reviewed_at = None;
         }
         if let Some(item) = submission
             .report_item
