@@ -53,6 +53,22 @@ test("teacherCommentMarkup: sin comentario, la nota no queda bajo «Comentario d
   assert.match(teacherCommentMarkup({ ...graded, teacher_comment: "Bien" }), /Comentario del docente <span/);
 });
 
+test("teacherCommentMarkup: el docente ve el comentario pendiente como borrador y no va al PDF", async () => {
+  const { state } = await import("../static/state.js");
+  const { teacherCommentMarkup } = await import("../static/submissions.js");
+  state.user = { role: "docente" };
+  const draft = teacherCommentMarkup({ status: "pendiente", teacher_comment: "Revisar", score: null });
+  assert.match(draft, /<div class="teacher-comment" data-pdf-skip>/);
+  assert.match(draft, /Comentario del docente \(borrador\)/);
+  assert.match(draft, /<p class="teacher-comment-body" data-pdf-skip>Revisar<\/p>/);
+  const graded = teacherCommentMarkup({ status: "pendiente", teacher_comment: "Revisar", score: 4 });
+  assert.match(graded, /<div class="teacher-comment">/);
+  assert.match(graded, /<span data-pdf-skip>Comentario del docente \(borrador\)<\/span> <span class="teacher-comment-score">Nota: 4<\/span>/);
+  assert.match(graded, /<p class="teacher-comment-body" data-pdf-skip>/);
+  const observed = teacherCommentMarkup({ status: "observada", teacher_comment: "Revisar", score: 4 });
+  assert.doesNotMatch(observed, /borrador|data-pdf-skip/);
+});
+
 test("Quitar puntos: se deshabilita mientras se guarda y no cambia un comentario nulo", async (t) => {
   const { wireReviewForm } = await import("../static/submissions.js");
   let click;

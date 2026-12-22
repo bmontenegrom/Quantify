@@ -422,10 +422,14 @@ export function teacherCommentMarkup(submission) {
     : submission.report_grade && `${format(submission.report_grade.raw_points)} / ${format(submission.report_grade.max_points)}`;
   if (!comment && !grade) return "";
   const score = grade ? ` <span class="teacher-comment-score">Nota: ${grade}</span>` : "";
+  const draft = staff && submission.status === "pendiente" && comment;
+  const skip = draft ? " data-pdf-skip" : "";
+  const label = !comment ? "Informe" : draft ? "Comentario del docente (borrador)" : "Comentario del docente";
+  const head = draft && grade ? `<span data-pdf-skip>${label}</span>` : label;
   return `
-    <div class="teacher-comment">
-      <div class="teacher-comment-head">${comment ? "Comentario del docente" : "Informe"}${score}</div>
-      ${comment ? `<p class="teacher-comment-body">${escapeHtml(comment)}</p>` : ""}
+    <div class="teacher-comment"${draft && !grade ? skip : ""}>
+      <div class="teacher-comment-head">${head}${score}</div>
+      ${comment ? `<p class="teacher-comment-body"${skip}>${escapeHtml(comment)}</p>` : ""}
     </div>`;
 }
 
