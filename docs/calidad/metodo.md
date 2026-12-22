@@ -133,7 +133,7 @@ Del proyecto: el toolchain Rust estable y Node de la máquina (se anotan en el i
 
 ## 6. Cómo medir
 
-Requisitos: Git Bash, Docker, Python 3 con matplotlib, Node 24, `gh` autenticado, las herramientas
+Requisitos: Git Bash, Docker, Python 3 con matplotlib, Node 26, `gh` autenticado, las herramientas
 de §3 y una instancia de SonarQube.
 
 ```bash
