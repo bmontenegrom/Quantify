@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { foldOpen, foldHtml, foldToggleChoice, revealFold, unseenProblems, problemFoldsToOpen, layoutProblemFold } from "../static/lib.js";
+import { foldOpen, foldHtml, foldToggleChoice, openFold, revealFold, unseenProblems, problemFoldsToOpen, layoutProblemFold } from "../static/lib.js";
 
 test("foldOpen: la elección del usuario gana sobre el default; force abre sin recordar", () => {
   assert.equal(foldOpen({}, "k", { open: true }), true);
@@ -55,10 +55,20 @@ test("foldToggleChoice: guarda lo que hace el usuario e ignora el dibujo inicial
   assert.equal(foldToggleChoice(true, {}), true, "abrir con clic, teclado o buscar en la página");
   assert.equal(foldToggleChoice(false, {}), false, "cerrar");
   assert.equal(foldToggleChoice(true, { drawn: true }), null, "toggle del details dibujado abierto");
-  assert.equal(foldToggleChoice(true, { app: true }), null, "details.open = true desde el código");
-  assert.equal(foldToggleChoice(false, { app: false }), null, "details.open = false desde el código");
   assert.equal(foldToggleChoice(false, { drawn: true }), false, "el usuario cierra uno dibujado abierto");
   assert.equal(foldToggleChoice(false, { drawn: true, forced: true }), null, "cerrar uno forzado por la búsqueda no se recuerda");
+});
+
+test("openFold marca la apertura como dibujada y no toca uno ya abierto", () => {
+  const stub = (open) => ({ open, attrs: new Set(), setAttribute(n) { this.attrs.add(n); }, hasAttribute(n) { return this.attrs.has(n); } });
+  const closed = stub(false);
+  openFold(closed);
+  assert.equal(closed.open, true);
+  assert.ok(closed.hasAttribute("data-fold-drawn"));
+  const opened = stub(true);
+  openFold(opened);
+  assert.equal(opened.open, true);
+  assert.ok(!opened.hasAttribute("data-fold-drawn"));
 });
 
 test("revealFold abre los plegables que contienen al elemento y no recuerda los forzados por la búsqueda", () => {
