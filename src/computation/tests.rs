@@ -1204,8 +1204,38 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
         .into(),
     );
     assert_eq!(
-        edit(per_operator).await.unwrap_err().to_string(),
+        edit(per_operator.clone()).await.unwrap_err().to_string(),
+        format!("\"{name}\" (T), Operador 2: el instrumento elegido no mide esa magnitud.")
+    );
+    let mut unlabeled = def.clone();
+    unlabeled.determinations.as_mut().unwrap().label = " ".into();
+    assert_eq!(
+        submission::check_instruments(&pool, Some(&course.id), &unlabeled, &per_operator)
+            .await
+            .unwrap_err()
+            .to_string(),
         format!("\"{name}\" (T), determinación 2: el instrumento elegido no mide esa magnitud.")
+    );
+
+    let (clock, clock_scale) = instrument(&course.id, true).await;
+    let mut covered = measurement(Some(instrument(&course.id, false).await));
+    covered[0].operator_instruments = Some(vec![
+        crate::computation::InstrumentChoice {
+            instrument_id: Some(clock),
+            scale_id: Some(clock_scale),
+        };
+        3
+    ]);
+    submission::check_instruments(&pool, Some(&course.id), &def, &covered)
+        .await
+        .unwrap();
+    covered[0].operator_instruments.as_mut().unwrap().pop();
+    assert_eq!(
+        submission::check_instruments(&pool, Some(&course.id), &def, &covered)
+            .await
+            .unwrap_err()
+            .to_string(),
+        wrong.to_string()
     );
 
     def.quantities[t].quantity = None;

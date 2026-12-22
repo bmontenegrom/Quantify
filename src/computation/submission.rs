@@ -240,7 +240,24 @@ pub(super) async fn check_instruments(
         let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
             continue;
         };
-        for (k, (instrument_id, scale_id)) in m.all_instruments().enumerate() {
+        let determinations = definition.quantity_determinations(&q.symbol);
+        let label = determinations
+            .map(|d| d.label.trim())
+            .filter(|l| !l.is_empty())
+            .unwrap_or("determinación");
+        let operators = m.operator_instruments.as_deref().unwrap_or_default();
+        let used = determinations.map_or(operators.len(), |d| d.count.max(0) as usize);
+        let common_used = used > operators.len() || determinations.is_none();
+        let pairs = std::iter::once((0, m.instrument_id.as_deref(), m.scale_id.as_deref()))
+            .filter(|_| common_used)
+            .chain(
+                operators
+                    .iter()
+                    .take(used)
+                    .enumerate()
+                    .map(|(k, c)| (k + 1, c.instrument_id.as_deref(), c.scale_id.as_deref())),
+            );
+        for (k, instrument_id, scale_id) in pairs {
             let problem = match (instrument_id, scale_id) {
                 (None, None) => continue,
                 (None, Some(_)) => "elegiste una escala sin instrumento",
@@ -270,7 +287,7 @@ pub(super) async fn check_instruments(
             };
             let determination = match k {
                 0 => String::new(),
-                k => format!(", determinación {k}"),
+                k => format!(", {label} {k}"),
             };
             anyhow::bail!("\"{}\" ({}){determination}: {problem}.", q.name, q.symbol);
         }
