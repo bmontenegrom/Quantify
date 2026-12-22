@@ -228,7 +228,7 @@ struct Prepared {
     series: std::collections::HashSet<String>,
 }
 
-async fn check_instruments(
+pub(super) async fn check_instruments(
     pool: &sqlx::SqlitePool,
     course_id: Option<&str>,
     definition: &crate::practices::PracticeDefinition,

@@ -1069,6 +1069,133 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
 }
 
 #[tokio::test]
+async fn instruments_are_checked_by_quantity_even_without_a_course() {
+    let (pool, _dir) = setup().await;
+    let new_course = |name: &str| {
+        db::create_course(
+            &pool,
+            db::CreateCourse {
+                name: name.into(),
+                term: "2026".into(),
+                institute_id: None,
+            },
+        )
+    };
+    let course = new_course("Curso").await.unwrap();
+    let other = new_course("Otro").await.unwrap();
+    let group = db::create_group(
+        &pool,
+        &course.id,
+        db::CreateGroup {
+            name: "Grupo 1".into(),
+            subgroup_count: Some(4),
+            group_type: None,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let user = db::users(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
+        .unwrap();
+    for c in [&course.id, &other.id] {
+        crate::instruments::seed_instruments(&pool, c)
+            .await
+            .unwrap();
+    }
+    let instrument = |course_id: &str, tiempo: bool| {
+        let pool = &pool;
+        let course_id = course_id.to_string();
+        async move {
+            let row: (String, String) = sqlx::query_as(
+                "SELECT s.instrument_id, s.id FROM instrument_scales s \
+                 JOIN instruments i ON i.id = s.instrument_id \
+                 WHERE i.course_id = ?1 AND (i.quantity = 'tiempo') = ?2 LIMIT 1",
+            )
+            .bind(course_id)
+            .bind(tiempo)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            row
+        }
+    };
+    let mut def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    let t = def.quantities.iter().position(|q| q.symbol == "T").unwrap();
+    let t_id = def.quantities[t].id.clone();
+    let measurement = |choice: Option<(String, String)>| {
+        let (instrument_id, scale_id) = choice.unzip();
+        vec![MeasurementInput {
+            quantity_id: t_id.clone(),
+            instrument_id,
+            scale_id,
+            values: vec![],
+            given_u: None,
+            point_replicas: None,
+            operator_replicas: Some(vec![vec![1.0, 1.1], vec![2.0, 2.1, 2.2]]),
+            operator_instruments: None,
+        }]
+    };
+    let detail = create_form_submission(
+        &pool,
+        &user,
+        FormSubmissionInput {
+            course_id: course.id.clone(),
+            group_id: group.id.clone(),
+            practice_id: "p1-estadistica".into(),
+            measurements: measurement(None),
+            meta: None,
+            subgroup_number: None,
+            student_results: vec![],
+            student_comment: None,
+            practice_version: None,
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+        .bind(&detail.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let edit = |m: Vec<MeasurementInput>| {
+        let pool = &pool;
+        let id = detail.id.clone();
+        async move { update_form_submission(pool, &id, &m, None, None, None, false).await }
+    };
+    let foreign_clock = instrument(&other.id, true).await;
+    edit(measurement(Some(foreign_clock.clone())))
+        .await
+        .unwrap();
+    let wrong = edit(measurement(Some(instrument(&course.id, false).await)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        wrong.to_string(),
+        format!(
+            "\"{}\" (T): el instrumento elegido no mide esa magnitud.",
+            def.quantities[t].name
+        )
+    );
+
+    def.quantities[t].quantity = None;
+    let err = submission::check_instruments(&pool, None, &def, &measurement(Some(foreign_clock)))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .ends_with("el instrumento elegido no mide esa magnitud."),
+        "{err}"
+    );
+}
+
+#[tokio::test]
 async fn point_based_submission_stores_point_index_per_point() {
     let (pool, _dir) = setup().await;
     p1_partes(&pool).await;
