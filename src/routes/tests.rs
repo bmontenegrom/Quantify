@@ -9211,7 +9211,7 @@ async fn reviewed_published_or_archived_submissions_keep_their_files_read_only()
         ),
         (
             "UPDATE submissions SET results_visible_to_student = 1",
-            "ya fue corregida",
+            "con los resultados habilitados por el docente",
         ),
         ("UPDATE courses SET active = 0", "archivado"),
         (
