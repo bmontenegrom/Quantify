@@ -150,6 +150,23 @@ export function definitionExpansion(definition, partId = null) {
   return expansion?.mode === "t" ? { k: 2, confidence: expansion.confidence } : { k: kOf(expansion?.k) };
 }
 
+export function formSnapshot(form) {
+  return form ? [...form.elements].filter((field) => field.name).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]) : [];
+}
+
+export function restoreSnapshot(form, snapshot) {
+  for (const [name, value] of snapshot) {
+    const field = form?.elements[name];
+    if (!field) continue;
+    if (typeof value === "boolean") field.checked = value;
+    else field.value = value;
+  }
+}
+
+export function changedCheckbox(field) {
+  return field.checked === field.defaultChecked ? undefined : field.checked;
+}
+
 export function format(value) {
   return Number(value).toLocaleString("es-UY", { maximumSignificantDigits: 5, useGrouping: false });
 }
@@ -178,8 +195,191 @@ export function groupBy(items, keyFn) {
   }, {});
 }
 
+export function groupByBaseName(items, nameOf = (item) => item.name) {
+  const groups = [];
+  const byBase = new Map();
+  const baseOf = (item) => {
+    const name = String(nameOf(item) ?? "");
+    const base = name.replace(/ \([^()]*\)$/, "");
+    return { name, base: base && base !== name ? base : null };
+  };
+  const suffixed = new Set(items.map((item) => baseOf(item).base).filter(Boolean));
+  for (const item of items) {
+    const { name, base: stripped } = baseOf(item);
+    const base = stripped ?? (suffixed.has(name) ? name : null);
+    if (!base) {
+      groups.push({ base: name, members: [item] });
+      continue;
+    }
+    if (!byBase.has(base)) groups.push(byBase.set(base, { base, members: [] }).get(base));
+    byBase.get(base).members.push(item);
+  }
+  return groups.map((g) => (g.members.length === 1 ? { ...g, base: baseOf(g.members[0]).name } : g));
+}
+
 export function renderGroupType(value) {
   return value === "recuperacion" ? "Recuperacion" : "Regular";
+}
+
+export const WEEKDAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+
+const shortTime = (time) => time.replace(/^0(\d)/, "$1");
+
+export function renderGroupSchedule(group) {
+  const day = WEEKDAYS[group.weekday - 1] ?? "";
+  const hours = [group.start_time, group.end_time].filter(Boolean).map(shortTime).join("–");
+  return [day, hours].filter(Boolean).join(" ");
+}
+
+export function groupScheduleFields(group = {}) {
+  const options = WEEKDAYS.map(
+    (name, index) => `<option value="${index + 1}" ${group.weekday === index + 1 ? "selected" : ""}>${name}</option>`,
+  ).join("");
+  return `
+      <label>
+        Día
+        <select name="weekday">
+          <option value="" ${group.weekday ? "" : "selected"}>Sin día</option>
+          ${options}
+        </select>
+      </label>
+      <label>
+        Inicio
+        <input name="start_time" type="time" value="${escapeHtml(group.start_time ?? "")}" />
+      </label>
+      <label>
+        Fin
+        <input name="end_time" type="time" value="${escapeHtml(group.end_time ?? "")}" />
+      </label>`;
+}
+
+export function groupSchedulePayload(payload) {
+  return {
+    weekday: payload.weekday ? Number(payload.weekday) : null,
+    start_time: payload.start_time || null,
+    end_time: payload.end_time || null,
+  };
+}
+
+export function todayUy(now = Date.now()) {
+  return new Date(now - 3 * 3600e3).toISOString().slice(0, 10);
+}
+
+export function shortDate(iso) {
+  const [, month, day] = iso.split("-");
+  return `${day}/${month}`;
+}
+
+export function longDate(iso) {
+  const weekday = WEEKDAYS[(new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7].toLowerCase();
+  return `${weekday} ${shortDate(iso)}`;
+}
+
+export function dueLabel(due, today = todayUy()) {
+  if (!due) return "";
+  return today > due ? "Plazo vencido" : `Entrega hasta: ${longDate(due)}`;
+}
+
+export function dateToSave(value) {
+  if (!value) return null;
+  return Number(value.slice(0, 4)) >= 2000 ? value : undefined;
+}
+
+export function invitationActionsHtml(inv) {
+  const id = escapeHtml(inv.submission_id);
+  const accept = inv.late
+    ? `<span class="submission-meta">${escapeHtml(inv.late)}</span>`
+    : `<button type="button" class="accept-invitation-btn" data-id="${id}">Aceptar</button>`;
+  return `
+      <div class="invitation-actions">
+        ${accept}
+        <button type="button" class="decline-invitation-btn btn-secondary" data-id="${id}">Declinar</button>
+      </div>`;
+}
+
+export function dueGroupId(state, selectedGroupId) {
+  return state.editingSubmissionId && state.editingGroupId ? state.editingGroupId : selectedGroupId;
+}
+
+export function withDueDate(dueDates, practiceId, dueDate) {
+  const next = { ...(dueDates ?? {}) };
+  if (dueDate) next[practiceId] = dueDate;
+  else delete next[practiceId];
+  return next;
+}
+
+export const INVALID_DATE = "La fecha no es válida.";
+
+export function onDateCommit(input, save, onInvalid = () => {}) {
+  const commit = () => {
+    if (input.validity?.badInput || input.value === input.defaultValue) return;
+    const date = dateToSave(input.value);
+    if (date === undefined) {
+      input.value = input.defaultValue;
+      onInvalid(INVALID_DATE);
+      return;
+    }
+    input.defaultValue = input.value;
+    save(date);
+  };
+  input.commitDate = commit;
+  input.addEventListener("blur", commit);
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    commit();
+  });
+}
+
+export function commitPendingDates(root) {
+  root?.querySelectorAll('input[type="date"]').forEach((input) => input.commitDate?.());
+}
+
+export function dirtyDates(root, keyOf) {
+  const values = new Map();
+  root?.querySelectorAll('input[type="date"]').forEach((input) => {
+    const key = keyOf(input);
+    if (key != null && !input.validity?.badInput && input.value !== input.defaultValue) values.set(key, input.value);
+  });
+  return values;
+}
+
+export function restoreDirtyDates(root, values, keyOf) {
+  root?.querySelectorAll('input[type="date"]').forEach((input) => {
+    const key = keyOf(input);
+    if (key != null && values.has(key)) input.value = values.get(key);
+  });
+}
+
+export function studentResultsLock(submission) {
+  if (submission.course_active === false) return "El curso fue archivado; tu resultado final quedó congelado.";
+  if (submission.late) return `${submission.late} Tu resultado final ya no se puede modificar.`;
+  if (submission.results_visible_to_student) return "El docente habilitó los resultados; tu resultado final quedó congelado.";
+  return null;
+}
+
+export function editingLate(state, cachedLate) {
+  return state.editingSubmissionId ? Boolean(state.editingLate) : cachedLate;
+}
+
+export function lateDraftMessage(message) {
+  const late = message.startsWith("El plazo de entrega de esta práctica venció");
+  return late && !message.includes("borrador") ? `${message} Lo que cargaste queda guardado como borrador.` : message;
+}
+
+export function applyDueLock(button, late, idleText) {
+  const wasLate = "dueLocked" in button.dataset;
+  if (late) button.dataset.dueLocked = "";
+  else delete button.dataset.dueLocked;
+  button.disabled = late || "otherDisabled" in button.dataset;
+  if (late) button.textContent = "Plazo vencido";
+  else if (wasLate) button.textContent = idleText;
+}
+
+export function setOtherDisabled(button, disabled) {
+  if (disabled) button.dataset.otherDisabled = "";
+  else delete button.dataset.otherDisabled;
+  button.disabled = disabled || "dueLocked" in button.dataset;
 }
 
 export function scalePayload(raw) {
@@ -864,6 +1064,29 @@ export function downloadJson(data, filename) {
   downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), filename);
 }
 
+export function courseExportUrl(courseId, kind) {
+  return `/api/academic/courses/${encodeURIComponent(courseId)}/export/${kind}.csv`;
+}
+
+export async function whileDisabled(button, task) {
+  button.disabled = true;
+  try {
+    return await task();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+export function dispositionFilename(header, url = "") {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header ?? "")?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded.trim());
+    } catch {}
+  }
+  return /filename="([^"]*)"/i.exec(header ?? "")?.[1] || url.split("?")[0].split("/").pop() || "descarga";
+}
+
 export function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -872,7 +1095,7 @@ export function downloadBlob(blob, filename) {
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export async function readJsonFile(file) {
@@ -909,13 +1132,293 @@ export const MAX_SUBMISSION_FILES = 10;
 export function submissionFilesHtml(files, { canAttach = false, uploading = false } = {}) {
   if (!canAttach && !files.length) return "";
   const full = files.length >= MAX_SUBMISSION_FILES;
-  const count = canAttach ? ` <span class="submission-meta">${files.length} de ${MAX_SUBMISSION_FILES}</span>` : "";
+  const count = canAttach ? ` <span class="submission-meta" data-pdf-skip>${files.length} de ${MAX_SUBMISSION_FILES}</span>` : "";
   const list = practiceFilesHtml(files, { canDelete: canAttach }) || `<p class="submission-meta">Todavía no hay adjuntos.</p>`;
   const form = !canAttach ? "" : full
-    ? `<p class="submission-meta">La entrega ya tiene ${MAX_SUBMISSION_FILES} adjuntos: borrá alguno para subir otro.</p>`
-    : `<form class="practice-file-form submission-file-form">
+    ? `<p class="submission-meta" data-pdf-skip>La entrega ya tiene ${MAX_SUBMISSION_FILES} adjuntos: borrá alguno para subir otro.</p>`
+    : `<form class="practice-file-form submission-file-form" data-pdf-skip>
         <input type="file" name="file" accept="${FILE_ACCEPT}" required aria-label="Archivo adjunto" />
         <button type="submit"${uploading ? " disabled" : ""}>Subir</button>
       </form>`;
   return `<h4 class="measurement-section-title">Adjuntos${count}</h4>${list}${form}`;
+}
+
+export const TABLE_PAGE_SIZE = 25;
+
+const fold = (value) => String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const isEmpty = (value) => value === null || value === undefined || value === "" || Number.isNaN(value);
+
+function queryMatcher(query, fields) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  return (member) => {
+    const text = fold([fields(member)].flat().join(" "));
+    return words.every((word) => text.includes(word));
+  };
+}
+
+export function matchingMembers(members, ownFields, query, name) {
+  const own = fold(ownFields.join(" "));
+  const names = members.map((m) => fold(name(m)));
+  const rest = fold(query).split(/\s+/).filter((word) => word && (!own.includes(word) || names.some((n) => n.includes(word))));
+  return rest.length ? members.filter((_, i) => rest.some((word) => names[i].includes(word))) : [];
+}
+
+export function tableCount(items, { query = "", fields = () => [], members = (item) => [item] } = {}) {
+  const all = items.reduce((n, item) => n + members(item).length, 0);
+  const matches = queryMatcher(query, fields);
+  const shown = matches ? items.filter((item) => members(item).some(matches)).reduce((n, item) => n + members(item).length, 0) : all;
+  return { shown, all };
+}
+
+export function tableView(items, { query = "", fields = () => [], members = (item) => [item], sortKey = null, sortDir = "asc", page = 1, pageSize = TABLE_PAGE_SIZE } = {}) {
+  const matches = queryMatcher(query, fields);
+  let rows = matches ? items.filter((item) => members(item).some(matches)) : [...items];
+  if (sortKey) {
+    const sign = sortDir === "desc" ? -1 : 1;
+    rows = rows
+      .map((item) => [sortKey(item), item])
+      .sort(([a], [b]) => {
+        if (isEmpty(a) || isEmpty(b)) return isEmpty(a) - isEmpty(b);
+        const diff = typeof a === "number" && typeof b === "number"
+          ? a - b
+          : String(a).localeCompare(String(b), "es", { sensitivity: "base", numeric: true });
+        return sign * diff;
+      })
+      .map(([, item]) => item);
+  }
+  const total = rows.length;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const current = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+  return { items: rows.slice((current - 1) * pageSize, current * pageSize), total, page: current, pages };
+}
+
+function tableBodyHtml(t, view, { columns, row }) {
+  if (!view.total) return `<p class="submission-meta">Sin resultados para «${escapeHtml(t.query.trim())}».</p>`;
+  const head = columns.map((c) => {
+    if (!c.sort) return `<th>${escapeHtml(c.label)}</th>`;
+    const active = c.label === t.sortKey;
+    const dir = active ? (t.sortDir === "desc" ? "descending" : "ascending") : "none";
+    const arrow = active ? (t.sortDir === "desc" ? "▼" : "▲") : "";
+    return `<th aria-sort="${dir}"><button type="button" class="table-sort" data-table-sort="${escapeHtml(c.label)}">${escapeHtml(c.label)}<span aria-hidden="true">${arrow}</span></button></th>`;
+  }).join("");
+  return `<div class="data-table-wrap">
+      <table class="data-table">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${view.items.map(row).join("")}</tbody>
+      </table>
+    </div>`;
+}
+
+function pagerHtml(view, many) {
+  if (view.pages < 2) return "";
+  return `<nav class="table-pager" aria-label="Páginas de ${escapeHtml(many)}">
+      <button type="button" data-table-page="-1"${view.page === 1 ? " disabled" : ""}>Anterior</button>
+      <span class="submission-meta">Página ${view.page} de ${view.pages}</span>
+      <button type="button" data-table-page="1"${view.page === view.pages ? " disabled" : ""}>Siguiente</button>
+    </nav>`;
+}
+
+const detailFields = (row) => [...row.querySelectorAll("input[name], select[name], textarea[name]")];
+const detailKey = (row) => detailFields(row).filter((f) => f.type === "hidden").map((f) => `${f.name}=${f.value}`).join("&");
+const typedField = (field) => field.type !== "hidden" && field.type !== "file";
+
+function keepDetailDrafts(container, redraw) {
+  const drafts = new Map(
+    [...container.querySelectorAll(".directory-detail-row")].map((row) => [
+      detailKey(row),
+      detailFields(row).filter(typedField).map((f) => [f.name, f.type === "checkbox" || f.type === "radio" ? f.checked : f.value]),
+    ]),
+  );
+  redraw();
+  container.querySelectorAll(".directory-detail-row").forEach((row) => {
+    const fields = detailFields(row).filter(typedField);
+    (drafts.get(detailKey(row)) ?? []).forEach(([name, value], i) => {
+      const field = fields[i];
+      if (field?.name !== name) return;
+      if (typeof value === "boolean") field.checked = value;
+      else field.value = value;
+    });
+  });
+}
+
+function tableToolbar(t, many) {
+  const bar = document.createElement("div");
+  bar.className = "table-toolbar";
+  bar.innerHTML = `
+    <input type="search" data-table-search placeholder="Buscar…" aria-label="Buscar ${escapeHtml(many)}" />
+    <span class="submission-meta" aria-live="polite" data-table-count></span>
+    <div data-table-pager></div>`;
+  const input = bar.querySelector("[data-table-search]");
+  input.value = t.query;
+  const search = () => {
+    t.query = input.value;
+    t.page = 1;
+    t.draw?.(true);
+  };
+  input.addEventListener("input", (event) => {
+    if (!event.isComposing) search();
+  });
+  input.addEventListener("compositionend", search);
+  input.addEventListener("focus", () => {
+    t.focused = true;
+  });
+  input.addEventListener("blur", () => {
+    queueMicrotask(() => {
+      if (document.activeElement !== input) t.focused = false;
+    });
+  });
+  return bar;
+}
+
+export function tableQuery(tables, key) {
+  return tables[key]?.query ?? "";
+}
+
+export function resetTableSearch(tables, key, newId = null, queryBefore = "") {
+  const t = tables[key];
+  if (!t || t.query !== queryBefore || (!t.query && newId == null)) return;
+  t.query = "";
+  t.page = 1;
+  t.showId = newId;
+  const input = t.bar?.querySelector("[data-table-search]");
+  if (input) input.value = "";
+}
+
+export function mountTable(box, tables, key, items, options) {
+  const t = (tables[key] ??= { query: "", sortKey: null, sortDir: "asc", page: 1 });
+  const { columns, fields, noun: [one, many], empty } = options;
+  if (!items.length) {
+    t.focused = false;
+    t.showId = null;
+    t.draw = null;
+    box.innerHTML = `<p class="submission-meta">${escapeHtml(empty)}</p>`;
+    return;
+  }
+  t.bar ??= tableToolbar(t, many);
+  const body = document.createElement("div");
+  body.className = "table-body";
+  [...box.childNodes].forEach((node) => node !== t.bar && node.remove());
+  if (t.bar.parentNode !== box) box.prepend(t.bar);
+  box.append(body);
+  const input = t.bar.querySelector("[data-table-search]");
+  const nothingFocused = !document.activeElement || document.activeElement === document.body;
+  if (t.focused && nothingFocused) input.focus();
+  else if (document.activeElement !== input) t.focused = false;
+
+  const paint = (...focusSelectors) => {
+    const sortKey = columns.find((c) => c.sort && c.label === t.sortKey)?.sort;
+    if (t.showId != null) {
+      const idOf = options.id ?? ((item) => item.id);
+      const all = tableView(items, { ...t, fields, members: options.members, sortKey, page: 1, pageSize: items.length }).items;
+      const index = all.findIndex((item) => [idOf(item)].flat().includes(t.showId));
+      if (index >= 0) t.page = Math.floor(index / TABLE_PAGE_SIZE) + 1;
+      t.showId = null;
+    }
+    const view = tableView(items, { ...t, fields, members: options.members, sortKey });
+    t.page = view.page;
+    const { shown, all } = tableCount(items, { query: t.query, fields, members: options.members });
+    t.bar.querySelector("[data-table-count]").textContent = shown === all
+      ? `${all} ${all === 1 ? one : many}`
+      : `${shown} de ${all} ${many}`;
+    const pager = t.bar.querySelector("[data-table-pager]");
+    pager.innerHTML = pagerHtml(view, many);
+    body.innerHTML = tableBodyHtml(t, view, options);
+    body.querySelectorAll("[data-table-sort]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const label = button.dataset.tableSort;
+        t.sortDir = t.sortKey === label && t.sortDir === "asc" ? "desc" : "asc";
+        t.sortKey = label;
+        t.page = 1;
+        t.draw(true, `[data-table-sort="${cssEscape(label)}"]`);
+      });
+    });
+    pager.querySelectorAll("[data-table-page]").forEach((button) => {
+      button.addEventListener("click", () => {
+        t.page += Number(button.dataset.tablePage);
+        t.draw(true, `[data-table-page="${button.dataset.tablePage}"]:not(:disabled)`, "[data-table-page]:not(:disabled)");
+      });
+    });
+    focusSelectors.map((selector) => box.querySelector(selector)).find(Boolean)?.focus();
+    options.wire?.(body);
+  };
+  t.draw = (ownRedraw, ...focusSelectors) => {
+    if (!ownRedraw) return paint(...focusSelectors);
+    t.showId = null;
+    keepDetailDrafts(body, () => paint(...focusSelectors));
+  };
+  t.draw(false);
+}
+
+export function foldOpen(folds, key, { open = false, force = false } = {}) {
+  return force || (folds[key] ?? open);
+}
+
+export function foldHtml(folds, key, { summary, body, open = false, force = false, className = "", attrs = "" }) {
+  const isOpen = foldOpen(folds, key, { open, force });
+  return `<details class="fold${className ? ` ${className}` : ""}" data-fold="${escapeHtml(key)}"${attrs ? ` ${attrs}` : ""}${isOpen ? " open data-fold-drawn" : ""}${force ? " data-fold-forced" : ""}><summary>${summary}</summary>${body}</details>`;
+}
+
+const wiredFolds = new WeakSet();
+
+const APP_OPEN = Symbol("foldAppOpen");
+let appOpensMarked = false;
+
+function markAppOpens() {
+  if (appOpensMarked) return;
+  appOpensMarked = true;
+  const open = Object.getOwnPropertyDescriptor(HTMLDetailsElement.prototype, "open");
+  Object.defineProperty(HTMLDetailsElement.prototype, "open", {
+    ...open,
+    set(value) {
+      if (Boolean(value) !== this.open) this[APP_OPEN] = Boolean(value);
+      open.set.call(this, value);
+    },
+  });
+}
+
+export function foldToggleChoice(open, { app, drawn, forced }) {
+  return forced || app === open || (drawn && open) ? null : open;
+}
+
+export function wireFolds(root, folds) {
+  if (wiredFolds.has(root)) return;
+  wiredFolds.add(root);
+  markAppOpens();
+  root.addEventListener("toggle", (event) => {
+    const details = event.target;
+    if (!details.matches?.("details[data-fold]")) return;
+    const open = event.newState ? event.newState === "open" : details.open;
+    const choice = foldToggleChoice(open, {
+      app: details[APP_OPEN],
+      drawn: details.hasAttribute("data-fold-drawn"),
+      forced: details.hasAttribute("data-fold-forced"),
+    });
+    delete details[APP_OPEN];
+    details.removeAttribute("data-fold-drawn");
+    if (choice !== null) folds[details.dataset.fold] = choice;
+  }, true);
+}
+
+export function revealFold(el, folds) {
+  for (let d = el?.closest("details[data-fold]"); d; d = d.parentElement?.closest("details[data-fold]")) {
+    d.open = true;
+    if (!d.hasAttribute("data-fold-forced")) folds[d.dataset.fold] = true;
+  }
+}
+
+export function unseenProblems(seenByPractice, practiceId, problems) {
+  const seen = seenByPractice.get(practiceId) ?? new Set();
+  seenByPractice.set(practiceId, new Set(problems.map((p) => p.message)));
+  return problems.filter((p) => !seen.has(p.message));
+}
+
+export function problemFoldsToOpen(folds, problems, fresh, keyOf) {
+  const keys = problems.filter((p) => fresh.includes(p) || folds[keyOf(p)] === undefined).map(keyOf);
+  return [...new Set(keys)];
+}
+
+export function layoutProblemFold(message, hasParts) {
+  if (!hasParts) return "config";
+  return message.startsWith('la parte "') ? "part" : "quantity";
 }

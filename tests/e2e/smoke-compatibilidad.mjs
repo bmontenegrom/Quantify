@@ -89,7 +89,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8213", dbName: "quantify-compatib
   assert(teacherText.includes("α = 5 %, dos colas"), "debía estar la nota con α y colas");
   const compareHeaders = await tPage.locator('#submission-detail-body table.compare-table:not(.measured-vs-theoretical)').first().locator("th").allTextContents();
   assert(compareHeaders.includes("Veredicto U"), `faltaba el veredicto de U: ${compareHeaders}`);
-  await apiPost(tPage, `/api/submissions/${created.id}/review`, { status: "aprobada", score: 9, teacher_comment: "", results_visible: true });
+  await apiPost(tPage, `/api/submissions/${created.id}/review`, { status: "aprobada", teacher_comment: "", results_visible: true });
   await tContext.close();
 
   step("estudiante: ve la tabla sin el veredicto de compatibilidad");

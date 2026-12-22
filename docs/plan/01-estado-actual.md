@@ -30,12 +30,14 @@ Snapshot del MVP tal como está en `main` al 29-05-2026 (post Fases 0–2.5).
 ## Modelo de datos actual (tablas)
 
 - `users` (role: estudiante/docente/admin, login por email único), `sessions`.
-- `courses`, `lab_groups` (`subgroup_count` = nº de subgrupos, `group_type` regular/recuperación).
-- `course_members`, `group_members` (con `subgroup_number`, el subgrupo por defecto), `course_practices`.
+- `courses`, `lab_groups` (`subgroup_count` = nº de subgrupos, `group_type` regular/recuperación, `weekday` ISO 1 = lunes … 7 = domingo, `start_time` y `end_time` `HH:MM`).
+- `course_members`, `group_members` (con `subgroup_number`, el subgrupo por defecto), `course_practices` (`week_start`: lunes ISO de la semana de la práctica, NULL = sin semana).
+- `group_practice_dates` (overrides por grupo y práctica: `session_date` y `due_date` ISO, NULL = se calcula; clase = `week_start` + día del grupo, entrega = clase + 7 días).
 - `practices` (catálogo).
 - `practice_subgroup_assignments` (subgrupo de un estudiante para una práctica, si difiere del por defecto).
 - `submissions` (CSV + `analysis_json` serializado + estado/comentario/nota docente).
-- `grade_components` (pregunta/informe/parcial, `max_points`/`weight_points`), `grade_scores`.
+- `grade_components` (pregunta/informe/parcial, `max_points`/`weight_points`, `practice_id` en ítems de informe —uno por práctica— o de pregunta —varios—), `grade_scores`.
+- `attendance_overrides` (correcciones de asistencia por curso, práctica y alumno; la asistencia se calcula al leer).
 
 ## API actual (`/api`)
 
@@ -43,6 +45,8 @@ Snapshot del MVP tal como está en `main` al 29-05-2026 (post Fases 0–2.5).
 - Usuarios: `GET/POST /users`, `POST /users/{id}`, `/users/{id}/password`.
 - Académico: `GET /academic/context`, CRUD de cursos/grupos/miembros/prácticas y subgrupo por práctica.
 - Notas: `GET /grades`, `POST /grades/components`, `/grades/scores`.
+- Exportar (personal del curso): `GET /academic/courses/{id}/export/libreta.csv` y
+  `/academic/courses/{id}/export/entregas.csv` (CSV con `;`, BOM y coma decimal).
 - Prácticas: `GET /practices` (P1/P2/P3 reales, ver doc 02).
 - Instrumentos (docente/admin): `GET/POST /instruments`, `POST/DELETE /instruments/{id}`,
   escalas `/instruments/{id}/scales[/{scale_id}]`, y `GET /instruments/export` +

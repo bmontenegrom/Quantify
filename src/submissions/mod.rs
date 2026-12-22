@@ -15,7 +15,9 @@ macro_rules! submission_course_join {
     };
 }
 
+mod grade_scale;
 mod gradebook;
+pub use grade_scale::*;
 pub use gradebook::*;
 
 #[derive(Debug, Serialize)]
@@ -38,6 +40,7 @@ pub struct PendingInvitation {
     pub owner_name: String,
     pub invited_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
+    pub late: Option<String>,
 }
 
 #[derive(Debug)]
@@ -49,6 +52,7 @@ pub enum AcceptOutcome {
     InAnotherReport,
     NotInGroup,
     CourseArchived,
+    Late(chrono::NaiveDate),
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -125,6 +129,7 @@ pub struct SubmissionDetail {
     pub editable_until: Option<DateTime<Utc>>,
     pub can_edit: bool,
     pub can_attach: bool,
+    pub late: Option<String>,
     pub course_active: bool,
     pub u_sig_figs: String,
     pub notation: String,
@@ -132,6 +137,9 @@ pub struct SubmissionDetail {
     pub subgroup_number: Option<i64>,
     pub subgroup_name: Option<String>,
     pub members: Vec<ReportMember>,
+    pub report_item: Option<ReportItem>,
+    pub manual_report_members: Vec<String>,
+    pub report_grade: Option<ReportGrade>,
     pub result_tolerances: HashMap<String, f64>,
     pub result_tolerances_u: HashMap<String, f64>,
     pub display_symbols: std::collections::BTreeMap<String, String>,
@@ -284,6 +292,14 @@ async fn insert_csv_submission(
             "Ya estás en otro informe de esta práctica en el curso: no podés entregarla de nuevo."
         );
     }
+    crate::courses::ensure_on_time_in(
+        &mut tx,
+        Some(&submission.submitted_by_user_id),
+        &submission.group_id,
+        &submission.practice_id,
+        Utc::now(),
+    )
+    .await?;
     let inserted = sqlx::query(
         r#"
         INSERT INTO submissions (
@@ -530,8 +546,11 @@ pub async fn invite_subgroup_members(
               SELECT 1 FROM report_members rm
               JOIN submissions other ON other.id = rm.submission_id
               JOIN submissions this ON this.id = ?5
+              LEFT JOIN lab_groups og ON og.id = other.group_id
+              LEFT JOIN lab_groups tg ON tg.id = this.group_id
               WHERE rm.user_id = gm.user_id AND rm.status = 'accepted' AND other.id != ?5
-                AND other.practice_id = ?2 AND other.course_id = this.course_id
+                AND other.practice_id = ?2
+                AND COALESCE(other.course_id, og.course_id) = COALESCE(this.course_id, tg.course_id)
           )
         ON CONFLICT(submission_id, user_id) DO NOTHING
         "#,
@@ -562,6 +581,8 @@ pub async fn pending_invitations_for(
         owner_name: String,
         invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
+        group_id: Option<String>,
+        practice_id: String,
     }
     let rows = sqlx::query_as::<_, Row>(concat!(
         r#"
@@ -574,7 +595,9 @@ pub async fn pending_invitations_for(
             (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
             owner_u.display_name AS owner_name,
             rm.invited_at,
-            COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours
+            COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
+            s.group_id,
+            s.practice_id
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         JOIN practices p ON p.id = s.practice_id
@@ -592,27 +615,35 @@ pub async fn pending_invitations_for(
     .await?;
 
     let now = Utc::now();
-    Ok(rows
-        .into_iter()
-        .filter_map(|r| {
-            let expires_at = r.invited_at
-                + chrono::Duration::milliseconds((r.acceptance_window_hours * 3_600_000.0) as i64);
-            if now >= expires_at {
-                return None;
+    let mut conn = pool.acquire().await?;
+    let mut invitations = Vec::with_capacity(rows.len());
+    for r in rows {
+        let expires_at = r.invited_at
+            + chrono::Duration::milliseconds((r.acceptance_window_hours * 3_600_000.0) as i64);
+        if now >= expires_at {
+            continue;
+        }
+        let late = match r.group_id.as_deref() {
+            Some(group_id) => {
+                crate::courses::late_in(&mut conn, Some(user_id), group_id, &r.practice_id, now)
+                    .await?
             }
-            Some(PendingInvitation {
-                submission_id: r.submission_id,
-                practice_name: r.practice_name,
-                course: r.course,
-                group_name: r.group_name,
-                subgroup_number: r.subgroup_number,
-                subgroup_name: r.subgroup_name,
-                owner_name: r.owner_name,
-                invited_at: r.invited_at,
-                expires_at,
-            })
-        })
-        .collect())
+            None => None,
+        };
+        invitations.push(PendingInvitation {
+            submission_id: r.submission_id,
+            practice_name: r.practice_name,
+            course: r.course,
+            group_name: r.group_name,
+            subgroup_number: r.subgroup_number,
+            subgroup_name: r.subgroup_name,
+            owner_name: r.owner_name,
+            invited_at: r.invited_at,
+            expires_at,
+            late: late.map(crate::courses::late_submission_message),
+        });
+    }
+    Ok(invitations)
 }
 
 pub async fn accept_report_invitation(
@@ -654,6 +685,12 @@ pub async fn accept_report_invitation(
     if !row.course_active {
         return Ok(AcceptOutcome::CourseArchived);
     }
+    if let Some(due) =
+        crate::courses::submission_late_in(&mut tx, Some(user_id), submission_id, Utc::now())
+            .await?
+    {
+        return Ok(AcceptOutcome::Late(due));
+    }
 
     let expires_at = row.invited_at
         + chrono::Duration::milliseconds((row.acceptance_window_hours * 3_600_000.0) as i64);
@@ -677,6 +714,7 @@ pub async fn accept_report_invitation(
     .execute(&mut *tx)
     .await?;
     join_report(&mut tx, submission_id, user_id).await?;
+    sync_member_grade(&mut tx, submission_id, user_id).await?;
     tx.commit().await?;
 
     Ok(AcceptOutcome::Accepted)
@@ -709,8 +747,11 @@ async fn in_another_report(
         JOIN submissions os ON os.id = o.submission_id
         JOIN submissions s ON s.id = ?1
         JOIN users u ON u.id = o.user_id AND u.role = 'estudiante'
+        LEFT JOIN lab_groups og ON og.id = os.group_id
+        LEFT JOIN lab_groups g ON g.id = s.group_id
         WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
-          AND os.practice_id = s.practice_id AND os.course_id = s.course_id
+          AND os.practice_id = s.practice_id
+          AND COALESCE(os.course_id, og.course_id) = COALESCE(s.course_id, g.course_id)
         "#,
     )
     .bind(submission_id)
@@ -749,7 +790,10 @@ pub async fn drop_other_invitations(
         WHERE user_id = ?2 AND status = 'pending' AND submission_id != ?1
           AND submission_id IN (
               SELECT o.id FROM submissions o JOIN submissions s ON s.id = ?1
-              WHERE o.practice_id = s.practice_id AND o.course_id = s.course_id
+              LEFT JOIN lab_groups og ON og.id = o.group_id
+              LEFT JOIN lab_groups g ON g.id = s.group_id
+              WHERE o.practice_id = s.practice_id
+                AND COALESCE(o.course_id, og.course_id) = COALESCE(s.course_id, g.course_id)
           )
         "#,
     )
@@ -771,7 +815,9 @@ pub async fn has_report_for_practice(
         SELECT 1 FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
-        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2 AND s.course_id = ?3
+        LEFT JOIN lab_groups g ON g.id = s.group_id
+        WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2
+          AND COALESCE(s.course_id, g.course_id) = ?3
         "#,
     )
     .bind(user_id)
@@ -838,6 +884,13 @@ async fn attach_allowed(
             return Ok(Err(AttachRefusal::Refused(refusal.message("modificar"))))
         }
         Some(None) => {}
+    }
+    if let Some(due) =
+        crate::courses::submission_late_in(conn, Some(user_id), submission_id, Utc::now()).await?
+    {
+        return Ok(Err(AttachRefusal::Refused(
+            crate::courses::late_submission_message(due),
+        )));
     }
     if adding && count >= MAX_SUBMISSION_FILES {
         return Ok(Err(AttachRefusal::Refused(format!(
@@ -967,6 +1020,7 @@ pub async fn add_report_member(
     .await?;
     if force_accept {
         join_report(&mut tx, submission_id, user_id).await?;
+        sync_member_grade(&mut tx, submission_id, user_id).await?;
     }
     tx.commit().await?;
 
@@ -989,6 +1043,7 @@ pub async fn remove_report_member(
     if removed.rows_affected() == 0 {
         return Ok(false);
     }
+    sync_member_grade(&mut tx, submission_id, user_id).await?;
     sqlx::query("DELETE FROM practice_subgroup_assignments WHERE report_id = ?1 AND user_id = ?2")
         .bind(submission_id)
         .bind(user_id)
@@ -1081,18 +1136,7 @@ pub async fn update_report_meta(
         }
     }
 
-    if group_changed || new_subgroup != current_subgroup {
-        move_report_members(
-            &mut tx,
-            submission_id,
-            &practice_id,
-            new_group,
-            new_subgroup,
-            current_group.as_deref().filter(|_| group_changed),
-            group_changed,
-        )
-        .await?;
-    }
+    let old_report = report_course(&mut tx, submission_id).await?;
     sqlx::query(
         r#"
         UPDATE submissions
@@ -1107,6 +1151,24 @@ pub async fn update_report_meta(
     .bind(new_subgroup)
     .execute(&mut *tx)
     .await?;
+    if group_changed || new_subgroup != current_subgroup {
+        move_report_members(
+            &mut tx,
+            submission_id,
+            &practice_id,
+            new_group,
+            new_subgroup,
+            current_group.as_deref().filter(|_| group_changed),
+            group_changed,
+        )
+        .await?;
+    }
+    let new_report = report_course(&mut tx, submission_id).await?;
+    if old_report != new_report {
+        let members = accepted_members(&mut tx, submission_id).await?;
+        sync_report_grades(&mut tx, old_report, &members).await?;
+        sync_report_grades(&mut tx, new_report, &members).await?;
+    }
     tx.commit().await?;
 
     submission_detail(pool, submission_id).await
@@ -1154,8 +1216,13 @@ async fn move_report_members(
         JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
         JOIN report_members other ON other.user_id = rm.user_id AND other.status = 'accepted'
         JOIN submissions s ON s.id = other.submission_id
+        LEFT JOIN lab_groups sg ON sg.id = s.group_id
         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND s.id != ?1
-          AND s.practice_id = ?2 AND s.course_id = (SELECT course_id FROM submissions WHERE id = ?1)
+          AND s.practice_id = ?2
+          AND COALESCE(s.course_id, sg.course_id) = (
+              SELECT COALESCE(t.course_id, tg.course_id) FROM submissions t
+              LEFT JOIN lab_groups tg ON tg.id = t.group_id WHERE t.id = ?1
+          )
         ORDER BY u.display_name
         "#,
     )
@@ -1277,6 +1344,11 @@ pub async fn submission_detail(
     let display_symbols = crate::practices::submission_display_symbols(pool, &row.id).await?;
     let comparisons = crate::practices::submission_comparisons(pool, &row.id).await?;
     let references = submission_references(pool, &row, &analysis, &student_results).await?;
+    let report_item = report_item_for(pool, &row.id).await?;
+    let manual_report_members = match &report_item {
+        Some(item) => manual_members(pool, &row.id, &item.component_id).await?,
+        None => Vec::new(),
+    };
     Ok(Some(SubmissionDetail {
         show_reference: row.show_reference,
         references,
@@ -1304,6 +1376,7 @@ pub async fn submission_detail(
         editable_until: Some(editable_until),
         can_edit,
         can_attach: can_edit,
+        late: None,
         course_active: row.course_active,
         u_sig_figs: row.u_sig_figs,
         notation: row.notation,
@@ -1311,6 +1384,9 @@ pub async fn submission_detail(
         subgroup_number: row.subgroup_number,
         subgroup_name: row.subgroup_name,
         members,
+        report_item,
+        manual_report_members,
+        report_grade: None,
         result_tolerances,
         result_tolerances_u,
         student_comment: row.student_comment,
@@ -1552,6 +1628,8 @@ pub async fn save_student_results(
     let mut tx = crate::db::begin_write(pool).await?;
     if by_student {
         ensure_submission_course_open(&mut tx, submission_id).await?;
+        crate::courses::ensure_submission_on_time_in(&mut tx, None, submission_id, Utc::now())
+            .await?;
     }
     save_student_results_in(&mut tx, submission_id, results).await?;
     tx.commit().await?;
@@ -1715,9 +1793,16 @@ pub async fn delete_submission(
     upload_dir: &Path,
     id: &str,
     expected_files: Option<Vec<String>>,
+    by_user: Option<&str>,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
     ensure_editable(&mut tx, id, "cancelar").await?;
+    if let Some(user_id) = by_user {
+        crate::courses::ensure_submission_on_time_in(&mut tx, Some(user_id), id, Utc::now())
+            .await?;
+    }
+    let report = report_course(&mut tx, id).await?;
+    let members = accepted_members(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
         .execute(&mut *tx)
@@ -1747,6 +1832,7 @@ pub async fn delete_submission(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    sync_report_grades(&mut tx, report, &members).await?;
     tx.commit().await?;
     for file in files {
         crate::files::remove_from_disk(upload_dir, &file).await;
@@ -1754,11 +1840,132 @@ pub async fn delete_submission(
     Ok(())
 }
 
+async fn report_course(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+) -> anyhow::Result<Option<(String, Option<String>)>> {
+    Ok(sqlx::query_as(
+        "SELECT s.practice_id, COALESCE(s.course_id, g.course_id) FROM submissions s \
+             LEFT JOIN lab_groups g ON g.id = s.group_id WHERE s.id = ?1",
+    )
+    .bind(submission_id)
+    .fetch_optional(conn)
+    .await?)
+}
+
+async fn accepted_members(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT user_id FROM report_members WHERE submission_id = ?1 AND status = 'accepted'",
+    )
+    .bind(submission_id)
+    .fetch_all(conn)
+    .await?)
+}
+
+async fn sync_report_grades(
+    conn: &mut SqliteConnection,
+    report: Option<(String, Option<String>)>,
+    users: &[String],
+) -> anyhow::Result<()> {
+    let Some((practice_id, Some(course_id))) = report else {
+        return Ok(());
+    };
+    for user in users {
+        sync_report_grade(&mut *conn, &practice_id, &course_id, user).await?;
+    }
+    Ok(())
+}
+
+async fn sync_member_grade(
+    conn: &mut SqliteConnection,
+    submission_id: &str,
+    user_id: &str,
+) -> anyhow::Result<()> {
+    let report = report_course(&mut *conn, submission_id).await?;
+    sync_report_grades(conn, report, &[user_id.to_string()]).await
+}
+
+async fn manual_members(
+    pool: &SqlitePool,
+    submission_id: &str,
+    component_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT u.display_name FROM report_members rm \
+         JOIN users u ON u.id = rm.user_id \
+         JOIN grade_scores gs ON gs.student_id = rm.user_id \
+         AND gs.component_id = ?2 AND gs.source = 'manual' \
+         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' ORDER BY u.display_name",
+    )
+    .bind(submission_id)
+    .bind(component_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReportGrade {
+    pub raw_points: f64,
+    pub max_points: f64,
+}
+
+pub async fn student_report_grade(
+    pool: &SqlitePool,
+    item: &ReportItem,
+    user_id: &str,
+) -> anyhow::Result<Option<ReportGrade>> {
+    let raw: Option<f64> = sqlx::query_scalar(
+        "SELECT raw_points FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+    )
+    .bind(&item.component_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(raw.map(|raw_points| ReportGrade {
+        raw_points,
+        max_points: item.max_points,
+    }))
+}
+
+pub async fn report_item_for(
+    pool: &SqlitePool,
+    submission_id: &str,
+) -> anyhow::Result<Option<ReportItem>> {
+    let mut conn = pool.acquire().await?;
+    let Some((practice_id, Some(course_id))) = report_course(&mut conn, submission_id).await?
+    else {
+        return Ok(None);
+    };
+    report_item(&mut conn, &practice_id, &course_id).await
+}
+
 pub async fn update_review(
     pool: &SqlitePool,
     id: &str,
     review: ReviewSubmission,
 ) -> anyhow::Result<Option<SubmissionDetail>> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let Some(report) = report_course(&mut tx, id).await? else {
+        return Ok(None);
+    };
+    let item = match &report {
+        (practice_id, Some(course_id)) => report_item(&mut tx, practice_id, course_id).await?,
+        _ => None,
+    };
+    let stored: Option<f64> = sqlx::query_scalar("SELECT score FROM submissions WHERE id = ?1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if report.1.is_none() && review.score.is_some() && review.score != stored {
+        return Err(ReportScoreRejected(
+            "la entrega no pertenece a un curso: no se le pueden poner puntos".into(),
+        )
+        .into());
+    }
+    check_report_score(review.score, stored, item.map(|item| item.max_points))?;
     sqlx::query(
         r#"
         UPDATE submissions
@@ -1776,8 +1983,11 @@ pub async fn update_review(
     .bind(review.score)
     .bind(Utc::now())
     .bind(review.results_visible)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    let members = accepted_members(&mut tx, id).await?;
+    sync_report_grades(&mut tx, Some(report), &members).await?;
+    tx.commit().await?;
 
     submission_detail(pool, id).await
 }
@@ -1877,33 +2087,54 @@ mod tests {
             .is_some());
     }
 
+    async fn grade_category(pool: &SqlitePool, equal_items: bool) -> GradeCategory {
+        create_grade_category(
+            pool,
+            CreateGradeCategory {
+                course_id: COURSE.into(),
+                fields: GradeCategoryFields {
+                    kind: "pregunta".into(),
+                    name: "Preguntas".into(),
+                    equal_items,
+                    total_points: Some(10.0),
+                    min_pct: None,
+                    expected_scores: 0,
+                },
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn grade_item(
+        pool: &SqlitePool,
+        category_id: &str,
+        weight: Option<f64>,
+    ) -> GradeComponent {
+        create_grade_component(
+            pool,
+            CreateGradeComponent {
+                category_id: category_id.into(),
+                fields: GradeComponentFields {
+                    name: "P1".into(),
+                    max_points: 10.0,
+                    weight_points: weight,
+                    practice_id: None,
+                    expected_scores: 0,
+                },
+            },
+        )
+        .await
+        .unwrap()
+    }
+
     #[tokio::test]
     async fn grade_component_position_increments() {
         let (pool, _dir) = seeded().await;
-        let c1 = create_grade_component(
-            &pool,
-            CreateGradeComponent {
-                course_id: COURSE.into(),
-                kind: "pregunta".into(),
-                name: "P1".into(),
-                max_points: 10.0,
-                weight_points: 5.0,
-            },
-        )
-        .await
-        .unwrap();
-        let c2 = create_grade_component(
-            &pool,
-            CreateGradeComponent {
-                course_id: COURSE.into(),
-                kind: "informe".into(),
-                name: "I1".into(),
-                max_points: 20.0,
-                weight_points: 10.0,
-            },
-        )
-        .await
-        .unwrap();
+        let category = grade_category(&pool, true).await;
+        let c1 = grade_item(&pool, &category.id, None).await;
+        let c2 = grade_item(&pool, &category.id, None).await;
+        assert_eq!(category.position, 1);
         assert_eq!(c1.position, 1);
         assert_eq!(c2.position, 2);
     }
@@ -1912,64 +2143,166 @@ mod tests {
     async fn upsert_grade_score_normalizes_and_rejects_over_max() {
         let (pool, _dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
-        let component = create_grade_component(
-            &pool,
-            CreateGradeComponent {
-                course_id: COURSE.into(),
-                kind: "pregunta".into(),
-                name: "P1".into(),
-                max_points: 10.0,
-                weight_points: 5.0,
-            },
-        )
-        .await
-        .unwrap();
+        let category = grade_category(&pool, false).await;
+        let component = grade_item(&pool, &category.id, Some(5.0)).await;
+        grade_item(&pool, &category.id, Some(5.0)).await;
+        let score = |component_id: &str, raw_points: Option<f64>| UpsertGradeScore {
+            component_id: component_id.into(),
+            student_id: student.id.clone(),
+            raw_points,
+            comment: None,
+        };
 
+        upsert_grade_score(&pool, score(&component.id, Some(8.0)))
+            .await
+            .unwrap();
+        assert!(upsert_grade_score(&pool, score(&component.id, Some(11.0)))
+            .await
+            .is_err());
+        assert!(upsert_grade_score(&pool, score("no-existe", Some(1.0)))
+            .await
+            .is_err());
+
+        let teacher = find_user(&pool, TEACHER).await;
+        let summary = |books: Vec<CourseGradebook>| {
+            books
+                .into_iter()
+                .find(|b| b.course.id == COURSE)
+                .unwrap()
+                .students
+                .into_iter()
+                .find(|s| s.student.id == student.id)
+                .unwrap()
+        };
+        let graded = summary(gradebook_for_user(&pool, &teacher).await.unwrap());
+        assert!((graded.total_points - 4.0).abs() < 1e-9);
+        assert_eq!(graded.total_possible, 10.0);
+        assert_eq!(graded.total_pct, Some(40.0));
+        assert_eq!(graded.scores[1].raw_points, None);
+        assert_eq!(graded.scores[1].normalized_points, 0.0);
+        assert_eq!(graded.totals_by_category[0].pct, Some(40.0));
+
+        upsert_grade_score(&pool, score(&component.id, None))
+            .await
+            .unwrap();
+        let cleared = summary(gradebook_for_user(&pool, &teacher).await.unwrap());
+        assert_eq!(cleared.total_points, 0.0);
+        assert_eq!(cleared.scores[0].raw_points, None);
+    }
+
+    #[tokio::test]
+    async fn deleting_grade_schema_refuses_scores_the_teacher_did_not_see() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let category = grade_category(&pool, false).await;
+        let item = grade_item(&pool, &category.id, Some(5.0)).await;
+        let other = grade_item(&pool, &category.id, Some(5.0)).await;
+        let scores = |pool: SqlitePool| async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM grade_scores")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        for component in [&item, &other] {
+            upsert_grade_score(
+                &pool,
+                UpsertGradeScore {
+                    component_id: component.id.clone(),
+                    student_id: student.id.clone(),
+                    raw_points: Some(7.0),
+                    comment: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        let err = delete_grade_component(&pool, &item.id, 0)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Hay 1 nota cargada en el ítem; recargá y confirmá de nuevo."
+        );
+        let err = delete_grade_category(&pool, &category.id, 1)
+            .await
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .starts_with("Hay 2 notas cargadas en la categoría"));
+        assert_eq!(scores(pool.clone()).await, 2);
+
+        assert!(delete_grade_component(&pool, &item.id, 1).await.unwrap());
+        assert_eq!(scores(pool.clone()).await, 1);
+        assert!(delete_grade_category(&pool, &category.id, 1).await.unwrap());
+        assert_eq!(scores(pool.clone()).await, 0);
+    }
+
+    #[tokio::test]
+    async fn deleting_grade_schema_ignores_scores_of_people_no_longer_shown() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let category = grade_category(&pool, false).await;
+        let item = grade_item(&pool, &category.id, Some(5.0)).await;
         upsert_grade_score(
             &pool,
             UpsertGradeScore {
-                component_id: component.id.clone(),
+                component_id: item.id.clone(),
                 student_id: student.id.clone(),
-                raw_points: 8.0,
+                raw_points: Some(7.0),
                 comment: None,
             },
         )
         .await
         .unwrap();
-
-        assert!(upsert_grade_score(
-            &pool,
-            UpsertGradeScore {
-                component_id: component.id.clone(),
-                student_id: student.id.clone(),
-                raw_points: 11.0,
-                comment: None
-            },
-        )
-        .await
-        .is_err());
-
-        assert!(upsert_grade_score(
-            &pool,
-            UpsertGradeScore {
-                component_id: "no-existe".into(),
-                student_id: student.id.clone(),
-                raw_points: 1.0,
-                comment: None
-            },
-        )
-        .await
-        .is_err());
-
-        let teacher = find_user(&pool, TEACHER).await;
-        let books = gradebook_for_user(&pool, &teacher).await.unwrap();
-        let course_book = books.into_iter().find(|b| b.course.id == COURSE).unwrap();
-        let summary = course_book
-            .students
-            .into_iter()
-            .find(|s| s.student.id == student.id)
+        sqlx::query("UPDATE users SET role = 'docente' WHERE id = ?1")
+            .bind(&student.id)
+            .execute(&pool)
+            .await
             .unwrap();
-        assert!((summary.total_points - 4.0).abs() < 1e-9);
+
+        assert!(delete_grade_component(&pool, &item.id, 0).await.unwrap());
+        assert!(delete_grade_category(&pool, &category.id, 0).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn lowering_the_max_ignores_scores_of_people_no_longer_shown() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let category = grade_category(&pool, false).await;
+        let item = grade_item(&pool, &category.id, Some(5.0)).await;
+        upsert_grade_score(
+            &pool,
+            UpsertGradeScore {
+                component_id: item.id.clone(),
+                student_id: student.id.clone(),
+                raw_points: Some(9.0),
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        let lower = || GradeComponentFields {
+            name: item.name.clone(),
+            max_points: 8.0,
+            weight_points: Some(5.0),
+            practice_id: None,
+            expected_scores: 0,
+        };
+        assert!(update_grade_component(&pool, &item.id, lower())
+            .await
+            .is_err());
+        sqlx::query("UPDATE users SET role = 'docente' WHERE id = ?1")
+            .bind(&student.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let updated = update_grade_component(&pool, &item.id, lower())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.max_points, 8.0);
     }
 
     #[tokio::test]
@@ -2122,7 +2455,7 @@ mod tests {
             ReviewSubmission {
                 status: "aprobada".into(),
                 teacher_comment: Some("ok".into()),
-                score: Some(10.0),
+                score: None,
                 results_visible: Some(true),
             },
         )
@@ -2130,7 +2463,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(reviewed.status, "aprobada");
-        assert_eq!(reviewed.score, Some(10.0));
+        assert_eq!(reviewed.score, None);
         assert!(reviewed.results_visible_to_student);
 
         let again = update_review(
@@ -2231,6 +2564,7 @@ mod tests {
         .unwrap();
         let pending = pending_invitations_for(&pool, &invitee.id).await.unwrap();
         assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].late, None);
         sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
             .bind(COURSE)
             .execute(&pool)
@@ -2260,7 +2594,7 @@ mod tests {
         };
 
         archived(save_student_results(&pool, &id, &[], true).await);
-        archived(delete_submission(&pool, dir.path(), &id, None).await);
+        archived(delete_submission(&pool, dir.path(), &id, None, None).await);
         archived(
             add_report_member(&pool, &id, &teacher.id, false)
                 .await

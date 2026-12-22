@@ -62,7 +62,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8212", dbName: "quantify-t-studen
   assert(teacherText.includes("U (t, 95 %)"), "el docente debía ver U (t, 95 %)");
   assert(/ν = (\d+|∞)/.test(teacherText), "el docente debía ver ν junto a algún resultado");
   assert(!teacherText.includes("U (k = 2)") && !teacherText.includes("undefined"), "no debía aparecer U (k = 2) ni undefined");
-  await apiPost(page, `/api/submissions/${created.id}/review`, { status: "aprobada", score: 9, teacher_comment: "", results_visible: true });
+  await apiPost(page, `/api/submissions/${created.id}/review`, { status: "aprobada", teacher_comment: "", results_visible: true });
   await context.close();
 
   step("estudiante: ve U (t, 95 %) y ν en sus resultados");

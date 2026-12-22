@@ -1,9 +1,9 @@
-import { ADMIN, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, TEACHER, apiPost, assert, revealFolds, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8193";
 const SEEDED = '[data-course-open][data-course-id="fisica-experimental-i-2026"]';
 const visible = (page, selector) => page.locator(selector).first().isVisible();
-const staffChip = (page) => page.locator("#course-workspace tr:has([data-remove-staff]) .chip").textContent();
+const staffChip = (page) => page.locator("#course-workspace tr:has([data-remove-staff]) .status-chip").textContent();
 
 async function openCourse(page, selector) {
   await page.click('.tab[data-view="courses"]:visible');
@@ -16,6 +16,7 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   step("admin: el docente administra el curso sembrado");
   const { page } = await login(ADMIN, "admin");
   await openCourse(page, SEEDED);
+  await revealFolds(page, "#course-staff-form");
   const remove = "[data-remove-staff]";
   await page.waitForSelector(remove);
   assert((await staffChip(page)) === "Administra el curso", "el docente debía administrar el curso");
@@ -27,13 +28,20 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   await page.click('#course-staff-form button[type="submit"]');
   await page.waitForSelector(remove);
 
+  step("admin: un error en Personal docente cerrado abre la sección");
+  await page.click('[data-fold$=":staff"] > summary');
+  await page.route("**/staff/remove", (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Error de prueba" }) }));
+  await page.locator(remove).first().evaluate((button) => button.click());
+  await page.waitForSelector('[data-fold$=":staff"][open] :text("Error de prueba")');
+  await page.unroute("**/staff/remove");
+
   step("admin: crea un curso y suma al docente como docente común");
   await page.click("#course-workspace-back");
   await page.click("#course-create-panel summary");
   await page.fill('#course-create-form input[name="name"]', "Curso nuevo");
   await page.fill('#course-create-form input[name="term"]', "2027");
   await page.click('#course-create-form button[type="submit"]');
-  await page.waitForSelector("#course-staff-form");
+  await revealFolds(page, "#course-staff-form");
   assert(!(await page.locator(remove).count()), "el curso nuevo no debía tener personal");
   await page.click('#course-staff-form button[type="submit"]');
   await page.waitForSelector(remove);
@@ -55,6 +63,7 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   await page.click('#institute-panel [data-institute-add] button[type="submit"]');
   await page.waitForFunction(() => document.querySelectorAll("#institute-panel [data-institute-remove]").length === 2);
   await openCourse(page, SEEDED);
+  await revealFolds(page, "#course-staff-form");
   await page.selectOption('#course-staff-form select[name="user_id"]', created.id);
   await page.click('#course-staff-form button[type="submit"]');
   await page.waitForFunction(() => document.querySelectorAll("[data-remove-staff]").length === 2);
@@ -69,6 +78,7 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   assert(await visible(teacherPage, "#course-profile-form"), "debía editar el curso que administra");
   await openCourse(teacherPage, '[data-course-open]:not([data-course-id="fisica-experimental-i-2026"])');
   assert(!(await visible(teacherPage, "#course-profile-form")), "no debía editar el curso donde es docente común");
+  await revealFolds(teacherPage, "#course-staff-form");
   assert(!(await visible(teacherPage, "#course-staff-form")), "no debía asignar personal donde es docente común");
 
   step("docente común: no ve la administración, sí el curso y sus grupos");
@@ -79,9 +89,15 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
   await openCourse(helperPage, SEEDED);
   assert(!(await visible(helperPage, "#course-profile-form")), "el docente común no edita el curso");
   assert(!(await visible(helperPage, "#course-practice-form")), "el docente común no habilita prácticas");
+  await revealFolds(helperPage, "#course-staff-form");
   assert(!(await visible(helperPage, "#course-staff-form")), "el docente común no asigna personal");
   await helperPage.click('.tab[data-view="gradebook"]:visible');
-  assert(!(await visible(helperPage, "#grade-component-form")), "el docente común no crea componentes de nota");
+  await helperPage.waitForSelector("#teacher-gradebook .detail-empty, #teacher-gradebook .grade-course");
+  assert(!(await visible(helperPage, "#grade-category-form")), "el docente común no edita el esquema de calificación");
+  assert(
+    (await helperPage.locator("#teacher-gradebook").textContent()).includes("lo arma quien administra el curso"),
+    "el docente común debía ver que el esquema lo arma quien administra el curso",
+  );
 });
 
 await withE2E({ port: String(Number(PORT) + 100), dbName: "quantify-institutes.db" }, async ({ login }) => {

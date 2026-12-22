@@ -97,6 +97,39 @@ impl TestApp {
         self.send(Method::DELETE, uri, Some(session), None).await
     }
 
+    async fn put(&self, uri: &str, session: &Session, body: Value) -> (StatusCode, Value) {
+        self.send(Method::PUT, uri, Some(session), Some(body)).await
+    }
+
+    async fn gradebook(&self, session: &Session, course_id: &str) -> Value {
+        let (status, grades) = self.get("/grades", Some(session)).await;
+        assert_eq!(status, StatusCode::OK, "{grades}");
+        grades
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|book| book["course"]["id"] == course_id)
+            .unwrap()
+            .clone()
+    }
+
+    async fn grade_item(&self, session: &Session, course_id: &str) -> (StatusCode, Value) {
+        let (status, category) = self
+            .post(
+                "/grades/categories",
+                session,
+                json!({ "course_id": course_id, "kind": "informe", "name": "Informes", "equal_items": false }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        self.post(
+            "/grades/components",
+            session,
+            json!({ "category_id": category["id"], "name": "Informe 1", "max_points": 10.0, "weight_points": 10.0 }),
+        )
+        .await
+    }
+
     async fn try_login(
         &self,
         (email, password): (&str, &str),
@@ -616,6 +649,66 @@ async fn a_teacher_manages_courses_groups_and_members() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    let (status, scheduled) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo M", "weekday": 2, "start_time": "08:00", "end_time": "11:00" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{scheduled}");
+    assert_eq!(scheduled["weekday"], 2);
+    assert_eq!(scheduled["start_time"], "08:00");
+    assert_eq!(scheduled["end_time"], "11:00");
+    let scheduled_id = scheduled["id"].as_str().unwrap().to_string();
+    let (status, edited) = app
+        .post(
+            &format!("/academic/groups/{scheduled_id}"),
+            &teacher,
+            json!({ "name": "Grupo M", "subgroup_count": 4, "group_type": "regular",
+                    "weekday": 5, "start_time": "14:00", "end_time": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["weekday"], 5);
+    assert_eq!(edited["start_time"], "14:00");
+    assert!(edited["end_time"].is_null());
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let listed = context.to_string();
+    assert!(listed.contains(r#""weekday":5"#), "{listed}");
+    for (schedule, message) in [
+        (json!({ "weekday": 8 }), "lunes a domingo"),
+        (
+            json!({ "start_time": "11:00", "end_time": "08:00" }),
+            "anterior",
+        ),
+        (json!({ "start_time": "25:00" }), "HH:MM"),
+        (json!({ "start_time": "8:0" }), "HH:MM"),
+        (
+            json!({ "start_time": "08:00", "end_time": "08: 00" }),
+            "HH:MM",
+        ),
+        (json!({ "end_time": "11:00" }), "la de inicio"),
+    ] {
+        let mut body = json!({ "name": "Grupo M", "subgroup_count": 4, "group_type": "regular" });
+        body.as_object_mut()
+            .unwrap()
+            .extend(schedule.as_object().unwrap().clone());
+        let (status, error) = app
+            .post(&format!("/academic/groups/{scheduled_id}"), &teacher, body)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(error.to_string().contains(message), "{error}");
+    }
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo N", "weekday": 0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     let (status, context) = app.get("/academic/context", Some(&teacher)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(context.to_string().contains(&course_id));
@@ -795,41 +888,1406 @@ async fn a_teacher_grades_and_the_gradebook_shows_it() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
     let (course_id, _) = app.course_with_student(&teacher).await;
-    let component = |kind: &str, max: f64| json!({ "course_id": course_id, "kind": kind, "name": "Informe 1", "max_points": max, "weight_points": 10.0 });
-    let (status, _) = app
-        .post("/grades/components", &teacher, component("otro", 10.0))
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let category = |kind: &str, equal: bool, total: Value| json!({ "course_id": course_id, "kind": kind, "name": "Preguntas", "equal_items": equal, "total_points": total });
+    for body in [
+        category("tarea", true, json!(30.0)),
+        category("pregunta", true, Value::Null),
+        category("pregunta", true, json!(0.0)),
+        json!({ "course_id": course_id, "kind": "pregunta", "name": " ", "equal_items": false }),
+    ] {
+        let (status, answer) = app.post("/grades/categories", &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    }
     let (status, created) = app
-        .post("/grades/components", &teacher, component("informe", 10.0))
+        .post(
+            "/grades/categories",
+            &teacher,
+            category("pregunta", true, json!(30.0)),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{created}");
-    let component_id = created["id"].as_str().unwrap();
-    let student_id = app.user_id(&teacher, STUDENT.0).await;
-    let score = |points: f64| json!({ "component_id": component_id, "student_id": student_id, "raw_points": points });
-    let (status, _) = app.post("/grades/scores", &teacher, score(-1.0)).await;
+    let category_id = created["id"].as_str().unwrap().to_string();
+    let item = |max: f64| json!({ "category_id": category_id, "name": "P", "max_points": max });
+    let (status, _) = app.post("/grades/components", &teacher, item(0.0)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, _) = app.post("/grades/scores", &teacher, score(7.5)).await;
+    let mut items = Vec::new();
+    for _ in 0..3 {
+        let (status, created) = app.post("/grades/components", &teacher, item(10.0)).await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        items.push(created["id"].as_str().unwrap().to_string());
+    }
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let score = |component: &str, points: Value| json!({ "component_id": component, "student_id": student_id, "raw_points": points });
+    let (status, _) = app
+        .post("/grades/scores", &teacher, score(&items[0], json!(-1.0)))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post("/grades/scores", &teacher, score(&items[0], json!(11.0)))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post("/grades/scores", &teacher, score(&items[0], json!(7.5)))
+        .await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = app
-        .post(
-            "/grades/scores",
-            &teacher,
-            json!({ "component_id": "no-existe", "student_id": student_id, "raw_points": 1.0 }),
-        )
+        .post("/grades/scores", &teacher, score("no-existe", json!(1.0)))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let student = app.login(STUDENT).await;
-    let (status, grades) = app.get("/grades", Some(&student)).await;
+    let grades = app.gradebook(&student, &course_id).await;
+    assert_eq!(grades["categories"][0]["total_points"], 30.0, "{grades}");
+    assert_eq!(grades["categories"][0]["items"][0]["weight_points"], 10.0);
+    let summary = &grades["students"][0];
+    assert_eq!(summary["scores"][0]["raw_points"], 7.5, "{grades}");
+    assert_eq!(summary["scores"][0]["normalized_points"], 7.5);
+    assert_eq!(summary["scores"][1]["raw_points"], Value::Null);
+    assert_eq!(
+        summary["totals_by_category"][0]["category_id"],
+        category_id.as_str()
+    );
+    assert_eq!(summary["totals_by_category"][0]["possible"], 30.0);
+    assert_eq!(summary["totals_by_category"][0]["pct"], 25.0);
+    assert_eq!(summary["total_possible"], 30.0);
+    assert_eq!(summary["total_pct"], 25.0);
+
+    let (status, _) = app.post("/grades/components", &teacher, item(10.0)).await;
     assert_eq!(status, StatusCode::OK);
-    let score = &grades[0]["students"][0]["scores"]
+    let grades = app.gradebook(&student, &course_id).await;
+    assert_eq!(grades["categories"][0]["items"][3]["weight_points"], 7.5);
+    assert_eq!(
+        grades["students"][0]["scores"][0]["normalized_points"],
+        5.625
+    );
+
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": items[0], "student_id": student_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (kept,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM grade_scores")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1);
+    let (status, _) = app
+        .post("/grades/scores", &teacher, score(&items[0], Value::Null))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM grade_scores")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    let (status, _) = app
+        .post("/grades/categories", &teacher, json!({ "course_id": course_id, "kind": "otro", "name": "Vacía", "equal_items": false }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let grades = app.gradebook(&student, &course_id).await;
+    assert_eq!(
+        grades["students"][0]["totals_by_category"][1]["possible"],
+        0.0
+    );
+    assert_eq!(
+        grades["students"][0]["totals_by_category"][1]["pct"],
+        Value::Null
+    );
+}
+
+#[tokio::test]
+async fn an_equal_items_category_ignores_the_item_weight() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (status, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "pregunta", "name": "Preguntas", "equal_items": true, "total_points": 10.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let (status, item) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "P1", "max_points": 10.0, "weight_points": 0.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["weight_points"], 10.0, "{item}");
+    let (status, item) = app
+        .put(
+            &format!("/grades/components/{}", item["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "name": "P1", "max_points": 10.0, "weight_points": 0.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+}
+
+#[tokio::test]
+async fn an_enrolled_student_without_a_group_sees_the_course_grades() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    sqlx::query("DELETE FROM group_members WHERE user_id = ?1")
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app.grade_item(&teacher, &course_id).await;
+    assert_eq!(status, StatusCode::OK);
+    let student = app.login(STUDENT).await;
+    let grades = app.gradebook(&student, &course_id).await;
+    assert_eq!(
+        grades["students"][0]["student"]["id"],
+        student_id.as_str(),
+        "{grades}"
+    );
+    assert_eq!(grades["students"][0]["total_possible"], 10.0, "{grades}");
+}
+
+#[tokio::test]
+async fn only_the_course_manager_edits_the_grade_scheme() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/staff"),
+            &teacher,
+            json!({ "user_id": helper_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let (_, component) = app.grade_item(&teacher, &course_id).await;
+    let component_id = component["id"].as_str().unwrap();
+    let category_id = component["category_id"].as_str().unwrap();
+    let category_uri = format!("/grades/categories/{category_id}");
+    let component_uri = format!("/grades/components/{component_id}");
+    let category = json!({ "kind": "informe", "name": "Informes", "equal_items": false });
+    let item = json!({ "name": "Informe 1", "max_points": 10.0, "weight_points": 5.0 });
+
+    let (status, _) = app
+        .post(
+            "/grades/categories",
+            &helper,
+            json!({ "course_id": course_id, "kind": "informe", "name": "X", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(
+            "/grades/components",
+            &helper,
+            json!({ "category_id": category_id, "name": "X", "max_points": 10.0, "weight_points": 1.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (uri, body) in [(&category_uri, &category), (&component_uri, &item)] {
+        let (status, _) = app.put(uri, &helper, body.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        let (status, _) = app.delete(uri, &helper).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &helper,
+            json!({ "component_id": component_id, "student_id": app.user_id(&admin, STUDENT.0).await, "raw_points": 5.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, updated) = app.put(&component_uri, &teacher, item).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["weight_points"], 5.0);
+    let (status, updated) = app.put(&category_uri, &teacher, category).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    for uri in [
+        "/grades/categories/no-existe",
+        "/grades/components/no-existe",
+    ] {
+        let (status, _) = app
+            .put(
+                uri,
+                &teacher,
+                json!({ "kind": "otro", "name": "X", "equal_items": false, "max_points": 1.0 }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        let (status, _) = app.delete(uri, &teacher).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn the_course_manager_replaces_the_scale_and_the_outcomes() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/staff"),
+            &teacher,
+            json!({ "user_id": helper_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let student = app.login(STUDENT).await;
+    let scale_uri = format!("/grades/courses/{course_id}/scale");
+    let outcomes_uri = format!("/grades/courses/{course_id}/outcomes");
+
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(
+        book["scale"],
+        json!([
+            { "label": "Excelente", "min_pct": 90.0, "passing": true },
+            { "label": "Muy bueno", "min_pct": 75.0, "passing": true },
+            { "label": "Bueno", "min_pct": 60.0, "passing": true },
+            { "label": "Aceptable", "min_pct": 50.0, "passing": true },
+            { "label": "Insuficiente", "min_pct": 30.0, "passing": false },
+            { "label": "Muy insuficiente", "min_pct": 0.0, "passing": false },
+        ])
+    );
+    assert_eq!(book["outcomes"], json!([]));
+
+    let scale = json!({ "items": [
+        { "label": "Reprueba", "min_pct": 0.0, "passing": false },
+        { "label": " Aprueba ", "min_pct": 60.0, "passing": true },
+    ] });
+    let outcomes = json!({ "items": [
+        { "label": "Exonera", "min_pct": 85.0 },
+        { "label": "Reprueba", "min_pct": 0.0 },
+    ] });
+    for session in [&helper, &student] {
+        let (status, _) = app.put(&scale_uri, session, scale.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = app.put(&outcomes_uri, session, outcomes.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    let (status, saved) = app.put(&scale_uri, &teacher, scale).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let expected_scale = json!([
+        { "label": "Aprueba", "min_pct": 60.0, "passing": true },
+        { "label": "Reprueba", "min_pct": 0.0, "passing": false },
+    ]);
+    assert_eq!(saved, expected_scale);
+    let (status, saved) = app.put(&outcomes_uri, &teacher, outcomes).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let expected_outcomes = json!([
+        { "label": "Exonera", "min_pct": 85.0 },
+        { "label": "Reprueba", "min_pct": 0.0 },
+    ]);
+    assert_eq!(saved, expected_outcomes);
+
+    for items in [
+        json!([]),
+        json!([{ "label": "A", "min_pct": 50.0, "passing": true }]),
+        json!([
+            { "label": "A", "min_pct": 0.0, "passing": true },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "A", "min_pct": 120.0, "passing": true },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "", "min_pct": 50.0, "passing": true },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "A", "min_pct": 50.0, "passing": true },
+            { "label": "a", "min_pct": 0.0, "passing": false },
+        ]),
+        json!([
+            { "label": "A", "min_pct": 5e-10, "passing": false },
+            { "label": "B", "min_pct": 0.0, "passing": false },
+        ]),
+    ] {
+        let (status, answer) = app
+            .put(&scale_uri, &teacher, json!({ "items": items }))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{items} {answer}");
+    }
+    for items in [
+        json!([{ "label": "A", "min_pct": 0.0 }, { "label": "B", "min_pct": 50.0 }]),
+        json!([{ "label": "A", "min_pct": 50.0 }, { "label": "B", "min_pct": 50.0 }, { "label": "C", "min_pct": 0.0 }]),
+        json!([{ "label": "A", "min_pct": 50.0 }, { "label": "B", "min_pct": 10.0 }]),
+        json!([{ "label": "A", "min_pct": 5e-10 }, { "label": "B", "min_pct": 0.0 }]),
+    ] {
+        let (status, answer) = app
+            .put(&outcomes_uri, &teacher, json!({ "items": items }))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{items} {answer}");
+    }
+    let (_, answer) = app
+        .put(
+            &outcomes_uri,
+            &teacher,
+            json!({ "items": [{ "label": "A", "min_pct": 50.0 }] }),
+        )
+        .await;
+    assert_eq!(
+        answer["error"], "El último estado tiene que empezar en 0 %.",
+        "{answer}"
+    );
+
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["scale"], expected_scale);
+    assert_eq!(book["outcomes"], expected_outcomes);
+
+    let (status, saved) = app
+        .put(&outcomes_uri, &teacher, json!({ "items": [] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        app.gradebook(&teacher, &course_id).await["outcomes"],
+        json!([])
+    );
+
+    let (status, saved) = app
+        .put(
+            &scale_uri,
+            &teacher,
+            json!({ "items": [{ "label": "Todo", "min_pct": 0.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved[0]["passing"], false, "{saved}");
+
+    let negative_zero = |value: &Value| value["min_pct"].as_f64().unwrap().is_sign_negative();
+    let (status, saved) = app
+        .put(
+            &scale_uri,
+            &teacher,
+            json!({ "items": [{ "label": "Todo", "min_pct": -0.0, "passing": true }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!negative_zero(&saved[0]), "{saved}");
+    let (status, saved) = app
+        .put(
+            &outcomes_uri,
+            &teacher,
+            json!({ "items": [{ "label": "Todo", "min_pct": -0.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!negative_zero(&saved[0]), "{saved}");
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert!(!negative_zero(&book["scale"][0]), "{book}");
+    assert!(!negative_zero(&book["outcomes"][0]), "{book}");
+}
+
+#[tokio::test]
+async fn the_student_sees_grade_and_outcome_only_once_published() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/staff"),
+            &teacher,
+            json!({ "user_id": helper_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let helper = app.login(("ayudante@quantify.local", "clave-segura")).await;
+    let student = app.login(STUDENT).await;
+    let student_id = app.user_id(&admin, STUDENT.0).await;
+
+    let category = |min_pct: Value| {
+        json!({ "course_id": course_id, "kind": "parcial", "name": "Parciales",
+                "equal_items": false, "min_pct": min_pct })
+    };
+    for min_pct in [json!(120.0), json!(-1.0)] {
+        let (status, answer) = app
+            .post("/grades/categories", &teacher, category(min_pct))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    }
+    let (status, created) = app
+        .post("/grades/categories", &teacher, category(json!(50.0)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["min_pct"], 50.0);
+    let category_id = created["id"].as_str().unwrap();
+    let (status, answer) = app
+        .put(
+            &format!("/grades/categories/{category_id}"),
+            &teacher,
+            json!({ "kind": "parcial", "name": "Parciales", "equal_items": false, "min_pct": 100.5 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let category_uri = format!("/grades/categories/{category_id}");
+    let rename = |extra: Value| {
+        let mut body = json!({ "kind": "parcial", "name": "Parciales", "equal_items": false });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    for (extra, expected) in [
+        (json!({}), json!(50.0)),
+        (json!({ "min_pct": 33.333 }), json!(33.33)),
+        (json!({ "min_pct": -0.004 }), json!(0.0)),
+        (json!({ "min_pct": null }), Value::Null),
+        (json!({}), Value::Null),
+        (json!({ "min_pct": 50.0 }), json!(50.0)),
+    ] {
+        let (status, updated) = app.put(&category_uri, &teacher, rename(extra)).await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        assert_eq!(updated["min_pct"], expected, "{updated}");
+    }
+    let (status, rounded) = app
+        .post("/grades/categories", &teacher, category(json!(12.345678)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rounded}");
+    assert_eq!(rounded["min_pct"], 12.35);
+    let (status, _) = app
+        .delete(
+            &format!("/grades/categories/{}", rounded["id"].as_str().unwrap()),
+            &teacher,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, item) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category_id, "name": "Parcial 1", "max_points": 10.0, "weight_points": 10.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": item["id"], "student_id": student_id, "raw_points": 4.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .put(
+            &format!("/grades/courses/{course_id}/outcomes"),
+            &teacher,
+            json!({ "items": [{ "label": "Exonera", "min_pct": 30.0 }, { "label": "Reprueba", "min_pct": 0.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let assert_full = |book: &Value| {
+        let summary = &book["students"][0];
+        assert_eq!(summary["total_pct"], 40.0, "{book}");
+        assert_eq!(summary["scale_label"], "Insuficiente", "{book}");
+        assert_eq!(summary["passing"], false, "{book}");
+        assert_eq!(summary["outcome"], "Reprueba", "{book}");
+        assert_eq!(
+            summary["missing_minimums"],
+            json!([{ "category_id": category_id, "name": "Parciales", "min_pct": 50.0, "pct": 40.0 }]),
+            "{book}"
+        );
+        assert_eq!(summary["totals_by_category"][0]["min_pct"], 50.0, "{book}");
+        assert_eq!(book["categories"][0]["min_pct"], 50.0, "{book}");
+        assert_eq!(book["scale"].as_array().unwrap().len(), 6, "{book}");
+        assert_eq!(book["outcomes"].as_array().unwrap().len(), 2, "{book}");
+    };
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["course"]["results_published"], false);
+    assert_full(&book);
+
+    let hidden = app.gradebook(&student, &course_id).await;
+    let summary = &hidden["students"][0];
+    assert_eq!(summary["total_pct"], 40.0, "{hidden}");
+    for field in ["scale_label", "passing", "outcome"] {
+        assert_eq!(summary[field], Value::Null, "{field} {hidden}");
+    }
+    assert_eq!(summary["missing_minimums"], json!([]), "{hidden}");
+    assert_eq!(
+        summary["totals_by_category"][0]["min_pct"],
+        Value::Null,
+        "{hidden}"
+    );
+    assert_eq!(hidden["categories"][0]["min_pct"], Value::Null, "{hidden}");
+    assert_eq!(hidden["scale"], json!([]), "{hidden}");
+    assert_eq!(hidden["outcomes"], json!([]), "{hidden}");
+
+    let course_uri = format!("/academic/courses/{course_id}");
+    let publish = json!({ "name": book["course"]["name"], "term": book["course"]["term"], "results_published": true });
+    let (status, _) = app.post(&course_uri, &helper, publish.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.gradebook(&student, &course_id).await["scale"],
+        json!([])
+    );
+    let (status, course) = app.post(&course_uri, &teacher, publish).await;
+    assert_eq!(status, StatusCode::OK, "{course}");
+    assert_eq!(course["results_published"], true);
+    let shown = app.gradebook(&student, &course_id).await;
+    assert_eq!(shown["course"]["results_published"], true);
+    assert_full(&shown);
+}
+
+#[tokio::test]
+async fn the_grade_scheme_validates_and_cascades() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "parcial", "name": "Parciales", "equal_items": false }),
+        )
+        .await;
+    let category_id = category["id"].as_str().unwrap().to_string();
+    let item = |weight: Value| json!({ "category_id": category_id, "name": "P", "max_points": 10.0, "weight_points": weight });
+    for weight in [Value::Null, json!(0.0)] {
+        let (status, answer) = app.post("/grades/components", &teacher, item(weight)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    }
+    let mut items = Vec::new();
+    for weight in [4.0, 6.0] {
+        let (status, created) = app
+            .post("/grades/components", &teacher, item(json!(weight)))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        items.push(created["id"].as_str().unwrap().to_string());
+    }
+    for (component, points) in [(&items[0], 8.0), (&items[1], 5.0)] {
+        let (status, _) = app
+            .post(
+                "/grades/scores",
+                &teacher,
+                json!({ "component_id": component, "student_id": student_id, "raw_points": points }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["categories"][0]["total_points"], 10.0, "{book}");
+    assert_eq!(
+        book["categories"][0]["total_points"],
+        book["students"][0]["total_possible"]
+    );
+
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{}", items[0]),
+            &teacher,
+            json!({ "name": "P", "max_points": 7.0, "weight_points": 4.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"], "hay notas que superan el nuevo máximo");
+    let category_uri = format!("/grades/categories/{category_id}");
+    let (status, _) = app
+        .put(
+            &category_uri,
+            &teacher,
+            json!({ "kind": "parcial", "name": "Parciales", "equal_items": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .put(
+            &category_uri,
+            &teacher,
+            json!({ "kind": "parcial", "name": "Parciales", "equal_items": true, "total_points": 30.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, updated) = app
+        .put(
+            &category_uri,
+            &teacher,
+            json!({ "kind": "examen", "name": "Exámenes", "equal_items": false, "total_points": 99.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["total_points"], 30.0);
+    let weights: Vec<f64> =
+        sqlx::query_scalar("SELECT weight_points FROM grade_components ORDER BY position")
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(weights, vec![15.0, 15.0]);
+
+    let pool = &app.pool;
+    let count = |sql: &'static str| async move {
+        sqlx::query_scalar::<_, i64>(sql)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    let (status, refused) = app
+        .delete(&format!("/grades/components/{}", items[0]), &teacher)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(refused["error"]
+        .as_str()
+        .unwrap()
+        .contains("recargá y confirmá de nuevo"));
+    assert_eq!(count("SELECT COUNT(*) FROM grade_scores").await, 2);
+    let (status, _) = app
+        .delete(
+            &format!("/grades/components/{}?expected_scores=1", items[0]),
+            &teacher,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(count("SELECT COUNT(*) FROM grade_components").await, 1);
+    assert_eq!(count("SELECT COUNT(*) FROM grade_scores").await, 1);
+    let (status, _) = app
+        .delete(&format!("{category_uri}?expected_scores=1"), &teacher)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(count("SELECT COUNT(*) FROM grade_categories").await, 0);
+    assert_eq!(count("SELECT COUNT(*) FROM grade_components").await, 0);
+    assert_eq!(count("SELECT COUNT(*) FROM grade_scores").await, 0);
+}
+
+#[tokio::test]
+async fn report_items_link_to_one_enabled_practice_of_the_course() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let other_id = app.new_course(TEACHER.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{other_id}/practices"),
+            &teacher,
+            json!({ "practice_id": "fluidos-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let mut categories = Vec::new();
+    for kind in ["informe", "parcial"] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": kind, "name": kind, "equal_items": false }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        categories.push(category);
+    }
+    let (informes, parciales) = (&categories[0], &categories[1]);
+    let item = |category: &Value, max: f64, practice: Value| {
+        json!({ "category_id": category["id"], "name": "I", "max_points": max,
+                "weight_points": 5.0, "practice_id": practice })
+    };
+    let (status, linked) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{linked}");
+    assert_eq!(linked["practice_id"], "p1-partes");
+    let linked_uri = format!("/grades/components/{}", linked["id"].as_str().unwrap());
+    for (category, practice, error) in [
+        (
+            parciales,
+            "p1-partes",
+            "solo los ítems de informe o de pregunta se vinculan a una práctica",
+        ),
+        (
+            informes,
+            "p1-partes",
+            "esa práctica ya tiene un ítem de informe",
+        ),
+        (
+            informes,
+            "fluidos-1",
+            "la práctica no está habilitada en el curso",
+        ),
+    ] {
+        let (status, answer) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                item(category, 10.0, json!(practice)),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{practice}");
+        assert_eq!(answer["error"], error);
+    }
+    let (status, free) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            item(informes, 10.0, Value::Null),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{free}");
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{}", free["id"].as_str().unwrap()),
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"], "esa práctica ya tiene un ítem de informe");
+    let (status, kept) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept["practice_id"], "p1-partes");
+    sqlx::query(
+        "INSERT INTO course_practices (course_id, practice_id, enabled, created_at) \
+         VALUES (?1, 'fluidos-1', 1, 'x')",
+    )
+    .bind(&course_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE course_practices SET enabled = 0 WHERE course_id = ?1")
+        .bind(&course_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, kept) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept["practice_id"], "p1-partes");
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{}", free["id"].as_str().unwrap()),
+            &teacher,
+            item(informes, 10.0, json!("fluidos-1")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "la práctica no está habilitada en el curso"
+    );
+    for sql in [
+        "UPDATE course_practices SET enabled = 1 WHERE practice_id = 'fluidos-1'",
+        "UPDATE practices SET status = 'archivada' WHERE id = 'fluidos-1'",
+    ] {
+        sqlx::query(sql).execute(&app.pool).await.unwrap();
+    }
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{}", free["id"].as_str().unwrap()),
+            &teacher,
+            item(informes, 10.0, json!("fluidos-1")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+
+    let score = |points: f64| json!({ "component_id": linked["id"], "student_id": student_id, "raw_points": points });
+    let (status, _) = app.post("/grades/scores", &teacher, score(8.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query("UPDATE grade_scores SET source = 'informe'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app.post("/grades/scores", &teacher, score(9.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    let book = app.gradebook(&teacher, &course_id).await;
+    let cell = book["students"][0]["scores"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|s| s["component_id"] == component_id)
-        .unwrap()["raw_points"];
-    assert_eq!(score.as_f64(), Some(7.5), "{grades}");
+        .find(|s| s["component_id"] == linked["id"])
+        .unwrap()
+        .clone();
+    assert_eq!(cell["raw_points"], 9.0, "{cell}");
+    assert_eq!(cell["source"], "manual");
+    assert_eq!(
+        book["categories"][0]["items"][0]["practice_id"],
+        "p1-partes"
+    );
+
+    let (status, answer) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            item(informes, 8.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"], "hay notas que superan el nuevo máximo");
+
+    let report_scores = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM grade_scores WHERE source = 'informe'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    };
+    sqlx::query("UPDATE grade_scores SET source = 'informe'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, kept) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            json!({ "name": "I", "max_points": 10.0, "weight_points": 5.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept["practice_id"], "p1-partes");
+    assert_eq!(report_scores().await, 1);
+    let (status, stale) = app
+        .put(&linked_uri, &teacher, item(informes, 10.0, Value::Null))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        stale["error"],
+        "Hay 1 nota cargada en el ítem; recargá y confirmá de nuevo."
+    );
+    assert_eq!(report_scores().await, 1);
+    let mut unlink = item(informes, 10.0, Value::Null);
+    unlink["expected_scores"] = json!(1);
+    let (status, cleared) = app.put(&linked_uri, &teacher, unlink).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["practice_id"], Value::Null);
+    assert_eq!(report_scores().await, 0);
+    let all_scores = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM grade_scores")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(all_scores().await, 0);
+    let (status, blank) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            item(informes, 10.0, json!(" ")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{blank}");
+    assert_eq!(blank["practice_id"], Value::Null);
+    let (status, blank) = app
+        .put(
+            &format!("/grades/components/{}", free["id"].as_str().unwrap()),
+            &teacher,
+            item(informes, 10.0, json!("")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{blank}");
+    assert_eq!(blank["practice_id"], Value::Null);
+    sqlx::query("UPDATE course_practices SET enabled = 1 WHERE practice_id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, relinked) = app
+        .put(
+            &linked_uri,
+            &teacher,
+            item(informes, 10.0, json!("p1-partes")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{relinked}");
+    assert_eq!(relinked["practice_id"], "p1-partes");
+    let (status, _) = app.post("/grades/scores", &teacher, score(8.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query("UPDATE grade_scores SET source = 'informe'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let category_uri = format!("/grades/categories/{}", informes["id"].as_str().unwrap());
+    let retype = |expected: i64| json!({ "kind": "otro", "name": "Otros", "equal_items": false, "expected_scores": expected });
+    let (status, stale) = app.put(&category_uri, &teacher, retype(0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        stale["error"],
+        "Hay 1 nota cargada en la categoría; recargá y confirmá de nuevo."
+    );
+    assert_eq!(report_scores().await, 1);
+    let (status, _) = app.put(&category_uri, &teacher, retype(1)).await;
+    assert_eq!(status, StatusCode::OK);
+    let links: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM grade_components WHERE practice_id IS NOT NULL")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(links, 0);
+    assert_eq!(report_scores().await, 0);
+    assert_eq!(all_scores().await, 0);
+}
+
+#[tokio::test]
+async fn linking_an_item_copies_reviews_already_graded() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let teacher_id = app.user_id(&app.login(ADMIN).await, TEACHER.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/practices"),
+            &teacher,
+            json!({ "practice_id": "fluidos-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
+         VALUES (?1, ?2, 'member', 'accepted', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(&id)
+    .bind(&teacher_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (status, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informes", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let item = |practice: Value| {
+        json!({ "category_id": category["id"], "name": "Informe", "max_points": 10.0,
+                "weight_points": 5.0, "practice_id": practice, "expected_scores": 1 })
+    };
+    let points = |component: &Value, user: &str| {
+        let (pool, component, user) = (&app.pool, component["id"].clone(), user.to_string());
+        async move {
+            sqlx::query_as::<_, (f64, String)>(
+                "SELECT raw_points, source FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+            )
+            .bind(component.as_str().unwrap())
+            .bind(user)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+        }
+    };
+    let report = |points: f64| Some((points, "informe".to_string()));
+    let review = |status: &str, score: f64| {
+        let uri = format!("/submissions/{id}/review");
+        let body = json!({ "status": status, "teacher_comment": "", "score": score });
+        let (app, teacher) = (&app, &teacher);
+        async move { app.post(&uri, teacher, body).await }
+    };
+
+    let (_, first) = app
+        .post("/grades/components", &teacher, item(json!("p1-partes")))
+        .await;
+    let first_uri = format!("/grades/components/{}", first["id"].as_str().unwrap());
+    let (status, _) = review("aprobada", 7.0).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&first, &student_id).await, report(7.0));
+    assert_eq!(points(&first, &teacher_id).await, None);
+    let (status, _) = app.put(&first_uri, &teacher, item(Value::Null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&first, &student_id).await, None);
+    let (status, _) = app
+        .put(&first_uri, &teacher, item(json!("p1-partes")))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&first, &student_id).await, report(7.0));
+    let (status, _) = app.put(&first_uri, &teacher, item(Value::Null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&first, &student_id).await, None);
+
+    let (status, reviewed) = review("aprobada", 7.0).await;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    assert_eq!(reviewed["status"], "aprobada");
+    assert_eq!(reviewed["report_item"], Value::Null);
+    assert_eq!(reviewed["score"], 7.0);
+    let (_, own) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(own["score"], Value::Null, "{own}");
+    assert_eq!(own["report_grade"], Value::Null);
+    let (_, list) = app.get("/submissions", Some(&student)).await;
+    let listed = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(listed["score"], Value::Null);
+    let (status, answer) = review("aprobada", 8.0).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "la práctica no tiene un ítem de informe vinculado"
+    );
+    let (status, cleared) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &teacher,
+            json!({ "status": "aprobada", "teacher_comment": "", "score": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["score"], Value::Null);
+    let (status, _) = review("aprobada", 7.0).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    sqlx::query("UPDATE submissions SET score = 7 WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let (status, second) = app
+        .post("/grades/components", &teacher, item(json!("p1-partes")))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(points(&second, &student_id).await, report(7.0));
+    assert_eq!(points(&second, &teacher_id).await, None);
+
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": second["id"], "student_id": student_id, "raw_points": 3.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        points(&second, &student_id).await,
+        Some((3.0, "manual".into()))
+    );
+    sqlx::query("UPDATE submissions SET practice_id = 'fluidos-1', score = 6 WHERE id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, moved) = app
+        .put(
+            &format!("/grades/components/{}", second["id"].as_str().unwrap()),
+            &teacher,
+            item(json!("fluidos-1")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(points(&second, &student_id).await, report(6.0));
+}
+
+#[tokio::test]
+async fn the_review_grades_the_report_of_each_accepted_member() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    let third_id = app.new_student(&teacher, "tercero@quantify.local").await;
+    for id in [&partner_id, &third_id] {
+        app.enroll(&teacher, &course_id, &group_id, id).await;
+    }
+    let student = app.login(STUDENT).await;
+    let partner = app
+        .login(("companero@quantify.local", "clave-segura"))
+        .await;
+    let third = app.login(("tercero@quantify.local", "clave-segura")).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let (_, other) = app.form_submission(&third, &course_id, &group_id, 3).await;
+    let other_id = other["id"].as_str().unwrap().to_string();
+    let members_uri = format!("/submissions/{id}/members");
+    let (status, _) = app
+        .post(&members_uri, &teacher, json!({ "user_id": partner_id }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let review = |submission: &str, score: Value| {
+        let uri = format!("/submissions/{submission}/review");
+        let body = json!({ "status": "aprobada", "teacher_comment": "", "score": score });
+        let (app, teacher) = (&app, &teacher);
+        async move { app.post(&uri, teacher, body).await }
+    };
+    let (status, answer) = review(&id, json!(7.0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "la práctica no tiene un ítem de informe vinculado"
+    );
+
+    let (status, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informes", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let item = |practice: Value| {
+        json!({ "category_id": category["id"], "name": "Informe P1", "max_points": 10.0,
+                "weight_points": 5.0, "practice_id": practice })
+    };
+    let (status, component) = app
+        .post("/grades/components", &teacher, item(json!("p1-partes")))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{component}");
+    let component_id = component["id"].as_str().unwrap().to_string();
+
+    let points = |user: &str| {
+        let (pool, component_id, user) = (&app.pool, &component_id, user.to_string());
+        async move {
+            sqlx::query_as::<_, (f64, String)>(
+                "SELECT raw_points, source FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+            )
+            .bind(component_id)
+            .bind(user)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+        }
+    };
+    let report = |points: f64| Some((points, "informe".to_string()));
+
+    for score in [11.0, -1.0] {
+        let (status, answer) = review(&id, json!(score)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(answer["error"], "los puntos tienen que estar entre 0 y 10");
+    }
+    let observed = || {
+        let uri = format!("/submissions/{id}/review");
+        let body = json!({ "status": "observada", "teacher_comment": "", "score": 4.0 });
+        let (app, teacher) = (&app, &teacher);
+        async move { app.post(&uri, teacher, body).await }
+    };
+    let (status, _) = observed().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&student_id).await, None);
+    let seen = || async {
+        let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+        let (_, list) = app.get("/submissions", Some(&student)).await;
+        let listed = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id.as_str())
+            .unwrap()["score"]
+            .clone();
+        (detail["score"].clone(), listed)
+    };
+    assert_eq!(seen().await, (Value::Null, Value::Null));
+    let (_, staff) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    assert_eq!(staff["score"], 4.0);
+    review(&id, json!(4.0)).await;
+    assert_eq!(seen().await, (Value::Null, Value::Null));
+    assert_eq!(points(&student_id).await, report(4.0));
+    let (status, reviewed) = review(&id, json!(7.0)).await;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    assert_eq!(
+        reviewed["report_item"]["component_id"],
+        component_id.as_str()
+    );
+    assert_eq!(reviewed["report_item"]["name"], "Informe P1");
+    assert_eq!(reviewed["report_item"]["max_points"], 10.0);
+    assert_eq!(points(&student_id).await, report(7.0));
+    assert_eq!(points(&partner_id).await, None);
+    sqlx::query("UPDATE submissions SET course_id = NULL")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, legacy) = review(&id, json!(8.0)).await;
+    assert_eq!(status, StatusCode::OK, "{legacy}");
+    assert_eq!(legacy["report_item"]["component_id"], component_id.as_str());
+    assert_eq!(points(&student_id).await, report(8.0));
+    sqlx::query("UPDATE grade_scores SET comment = 'bien' WHERE student_id = ?1")
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    observed().await;
+    assert_eq!(points(&student_id).await, None);
+
+    let manual = |raw: Value| json!({ "component_id": component_id, "student_id": student_id, "raw_points": raw });
+    let (status, _) = app
+        .post("/grades/scores", &teacher, manual(json!(5.0)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, blocked) = review(&id, json!(9.0)).await;
+    assert_eq!(points(&student_id).await, Some((5.0, "manual".into())));
+    assert_eq!(
+        blocked["manual_report_members"],
+        json!(["Estudiante de prueba"])
+    );
+    assert_eq!(blocked["report_grade"], Value::Null);
+    let (_, own) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(own["manual_report_members"], json!([]));
+    assert_eq!(own["score"], Value::Null);
+    assert_eq!(
+        own["report_grade"],
+        json!({ "raw_points": 5.0, "max_points": 10.0 })
+    );
+    observed().await;
+    let (_, own) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(points(&student_id).await, Some((5.0, "manual".into())));
+    assert_eq!(own["report_grade"], Value::Null, "{own}");
+    review(&id, json!(9.0)).await;
+    sqlx::query("UPDATE grade_scores SET comment = 'revisar' WHERE student_id = ?1")
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app
+        .post("/grades/scores", &teacher, manual(Value::Null))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&student_id).await, report(9.0));
+    let comment: Option<String> =
+        sqlx::query_scalar("SELECT comment FROM grade_scores WHERE student_id = ?1")
+            .bind(&student_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(comment.as_deref(), Some("revisar"));
+    review(&id, json!(9.0)).await;
+    assert_eq!(points(&student_id).await, report(9.0));
+
+    let (status, _) = app
+        .post("/grades/scores", &teacher, manual(json!(4.0)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let mut lower = item(json!("p1-partes"));
+    lower["max_points"] = json!(5.0);
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{component_id}"),
+            &teacher,
+            lower,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "hay revisiones de informe con puntos que superan el máximo del ítem: \
+         Estudiante de prueba (Grupo 1, subgrupo 2): 9 puntos"
+    );
+    let (status, _) = app
+        .post("/grades/scores", &teacher, manual(Value::Null))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    review(&id, json!(9.0)).await;
+    assert_eq!(points(&student_id).await, report(9.0));
+    let (status, _) = app
+        .post("/grades/scores", &teacher, manual(json!(9.0)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&student_id).await, report(9.0));
+    review(&id, json!(8.0)).await;
+    assert_eq!(points(&student_id).await, report(8.0));
+    review(&id, json!(9.0)).await;
+
+    let (status, _) = app
+        .post(&format!("/submissions/{id}/accept"), &partner, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&partner_id).await, report(9.0));
+    let remove = |submission: &str, user: &str| {
+        let uri = format!("/submissions/{submission}/members/remove");
+        let body = json!({ "user_id": user });
+        let (app, teacher) = (&app, &teacher);
+        async move { app.post(&uri, teacher, body).await }
+    };
+    let (status, _) = remove(&id, &partner_id).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&partner_id).await, None);
+
+    review(&other_id, json!(6.0)).await;
+    assert_eq!(points(&third_id).await, report(6.0));
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
+         VALUES (?1, ?2, 'member', 'accepted', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(&other_id)
+    .bind(&student_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    review(&other_id, json!(6.0)).await;
+    assert_eq!(points(&student_id).await, report(6.0));
+    let (status, _) = remove(&other_id, &student_id).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points(&student_id).await, report(9.0));
+
+    sqlx::query(
+        "UPDATE submissions SET status = 'pendiente', results_visible_to_student = 0 WHERE id = ?1",
+    )
+    .bind(&id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        app.delete(&format!("/submissions/{id}"), &student).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(points(&student_id).await, None);
+    assert_eq!(points(&third_id).await, report(6.0));
+
+    let seen: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM grade_scores WHERE component_id = ?1 AND source = 'informe'",
+    )
+    .bind(&component_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let mut unlink = item(Value::Null);
+    unlink["expected_scores"] = json!(seen);
+    let (status, unlinked) = app
+        .put(
+            &format!("/grades/components/{component_id}"),
+            &teacher,
+            unlink,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{unlinked}");
+    let (status, detail) = app
+        .get(&format!("/submissions/{other_id}"), Some(&teacher))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["report_item"], Value::Null);
+    let (status, _) = review(&other_id, json!(7.0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = review(&other_id, json!(6.0)).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -1202,13 +2660,7 @@ async fn a_manager_archives_a_course_and_its_structure_freezes() {
         let (status, answer) = app.post(&uri, &outsider, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
     }
-    let (status, component) = app
-        .post(
-            "/grades/components",
-            &teacher,
-            json!({ "course_id": course_id, "kind": "informe", "name": "Informe 1", "max_points": 10.0, "weight_points": 10.0 }),
-        )
-        .await;
+    let (status, component) = app.grade_item(&teacher, &course_id).await;
     assert_eq!(status, StatusCode::OK, "{component}");
 
     let (status, _) = app.post(&course_uri, &teacher, archive(true)).await;
@@ -1402,7 +2854,7 @@ async fn a_reviewed_submission_is_locked_for_the_student() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    let review = |status: &str| json!({ "status": status, "score": 9.0, "teacher_comment": "bien", "results_visible": true });
+    let review = |status: &str| json!({ "status": status, "teacher_comment": "bien", "results_visible": true });
     let (status, _) = app
         .post(
             &format!("/submissions/{id}/review"),
@@ -1993,7 +3445,8 @@ async fn report_members_are_invited_accepted_declined_and_removed() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(none.is_null());
+    assert!(none["submission_id"].is_null(), "{none}");
+    assert!(none["late"].is_null(), "{none}");
 
     let (status, _) = app
         .post(&format!("/submissions/{id}/accept"), &third, json!({}))
@@ -2355,6 +3808,183 @@ async fn moving_a_report_moves_its_members() {
         .filter(|a| a["group_id"] == json!(group_id) && a["practice_id"] == "p1-partes")
         .collect();
     assert!(left_behind.is_empty(), "{left_behind:?}");
+}
+
+#[tokio::test]
+async fn moving_a_legacy_report_to_another_course_moves_its_grade() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_a, group_a) = app.course_with_student(&teacher).await;
+    let (course_b, group_b) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let mut items = Vec::new();
+    for course in [&course_a, &course_b] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course, "kind": "informe", "name": "Informes", "equal_items": false }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        let (status, item) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category["id"], "name": "Informe P1", "max_points": 10.0,
+                        "weight_points": 5.0, "practice_id": "p1-partes" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+        items.push(item["id"].as_str().unwrap().to_string());
+    }
+    let points = |item: &str| {
+        let (pool, item, user) = (&app.pool, item.to_string(), student_id.clone());
+        async move {
+            sqlx::query_as::<_, (f64, String)>(
+                "SELECT raw_points, source FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+            )
+            .bind(item)
+            .bind(user)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    let student = app.login(STUDENT).await;
+    let (_, legacy) = app.form_submission(&student, &course_a, &group_a, 1).await;
+    let legacy = legacy["id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{legacy}/review"),
+            &teacher,
+            json!({ "status": "aprobada", "teacher_comment": "", "score": 8.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(points(&items[0]).await, Some((8.0, "informe".into())));
+    sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let partner_id = app.new_student(&teacher, "socio@quantify.local").await;
+    app.enroll(&teacher, &course_b, &group_b, &partner_id).await;
+    let partner = app.login(("socio@quantify.local", "clave-segura")).await;
+    let (_, other) = app.form_submission(&partner, &course_b, &group_b, 1).await;
+    let other = other["id"].as_str().unwrap().to_string();
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+         VALUES (?1, ?2, 'member', 'accepted', ?3)",
+    )
+    .bind(&other)
+    .bind(&student_id)
+    .bind(chrono::Utc::now())
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let report_uri = format!("/submissions/{legacy}/report");
+    let to_b = json!({ "group_id": group_b, "subgroup_number": 2 });
+    let (status, body) = app.post(&report_uri, &teacher, to_b.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "el grupo no es del curso de la entrega");
+    assert_eq!(points(&items[0]).await, Some((8.0, "informe".into())));
+
+    sqlx::query("UPDATE submissions SET group_id = NULL WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let admin = app.login(ADMIN).await;
+    let (status, body) = app.post(&report_uri, &admin, to_b.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "Ya están en otro informe de esta práctica en el curso: Estudiante de prueba."
+    );
+    assert_eq!(points(&items[1]).await, None);
+
+    sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
+        .bind(&other)
+        .bind(&student_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app.post(&report_uri, &admin, to_b).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(points(&items[1]).await, Some((8.0, "informe".into())));
+}
+
+#[tokio::test]
+async fn a_legacy_report_without_course_counts_for_its_group_course() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let partner_id = app.new_student(&teacher, "socio@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let student = app.login(STUDENT).await;
+    let (_, legacy) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let legacy = legacy["id"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+        .bind(&legacy)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+         VALUES (?1, ?2, 'member', 'accepted', ?3)",
+    )
+    .bind(&legacy)
+    .bind(&partner_id)
+    .bind(chrono::Utc::now())
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let partner = app.login(("socio@quantify.local", "clave-segura")).await;
+    let (status, body) = app.submit_form(&partner, &course_id, &group_id, 2).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    sqlx::query("DELETE FROM report_members WHERE submission_id = ?1 AND user_id = ?2")
+        .bind(&legacy)
+        .bind(&partner_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, own) = app
+        .form_submission(&partner, &course_id, &group_id, 2)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    let own = own["id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{legacy}/members"),
+            &teacher,
+            json!({ "user_id": partner_id, "force_accept": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "Ya está en otro informe de esta práctica en el curso."
+    );
+    let student_id: String = sqlx::query_scalar("SELECT id FROM users WHERE email = ?1")
+        .bind(STUDENT.0)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{own}/members"),
+            &teacher,
+            json!({ "user_id": student_id, "force_accept": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
 
 #[tokio::test]
@@ -2920,13 +4550,7 @@ async fn a_plain_teacher_works_only_inside_its_courses() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    let (_, component) = app
-        .post(
-            "/grades/components",
-            &teacher,
-            json!({ "course_id": course_id, "kind": "informe", "name": "Informe 1", "max_points": 10.0, "weight_points": 10.0 }),
-        )
-        .await;
+    let (_, component) = app.grade_item(&teacher, &course_id).await;
     let (status, _) = app
         .post(
             "/grades/scores",
@@ -2980,7 +4604,7 @@ async fn a_teacher_does_not_reach_other_courses() {
         .post(
             &format!("/submissions/{submission}/review"),
             &other,
-            json!({ "status": "aprobada", "teacher_comment": "", "score": 10 }),
+            json!({ "status": "aprobada", "teacher_comment": "" }),
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -3118,10 +4742,22 @@ async fn the_admin_reaches_a_submission_without_course() {
         .post(
             &format!("/submissions/{id}/review"),
             &admin,
-            json!({ "status": "aprobada", "teacher_comment": "", "score": 10 }),
+            json!({ "status": "aprobada", "teacher_comment": "" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    let (status, answer) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &admin,
+            json!({ "status": "aprobada", "teacher_comment": "", "score": 7.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "la entrega no pertenece a un curso: no se le pueden poner puntos"
+    );
     let (status, _) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
@@ -3353,13 +4989,7 @@ async fn staff_cannot_attach_students_of_other_courses() {
             .await
             .unwrap()
     );
-    let (_, component) = app
-        .post(
-            "/grades/components",
-            &teacher,
-            json!({ "course_id": course_id, "kind": "informe", "name": "Informe 1", "max_points": 10.0, "weight_points": 10.0 }),
-        )
-        .await;
+    let (_, component) = app.grade_item(&teacher, &course_id).await;
     let (status, _) = app
         .post(
             "/grades/scores",
@@ -4209,13 +5839,7 @@ async fn a_course_manager_unenrolls_a_student_without_work() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, component) = app
-        .post(
-            "/grades/components",
-            &teacher,
-            json!({ "course_id": course_id, "kind": "informe", "name": "Informe 1", "max_points": 10.0, "weight_points": 10.0 }),
-        )
-        .await;
+    let (_, component) = app.grade_item(&teacher, &course_id).await;
     let (status, _) = app
         .post(
             "/grades/scores",
@@ -4305,6 +5929,17 @@ async fn a_course_manager_unenrolls_a_student_without_work() {
         .post(&uri, &teacher, json!({ "user_id": leaving }))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": component["id"], "student_id": graded, "raw_points": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app.post(&uri, &teacher, json!({ "user_id": graded })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     sqlx::query("INSERT INTO course_members (course_id, user_id, created_at) VALUES (?1, ?2, ?3)")
         .bind(&course_id)
@@ -4795,7 +6430,8 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
         sqlx::query(sql).execute(pool).await.unwrap();
     };
     sqlx::query(
-        "UPDATE lab_groups SET subgroup_count = 6, group_type = 'recuperacion' WHERE id = ?1",
+        "UPDATE lab_groups SET subgroup_count = 6, group_type = 'recuperacion', \
+         weekday = 2, start_time = '08:00', end_time = '11:00' WHERE id = ?1",
     )
     .bind(&group)
     .execute(pool)
@@ -4841,38 +6477,81 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     exec("UPDATE course_practices SET enabled = 0").await;
     exec(
         "INSERT INTO practices (id, name, description, status) \
-         VALUES ('vieja', 'Vieja', '', 'archivada')",
+         VALUES ('vieja', 'Vieja', '', 'archivada'), ('nueva', 'Nueva', '', 'publicada')",
     )
     .await;
     sqlx::query(
         "INSERT INTO course_practices (course_id, practice_id, enabled, created_at) \
-         VALUES (?1, 'vieja', 1, 'x')",
+         VALUES (?1, 'vieja', 1, 'x'), (?1, 'nueva', 1, 'x')",
     )
     .bind(&source)
     .execute(pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO grade_components (id, course_id, kind, name, max_points, weight_points, created_at) \
-         VALUES ('nota', ?1, 'parcial', 'P1', 10, 10, 'x')",
+        "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, \
+         position, created_at) VALUES ('parciales', ?1, 'parcial', 'Parciales', 1, 40, 3, 'x')",
     )
     .bind(&source)
     .execute(pool)
     .await
     .unwrap();
     exec(
+        "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, \
+         position, created_at) VALUES ('nota', 'parciales', 'P1', 10, NULL, 1, 'x')",
+    )
+    .await;
+    exec(
         "INSERT INTO grade_scores (component_id, student_id, raw_points, updated_at) \
          SELECT 'nota', user_id, 8, 'x' FROM course_members",
     )
     .await;
     sqlx::query(
-        "UPDATE courses SET active = 0, submission_edit_hours = 7, \
-         acceptance_window_hours = 9, u_sig_figs = '1', notation = 'decimal' WHERE id = ?1",
+        "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, \
+         position, created_at) VALUES ('informes', ?1, 'informe', 'Informes', 1, 20, 4, 'x')",
     )
     .bind(&source)
     .execute(pool)
     .await
     .unwrap();
+    exec(
+        "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, \
+         position, created_at, practice_id) VALUES \
+         ('i1', 'informes', 'I1', 10, NULL, 1, 'x', 'p1-partes'), \
+         ('i2', 'informes', 'I2', 10, NULL, 2, 'x', 'vieja'), \
+         ('i3', 'informes', 'I3', 10, NULL, 3, 'x', 'nueva')",
+    )
+    .await;
+    sqlx::query(
+        "UPDATE courses SET active = 0, submission_edit_hours = 7, \
+         acceptance_window_hours = 9, u_sig_figs = '1', notation = 'decimal', \
+         results_published = 1 WHERE id = ?1",
+    )
+    .bind(&source)
+    .execute(pool)
+    .await
+    .unwrap();
+    exec("UPDATE grade_categories SET min_pct = 45 WHERE id = 'parciales'").await;
+    for (uri, items) in [
+        (
+            "scale",
+            json!([{ "label": "Aprueba", "min_pct": 60.0, "passing": true },
+                   { "label": "Reprueba", "min_pct": 0.0, "passing": false }]),
+        ),
+        (
+            "outcomes",
+            json!([{ "label": "Exonera", "min_pct": 85.0 }, { "label": "Reprueba", "min_pct": 0.0 }]),
+        ),
+    ] {
+        let (status, saved) = app
+            .put(
+                &format!("/grades/courses/{source}/{uri}"),
+                &teacher,
+                json!({ "items": items }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+    }
 
     let url = format!("/academic/courses/{source}/duplicate");
     let body = json!({ "name": " Física ", "term": " 2027 " });
@@ -4919,7 +6598,40 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     assert_eq!(copy["u_sig_figs"], "1");
     assert_eq!(copy["notation"], "decimal");
     assert_eq!(copy["institute_id"], "instituto");
+    assert_eq!(copy["results_published"], false);
     let copy = copy["id"].as_str().unwrap().to_string();
+    let copied_book = app.gradebook(&admin, &copy).await;
+    let source_book = app.gradebook(&admin, &source).await;
+    assert_eq!(copied_book["scale"], source_book["scale"]);
+    assert_eq!(copied_book["scale"][0]["label"], "Aprueba");
+    assert_eq!(copied_book["outcomes"], source_book["outcomes"]);
+    assert_eq!(copied_book["outcomes"][0]["label"], "Exonera");
+    let min_pcts = |book: &Value| {
+        book["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["name"].clone(), c["min_pct"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(min_pcts(&copied_book), min_pcts(&source_book));
+    assert!(min_pcts(&copied_book).contains(&(json!("Parciales"), json!(45.0))));
+    for table in ["grade_scale", "course_outcomes"] {
+        let copied_ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT id FROM {table} WHERE course_id = ?1"
+        )))
+        .bind(&copy)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(copied_ids.len(), 2, "{table}");
+        assert!(
+            copied_ids.iter().all(
+                |id| uuid::Uuid::parse_str(id).is_ok_and(|u| u.hyphenated().to_string() == *id)
+            ),
+            "{table} {copied_ids:?}"
+        );
+    }
 
     let rows = |sql: &'static str, course: String| async move {
         sqlx::query_as::<_, (String, i64, String)>(sql)
@@ -4928,16 +6640,21 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
             .await
             .unwrap()
     };
-    let groups = "SELECT name, subgroup_count, group_type FROM lab_groups \
+    let groups = "SELECT name, subgroup_count, group_type || ' ' || COALESCE(weekday, '-') \
+         || ' ' || COALESCE(start_time, '-') || ' ' || COALESCE(end_time, '-') FROM lab_groups \
          WHERE course_id = ?1 ORDER BY name";
     let copied = rows(groups, copy.clone()).await;
     assert_eq!(copied, rows(groups, source.clone()).await);
     assert_eq!(copied.iter().filter(|g| g.0 == "General").count(), 1);
-    assert!(copied.contains(&("Grupo 1".into(), 6, "recuperacion".into())));
-    let practices = "SELECT practice_id, enabled, '' FROM course_practices WHERE course_id = ?1";
+    assert!(copied.contains(&("Grupo 1".into(), 6, "recuperacion 2 08:00 11:00".into())));
+    let practices = "SELECT practice_id, enabled, '' FROM course_practices WHERE course_id = ?1 \
+         ORDER BY practice_id";
     assert_eq!(
         rows(practices, copy.clone()).await,
-        vec![("p1-partes".into(), 0, "".into())]
+        vec![
+            ("nueva".into(), 1, "".into()),
+            ("p1-partes".into(), 0, "".into())
+        ]
     );
     let staff =
         "SELECT user_id, manager, '' FROM course_staff WHERE course_id = ?1 ORDER BY user_id";
@@ -5005,8 +6722,23 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
         0
     );
     assert_eq!(
-        count("SELECT COUNT(*) FROM grade_components WHERE course_id = ?1").await,
-        0
+        count(
+            "SELECT COUNT(*) FROM grade_components c JOIN grade_categories k ON k.id = c.category_id \
+         WHERE k.course_id = ?1 AND k.kind = 'parcial' AND k.name = 'Parciales' AND k.equal_items = 1 \
+         AND k.total_points = 40 AND k.position = 3 AND c.name = 'P1' AND c.max_points = 10 \
+         AND c.id <> 'nota' AND k.id <> 'parciales'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM grade_components c JOIN grade_categories k ON k.id = c.category_id \
+         WHERE k.course_id = ?1 AND k.kind = 'informe' AND ((c.name = 'I3' AND \
+         c.practice_id = 'nueva') OR (c.name IN ('I1', 'I2') AND c.practice_id IS NULL))"
+        )
+        .await,
+        3
     );
     assert_eq!(
         count("SELECT COUNT(*) FROM practice_subgroup_assignments WHERE course_id = ?1").await,
@@ -5019,7 +6751,7 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
     assert_eq!(
         count(
             "SELECT COUNT(*) FROM grade_scores s JOIN grade_components c ON c.id = s.component_id \
-         WHERE c.course_id = ?1"
+         JOIN grade_categories k ON k.id = c.category_id WHERE k.course_id = ?1"
         )
         .await,
         0
@@ -5038,7 +6770,7 @@ async fn an_institute_manager_duplicates_a_course_without_its_students() {
         "SELECT COUNT(*) FROM practice_subgroup_assignments WHERE course_id = ?1",
         "SELECT COUNT(*) FROM submissions WHERE course_id = ?1",
         "SELECT COUNT(*) FROM grade_scores s JOIN grade_components c ON c.id = s.component_id \
-         WHERE c.course_id = ?1",
+         JOIN grade_categories k ON k.id = c.category_id WHERE k.course_id = ?1",
         "SELECT COUNT(*) FROM course_members WHERE course_id = ?1",
     ] {
         assert!(source_count(sql).await > 0, "{sql}");
@@ -5753,7 +7485,7 @@ async fn only_staff_see_the_compatibility_verdict() {
         .post(
             &format!("/submissions/{id}/review"),
             &teacher,
-            json!({ "status": "aprobada", "score": 9.0, "teacher_comment": "", "results_visible": true }),
+            json!({ "status": "aprobada", "teacher_comment": "", "results_visible": true }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -6383,7 +8115,7 @@ async fn the_submission_compares_with_its_most_specific_reference() {
             .is_some_and(|r| r.contains_key("g1"))
     };
     let show_url = format!("/academic/courses/{course}/practices/p1-partes/show-reference");
-    let review = |visible: bool| json!({ "status": "aprobada", "score": 9.0, "teacher_comment": "", "results_visible": visible });
+    let review = |visible: bool| json!({ "status": "aprobada", "teacher_comment": "", "results_visible": visible });
     for (show, visible, seen) in [
         (false, false, false),
         (true, false, false),
@@ -7573,7 +9305,7 @@ async fn a_submission_reviewed_before_the_delete_keeps_its_row_and_files() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let err = db::delete_submission(&app.pool, app._dir.path(), &id, None)
+    let err = db::delete_submission(&app.pool, app._dir.path(), &id, None, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -7606,9 +9338,10 @@ async fn a_submission_reviewed_before_the_edit_keeps_its_measurements() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
-        .await
-        .unwrap_err();
+    let err =
+        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
+            .await
+            .unwrap_err();
     assert_eq!(
         err.to_string(),
         "No podés modificar una entrega que ya fue corregida."
@@ -7682,12 +9415,13 @@ async fn editing_a_submission_that_vanished_is_not_found() {
     let (_, before) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
     let input: Vec<crate::computation::MeasurementInput> =
         serde_json::from_value(measurements_input(&before["measurements"])).unwrap();
-    db::delete_submission(&app.pool, app._dir.path(), &id, None)
+    db::delete_submission(&app.pool, app._dir.path(), &id, None, None)
         .await
         .unwrap();
-    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None)
-        .await
-        .unwrap_err();
+    let err =
+        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
+            .await
+            .unwrap_err();
     assert_eq!(
         submissions::submission_write_error(err).status(),
         StatusCode::NOT_FOUND
@@ -7841,4 +9575,1880 @@ async fn practice_files_need_a_file_name_and_an_existing_practice() {
     }
     let (status, _) = app.get("/practices/no-existe/files", Some(&admin)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn grade_points_below_a_hundredth_are_rejected() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (status, answer) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "otro", "name": "Mínima", "equal_items": true, "total_points": 0.009 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "con items iguales el total tiene que ser al menos 0,01"
+    );
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "otro", "name": "Mínima", "equal_items": false }),
+        )
+        .await;
+    let item = |max: f64, weight: f64| json!({ "category_id": category["id"], "name": "Única", "max_points": max, "weight_points": weight });
+    for (body, message) in [
+        (
+            item(0.009, 1.0),
+            "el item necesita nombre y una escala de al menos 0,01",
+        ),
+        (
+            item(10.0, 0.009),
+            "el aporte del item tiene que ser al menos 0,01",
+        ),
+    ] {
+        let (status, answer) = app.post("/grades/components", &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(answer["error"], message);
+    }
+    let (status, created) = app
+        .post("/grades/components", &teacher, item(0.01, 0.01))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, _) = app
+        .put(
+            &format!("/grades/components/{}", created["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "name": "Única", "max_points": 10.0, "weight_points": 0.001 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_tiny_score_keeps_a_positive_percentage() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "otro", "name": "Mínima", "equal_items": false }),
+        )
+        .await;
+    let (_, item) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "Única", "max_points": 10.0, "weight_points": 0.01 }),
+        )
+        .await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": item["id"], "student_id": student_id, "raw_points": 0.0000001 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let book = app.gradebook(&teacher, &course_id).await;
+    let summary = &book["students"][0];
+    let category_pct = summary["totals_by_category"][0]["pct"].as_f64().unwrap();
+    let total_pct = summary["total_pct"].as_f64().unwrap();
+    assert!(category_pct > 0.0, "{summary}");
+    assert_eq!(total_pct, category_pct, "{summary}");
+}
+
+#[tokio::test]
+async fn grade_writes_return_effective_values_and_keep_comments() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (status, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "pregunta", "name": "Preguntas", "equal_items": true, "total_points": 30.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(category["total_points"], 30.0, "{category}");
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["categories"][0]["total_points"], 30.0, "{book}");
+    assert_eq!(
+        book["students"][0]["totals_by_category"][0]["possible"],
+        0.0
+    );
+    assert_eq!(
+        book["students"][0]["totals_by_category"][0]["pct"],
+        Value::Null
+    );
+    assert_eq!(category["items"], json!([]));
+    let category_id = category["id"].as_str().unwrap().to_string();
+    let item = json!({ "category_id": category_id, "name": "P", "max_points": 10.0 });
+    let (_, first) = app.post("/grades/components", &teacher, item.clone()).await;
+    assert_eq!(first["weight_points"], 30.0, "{first}");
+    let (_, second) = app.post("/grades/components", &teacher, item).await;
+    assert_eq!(second["weight_points"], 15.0, "{second}");
+    let (status, updated) = app
+        .put(
+            &format!("/grades/components/{}", second["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "name": "P2", "max_points": 5.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["weight_points"], 15.0, "{updated}");
+    let (_, updated) = app
+        .put(
+            &format!("/grades/categories/{category_id}"),
+            &teacher,
+            json!({ "kind": "pregunta", "name": "Preguntas", "equal_items": true, "total_points": 20.0 }),
+        )
+        .await;
+    assert_eq!(updated["total_points"], 20.0, "{updated}");
+    assert_eq!(updated["items"][0]["weight_points"], 10.0);
+    assert_eq!(updated["items"][1]["weight_points"], 10.0);
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(
+        book["categories"][0]["total_points"],
+        updated["total_points"]
+    );
+    assert_eq!(book["categories"][0]["items"], updated["items"]);
+
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let score = json!({ "component_id": first["id"], "student_id": student_id, "raw_points": 7.0 });
+    let with_comment = |comment: Value| {
+        let mut body = score.clone();
+        body["comment"] = comment;
+        body
+    };
+    for (body, expected) in [
+        (with_comment(json!("muy bien")), json!("muy bien")),
+        (score.clone(), json!("muy bien")),
+        (with_comment(Value::Null), Value::Null),
+    ] {
+        let (status, _) = app.post("/grades/scores", &teacher, body).await;
+        assert_eq!(status, StatusCode::OK);
+        let book = app.gradebook(&teacher, &course_id).await;
+        assert_eq!(
+            book["students"][0]["scores"][0]["comment"], expected,
+            "{book}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn equal_item_shares_below_a_hundredth_are_rejected() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let category = |equal: bool, total: f64| json!({ "course_id": course_id, "kind": "pregunta", "name": "Preguntas", "equal_items": equal, "total_points": total });
+    let (_, equal) = app
+        .post("/grades/categories", &teacher, category(true, 0.02))
+        .await;
+    let equal_id = equal["id"].as_str().unwrap().to_string();
+    let item = |category_id: &str| json!({ "category_id": category_id, "name": "P", "max_points": 10.0, "weight_points": 1.0 });
+    for _ in 0..2 {
+        let (status, _) = app
+            .post("/grades/components", &teacher, item(&equal_id))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let message = "con items iguales cada item aportaria menos de 0,01";
+    let (status, answer) = app
+        .post("/grades/components", &teacher, item(&equal_id))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"], message);
+    let mut fields = category(true, 0.01);
+    fields.as_object_mut().unwrap().remove("course_id");
+    let (status, answer) = app
+        .put(
+            &format!("/grades/categories/{equal_id}"),
+            &teacher,
+            fields.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"], message);
+
+    let (_, unequal) = app
+        .post("/grades/categories", &teacher, category(false, 0.0))
+        .await;
+    let unequal_id = unequal["id"].as_str().unwrap().to_string();
+    for _ in 0..2 {
+        let (status, _) = app
+            .post("/grades/components", &teacher, item(&unequal_id))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, answer) = app
+        .put(
+            &format!("/grades/categories/{unequal_id}"),
+            &teacher,
+            fields,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"], message);
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["categories"][1]["equal_items"], false, "{book}");
+}
+
+#[tokio::test]
+async fn a_share_of_exactly_a_hundredth_survives_rounding() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "pregunta", "name": "Preguntas", "equal_items": true, "total_points": 0.29 }),
+        )
+        .await;
+    let category_id = category["id"].as_str().unwrap().to_string();
+    for _ in 0..29 {
+        let (status, answer) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category_id, "name": "P", "max_points": 10.0 }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let (status, updated) = app
+        .put(
+            &format!("/grades/categories/{category_id}"),
+            &teacher,
+            json!({ "kind": "pregunta", "name": "Preguntas", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let item = &updated["items"][0];
+    let (status, answer) = app
+        .put(
+            &format!("/grades/components/{}", item["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "name": "P", "max_points": 10.0, "weight_points": item["weight_points"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn staff_set_due_dates_and_late_students_cannot_submit() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let dates_uri = format!("/academic/groups/{group_id}/practice-dates");
+    let set_uri = format!("/academic/groups/{group_id}/practices/p1-partes/dates");
+    let week_uri = format!("/academic/courses/{course_id}/practices/p1-partes/week");
+    let dates = |uri: String| {
+        let app = &app;
+        let teacher = &teacher;
+        async move {
+            let (status, list) = app.get(&uri, Some(teacher)).await;
+            assert_eq!(status, StatusCode::OK, "{list}");
+            list.as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["practice_id"] == "p1-partes")
+                .unwrap()
+                .clone()
+        }
+    };
+
+    let none = dates(dates_uri.clone()).await;
+    assert!(none["session_date"].is_null() && none["due_date"].is_null());
+    let (status, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    let edit = json!({ "measurements": measurements_input(&created["measurements"]) });
+
+    sqlx::query("UPDATE lab_groups SET weekday = 3 WHERE id = ?1")
+        .bind(&group_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, other) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo Lunes", "weekday": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    let other_uri = format!(
+        "/academic/groups/{}/practice-dates",
+        other["id"].as_str().unwrap()
+    );
+    let (status, _) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-04" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let computed = dates(dates_uri.clone()).await;
+    assert_eq!(computed["session_date"], "2026-03-04");
+    assert_eq!(computed["due_date"], "2026-03-11");
+    assert_eq!(computed["session_overridden"], false);
+    let (_, context) = app.get("/academic/context", Some(&student)).await;
+    let group = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["groups"].as_array().unwrap())
+        .find(|g| g["id"] == group_id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(group["due_dates"]["p1-partes"], "2026-03-11");
+    let course = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == course_id.as_str())
+        .unwrap();
+    assert_eq!(course["practice_weeks"]["p1-partes"], "2026-03-02");
+    let set_status = |status: &'static str| {
+        let pool = app.pool.clone();
+        async move {
+            sqlx::query("UPDATE practices SET status = ?1 WHERE id = 'p1-partes'")
+                .bind(status)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    set_status("archivada").await;
+    let due_dates_seen = |session| {
+        let app = &app;
+        let group_id = group_id.clone();
+        async move {
+            let (_, context) = app.get("/academic/context", Some(session)).await;
+            context["courses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|c| c["groups"].as_array().unwrap())
+                .find(|g| g["id"] == group_id.as_str())
+                .unwrap()["due_dates"]
+                .clone()
+        }
+    };
+    assert!(due_dates_seen(&student).await.get("p1-partes").is_none());
+    assert_eq!(due_dates_seen(&teacher).await["p1-partes"], "2026-03-11");
+    set_status("publicada").await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let partner = app
+        .login(("companero@quantify.local", "clave-segura"))
+        .await;
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{id}/members"),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let late = "El plazo de entrega de esta práctica venció el 11/03/2026.";
+    let (status, error) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late);
+    let (status, error) = app.submit_form(&student, &course_id, &group_id, 1).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late);
+    let (status, edited) = app
+        .post(&format!("/submissions/{id}/edit"), &teacher, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "session_date": "2026-03-06" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let moved = dates(dates_uri.clone()).await;
+    assert_eq!(moved["session_date"], "2026-03-06");
+    assert_eq!(moved["due_date"], "2026-03-13");
+    assert_eq!(moved["session_overridden"], true);
+    assert_eq!(moved["due_overridden"], false);
+
+    let (status, _) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-20" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let kept = dates(dates_uri.clone()).await;
+    assert_eq!(kept["session_date"], "2026-03-06");
+    assert_eq!(kept["due_date"], "2026-03-13");
+    let recomputed = dates(other_uri.clone()).await;
+    assert_eq!(recomputed["session_date"], "2026-03-16");
+    assert_eq!(recomputed["due_date"], "2026-03-23");
+
+    let today = db::today_uy(chrono::Utc::now());
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": today.to_string() }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let wins = dates(dates_uri.clone()).await;
+    assert_eq!(wins["session_date"], "2026-03-06");
+    assert_eq!(wins["due_date"], today.to_string());
+    let (status, edited) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let files_uri = format!("/submissions/{id}/files");
+    let (status, file) = app
+        .upload_to(&student, &files_uri, "informe.pdf", b"%PDF a tiempo")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let file_id = file["id"].as_str().unwrap().to_string();
+    let (_, on_time) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(on_time["can_edit"], true, "{on_time}");
+    assert!(on_time["late"].is_null(), "{on_time}");
+    let until: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(on_time["editable_until"].clone()).unwrap();
+    assert!(until <= db::due_deadline(today), "{on_time}");
+    let yesterday = today.pred_opt().unwrap();
+    let (status, _) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "due_date": yesterday.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, error) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(
+        error["error"],
+        format!(
+            "El plazo de entrega de esta práctica venció el {}.",
+            yesterday.format("%d/%m/%Y")
+        )
+    );
+    let late_message = error["error"].clone();
+    let toggle_practice = |enabled: bool| {
+        let pool = app.pool.clone();
+        let course_id = course_id.clone();
+        async move {
+            sqlx::query(
+                "UPDATE course_practices SET enabled = ?2 \
+                 WHERE course_id = ?1 AND practice_id = 'p1-partes'",
+            )
+            .bind(course_id)
+            .bind(enabled)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    toggle_practice(false).await;
+    let (status, error) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let disabled_row = dates(dates_uri.clone()).await;
+    assert_eq!(disabled_row["enabled"], false, "{disabled_row}");
+    let (status, body) = app
+        .post(&set_uri, &teacher, json!({ "due_date": today.to_string() }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, edited) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (status, body) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "due_date": yesterday.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-16" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    toggle_practice(true).await;
+    let (_, late_detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+    assert_eq!(late_detail["can_edit"], false, "{late_detail}");
+    assert_eq!(late_detail["can_attach"], false, "{late_detail}");
+    assert_eq!(late_detail["late"], late_message, "{late_detail}");
+    let (status, invited) = app
+        .get(
+            &format!(
+                "/submissions/existing?practice_id=p1-partes&group_id={group_id}&subgroup_number=1"
+            ),
+            Some(&partner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{invited}");
+    assert_eq!(invited["can_accept"], false, "{invited}");
+    assert_eq!(invited["late"], late_message, "{invited}");
+    let (status, fresh) = app
+        .get(
+            &format!("/submissions/existing?practice_id=p1-partes&group_id={group_id}"),
+            Some(&student),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    assert!(fresh["submission_id"].is_null(), "{fresh}");
+    assert_eq!(fresh["late"], late_message, "{fresh}");
+    assert_eq!(fresh["due_date"], yesterday.to_string(), "{fresh}");
+    let (status, pending) = app.get("/submissions/invitations", Some(&partner)).await;
+    assert_eq!(status, StatusCode::OK, "{pending}");
+    let pending = pending
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|inv| inv["submission_id"] == id.as_str())
+        .unwrap_or_else(|| panic!("{pending}"))
+        .clone();
+    assert_eq!(pending["late"], late_message, "{pending}");
+    let (status, error) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, existing) = app
+        .get(
+            &format!(
+                "/submissions/existing?practice_id=p1-partes&group_id={group_id}&subgroup_number=1"
+            ),
+            Some(&student),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{existing}");
+    assert!(existing.to_string().contains(&id), "{existing}");
+    let (status, error) = app
+        .post(&format!("/submissions/{id}/accept"), &partner, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, error) = app.delete(&format!("/submissions/{id}"), &student).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let measurements: Vec<crate::computation::MeasurementInput> =
+        serde_json::from_value(edit["measurements"].clone()).unwrap();
+    let late = crate::computation::update_form_submission(
+        &app.pool,
+        &id,
+        &measurements,
+        None,
+        None,
+        None,
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(late.to_string(), late_message.as_str().unwrap());
+    let results_uri = format!("/submissions/{id}/student-results");
+    let (status, error) = app
+        .post(&results_uri, &student, json!({ "results": [] }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, body) = app
+        .post(&results_uri, &teacher, json!({ "results": [] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, error) = app
+        .upload_to(&student, &files_uri, "tarde.pdf", b"%PDF tarde")
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+    let (status, error) = app
+        .delete(&format!("{files_uri}/{file_id}"), &student)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], late_message);
+
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "session_date": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let only_due = dates(dates_uri.clone()).await;
+    assert_eq!(only_due["session_date"], "2026-03-18");
+    assert_eq!(only_due["due_date"], yesterday.to_string());
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_practice_dates")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    let (status, _) = app.post(&week_uri, &teacher, json!({ "week": null })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, edited) = app
+        .post(&format!("/submissions/{id}/edit"), &student, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+
+    let (status, _) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-02" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": "2026-03-05" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, context) = app.get("/academic/context", Some(&teacher)).await;
+    let group_name = context["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["groups"].as_array().unwrap())
+        .find(|g| g["id"] == group_id.as_str())
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pushed = format!(
+        "Con este cambio, la fecha de entrega del grupo {group_name} quedaría antes de su clase. \
+         Ajustá primero las fechas de ese grupo."
+    );
+    let (status, error) = app
+        .post(&week_uri, &teacher, json!({ "week": "2026-03-09" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], pushed);
+    let (status, error) = app
+        .post(
+            &format!("/academic/groups/{group_id}"),
+            &teacher,
+            json!({ "name": group_name, "subgroup_count": 4, "group_type": "regular", "weekday": 7 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], pushed);
+    let kept = dates(dates_uri.clone()).await;
+    assert_eq!(kept["session_date"], "2026-03-04");
+    assert_eq!(kept["due_date"], "2026-03-05");
+    let practices_uri = format!("/academic/courses/{course_id}/practices");
+    let (status, _) = app
+        .post(
+            &format!("{practices_uri}/remove"),
+            &teacher,
+            json!({ "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, error) = app
+        .post(
+            &format!("/academic/groups/{group_id}"),
+            &teacher,
+            json!({ "name": group_name, "subgroup_count": 4, "group_type": "regular", "weekday": 7 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["error"], pushed);
+    let (status, _) = app
+        .post(
+            &practices_uri,
+            &teacher,
+            json!({ "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query("UPDATE group_practice_dates SET due_date = '2026-03-01' WHERE group_id = ?1")
+        .bind(&group_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, edited) = app
+        .post(
+            &format!("/academic/groups/{}", other["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "name": "Grupo Lunes", "subgroup_count": 4, "group_type": "regular", "weekday": 2 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": "2026-03-05" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(&set_uri, &teacher, json!({ "due_date": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.post(&week_uri, &teacher, json!({ "week": null })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, error) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "session_date": "2026-03-10", "due_date": "2026-03-09" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(
+        error["error"],
+        "La fecha de entrega no puede ser anterior a la fecha de clase."
+    );
+    for (uri, body) in [
+        (&set_uri, json!({ "due_date": "2026-02-30" })),
+        (&set_uri, json!({ "session_date": "06/03/2026" })),
+        (&week_uri, json!({ "week": "2026-3-4" })),
+    ] {
+        let (status, error) = app.post(uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains("AAAA-MM-DD"),
+            "{error}"
+        );
+    }
+    for (uri, body) in [
+        (&set_uri, json!({ "due_date": "0002-03-10" })),
+        (&set_uri, json!({ "session_date": "2101-03-10" })),
+        (&week_uri, json!({ "week": "0202-03-02" })),
+    ] {
+        let (status, error) = app.post(uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains("entre 2000 y 2100"),
+            "{error}"
+        );
+    }
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practices/p9-inexistente/dates"),
+            &teacher,
+            json!({ "due_date": "2026-03-01" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.get(&dates_uri, Some(&student)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for (uri, body) in [
+        (&set_uri, json!({ "due_date": "2026-03-01" })),
+        (&week_uri, json!({ "week": "2026-03-01" })),
+    ] {
+        assert_eq!(app.post(uri, &student, body).await.0, StatusCode::FORBIDDEN);
+    }
+
+    let (status, _) = app
+        .post(
+            &set_uri,
+            &teacher,
+            json!({ "due_date": yesterday.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app.delete(&format!("/submissions/{id}"), &teacher).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+        .bind(&course_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for (uri, body) in [
+        (&set_uri, json!({ "due_date": "2026-03-01" })),
+        (&week_uri, json!({ "week": "2026-03-01" })),
+    ] {
+        let (status, error) = app.post(uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains("archivado"),
+            "{error}"
+        );
+    }
+}
+
+async fn attendance_cell(
+    app: &TestApp,
+    session: &Session,
+    course_id: &str,
+    user_id: &str,
+) -> Value {
+    let book = app.gradebook(session, course_id).await;
+    let student = book["students"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["student"]["id"] == user_id)
+        .unwrap()
+        .clone();
+    student["attendance"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["practice_id"] == "p1-partes")
+        .unwrap()
+        .clone()
+}
+
+async fn set_due(app: &TestApp, group_id: &str, days_from_today: i64) {
+    let due =
+        crate::courses::today_uy(chrono::Utc::now()) + chrono::Duration::days(days_from_today);
+    sqlx::query(
+        "INSERT INTO group_practice_dates (group_id, practice_id, due_date, updated_at) \
+         VALUES (?1, 'p1-partes', ?2, 'x') \
+         ON CONFLICT(group_id, practice_id) DO UPDATE SET due_date = excluded.due_date",
+    )
+    .bind(group_id)
+    .bind(due)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn attendance_present_from_accepted_member_any_status() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    let declined_id = app.new_student(&teacher, "rechazo@quantify.local").await;
+    for id in [&partner_id, &declined_id] {
+        app.enroll(&teacher, &course_id, &group_id, id).await;
+    }
+    let student = app.login(STUDENT).await;
+    let (status, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    sqlx::query("UPDATE submissions SET status = 'borrador' WHERE id = ?1")
+        .bind(id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for (user, status) in [(&partner_id, "pending"), (&declined_id, "expired")] {
+        sqlx::query(
+            "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) \
+             VALUES (?1, ?2, 'member', ?3, 'x')",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(status)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+    let cell = attendance_cell(&app, &teacher, &course_id, &student_id).await;
+    assert_eq!(cell["computed"], true);
+    assert_eq!(cell["present"], true);
+    for user in [&partner_id, &declined_id] {
+        let cell = attendance_cell(&app, &teacher, &course_id, user).await;
+        assert_eq!(cell["computed"], false);
+        assert_eq!(cell["present"], Value::Null);
+        assert_eq!(cell["closed"], false);
+    }
+}
+
+#[tokio::test]
+async fn attendance_present_from_linked_question_score() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    set_due(&app, &group_id, -1).await;
+    let (status, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "pregunta", "name": "Preguntas", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let (status, item) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "Q1", "max_points": 1.0,
+                    "weight_points": 1.0, "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["practice_id"], "p1-partes");
+    let cell = attendance_cell(&app, &teacher, &course_id, &student_id).await;
+    assert_eq!(
+        (cell["computed"].clone(), cell["present"].clone()),
+        (json!(false), json!(false))
+    );
+    let score = |points: Value| json!({ "component_id": item["id"], "student_id": student_id, "raw_points": points });
+    let (status, body) = app
+        .post("/grades/scores", &teacher, score(json!(1.0)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cell = attendance_cell(&app, &teacher, &course_id, &student_id).await;
+    assert_eq!(
+        (cell["computed"].clone(), cell["present"].clone()),
+        (json!(true), json!(true))
+    );
+    let (status, body) = app
+        .post("/grades/scores", &teacher, score(Value::Null))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cell = attendance_cell(&app, &teacher, &course_id, &student_id).await;
+    assert_eq!(
+        (cell["computed"].clone(), cell["present"].clone()),
+        (json!(false), json!(false))
+    );
+}
+
+#[tokio::test]
+async fn attendance_closed_uses_latest_dated_group() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_a) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let closed = || async {
+        let cell = attendance_cell(&app, &teacher, &course_id, &student_id).await;
+        (cell["closed"].clone(), cell["present"].clone())
+    };
+    assert_eq!(closed().await, (json!(false), Value::Null));
+    let (status, group_b) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Martes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{group_b}");
+    let group_b = group_b["id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .post(
+            &format!("/academic/groups/{group_b}/members"),
+            &teacher,
+            json!({ "user_id": student_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    set_due(&app, &group_a, -2).await;
+    set_due(&app, &group_b, 3).await;
+    assert_eq!(closed().await, (json!(false), Value::Null));
+    set_due(&app, &group_b, 1).await;
+    assert_eq!(closed().await, (json!(false), Value::Null));
+    set_due(&app, &group_b, -1).await;
+    assert_eq!(closed().await, (json!(true), json!(false)));
+}
+
+#[tokio::test]
+async fn attendance_override_wins_and_null_clears() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let student = app.login(STUDENT).await;
+    let (status, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let uri = format!("/academic/courses/{course_id}/attendance");
+    let correct = |present: Value| json!({ "practice_id": "p1-partes", "user_id": student_id, "present": present });
+
+    let (status, cell) = app.post(&uri, &teacher, correct(json!(false))).await;
+    assert_eq!(status, StatusCode::OK, "{cell}");
+    assert_eq!(cell["present"], false);
+    assert_eq!(cell["corrected"], true);
+    assert_eq!(cell["computed"], true);
+    let seen = attendance_cell(&app, &teacher, &course_id, &student_id).await;
+    assert_eq!(seen, cell);
+
+    let (status, body) = app.post(&uri, &student, correct(json!(true))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = app
+        .post(
+            &uri,
+            &teacher,
+            json!({ "practice_id": "p1-partes", "user_id": student_id }),
+        )
+        .await;
+    assert!(status.is_client_error(), "{body}");
+
+    sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+        .bind(&course_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, cell) = app.post(&uri, &teacher, correct(Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{cell}");
+    assert_eq!(cell["present"], true);
+    assert_eq!(cell["corrected"], false);
+    let overrides: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attendance_overrides")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(overrides, 0);
+
+    let outsider = app.new_student(&teacher, "afuera@quantify.local").await;
+    for (body, error) in [
+        (
+            json!({ "practice_id": "fluidos-1", "user_id": student_id, "present": true }),
+            "La práctica no está habilitada en el curso.",
+        ),
+        (
+            json!({ "practice_id": "p1-partes", "user_id": outsider, "present": true }),
+            "Ese alumno no está inscripto en el curso.",
+        ),
+    ] {
+        let (status, answer) = app.post(&uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(answer["error"], error);
+    }
+}
+
+#[tokio::test]
+async fn the_student_sees_only_its_attendance_before_results_are_published() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    set_due(&app, &group_id, -1).await;
+    let (status, body) = app
+        .post(
+            &format!("/academic/courses/{course_id}/attendance"),
+            &teacher,
+            json!({ "practice_id": "p1-partes", "user_id": partner_id, "present": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let student = app.login(STUDENT).await;
+    let book = app.gradebook(&student, &course_id).await;
+    assert_eq!(book["course"]["results_published"], false);
+    assert_eq!(book["attendance_practices"][0]["practice_id"], "p1-partes");
+    let students = book["students"].as_array().unwrap();
+    assert_eq!(students.len(), 1);
+    assert_eq!(students[0]["student"]["id"], student_id.as_str());
+    assert_eq!(
+        students[0]["attendance"],
+        json!([{ "practice_id": "p1-partes", "present": false, "computed": false,
+                 "corrected": false, "closed": true }])
+    );
+}
+
+#[tokio::test]
+async fn question_link_allows_many_and_report_stays_unique() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let mut categories = Vec::new();
+    for kind in ["pregunta", "informe"] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": kind, "name": kind, "equal_items": false }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        categories.push(category);
+    }
+    let item = |category: &Value| {
+        json!({ "category_id": category["id"], "name": "I", "max_points": 10.0,
+                "weight_points": 5.0, "practice_id": "p1-partes" })
+    };
+    for category in [&categories[0], &categories[0], &categories[1]] {
+        let (status, body) = app
+            .post("/grades/components", &teacher, item(category))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, answer) = app
+        .post("/grades/components", &teacher, item(&categories[1]))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"], "esa práctica ya tiene un ítem de informe");
+
+    let (status, updated) = app
+        .put(
+            &format!(
+                "/grades/categories/{}",
+                categories[0]["id"].as_str().unwrap()
+            ),
+            &teacher,
+            json!({ "kind": "parcial", "name": "Parciales", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert!(updated["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["practice_id"].is_null()));
+}
+
+#[tokio::test]
+async fn question_link_does_not_receive_report_grade() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let id = created["id"].as_str().unwrap();
+    let mut items = Vec::new();
+    for kind in ["pregunta", "informe"] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": kind, "name": kind, "equal_items": false }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        let (status, item) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category["id"], "name": kind, "max_points": 10.0,
+                        "weight_points": 5.0, "practice_id": "p1-partes" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+        items.push(item["id"].as_str().unwrap().to_string());
+    }
+    let (status, reviewed) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &teacher,
+            json!({ "status": "aprobada", "teacher_comment": "", "score": 7.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    assert_eq!(reviewed["report_item"]["component_id"], items[1].as_str());
+    let points = |component: String| {
+        let (pool, student_id) = (&app.pool, student_id.clone());
+        async move {
+            sqlx::query_scalar::<_, f64>(
+                "SELECT raw_points FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+            )
+            .bind(component)
+            .bind(student_id)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(points(items[0].clone()).await, None);
+    assert_eq!(points(items[1].clone()).await, Some(7.0));
+}
+
+#[tokio::test]
+async fn unenroll_removes_attendance_overrides_and_disabled_practices_leave_the_columns() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    let uri = format!("/academic/courses/{course_id}/attendance");
+    for user in [&partner_id, &student_id] {
+        let (status, body) = app
+            .post(
+                &uri,
+                &teacher,
+                json!({ "practice_id": "p1-partes", "user_id": user, "present": true }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, body) = app
+        .post(
+            &format!("/academic/courses/{course_id}/members/remove"),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let left: Vec<String> = sqlx::query_scalar("SELECT user_id FROM attendance_overrides")
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, vec![student_id.clone()]);
+
+    let toggle = |path: &str| {
+        let uri = format!("/academic/courses/{course_id}/{path}");
+        let (app, teacher) = (&app, &teacher);
+        async move {
+            let (status, body) = app
+                .post(&uri, teacher, json!({ "practice_id": "p1-partes" }))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    };
+    toggle("practices/remove").await;
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["attendance_practices"], json!([]));
+    assert_eq!(book["students"][0]["attendance"], json!([]));
+    toggle("practices").await;
+    let cell = attendance_cell(&app, &teacher, &course_id, &student_id).await;
+    assert_eq!(cell["corrected"], true);
+    assert_eq!(cell["present"], true);
+}
+
+#[tokio::test]
+async fn an_archived_practice_keeps_its_attendance_column_and_corrections() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    sqlx::query("UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let book = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(book["attendance_practices"][0]["practice_id"], "p1-partes");
+    let (status, cell) = app
+        .post(
+            &format!("/academic/courses/{course_id}/attendance"),
+            &teacher,
+            json!({ "practice_id": "p1-partes", "user_id": student_id, "present": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cell}");
+    assert_eq!(cell["corrected"], true);
+    assert_eq!(
+        attendance_cell(&app, &teacher, &course_id, &student_id).await,
+        cell
+    );
+}
+
+#[tokio::test]
+async fn a_question_links_to_an_archived_practice_enabled_in_the_course() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    sqlx::query("UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let mut answers = Vec::new();
+    for kind in ["pregunta", "informe"] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": kind, "name": kind, "equal_items": false }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        answers.push(
+            app.post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category["id"], "name": "I", "max_points": 10.0,
+                        "weight_points": 5.0, "practice_id": "p1-partes" }),
+            )
+            .await,
+        );
+    }
+    assert_eq!(answers[0].0, StatusCode::OK, "{}", answers[0].1);
+    assert_eq!(answers[0].1["practice_id"], "p1-partes");
+    assert_eq!(answers[1].0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answers[1].1["error"],
+        "la práctica no está habilitada en el curso"
+    );
+}
+
+#[tokio::test]
+async fn duplicating_a_course_drops_links_to_archived_practices() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let admin = app.login(ADMIN).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    for kind in ["pregunta", "informe"] {
+        let (_, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": kind, "name": kind, "equal_items": false }),
+            )
+            .await;
+        let (status, item) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category["id"], "name": kind, "max_points": 10.0,
+                        "weight_points": 5.0, "practice_id": "p1-partes" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+    }
+    sqlx::query("UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, copy) = app
+        .post(
+            &format!("/academic/courses/{course_id}/duplicate"),
+            &admin,
+            json!({ "name": "Copia", "term": "2027" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    let links: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT c.kind, gc.practice_id FROM grade_components gc \
+         JOIN grade_categories c ON c.id = gc.category_id WHERE c.course_id = ?1 ORDER BY c.kind",
+    )
+    .bind(copy["id"].as_str().unwrap())
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        links,
+        vec![
+            ("informe".to_string(), None),
+            ("pregunta".to_string(), None),
+        ]
+    );
+}
+
+async fn csv_get(
+    app: &TestApp,
+    uri: &str,
+    session: &Session,
+) -> (StatusCode, HeaderMap, Vec<Vec<String>>) {
+    let request = axum::http::Request::get(uri)
+        .header(header::COOKIE, &session.cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.app.clone().oneshot(request).await.unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    if status != StatusCode::OK {
+        return (status, headers, Vec::new());
+    }
+    assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+    let rows = csv::ReaderBuilder::new()
+        .delimiter(b';')
+        .has_headers(false)
+        .from_reader(&bytes[3..])
+        .records()
+        .map(|r| r.unwrap().iter().map(String::from).collect())
+        .collect();
+    (status, headers, rows)
+}
+
+#[tokio::test]
+async fn staff_export_the_gradebook_and_the_submissions_as_csv() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let libreta = format!("/academic/courses/{course_id}/export/libreta.csv");
+    let entregas = format!("/academic/courses/{course_id}/export/entregas.csv");
+
+    let (status, headers, rows) = csv_get(&app, &entregas, &teacher).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/csv; charset=utf-8");
+    let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+    assert!(
+        disposition.contains("filename*=UTF-8''entregas-F%C3%ADsica-2026.csv"),
+        "{disposition}"
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][0], "Práctica");
+
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &partner_id)
+        .await;
+    sqlx::query("UPDATE users SET display_name = '=Malo', document = '12345678' WHERE id = ?1")
+        .bind(&partner_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informes", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let (status, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "Informe P1", "max_points": 10.0,
+                    "weight_points": 10.0, "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{component}");
+
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{id}/members"),
+            &teacher,
+            json!({ "user_id": partner_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let pending: String = sqlx::query_scalar(
+        "SELECT status FROM report_members WHERE submission_id = ?1 AND user_id = ?2",
+    )
+    .bind(&id)
+    .bind(&partner_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, "pending");
+    let (status, _) = app
+        .post(
+            &format!("/submissions/{id}/review"),
+            &teacher,
+            json!({ "status": "aprobada", "teacher_comment": "", "score": 7.5 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/attendance"),
+            &teacher,
+            json!({ "practice_id": "p1-partes", "user_id": partner_id, "present": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let practice: String = sqlx::query_scalar("SELECT name FROM practices WHERE id = 'p1-partes'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let book = app.gradebook(&teacher, &course_id).await;
+    let mine = book["students"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["student"]["id"] == student_id.as_str())
+        .unwrap();
+
+    let (status, headers, rows) = csv_get(&app, &libreta, &teacher).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers[header::CONTENT_DISPOSITION]
+        .to_str()
+        .unwrap()
+        .contains("filename*=UTF-8''libreta-F%C3%ADsica-2026.csv"));
+    let attendance = format!("Asistencia · {practice}");
+    assert_eq!(
+        rows[0],
+        [
+            "Cédula",
+            "Nombre",
+            "Email",
+            "Grupos",
+            "Informes · Informe P1 (/10)",
+            "Informes (pts)",
+            "Informes %",
+            "Total (pts)",
+            "Total %",
+            "Nota",
+            "Estado",
+            attendance.as_str(),
+            "Faltas",
+        ]
+    );
+    assert_eq!(rows.len(), 3);
+    let row = |name: &str| rows.iter().find(|r| r[1] == name).unwrap().clone();
+    let graded = row(mine["student"]["display_name"].as_str().unwrap());
+    assert_eq!(graded[2], STUDENT.0);
+    assert_eq!(graded[3], "Grupo 1");
+    assert_eq!(graded[4..9], ["7,5", "7,5", "75", "7,5", "75"]);
+    assert_eq!(graded[9], mine["scale_label"].as_str().unwrap());
+    assert_eq!(graded[10], mine["outcome"].as_str().unwrap_or_default());
+    assert_eq!(graded[11..], ["Asistió", "0"]);
+    let partner = row("'=Malo");
+    assert_eq!(partner[0], "");
+    assert_eq!(graded[0], "");
+    assert_eq!(partner[4], "");
+    assert_eq!(partner[5..9], ["0", "0", "0", "0"]);
+    assert_eq!(partner[11..], ["Faltó", "1"]);
+
+    let (status, _, rows) = csv_get(&app, &entregas, &teacher).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        rows[0],
+        [
+            "Práctica",
+            "Grupo",
+            "Subgrupo",
+            "Integrantes",
+            "Cédulas",
+            "Enviada por",
+            "Estado",
+            "Fecha de envío",
+            "Puntos",
+            "Máximo",
+            "Modo",
+        ]
+    );
+    assert_eq!(rows.len(), 2);
+    let sent = &rows[1];
+    assert_eq!(sent[0], practice);
+    assert_eq!(sent[1], "Grupo 1");
+    assert_eq!(sent[2], "2");
+    assert_eq!(sent[3], mine["student"]["display_name"].as_str().unwrap());
+    assert!(!sent[3].contains("Malo"));
+    assert_eq!(sent[6], "Aprobada");
+    assert_eq!(sent[7].len(), "09/03/2026 23:30".len());
+    assert_eq!(sent[8..], ["7,5", "10", "Formulario"]);
+
+    for (sql, user) in [
+        (
+            "UPDATE users SET document = NULL WHERE id = ?1",
+            &student_id,
+        ),
+        (
+            "UPDATE report_members SET status = 'accepted' WHERE user_id = ?1",
+            &partner_id,
+        ),
+    ] {
+        sqlx::query(sql)
+            .bind(user)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let (_, _, rows) = csv_get(&app, &entregas, &teacher).await;
+    assert_eq!(rows[1][4], "");
+    let admin = app.login(ADMIN).await;
+    let (_, _, book_rows) = csv_get(&app, &libreta, &admin).await;
+    let partner = book_rows.iter().find(|r| r[1] == "'=Malo").unwrap();
+    assert_eq!(partner[0], "12345678");
+    let (_, _, rows) = csv_get(&app, &entregas, &admin).await;
+    let names: Vec<&str> = rows[1][3].trim_start_matches('\'').split(", ").collect();
+    let documents: Vec<&str> = rows[1][4].split(", ").collect();
+    let at = |name: &str| names.iter().position(|n| *n == name).unwrap();
+    assert_eq!(names.len(), 2);
+    assert_eq!(documents.len(), 2);
+    assert_eq!(documents[at("=Malo")], "12345678");
+    assert_eq!(
+        documents[at(mine["student"]["display_name"].as_str().unwrap())],
+        "—"
+    );
+
+    let (status, _, _) = csv_get(&app, &libreta, &student).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = csv_get(&app, &entregas, &student).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    app.new_user(&admin, "otro@quantify.local", "docente").await;
+    let other = app.login(("otro@quantify.local", "clave-segura")).await;
+    let (status, _, _) = csv_get(&app, &libreta, &other).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = csv_get(&app, &entregas, &other).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = csv_get(
+        &app,
+        "/academic/courses/no-existe/export/libreta.csv",
+        &admin,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = csv_get(
+        &app,
+        "/academic/courses/no-existe/export/libreta.csv",
+        &other,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_course_without_scheme_still_lists_its_students() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let practice: String = sqlx::query_scalar("SELECT name FROM practices WHERE id = 'p1-partes'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (status, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/libreta.csv"),
+        &teacher,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let attendance = format!("Asistencia · {practice}");
+    assert_eq!(
+        rows[0],
+        [
+            "Cédula",
+            "Nombre",
+            "Email",
+            "Grupos",
+            "Total (pts)",
+            "Total %",
+            "Nota",
+            "Estado",
+            attendance.as_str(),
+            "Faltas",
+        ]
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1][0], "");
+    assert_eq!(rows[1][2], STUDENT.0);
+    assert_eq!(rows[1][3], "Grupo 1");
+    assert_eq!(rows[1][4..], ["0", "", "", "", "Pendiente", "0"]);
+}
+
+#[tokio::test]
+async fn an_empty_course_exports_only_the_headers() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let course_id = app.new_course(TEACHER.0).await;
+    let (status, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/libreta.csv"),
+        &teacher,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        rows,
+        [[
+            "Cédula",
+            "Nombre",
+            "Email",
+            "Grupos",
+            "Total (pts)",
+            "Total %",
+            "Nota",
+            "Estado",
+            "Faltas"
+        ]]
+    );
+    let (status, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/entregas.csv"),
+        &teacher,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rows.len(), 1);
+}
+
+#[tokio::test]
+async fn exports_list_groups_by_name() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let (status, later) = app
+        .post(
+            &format!("/academic/courses/{course_id}/groups"),
+            &teacher,
+            json!({ "name": "Grupo 0", "subgroup_count": 4 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{later}");
+    let later_id = later["id"].as_str().unwrap().to_string();
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/groups/{later_id}/members"),
+            &teacher,
+            json!({ "user_id": student_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let partner_id = app.new_student(&teacher, "companero@quantify.local").await;
+    app.enroll(&teacher, &course_id, &later_id, &partner_id)
+        .await;
+    let student = app.login(STUDENT).await;
+    let (status, _) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let partner = app
+        .login(("companero@quantify.local", "clave-segura"))
+        .await;
+    let (status, _) = app
+        .form_submission(&partner, &course_id, &later_id, 1)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/entregas.csv"),
+        &teacher,
+    )
+    .await;
+    let groups: Vec<&str> = rows[1..].iter().map(|r| r[1].as_str()).collect();
+    assert_eq!(groups, ["Grupo 0", "Grupo 1"]);
+    let student_name: String = sqlx::query_scalar(
+        "DELETE FROM report_members WHERE user_id = ?1 RETURNING \
+         (SELECT student_name FROM submissions WHERE id = submission_id)",
+    )
+    .bind(&partner_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let entregas = format!("/academic/courses/{course_id}/export/entregas.csv");
+    let admin = app.login(ADMIN).await;
+    sqlx::query("UPDATE users SET document = '45678901' WHERE id = ?1")
+        .bind(&partner_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, _, rows) = csv_get(&app, &entregas, &teacher).await;
+    assert_eq!(rows[1][3..6], ["—", "", "companero@quantify.local"]);
+    let (_, _, rows) = csv_get(&app, &entregas, &admin).await;
+    assert_eq!(rows[1][3..5], ["—", "—"]);
+    sqlx::query(
+        "UPDATE submissions SET submitted_by_user_id = NULL WHERE submitted_by_user_id = ?1",
+    )
+    .bind(&partner_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (_, _, rows) = csv_get(&app, &entregas, &teacher).await;
+    assert_eq!(rows[1][3..5], [student_name.as_str(), ""]);
+    let (_, _, rows) = csv_get(&app, &entregas, &admin).await;
+    assert_eq!(rows[1][3..5], [student_name.as_str(), "—"]);
+    let (_, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/libreta.csv"),
+        &teacher,
+    )
+    .await;
+    let row = rows.iter().find(|r| r[2] == STUDENT.0).unwrap();
+    assert_eq!(row[3], "Grupo 0, Grupo 1");
+}
+
+#[tokio::test]
+async fn submissions_export_shows_points_only_when_approved() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informes", "equal_items": false }),
+        )
+        .await;
+    let (status, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "Informe P1", "max_points": 10.0,
+                    "weight_points": 10.0, "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{component}");
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let entregas = format!("/academic/courses/{course_id}/export/entregas.csv");
+    for (status, label, shown) in [
+        ("observada", "Observada", ""),
+        ("aprobada", "Aprobada", "4"),
+    ] {
+        let (code, body) = app
+            .post(
+                &format!("/submissions/{id}/review"),
+                &teacher,
+                json!({ "status": status, "teacher_comment": "", "score": 4.0 }),
+            )
+            .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let (_, _, rows) = csv_get(&app, &entregas, &teacher).await;
+        assert_eq!(rows[1][6], label);
+        assert_eq!(rows[1][8..10], [shown, "10"]);
+    }
+}
+
+#[tokio::test]
+async fn gradebook_export_shows_points_and_percentages_like_the_app() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (status, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "parcial", "name": "Parciales", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let (status, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "P1", "max_points": 10.0, "weight_points": 10.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{component}");
+    let (status, score) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": component["id"], "student_id": student_id, "raw_points": 7.9996 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{score}");
+    let (status, empty) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "parcial", "name": "Vacía", "equal_items": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    let (_, _, rows) = csv_get(
+        &app,
+        &format!("/academic/courses/{course_id}/export/libreta.csv"),
+        &teacher,
+    )
+    .await;
+    assert_eq!(
+        rows[0][4..9],
+        [
+            "Parciales · P1 (/10)",
+            "Parciales (pts)",
+            "Parciales %",
+            "Total (pts)",
+            "Total %"
+        ]
+    );
+    assert!(!rows[0].iter().any(|h| h.contains("Vacía")));
+    let row = rows.iter().find(|r| r[2] == STUDENT.0).unwrap();
+    assert_eq!(row.len(), rows[0].len());
+    assert_eq!(row[4..9], ["7,9996", "7,9996", "79,99", "7,9996", "79,99"]);
 }

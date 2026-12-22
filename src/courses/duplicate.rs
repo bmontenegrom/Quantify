@@ -40,8 +40,8 @@ pub async fn duplicate_course(
     .await?
     {
         sqlx::query(
-            "INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at) \
-             SELECT ?2, ?3, name, subgroup_count, group_type, ?4 FROM lab_groups WHERE id = ?1",
+            "INSERT INTO lab_groups (id, course_id, name, subgroup_count, group_type, created_at, weekday, start_time, end_time) \
+             SELECT ?2, ?3, name, subgroup_count, group_type, ?4, weekday, start_time, end_time FROM lab_groups WHERE id = ?1",
         )
         .bind(group)
         .bind(Uuid::new_v4().to_string())
@@ -143,14 +143,76 @@ pub async fn duplicate_course(
         }
     }
 
-    let course = sqlx::query_as::<_, Course>(
-        "SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation FROM courses WHERE id = ?1",
+    for category in ids(
+        &mut tx,
+        "SELECT id FROM grade_categories WHERE course_id = ?1",
+        source_id,
     )
-    .bind(&id)
-    .fetch_one(&mut *tx)
-    .await?;
+    .await?
+    {
+        let new_category = Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, \
+             position, created_at, min_pct) SELECT ?2, ?3, kind, name, equal_items, total_points, \
+             position, ?4, min_pct FROM grade_categories WHERE id = ?1",
+        )
+        .bind(&category)
+        .bind(&new_category)
+        .bind(&id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        for item in ids(
+            &mut tx,
+            "SELECT id FROM grade_components WHERE category_id = ?1",
+            &category,
+        )
+        .await?
+        {
+            sqlx::query(
+                "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, \
+                 position, created_at, practice_id) SELECT ?2, ?3, name, max_points, weight_points, \
+                 position, ?4, (SELECT cp.practice_id FROM course_practices cp \
+                 JOIN practices p ON p.id = cp.practice_id \
+                 WHERE cp.course_id = ?5 AND cp.practice_id = gc.practice_id AND cp.enabled = 1 \
+                 AND p.status = 'publicada') \
+                 FROM grade_components gc WHERE gc.id = ?1",
+            )
+            .bind(item)
+            .bind(Uuid::new_v4().to_string())
+            .bind(&new_category)
+            .bind(now)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    for (rows, sql) in [
+        (
+            "SELECT id FROM grade_scale WHERE course_id = ?1",
+            "INSERT INTO grade_scale (id, course_id, label, min_pct, passing) \
+             SELECT ?2, ?3, label, min_pct, passing FROM grade_scale WHERE id = ?1",
+        ),
+        (
+            "SELECT id FROM course_outcomes WHERE course_id = ?1",
+            "INSERT INTO course_outcomes (id, course_id, label, min_pct, position) \
+             SELECT ?2, ?3, label, min_pct, position FROM course_outcomes WHERE id = ?1",
+        ),
+    ] {
+        for row in ids(&mut tx, rows, source_id).await? {
+            sqlx::query(sql)
+                .bind(row)
+                .bind(Uuid::new_v4().to_string())
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+
+    let course = super::course_by_id(&mut *tx, &id).await?;
     tx.commit().await?;
-    Ok(Some(course))
+    Ok(course)
 }
 
 async fn ids(

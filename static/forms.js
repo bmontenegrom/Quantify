@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -62,6 +62,7 @@ export function renderStudentSelectors() {
   if (defaultGroupId && groupSelect.querySelector(`option[value="${CSS.escape(defaultGroupId)}"]`)) {
     groupSelect.value = defaultGroupId;
     updateSubgroupSelector();
+    syncDueState();
   }
 }
 
@@ -76,6 +77,7 @@ export function updateStudentSelectors({ autoLoad = true } = {}) {
         .join("")
     : `<option value="">Sin practicas habilitadas</option>`;
   if (state.draftPreviewPracticeId) selectDraftPreviewPractice();
+  else syncDueState();
   updateSubgroupSelector();
   if (autoLoad) loadSubmissionForm().catch(showError);
 }
@@ -99,6 +101,28 @@ export function updateSubgroupSelector() {
       }).join("")
     : `<option value="">Sin subgrupos</option>`;
   subgroupSelect.disabled = !subgroupCount || !canPick;
+}
+
+function findGroup(groupId) {
+  return state.academic?.courses.flatMap((course) => course.groups).find((item) => item.id === groupId);
+}
+
+function selectedDue(practiceId) {
+  if (canReview(state.user) || state.draftPreviewPracticeId) return null;
+  return findGroup(dueGroupId(state, groupSelect.value))?.due_dates?.[practiceId] ?? null;
+}
+
+function syncDueState() {
+  const practices = state.draftPreviewPracticeId ? [] : selectedCourse()?.practices ?? [];
+  for (const option of practiceSelect.options) {
+    const practice = practices.find((item) => item.id === option.value);
+    if (!practice) continue;
+    const label = dueLabel(selectedDue(practice.id));
+    option.textContent = label ? `${practice.name} — ${label}` : practice.name;
+  }
+  if (!submitButton) return;
+  const late = editingLate(state, dueLabel(selectedDue(practiceSelect.value)) === "Plazo vencido");
+  applyDueLock(submitButton, late, state.editingSubmissionId ? "Guardar cambios" : "Entregar");
 }
 
 export function selectedCourse() {
@@ -151,6 +175,7 @@ export async function loadSubmissionForm() {
     if (practicaTitle) practicaTitle.textContent = `Probar el borrador — ${practice?.name ?? practiceId}`;
     if (submitButton) submitButton.textContent = "Calcular";
   }
+  syncDueState();
   renderPartTabs(practiceId);
   if (!practiceId || (!courseId && !previewing)) {
     renderPracticeFiles(null);
@@ -250,14 +275,20 @@ async function renderPracticeFiles(practiceId) {
 async function checkExistingReport(practiceId, request) {
   const groupId = groupSelect.value;
   const subgroupNum = Number(subgroupSelect.value);
-  if (!groupId || !subgroupNum) return false;
+  if (!groupId) return false;
   try {
+    const subgroup = subgroupNum ? `&subgroup_number=${subgroupNum}` : "";
     const existing = await fetchJson(
-      `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}&subgroup_number=${subgroupNum}`,
+      `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}${subgroup}`,
     );
     if (request !== latestFormRequest) return true;
-    if (!existing) return false;
-    const { submission_id, is_member, can_accept } = existing;
+    if (existing && "due_date" in existing) {
+      const group = findGroup(groupId);
+      if (group) group.due_dates = withDueDate(group.due_dates, practiceId, existing.due_date);
+      syncDueState();
+    }
+    if (!existing?.submission_id) return false;
+    const { submission_id, is_member, can_accept, late } = existing;
     if (is_member) {
       state.practiceForm = null;
       measurementFields.innerHTML = `
@@ -269,6 +300,11 @@ async function checkExistingReport(practiceId, request) {
         const id = e.currentTarget.dataset.id;
         openSubmissionWorkspace(id).catch(showError);
       });
+      return true;
+    }
+    if (late) {
+      state.practiceForm = null;
+      measurementFields.innerHTML = `<div class="edit-banner"><div>${escapeHtml(late)}</div></div>`;
       return true;
     }
     if (can_accept) {
@@ -538,7 +574,8 @@ export function renderMeasurementFields(draft) {
   const { definition, instruments } = state.practiceForm;
   setDisplaySymbols(definition.display_symbols);
   applyFormResultFormat();
-  if (submitButton) submitButton.disabled = false;
+  if (submitButton) setOtherDisabled(submitButton, false);
+  syncDueState();
   if (definition.quantities.length === 0) {
     measurementFields.innerHTML = `<p class="submission-meta">Esta practica todavia no tiene magnitudes definidas.</p>`;
     return;
@@ -546,7 +583,7 @@ export function renderMeasurementFields(draft) {
 
   if (definition.analysis_kind === "curva" && (definition.curves?.length ?? 0) === 0) {
     measurementFields.innerHTML = `<p class="submission-meta">Esta práctica de curva todavía no tiene curvas definidas. Pedile al docente que las configure antes de entregar.</p>`;
-    if (submitButton) submitButton.disabled = true;
+    if (submitButton) setOtherDisabled(submitButton, true);
     return;
   }
 
@@ -939,7 +976,7 @@ export async function submitFormSubmission() {
     return;
   }
 
-  if (submitButton) submitButton.disabled = true;
+  if (submitButton) setOtherDisabled(submitButton, true);
   const editingId = state.editingSubmissionId;
   submitStatus.textContent = editingId ? "Guardando cambios..." : "Entregando...";
   try {
@@ -988,10 +1025,12 @@ export async function submitFormSubmission() {
     latestResult.classList.remove("hidden");
     await loadSubmissions();
   } catch (error) {
+    if (!editingId) error.message = lateDraftMessage(error.message);
     submitStatus.textContent = error.message;
     showError(error);
   } finally {
-    if (submitButton) submitButton.disabled = false;
+    if (submitButton) setOtherDisabled(submitButton, false);
+    syncDueState();
     if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
   }
 }
@@ -1018,7 +1057,7 @@ let draftPreviewRequest = 0;
 
 async function calculateDraftPreview(measurements) {
   const request = ++draftPreviewRequest;
-  if (submitButton) submitButton.disabled = true;
+  if (submitButton) setOtherDisabled(submitButton, true);
   submitStatus.textContent = "Calculando...";
   try {
     const analysis = await postJson(
@@ -1035,7 +1074,7 @@ async function calculateDraftPreview(measurements) {
   } catch (error) {
     if (request === draftPreviewRequest) submitStatus.textContent = error.message;
   } finally {
-    if (submitButton && request === draftPreviewRequest) submitButton.disabled = false;
+    if (submitButton && request === draftPreviewRequest) setOtherDisabled(submitButton, false);
   }
 }
 
@@ -1138,6 +1177,8 @@ function knownCourseId(courseId) {
 export function startEditSubmission(submission) {
   state.editingSubmissionId = submission.id;
   state.editingPracticeId = submission.practice_id;
+  state.editingGroupId = submission.group_id ?? null;
+  state.editingLate = submission.late ?? null;
   state.prefillCourseId = knownCourseId(submission.course_id);
   state.editPrefill = submission.measurements ?? [];
   state.editPrefillStudentResults = submission.student_results ?? [];
@@ -1154,6 +1195,8 @@ export function exitEditMode() {
   state.draftPreviewPracticeId = null;
   state.editingSubmissionId = null;
   state.editingPracticeId = null;
+  state.editingGroupId = null;
+  state.editingLate = null;
   state.prefillCourseId = null;
   state.editPrefillComment = null;
   state.editPrefill = null;
@@ -1203,6 +1246,7 @@ export async function cancelSubmission(submission, banner) {
   updateStudentSelectors({ autoLoad: false });
   groupSelect.value = submission.group_id ?? groupSelect.value;
   practiceSelect.value = submission.practice_id;
+  syncDueState();
   updateSubgroupSelector();
   if (submission.subgroup_number != null) subgroupSelect.value = String(submission.subgroup_number);
   await loadSubmissionForm();
@@ -1439,6 +1483,7 @@ function recheckExistingReport() {
 }
 groupSelect.addEventListener("change", () => {
   updateSubgroupSelector();
+  syncDueState();
   if (state.editingSubmissionId || !practiceSelect.value) return;
   saveDraft();
   loadSubmissionForm().catch(showError);
