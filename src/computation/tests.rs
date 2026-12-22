@@ -1277,6 +1277,41 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
         .to_string(),
         wrong.to_string()
     );
+    let stored_clock = measurement(Some(instrument(&course.id, true).await));
+    let rename = |from: &'static str, to: &'static str| {
+        let pool = &pool;
+        let course_id = course.id.clone();
+        async move {
+            sqlx::query(
+                "UPDATE instruments SET quantity = ?1 WHERE quantity = ?2 AND course_id = ?3",
+            )
+            .bind(to)
+            .bind(from)
+            .bind(course_id)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+    };
+    rename("tiempo", "Tiempo").await;
+    submission::check_instruments(&pool, Some(&course.id), &def, &stored_clock)
+        .await
+        .unwrap();
+    rename("Tiempo", "tiempo").await;
+
+    let mut no_rows = measurement(Some(instrument(&course.id, false).await));
+    no_rows[0].operator_replicas = None;
+    submission::check_instruments(&pool, Some(&course.id), &def, &no_rows)
+        .await
+        .unwrap();
+    no_rows[0].values = vec![1.0];
+    assert_eq!(
+        submission::check_instruments(&pool, Some(&course.id), &def, &no_rows)
+            .await
+            .unwrap_err()
+            .to_string(),
+        wrong.to_string()
+    );
 
     for magnitude in [None, Some(String::new())] {
         def.quantities[t].quantity = magnitude;

@@ -254,9 +254,13 @@ pub(super) async fn check_instruments(
                 .map(|(k, _)| k)
                 .collect::<Vec<_>>()
         });
-        let common_used = filled
-            .as_ref()
-            .is_none_or(|f| f.iter().any(|&k| k >= operators.len()));
+        let common_used = match &filled {
+            Some(f) => f.iter().any(|&k| k >= operators.len()),
+            None => match &m.point_replicas {
+                Some(groups) => groups.iter().any(|reps| !reps.is_empty()),
+                None => !m.values.is_empty(),
+            },
+        };
         let pairs = std::iter::once((0, m.instrument_id.as_deref(), m.scale_id.as_deref()))
             .filter(|_| common_used)
             .chain(filled.iter().flatten().filter_map(|&k| {
@@ -288,7 +292,7 @@ pub(super) async fn check_instruments(
                                 .as_deref()
                                 .map(crate::magnitudes::canonical)
                                 .filter(|s| !s.is_empty())
-                                .is_some_and(|q| &q != quantity) =>
+                                .is_some_and(|q| q != crate::magnitudes::canonical(quantity)) =>
                         {
                             "el instrumento elegido no mide esa magnitud"
                         }
