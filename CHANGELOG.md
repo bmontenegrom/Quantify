@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.0.0](https://github.com/bmontenegrom/Quantify/compare/v1.1.0...v2.0.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **notas:** esquema de calificación por curso ([#224](https://github.com/bmontenegrom/Quantify/issues/224))
+
+### Funcionalidades
+
+* **cursos:** asistencia a las prácticas ([#229](https://github.com/bmontenegrom/Quantify/issues/229)) ([4f193b4](https://github.com/bmontenegrom/Quantify/commit/4f193b41ebddf4733b9f913940ce882bed6b1147))
+* **cursos:** fechas de entrega por grupo ([#228](https://github.com/bmontenegrom/Quantify/issues/228)) ([314452d](https://github.com/bmontenegrom/Quantify/commit/314452d610b19c350ebb9c4b0fcbbfb380ea2767))
+* **exportar:** notas y entregas a CSV ([#230](https://github.com/bmontenegrom/Quantify/issues/230)) ([5709385](https://github.com/bmontenegrom/Quantify/commit/5709385c6adfb70ec97d0272c98be19775cd0ed4))
+* **exportar:** PDF de entrega y de notas ([#231](https://github.com/bmontenegrom/Quantify/issues/231)) ([5e664ea](https://github.com/bmontenegrom/Quantify/commit/5e664ea0951bc9aa98452e2cd1b092ac10486c69))
+* **frontend:** tablas con búsqueda, orden y paginación ([#223](https://github.com/bmontenegrom/Quantify/issues/223)) ([e015d0b](https://github.com/bmontenegrom/Quantify/commit/e015d0b88215a8dcbf21c8274a5cb6657a03f13e))
+* **frontend:** vistas densas ([#225](https://github.com/bmontenegrom/Quantify/issues/225)) ([5a5ab3e](https://github.com/bmontenegrom/Quantify/commit/5a5ab3e596064dfb3cbb167542cde540b5a38ff6))
+* **notas:** escala de notas y estado del curso ([#227](https://github.com/bmontenegrom/Quantify/issues/227)) ([7e8f611](https://github.com/bmontenegrom/Quantify/commit/7e8f6113b3da402dde3a3ee0d38ef76f7cd68c3d))
+* **notas:** esquema de calificación por curso ([#224](https://github.com/bmontenegrom/Quantify/issues/224)) ([01720cb](https://github.com/bmontenegrom/Quantify/commit/01720cbb542a92aa592098b4e9678f8fa597f0a7))
+* **notas:** informes calificados desde la revisión ([#226](https://github.com/bmontenegrom/Quantify/issues/226)) ([12fafb8](https://github.com/bmontenegrom/Quantify/commit/12fafb87339d3b2d07ce00f05645457a673c135b))
+
 ## [1.1.0](https://github.com/bmontenegrom/Quantify/compare/v1.0.0...v1.1.0) (2026-12-15)
 
 
