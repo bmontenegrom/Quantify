@@ -1675,6 +1675,7 @@ pub enum EditRefusal {
     NotForm,
     Expired,
     Reviewed,
+    ResultsVisible,
 }
 
 impl EditRefusal {
@@ -1683,6 +1684,7 @@ impl EditRefusal {
     /// ```
     /// use quantify::submissions::EditRefusal;
     /// assert_eq!(EditRefusal::Reviewed.message("cancelar"), "No podés cancelar una entrega que ya fue corregida.");
+    /// assert_eq!(EditRefusal::ResultsVisible.message("modificar"), "No podés modificar una entrega con los resultados habilitados por el docente.");
     /// ```
     pub fn message(&self, verb: &str) -> String {
         match self {
@@ -1694,6 +1696,9 @@ impl EditRefusal {
                 format!("El plazo de edición venció: ya no podés {verb} esta entrega.")
             }
             EditRefusal::Reviewed => format!("No podés {verb} una entrega que ya fue corregida."),
+            EditRefusal::ResultsVisible => format!(
+                "No podés {verb} una entrega con los resultados habilitados por el docente."
+            ),
         }
     }
 }
@@ -1712,6 +1717,8 @@ pub(crate) fn editable_until(submitted_at: DateTime<Utc>, edit_hours: f64) -> Da
 /// assert_eq!(edit_refusal("form", "pendiente", false, false, later, now), Some(EditRefusal::CourseArchived));
 /// assert_eq!(edit_refusal("form", "pendiente", false, true, now, now), Some(EditRefusal::Expired));
 /// assert_eq!(edit_refusal("form", "aprobada", false, true, later, now), Some(EditRefusal::Reviewed));
+/// assert_eq!(edit_refusal("form", "aprobada", true, true, later, now), Some(EditRefusal::Reviewed));
+/// assert_eq!(edit_refusal("form", "pendiente", true, true, later, now), Some(EditRefusal::ResultsVisible));
 /// assert_eq!(edit_refusal("csv", "pendiente", false, true, later, now), Some(EditRefusal::NotForm));
 /// ```
 pub fn edit_refusal(
@@ -1728,8 +1735,10 @@ pub fn edit_refusal(
         Some(EditRefusal::NotForm)
     } else if now >= editable_until {
         Some(EditRefusal::Expired)
-    } else if status != "pendiente" || results_visible_to_student {
+    } else if status != "pendiente" {
         Some(EditRefusal::Reviewed)
+    } else if results_visible_to_student {
+        Some(EditRefusal::ResultsVisible)
     } else {
         None
     }
@@ -1966,6 +1975,7 @@ pub async fn update_review(
         .into());
     }
     check_report_score(review.score, stored, item.map(|item| item.max_points))?;
+    let reviewed_at = (review.status != "pendiente").then(Utc::now);
     sqlx::query(
         r#"
         UPDATE submissions
@@ -1981,7 +1991,7 @@ pub async fn update_review(
     .bind(review.status)
     .bind(review.teacher_comment)
     .bind(review.score)
-    .bind(Utc::now())
+    .bind(reviewed_at)
     .bind(review.results_visible)
     .execute(&mut *tx)
     .await?;
@@ -2465,6 +2475,24 @@ mod tests {
         assert_eq!(reviewed.status, "aprobada");
         assert_eq!(reviewed.score, None);
         assert!(reviewed.results_visible_to_student);
+        assert!(reviewed.reviewed_at.is_some());
+
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let retouched = update_review(
+            &pool,
+            &created.id,
+            ReviewSubmission {
+                status: "aprobada".into(),
+                teacher_comment: Some("ok, corregido".into()),
+                score: None,
+                results_visible: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(retouched.teacher_comment.as_deref(), Some("ok, corregido"));
+        assert!(retouched.reviewed_at > reviewed.reviewed_at);
 
         let again = update_review(
             &pool,
@@ -2480,6 +2508,22 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(again.results_visible_to_student);
+        assert!(again.reviewed_at >= retouched.reviewed_at);
+
+        let draft = update_review(
+            &pool,
+            &created.id,
+            ReviewSubmission {
+                status: "pendiente".into(),
+                teacher_comment: Some("borrador".into()),
+                score: None,
+                results_visible: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(draft.reviewed_at, None);
     }
 
     #[tokio::test]

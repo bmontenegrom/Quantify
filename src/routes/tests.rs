@@ -2007,6 +2007,75 @@ async fn linking_an_item_copies_reviews_already_graded() {
 }
 
 #[tokio::test]
+async fn the_last_saved_review_feeds_the_gradebook() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let other_id = app.new_student(&teacher, "otro@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &other_id).await;
+    let student = app.login(STUDENT).await;
+    let other = app.login(("otro@quantify.local", "clave-segura")).await;
+    let (_, a) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    let (_, b) = app.form_submission(&other, &course_id, &group_id, 3).await;
+    let (a, b) = (a["id"].as_str().unwrap(), b["id"].as_str().unwrap());
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
+         VALUES (?1, ?2, 'member', 'accepted', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(b)
+    .bind(&student_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informes", "equal_items": false }),
+        )
+        .await;
+    let (status, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "Informe P1", "max_points": 10.0,
+                    "weight_points": 5.0, "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{component}");
+    let review = |submission: &str, score: f64| {
+        let uri = format!("/submissions/{submission}/review");
+        let body = json!({ "status": "aprobada", "teacher_comment": "", "score": score });
+        let (app, teacher) = (&app, &teacher);
+        async move { app.post(&uri, teacher, body).await }
+    };
+    let points = || async {
+        sqlx::query_scalar::<_, f64>(
+            "SELECT raw_points FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+        )
+        .bind(component["id"].as_str().unwrap())
+        .bind(&student_id)
+        .fetch_optional(&app.pool)
+        .await
+        .unwrap()
+    };
+
+    let (status, _) = review(a, 6.0).await;
+    assert_eq!(status, StatusCode::OK);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let (status, _) = review(b, 8.0).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points().await, Some(8.0));
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let (status, _) = review(a, 9.0).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points().await, Some(9.0));
+}
+
+#[tokio::test]
 async fn the_review_grades_the_report_of_each_accepted_member() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
@@ -2919,6 +2988,48 @@ async fn a_reviewed_submission_is_locked_for_the_student() {
         app.delete(&format!("/submissions/{id}"), &student).await.0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn a_pending_review_hides_the_teacher_comment_from_the_student() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+
+    for (state, visible, shown) in [
+        ("pendiente", false, false),
+        ("pendiente", true, false),
+        ("observada", false, true),
+        ("aprobada", false, true),
+        ("pendiente", false, false),
+    ] {
+        let (status, reviewed) = app
+            .post(
+                &format!("/submissions/{id}/review"),
+                &teacher,
+                json!({ "status": state, "teacher_comment": "borrador", "results_visible": visible }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{reviewed}");
+        assert_eq!(reviewed["teacher_comment"], "borrador");
+        let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+        let expected = if shown {
+            json!("borrador")
+        } else {
+            json!(null)
+        };
+        assert_eq!(detail["teacher_comment"], expected, "{state} {visible}");
+        assert_eq!(detail["reviewed_at"].is_null(), !shown, "{state} {visible}");
+        assert_eq!(detail["analysis"].is_null(), !visible, "{state} {visible}");
+        let (_, staff) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+        assert_eq!(staff["teacher_comment"], "borrador");
+        assert_eq!(staff["reviewed_at"].is_null(), !shown, "{state} {visible}");
+    }
 }
 
 #[tokio::test]
@@ -9169,7 +9280,7 @@ async fn reviewed_published_or_archived_submissions_keep_their_files_read_only()
         ),
         (
             "UPDATE submissions SET results_visible_to_student = 1",
-            "ya fue corregida",
+            "con los resultados habilitados por el docente",
         ),
         ("UPDATE courses SET active = 0", "archivado"),
         (
