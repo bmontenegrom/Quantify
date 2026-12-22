@@ -356,6 +356,7 @@ pub async fn submission_list_for_user(
                             WHERE rm.submission_id = s.id AND rm.status = 'accepted')";
 
     let is_teacher = user.role.is_staff();
+    let course_join = submission_course_join!();
 
     let query = if is_teacher {
         format!(
@@ -372,17 +373,16 @@ pub async fn submission_list_for_user(
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
-            LEFT JOIN lab_groups g ON g.id = s.group_id
-            LEFT JOIN courses co ON co.id = COALESCE(s.course_id, g.course_id)
+            {course_join}
             WHERE ?1 = 'admin' OR EXISTS (
                 SELECT 1 FROM course_staff cs
                 WHERE cs.user_id = ?2 AND cs.course_id = COALESCE(s.course_id, g.course_id)
             ) OR EXISTS (
-                SELECT 1 FROM institute_staff ist JOIN courses c ON c.institute_id = ist.institute_id
+                SELECT 1 FROM institute_staff ist JOIN courses ic ON ic.institute_id = ist.institute_id
                 WHERE ist.user_id = ?2 AND ist.manager = 1
-                  AND c.id = COALESCE(s.course_id, g.course_id)
+                  AND ic.id = COALESCE(s.course_id, g.course_id)
             )
-            ORDER BY COALESCE(co.name, s.course), co.term, COALESCE(s.course_id, g.course_id), s.group_name, s.submitted_at DESC
+            ORDER BY c.term DESC, COALESCE(c.name, s.course), COALESCE(s.course_id, g.course_id), s.group_name, s.submitted_at DESC
             "#
         )
     } else {
@@ -400,11 +400,10 @@ pub async fn submission_list_for_user(
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
-            LEFT JOIN lab_groups g ON g.id = s.group_id
-            LEFT JOIN courses co ON co.id = COALESCE(s.course_id, g.course_id)
+            {course_join}
             JOIN report_members rm_me ON rm_me.submission_id = s.id
                 AND rm_me.user_id = ?1 AND rm_me.status = 'accepted'
-            ORDER BY COALESCE(co.name, s.course), co.term, COALESCE(s.course_id, g.course_id), s.group_name, s.submitted_at DESC
+            ORDER BY s.course, s.group_name, s.submitted_at DESC
             "#
         )
     };
@@ -2445,7 +2444,7 @@ mod tests {
         }
         sqlx::query(
             "INSERT INTO courses (id, name, term, active, created_at) \
-             VALUES ('zoologia-2026', 'Zoologia', '2026', 1, '2026-01-01T00:00:00Z')",
+             VALUES ('zoologia-2027', 'Zoologia', '2027', 1, '2026-01-01T00:00:00Z')",
         )
         .execute(&pool)
         .await
@@ -2460,7 +2459,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("UPDATE submissions SET course_id = 'zoologia-2026' WHERE id = ?1")
+        sqlx::query("UPDATE submissions SET course_id = 'zoologia-2027', course = 'Zoologia (2027)' WHERE id = ?1")
             .bind(&ids[2])
             .execute(&pool)
             .await
@@ -2469,14 +2468,22 @@ mod tests {
         let teacher = find_user(&pool, TEACHER).await;
         sqlx::query(
             "INSERT INTO course_staff (course_id, user_id, manager, created_at) \
-             VALUES ('zoologia-2026', ?1, 0, '2026-01-01T00:00:00Z')",
+             VALUES ('zoologia-2027', ?1, 0, '2026-01-01T00:00:00Z')",
         )
         .bind(&teacher.id)
         .execute(&pool)
         .await
         .unwrap();
-        let expected = [Some(COURSE), Some(COURSE), Some("zoologia-2026")];
-        for user in [&teacher, &student] {
+        for (user, expected) in [
+            (
+                &teacher,
+                [Some("zoologia-2027"), Some(COURSE), Some(COURSE)],
+            ),
+            (
+                &student,
+                [Some(COURSE), Some(COURSE), Some("zoologia-2027")],
+            ),
+        ] {
             let list = submission_list_for_user(&pool, user).await.unwrap();
             let courses: Vec<_> = list.iter().map(|item| item.course_id.as_deref()).collect();
             assert_eq!(courses, expected);
