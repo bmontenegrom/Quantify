@@ -246,17 +246,24 @@ pub(super) async fn check_instruments(
             .filter(|l| !l.is_empty())
             .unwrap_or("determinación");
         let operators = m.operator_instruments.as_deref().unwrap_or_default();
-        let used = m.operator_replicas.as_ref().map_or(0, Vec::len);
-        let common_used = m.operator_replicas.is_none() || used > operators.len();
+        let filled = m.operator_replicas.as_ref().map(|groups| {
+            groups
+                .iter()
+                .enumerate()
+                .filter(|(_, reps)| !reps.is_empty())
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
+        });
+        let common_used = filled
+            .as_ref()
+            .is_none_or(|f| f.iter().any(|&k| k >= operators.len()));
         let pairs = std::iter::once((0, m.instrument_id.as_deref(), m.scale_id.as_deref()))
             .filter(|_| common_used)
-            .chain(
+            .chain(filled.iter().flatten().filter_map(|&k| {
                 operators
-                    .iter()
-                    .take(used)
-                    .enumerate()
-                    .map(|(k, c)| (k + 1, c.instrument_id.as_deref(), c.scale_id.as_deref())),
-            );
+                    .get(k)
+                    .map(|c| (k + 1, c.instrument_id.as_deref(), c.scale_id.as_deref()))
+            }));
         for (k, instrument_id, scale_id) in pairs {
             let problem = match (instrument_id, scale_id) {
                 (None, None) => continue,
@@ -279,9 +286,9 @@ pub(super) async fn check_instruments(
                         Some((_, quantity))
                             if q.quantity
                                 .as_deref()
-                                .map(str::trim)
+                                .map(crate::magnitudes::canonical)
                                 .filter(|s| !s.is_empty())
-                                .is_some_and(|q| q != quantity) =>
+                                .is_some_and(|q| &q != quantity) =>
                         {
                             "el instrumento elegido no mide esa magnitud"
                         }

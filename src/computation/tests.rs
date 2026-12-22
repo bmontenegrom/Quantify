@@ -1241,6 +1241,42 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
             .to_string(),
         wrong.to_string()
     );
+    let choice =
+        |(instrument_id, scale_id): (String, String)| crate::computation::InstrumentChoice {
+            instrument_id: Some(instrument_id),
+            scale_id: Some(scale_id),
+        };
+    let mut one_empty = measurement(None);
+    one_empty[0].operator_replicas = Some(vec![vec![1.0, 1.1], vec![]]);
+    one_empty[0].operator_instruments = Some(vec![
+        choice(instrument(&course.id, true).await),
+        choice(instrument(&course.id, false).await),
+    ]);
+    submission::check_instruments(&pool, Some(&course.id), &def, &one_empty)
+        .await
+        .unwrap();
+
+    def.quantities[t].quantity = Some(" Tiempo ".into());
+    submission::check_instruments(
+        &pool,
+        Some(&course.id),
+        &def,
+        &measurement(Some(instrument(&course.id, true).await)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        submission::check_instruments(
+            &pool,
+            Some(&course.id),
+            &def,
+            &measurement(Some(instrument(&course.id, false).await)),
+        )
+        .await
+        .unwrap_err()
+        .to_string(),
+        wrong.to_string()
+    );
 
     for magnitude in [None, Some(String::new())] {
         def.quantities[t].quantity = magnitude;
