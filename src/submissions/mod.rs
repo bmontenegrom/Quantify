@@ -2439,15 +2439,22 @@ mod tests {
                 .unwrap();
             ids.push(created.id);
         }
-        sqlx::query(
-            "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
-             VALUES (?1, ?2, 'owner', 'accepted', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-        )
-        .bind(&ids[1])
-        .bind(&student.id)
-        .execute(&pool)
-        .await
-        .unwrap();
+        for id in &ids {
+            sqlx::query(
+                "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
+                 VALUES (?1, ?2, 'owner', 'accepted', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            )
+            .bind(id)
+            .bind(&student.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
+            .bind(&ids[0])
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query("UPDATE submissions SET group_id = NULL WHERE id = ?1")
             .bind(&ids[1])
             .execute(&pool)
@@ -2462,9 +2469,10 @@ mod tests {
             .all(|item| item.course_id == Some(COURSE.into())));
 
         let student_list = submission_list_for_user(&pool, &student).await.unwrap();
-        assert_eq!(student_list.len(), 1);
-        assert_eq!(student_list[0].group_id, None);
-        assert_eq!(student_list[0].course_id, Some(COURSE.into()));
+        assert_eq!(student_list.len(), 2);
+        assert!(student_list
+            .iter()
+            .all(|item| item.course_id == Some(COURSE.into())));
     }
 
     #[tokio::test]
