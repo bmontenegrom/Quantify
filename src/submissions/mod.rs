@@ -373,6 +373,7 @@ pub async fn submission_list_for_user(
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
             LEFT JOIN lab_groups g ON g.id = s.group_id
+            LEFT JOIN courses co ON co.id = COALESCE(s.course_id, g.course_id)
             WHERE ?1 = 'admin' OR EXISTS (
                 SELECT 1 FROM course_staff cs
                 WHERE cs.user_id = ?2 AND cs.course_id = COALESCE(s.course_id, g.course_id)
@@ -381,7 +382,7 @@ pub async fn submission_list_for_user(
                 WHERE ist.user_id = ?2 AND ist.manager = 1
                   AND c.id = COALESCE(s.course_id, g.course_id)
             )
-            ORDER BY s.course, s.group_name, s.submitted_at DESC
+            ORDER BY COALESCE(co.name, s.course), co.term, COALESCE(s.course_id, g.course_id), s.group_name, s.submitted_at DESC
             "#
         )
     } else {
@@ -400,9 +401,10 @@ pub async fn submission_list_for_user(
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
             LEFT JOIN lab_groups g ON g.id = s.group_id
+            LEFT JOIN courses co ON co.id = COALESCE(s.course_id, g.course_id)
             JOIN report_members rm_me ON rm_me.submission_id = s.id
                 AND rm_me.user_id = ?1 AND rm_me.status = 'accepted'
-            ORDER BY s.course, s.group_name, s.submitted_at DESC
+            ORDER BY COALESCE(co.name, s.course), co.term, COALESCE(s.course_id, g.course_id), s.group_name, s.submitted_at DESC
             "#
         )
     };
@@ -2414,8 +2416,15 @@ mod tests {
     async fn the_submission_list_carries_the_course_of_each_submission() {
         let (pool, dir) = seeded().await;
         let student = find_user(&pool, STUDENT).await;
+        let practices: Vec<(String,)> = sqlx::query_as(
+            "SELECT id FROM practices WHERE current_version_id IS NOT NULL ORDER BY id LIMIT 3",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(practices.len(), 3);
         let mut ids = Vec::new();
-        for _ in 0..2 {
+        for (practice_id,) in practices {
             let created = create_submission(
                 &pool,
                 dir.path(),
@@ -2423,7 +2432,7 @@ mod tests {
                     submitted_by_user_id: student.id.clone(),
                     course_id: COURSE.into(),
                     group_id: GROUP.into(),
-                    practice_id: "p1-estadistica".into(),
+                    practice_id,
                     file_name: "medidas.csv".into(),
                     csv_content: "x,y\n1,2\n2,4\n3,6\n".into(),
                     analysis: crate::analysis::analyze_csv("x,y\n1,2\n2,4\n3,6\n").unwrap(),
@@ -2432,24 +2441,15 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-            sqlx::query("DELETE FROM report_members WHERE submission_id = ?1")
-                .bind(&created.id)
-                .execute(&pool)
-                .await
-                .unwrap();
             ids.push(created.id);
         }
-        for id in &ids {
-            sqlx::query(
-                "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
-                 VALUES (?1, ?2, 'owner', 'accepted', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-            )
-            .bind(id)
-            .bind(&student.id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
+        sqlx::query(
+            "INSERT INTO courses (id, name, term, active, created_at) \
+             VALUES ('zoologia-2026', 'Zoologia', '2026', 1, '2026-01-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         sqlx::query("UPDATE submissions SET course_id = NULL WHERE id = ?1")
             .bind(&ids[0])
             .execute(&pool)
@@ -2460,19 +2460,27 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        sqlx::query("UPDATE submissions SET course_id = 'zoologia-2026' WHERE id = ?1")
+            .bind(&ids[2])
+            .execute(&pool)
+            .await
+            .unwrap();
 
         let teacher = find_user(&pool, TEACHER).await;
-        let teacher_list = submission_list_for_user(&pool, &teacher).await.unwrap();
-        assert_eq!(teacher_list.len(), 2);
-        assert!(teacher_list
-            .iter()
-            .all(|item| item.course_id == Some(COURSE.into())));
-
-        let student_list = submission_list_for_user(&pool, &student).await.unwrap();
-        assert_eq!(student_list.len(), 2);
-        assert!(student_list
-            .iter()
-            .all(|item| item.course_id == Some(COURSE.into())));
+        sqlx::query(
+            "INSERT INTO course_staff (course_id, user_id, manager, created_at) \
+             VALUES ('zoologia-2026', ?1, 0, '2026-01-01T00:00:00Z')",
+        )
+        .bind(&teacher.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let expected = [Some(COURSE), Some(COURSE), Some("zoologia-2026")];
+        for user in [&teacher, &student] {
+            let list = submission_list_for_user(&pool, user).await.unwrap();
+            let courses: Vec<_> = list.iter().map(|item| item.course_id.as_deref()).collect();
+            assert_eq!(courses, expected);
+        }
     }
 
     #[tokio::test]
