@@ -63,6 +63,7 @@ pub struct SubmissionListItem {
     pub student_name: String,
     pub group_name: String,
     pub course: String,
+    pub course_id: Option<String>,
     pub practice_id: String,
     pub practice_name: String,
     pub status: String,
@@ -362,6 +363,7 @@ pub async fn submission_list_for_user(
             SELECT
                 s.id, s.submitted_by_user_id, s.group_id,
                 s.student_name, s.group_name, s.course,
+                COALESCE(s.course_id, g.course_id) AS course_id,
                 s.practice_id, p.name AS practice_name,
                 s.status, s.score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
@@ -388,6 +390,7 @@ pub async fn submission_list_for_user(
             SELECT
                 s.id, s.submitted_by_user_id, s.group_id,
                 s.student_name, s.group_name, s.course,
+                COALESCE(s.course_id, g.course_id) AS course_id,
                 s.practice_id, p.name AS practice_name,
                 s.status, s.score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
@@ -396,6 +399,7 @@ pub async fn submission_list_for_user(
                 MAX({member_count_sq}, 1) AS member_count
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
+            LEFT JOIN lab_groups g ON g.id = s.group_id
             JOIN report_members rm_me ON rm_me.submission_id = s.id
                 AND rm_me.user_id = ?1 AND rm_me.status = 'accepted'
             ORDER BY s.course, s.group_name, s.submitted_at DESC
@@ -2404,6 +2408,63 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(pinned, Some(current.id));
+    }
+
+    #[tokio::test]
+    async fn the_submission_list_carries_the_course_of_each_submission() {
+        let (pool, dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let created = create_submission(
+                &pool,
+                dir.path(),
+                NewSubmission {
+                    submitted_by_user_id: student.id.clone(),
+                    course_id: COURSE.into(),
+                    group_id: GROUP.into(),
+                    practice_id: "p1-estadistica".into(),
+                    file_name: "medidas.csv".into(),
+                    csv_content: "x,y\n1,2\n2,4\n3,6\n".into(),
+                    analysis: crate::analysis::analyze_csv("x,y\n1,2\n2,4\n3,6\n").unwrap(),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            sqlx::query("DELETE FROM report_members WHERE submission_id = ?1")
+                .bind(&created.id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            ids.push(created.id);
+        }
+        sqlx::query(
+            "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
+             VALUES (?1, ?2, 'owner', 'accepted', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .bind(&ids[1])
+        .bind(&student.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE submissions SET group_id = NULL WHERE id = ?1")
+            .bind(&ids[1])
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let teacher = find_user(&pool, TEACHER).await;
+        let teacher_list = submission_list_for_user(&pool, &teacher).await.unwrap();
+        assert_eq!(teacher_list.len(), 2);
+        assert!(teacher_list
+            .iter()
+            .all(|item| item.course_id == Some(COURSE.into())));
+
+        let student_list = submission_list_for_user(&pool, &student).await.unwrap();
+        assert_eq!(student_list.len(), 1);
+        assert_eq!(student_list[0].group_id, None);
+        assert_eq!(student_list[0].course_id, Some(COURSE.into()));
     }
 
     #[tokio::test]

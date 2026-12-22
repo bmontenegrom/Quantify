@@ -200,12 +200,10 @@ function renderTeacherSubmissionGroups() {
   const items = searched(filtered);
   if (items.length === 0) return noMatchesHtml();
 
-  const courseByGroup = new Map((state.academic?.courses ?? []).flatMap((c) => c.groups.map((g) => [g.id, c])));
-  const courseOf = (item) => courseByGroup.get(item.group_id);
-  const byCourse = groupBy(items, (item) => courseOf(item)?.id ?? item.course);
+  const byCourse = groupBy(items, (item) => item.course_id ?? item.course);
   return Object.entries(byCourse)
     .map(([course, courseItems]) => {
-      const known = courseOf(courseItems[0]);
+      const known = (state.academic?.courses ?? []).find((c) => c.id === courseItems[0].course_id);
       const courseLabel = known ? `${known.name} (${known.term})` : courseItems[0].course;
       const byGroup = groupBy(courseItems, (item) => item.group_id ?? item.group_name);
       const groups = Object.entries(byGroup)
