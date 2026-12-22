@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock } from "./lib.js";
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
-import { openSubmissionWorkspace } from "./submissions.js";
+import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
 import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
@@ -81,7 +81,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       .querySelector(".cancel-submission-btn")
       ?.addEventListener("click", (event) => {
         const banner = event.currentTarget.closest(".edit-banner");
-        import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner));
+        trackWorkspaceTask(submission.id, import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner)));
       });
     wireReviewForm(target.querySelector(".review-form"), submission, definition);
     const studentForm = target.querySelector(".student-results-form");
@@ -334,7 +334,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
   return `
     <form class="student-results-form detail-form">
       <h3>${title}</h3>
-      <p class="submission-meta">${helpText}</p>
+      <p class="submission-meta" data-pdf-skip>${helpText}</p>
       <div class="data-table-wrap">
         <table class="data-table">
           <thead><tr><th>Mensurando</th><th>Valor</th><th>${ks.size > 1 ? "U" : labelFor(measurands.find(hasUncertainty) ?? {})}</th></tr></thead>
@@ -342,7 +342,7 @@ function studentResultsFormMarkup(submission, definition, isTeacher = false) {
         </table>
       </div>
       ${pointResultsEntryMarkup(submission, definition, saved, locked)}
-      <span class="student-results-status submission-meta"></span>
+      <span class="student-results-status submission-meta" data-pdf-skip></span>
       ${locked ? "" : `<div class="detail-actions"><button type="submit">Guardar</button></div>`}
     </form>
   `;
@@ -378,9 +378,12 @@ function pointResultsEntryMarkup(submission, definition, saved, locked) {
     </div>`;
 }
 
-async function saveStudentResults(event, submissionId) {
+function saveStudentResults(event, submissionId) {
   event.preventDefault();
-  const form = event.currentTarget;
+  return trackWorkspaceTask(submissionId, postStudentResults(event.currentTarget, submissionId));
+}
+
+async function postStudentResults(form, submissionId) {
   const results = [];
   form.querySelectorAll(".student-value").forEach((input) => {
     const value = input.value.trim();

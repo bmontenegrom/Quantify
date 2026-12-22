@@ -290,3 +290,186 @@ test("gradeSavesSettled espera los guardados de notas en curso", async (t) => {
   await saving;
   await gradeSavesSettled();
 });
+
+const { gradebookPdfContent } = await import("../static/pdf-gradebook.js");
+
+const pdfBook = (categories, students) => ({ categories, outcomes: [{ label: "Exonera" }], students });
+const pdfHead = (content) => content.find((node) => node.table).table.body[0].map((cell) => cell.text);
+const summaryOf = (id, name, extra) => ({
+  student: { id, display_name: name },
+  totals_by_category: [],
+  total_pct: null,
+  scale_label: null,
+  outcome: null,
+  attendance: [],
+  ...extra,
+});
+
+test("gradebookPdfContent: una columna por categoría con ítems, totales y faltas", () => {
+  const content = gradebookPdfContent(
+    pdfBook(
+      [
+        { id: "p", name: "Parciales", items: [{ id: "a" }, { id: "b" }] },
+        { id: "c", name: "Concepto", items: [] },
+      ],
+      [
+        summaryOf("s1", "Ana", {
+          totals_by_category: [{ category_id: "p", points: 7.875, possible: 10, pct: 78.75 }],
+          total_pct: 78.75,
+          scale_label: "Bueno",
+          passing: true,
+          outcome: "Exonera",
+          attendance: [{ present: false }, { present: true }, { present: null }],
+        }),
+        summaryOf("s2", "Beto"),
+      ],
+    ),
+    [{ name: "General", members: [{ id: "s1" }] }, { name: "Grupo 2", members: [{ id: "s1" }] }],
+  );
+  assert.deepEqual(content[0], { text: "Libreta", style: "h2" });
+  assert.deepEqual(pdfHead(content), ["Alumno", "Grupos", "Parciales", "Total", "Nota", "Estado", "Faltas"]);
+  const [, ana, beto] = content[1].table.body.map((row) => row.map((cell) => cell.text));
+  assert.deepEqual(ana, ["Ana", "Grupo 2", "7,875 / 10", "78,75 %", "Bueno (aprobatoria)", "Exonera", "1"]);
+  assert.deepEqual(beto, ["Beto", "", "-", "-", "-", "-", "0"]);
+});
+
+test("gradebookPdfContent: sin alumnos ni categorías arma solo los encabezados", () => {
+  const content = gradebookPdfContent(pdfBook([], []));
+  assert.deepEqual(pdfHead(content), ["Alumno", "Grupos", "Total", "Nota", "Estado", "Faltas"]);
+  assert.equal(content[1].table.body.length, 1);
+  assert.deepEqual(pdfHead(gradebookPdfContent({ ...pdfBook([], []), outcomes: [] })), ["Alumno", "Grupos", "Total", "Nota", "Faltas"]);
+});
+
+test("renderGradeCourseOptions mantiene el curso elegido al recargar las opciones", async () => {
+  const { state } = await import("../static/state.js");
+  const { gradebookCourseFilter: select } = await import("../static/dom.js");
+  Object.defineProperty(select, "innerHTML", {
+    configurable: true,
+    set(html) {
+      this.value = /value="([^"]*)"/.exec(html)?.[1] ?? "";
+    },
+  });
+  const { renderGradeCourseOptions } = await import("../static/gradebook.js");
+  state.academic = { courses: [{ id: "a", name: "A", term: "1" }, { id: "b", name: "B", term: "1" }] };
+  state.highlightedCourseId = "b";
+  renderGradeCourseOptions();
+  assert.equal(select.value, "b");
+  state.highlightedCourseId = "borrado";
+  renderGradeCourseOptions();
+  assert.equal(select.value, "a");
+  state.highlightedCourseId = null;
+});
+
+test("loadGrades: cada llamada recibe su respuesta y una vieja no pisa una más nueva ya aplicada", async (t) => {
+  const { state } = await import("../static/state.js");
+  const { loadGrades } = await import("../static/gradebook.js");
+  const replies = [];
+  t.mock.method(globalThis, "fetch", () => new Promise((resolve, reject) => replies.push({ resolve, reject })));
+  const reply = (id) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => [{ course: { id }, students: [] }] });
+  const ids = () => state.gradebooks.map((book) => book.course.id);
+  state.user = { role: "estudiante" };
+
+  const older = loadGrades();
+  const newer = loadGrades();
+  replies[1].reject(new Error("caído"));
+  await assert.rejects(newer);
+  replies[0].resolve(reply("viejo"));
+  assert.deepEqual((await older).map((book) => book.course.id), ["viejo"]);
+  assert.deepEqual(ids(), ["viejo"]);
+
+  const first = loadGrades();
+  const second = loadGrades();
+  replies[3].resolve(reply("nuevo"));
+  await second;
+  replies[2].resolve(reply("tardío"));
+  assert.deepEqual((await first).map((book) => book.course.id), ["tardío"]);
+  assert.deepEqual(ids(), ["nuevo"]);
+});
+
+test("studentSheetContent pone el nombre del alumno debajo del título del curso", async () => {
+  const { studentSheetContent } = await import("../static/gradebook.js");
+  const node = (tag, ...childNodes) => ({
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    isConnected: true,
+    childNodes: childNodes.map((child) => (typeof child === "string" ? { nodeType: 3, textContent: child, childNodes: [] } : child)),
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    classList: { contains: () => false },
+  });
+  const content = studentSheetContent(node("section", node("h3", "Física (2026)"), node("p", "7,5 / 10")), { display_name: "Ana ✅" });
+  assert.deepEqual(content.map((item) => item.text), ["Física (2026)", "Alumno: Ana ✓", "7,5 / 10"]);
+});
+
+test("attendanceSavesSettled espera las correcciones de asistencia en curso", async (t) => {
+  const { state } = await import("../static/state.js");
+  const { saveAttendanceCell, attendanceSavesSettled } = await import("../static/attendance.js");
+  globalThis.CSS ??= { escape: (value) => value };
+  state.gradebooks = [{ course: { id: "c" }, students: [{ student: { id: "s" }, attendance: [{ practice_id: "p", present: null }] }] }];
+  let reject;
+  t.mock.method(globalThis, "fetch", () => new Promise((_, r) => (reject = r)));
+  const saving = saveAttendanceCell({ disabled: false, dataset: { userId: "s", practiceId: "p" } });
+  let settled = false;
+  const waiting = attendanceSavesSettled().then(() => (settled = true));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(settled, false);
+  reject(new Error("caído"));
+  await waiting;
+  assert.equal(settled, true);
+  await saving;
+});
+
+test("PDF de la entrega: solo lo traban las tareas de la entrega abierta y la generación en curso", async () => {
+  const { state } = await import("../static/state.js");
+  const { trackWorkspaceTask, pdfBlocked, downloadSubmissionPdf } = await import("../static/submissions.js");
+  let finishA;
+  let finishB;
+  state.activeSubmissionId = "B";
+  const a = trackWorkspaceTask("A", new Promise((resolve) => (finishA = resolve)));
+  assert.equal(pdfBlocked(), false);
+  const b = trackWorkspaceTask("B", new Promise((resolve) => (finishB = resolve)));
+  assert.equal(pdfBlocked(), true);
+  finishB();
+  await b;
+  await Promise.resolve();
+  assert.equal(pdfBlocked(), false);
+
+  state.activeSubmission = { practice_name: "P", group_name: "G" };
+  const generating = downloadSubmissionPdf({ disabled: false });
+  assert.equal(pdfBlocked(), true);
+  finishA();
+  await a;
+  await Promise.resolve();
+  assert.equal(pdfBlocked(), true);
+  await generating;
+  assert.equal(pdfBlocked(), false);
+  state.activeSubmissionId = null;
+});
+
+test("gradebookIdle: no se redibuja la grilla con un guardado en curso o un campo de la grilla enfocado", async (t) => {
+  const { gradebookIdle, saveGradeInput } = await import("../static/gradebook.js");
+  const { state } = await import("../static/state.js");
+  state.gradebooks = [];
+  const { teacherGradebook } = await import("../static/dom.js");
+  const inside = { matches: () => true };
+  const outside = { matches: () => true };
+  teacherGradebook.contains = (node) => node === inside;
+  assert.equal(gradebookIdle(outside), true);
+  assert.equal(gradebookIdle({ matches: () => false }), true);
+  assert.equal(gradebookIdle(inside), false);
+  let reject;
+  t.mock.method(globalThis, "fetch", () => new Promise((_, r) => (reject = r)));
+  const saving = saveGradeInput({ value: "7", defaultValue: "5", validity: { badInput: false }, dataset: { componentId: "c", studentId: "s" } });
+  assert.equal(gradebookIdle(outside), false);
+  reject(new Error("caído"));
+  await saving;
+  assert.equal(gradebookIdle(outside), true);
+});
+
+test("downloadSubmissionPdf: un error al armar el nombre igual libera el botón", async () => {
+  const { state } = await import("../static/state.js");
+  const { downloadSubmissionPdf, pdfBlocked } = await import("../static/submissions.js");
+  state.activeSubmission = null;
+  await downloadSubmissionPdf({ disabled: false });
+  assert.equal(pdfBlocked(), false);
+});

@@ -60,9 +60,9 @@ cuerpo con la plantilla, README "Funcionalidades" actualizado en cada `feat`.
 | Incertidumbre expandida | Modo por práctica: **k fijo** (1, 2, 3) o **t de Student** con `ν_eff` (Welch–Satterthwaite) y nivel de confianza (68,27 / 90 / 95 / 95,45 / 99 %). Default: k = 2 (golden sin cambios). |
 | Compatibilidad | Prueba t de **una o dos colas** con nivel de significación, en medido vs teórico y contra el valor de referencia. Autocomparación: veredicto también para la U. |
 | Valor de referencia | Lo carga el docente **por subgrupo** (default por curso), oculto al alumno hasta que se habilite; muestra apartamiento % y prueba. |
-| Formato del resultado | **Por curso**: cifras significativas de U (1, 2, o "2 si empieza con 1 o 2"), notación (automática / decimal / científica); el valor con los mismos decimales que U. Misma lógica en Rust (PDF) y JS, con fixture compartido. |
+| Formato del resultado | **Por curso**: cifras significativas de U (1, 2, o "2 si empieza con 1 o 2"), notación (automática / decimal / científica); el valor con los mismos decimales que U. Lógica en JS, también para el PDF, con fixture. |
 | Importación | **ODS de bedelía** (no CSV). Usuario = cédula normalizada; **clave inicial = cédula**, cambio obligatorio y email en el primer ingreso; login por email o cédula. Cada Horario es un grupo (GX también); vista previa antes de confirmar. |
-| PDF | **Generado en el servidor** con Typst embebido (`typst` + `typst-pdf`), plantillas en el repo. |
+| PDF | **Generado en el navegador** con pdfmake 0.3.16 vendorizado (`static/vendor/pdfmake/`), de a uno. Typst en el servidor, descartado. |
 | Calificación | **Por curso.** Categorías (preguntas, informes, parciales, exámenes, concepto, otras) con puntaje total, cantidad de ítems y valor igual o individual por ítem; generación por práctica habilitada (N preguntas por práctica, un informe por práctica). Siempre se muestran puntos y % por categoría y sobre el total. **Escala** simbólica (UdelaR: Excelente, Muy bueno, Bueno, Aceptable / Insuficiente, Muy insuficiente) o numérica, con cortes en %. **Estados** (p. ej. Exonera, Gana el curso, Reprueba) con umbrales y **mínimos por categoría**. **Informe:** se califica al revisarlo, la nota se copia a los integrantes aceptados y se puede ajustar por alumno. |
 | Archivos | En disco bajo `UPLOAD_DIR/files/{uuid}`, metadatos en una tabla. Extensiones: pdf, png, jpg, jpeg, gif, doc, docx, odt, xls, xlsx, ods, csv, txt. 10 MB por archivo. Descarga como `attachment` con `nosniff`. |
 
@@ -201,8 +201,8 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 9. **`feat(resultados): expresión del resultado por curso`**.
    - `courses.u_sig_figs` (`1`, `2`, `auto`) y `courses.notation`; editable en el curso.
-   - JS: `measureText` usa la regla (extiende `exactNumber`); Rust: `format_measure` para el PDF.
-     Fixture `tests/fixtures/formato.json` probado por `node --test` y `cargo test`.
+   - JS: `measureText` usa la regla (extiende `exactNumber`), también en el PDF.
+     Fixture `tests/fixtures/formato.json` probado por `node --test`.
    - Aplica a resultados, agregados, regresión y tabla de magnitudes (mean/u/U).
    **Hecho:** `courses.u_sig_figs` (`auto` | `1` | `2`) y `courses.notation` (`auto` | `decimal` |
    `cientifica`), ambos `auto` por defecto; se editan en "Datos del curso", archivar no los pisa y
@@ -211,8 +211,8 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
    las vistas previas del editor). Aplica a resultados, agregados, regresión, comparaciones y, en
    la tabla de magnitudes, a la media y U; s, u_A, u_B y u_c siguen con 5 cifras. Lo que carga el
    estudiante se muestra tal cual (`plainMeasureText`) y la app no usa separador de miles. Fixture
-   `tests/fixtures/formato.json` probado por `node --test`. `format_measure` en Rust queda para la
-   PR 23, que lo prueba contra el mismo fixture.
+   `tests/fixtures/formato.json` probado por `node --test`. `format_measure` en Rust no hizo falta:
+   el PDF (PR 23) se arma en el navegador con el mismo formato.
 
 ### Fase 5 — Incertidumbres y comparación
 
@@ -476,9 +476,21 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     notas». Bajan con `downloadFile` (fetch + Blob; un error va al toast) y el nombre sale del
     `Content-Disposition` (`dispositionFilename`). El botón de «Cargar notas» espera a que terminen
     de guardarse las notas recién tipeadas (`gradeSavesSettled`) antes de bajar. Cubre `smoke-exportar.mjs`.
-23. **`feat(exportar): PDF de entrega y de notas`**: Typst embebido; informe de entrega
-    (datos, resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG) y
-    libreta del curso. Primero un spike del tamaño del binario y las fuentes.
+23. **`feat(exportar): PDF de entrega y de notas`**: informe de entrega (datos,
+    resultados con el formato del curso, comparaciones, gráfico de la regresión como SVG), libreta
+    del curso y hoja de notas del alumno. Se arma en el navegador con pdfmake y se descarga de a uno;
+    Typst en el servidor se descartó porque obligaba a rehacer en Rust el informe que ya arma
+    `static/analysis*.js`, y servía para lotes, que quedan fuera.
+    **Hecho (base):** `static/pdf.js` carga pdfmake al primer pedido, arma la hoja A4 con encabezado
+    y pie, y convierte lo que está en pantalla (`domToPdf`), así el PDF no muestra nada que la
+    persona no vea.
+    **Hecho (entrega):** «Descargar PDF» en la entrega abierta (alumno y docente) convierte lo que se
+    ve, sin los controles de edición; cubre `smoke-pdf.mjs`.
+    **Hecho (notas):** «Descargar libreta (PDF)» junto a los CSV (ficha del curso y «Cargar notas»)
+    arma la libreta A4 apaisada desde el gradebook (`static/pdf-gradebook.js`: Alumno, Grupos,
+    puntos por categoría, Total, Nota, Estado (si el curso tiene estados) y Faltas), después de `gradeSavesSettled`. En «Notas»
+    el alumno baja su hoja de cada curso con «Descargar PDF» (lo que ve en pantalla). Cubre
+    `smoke-pdf.mjs`. **PR 23 hecha.**
 24. **`feat(cursos): archivar y duplicar curso`**: `courses.active` ya existe; duplicar copia
     grupos, prácticas habilitadas, instrumentos y personal, sin estudiantes.
     **Archivar (hecho):** quien administra el curso lo archiva o reactiva desde "Datos del curso"

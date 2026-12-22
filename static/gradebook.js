@@ -5,22 +5,33 @@ import {
 import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
 import { escapeHtml, format, canReview, studentTotals, courseExportUrl, whileDisabled } from "./lib.js";
 import { showError, showToast } from "./toast.js";
-import { studentAttendanceHtml, correctionMark, reapplyCorrections } from "./attendance.js";
+import { studentAttendanceHtml, correctionMark, reapplyCorrections, attendanceSavesSettled } from "./attendance.js";
+import { downloadGradebookPdf } from "./pdf-gradebook.js";
+import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
+let gradesRequested = 0;
+let gradesApplied = 0;
+
 export async function loadGrades() {
+  const request = ++gradesRequested;
   const since = correctionMark();
   const books = await fetchJson("/api/grades");
+  if (request < gradesApplied) return books;
+  gradesApplied = request;
   reapplyCorrections(books, since);
   state.gradebooks = books;
   if (canReview(state.user)) renderGradeCourseOptions();
+  return books;
 }
 
 export function renderGradeCourseOptions() {
+  const selected = state.highlightedCourseId || gradebookCourseFilter.value;
   gradebookCourseFilter.innerHTML = state.academic.courses
     .map((course) => `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})${course.active === false ? " (archivado)" : ""}</option>`)
     .join("");
+  if (state.academic.courses.some((course) => course.id === selected)) gradebookCourseFilter.value = selected;
 }
 
 export function gradeItems(book) {
@@ -536,13 +547,17 @@ async function schemaAction(action, message, submitted = null) {
 const gradebookExport = document.querySelector("#gradebook-export");
 gradebookExport.addEventListener("click", () =>
   whileDisabled(gradebookExport, async () => {
-    await gradeSavesSettled();
+    await Promise.all([gradeSavesSettled(), attendanceSavesSettled()]);
     await downloadFile(courseExportUrl(state.highlightedCourseId, "libreta"));
   }).catch(showError),
 );
 
+const gradebookExportPdf = document.querySelector("#gradebook-export-pdf");
+gradebookExportPdf.addEventListener("click", () => downloadGradebookPdf(gradebookExportPdf, state.highlightedCourseId).catch(showError));
+
 export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   gradebookExport.classList.toggle("hidden", state.gradebooks.length === 0);
+  gradebookExportPdf.classList.toggle("hidden", state.gradebooks.length === 0);
   if (state.gradebooks.length === 0) {
     gradeSchema.classList.add("hidden");
     teacherGradebook.innerHTML = `<section class="detail-empty">No hay cursos cargados.</section>`;
@@ -742,6 +757,10 @@ function refreshGradeTotals(courseId, studentId, saved, submitted) {
 
 const savingGrades = new Set();
 
+export function gradebookIdle(active = document.activeElement) {
+  return savingGrades.size === 0 && !(active?.matches?.("input, select, textarea") && teacherGradebook.contains(active));
+}
+
 export function gradeSavesSettled() {
   return Promise.allSettled([...savingGrades]);
 }
@@ -805,6 +824,10 @@ export async function withGradeError(action) {
   }
 }
 
+export function studentSheetContent(section, user) {
+  return insertAfterTitle(domToPdf(section), { text: pdfText(`Alumno: ${user.display_name}`), margin: [0, 0, 0, 3] });
+}
+
 export function renderStudentGrades() {
   const books = state.gradebooks.filter((book) => book.students.length > 0);
   studentGrades.innerHTML = books.length
@@ -816,6 +839,7 @@ export function renderStudentGrades() {
               <div class="student-grade-head">
                 <h3>${escapeHtml(book.course.name)} (${escapeHtml(book.course.term)})</h3>
                 <div class="grade-total">${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</div>
+                <button type="button" data-grade-pdf="${escapeHtml(book.course.id)}" data-pdf-skip>Descargar PDF</button>
               </div>
               ${book.course.results_published ? `<p class="grade-judgment">${judgmentHtml(summary, book.outcomes.length > 0)}</p>` : ""}
               ${renderKindTotals(summary)}
@@ -827,6 +851,13 @@ export function renderStudentGrades() {
         })
         .join("")
     : `<section class="detail-empty">No estás inscripto en ningún curso.</section>`;
+  studentGrades.querySelectorAll("[data-grade-pdf]").forEach((button) => {
+    const { course } = books.find((book) => book.course.id === button.dataset.gradePdf);
+    const build = () =>
+      pdfDocument({ title: "Notas", header: `${course.name} (${course.term})`, content: studentSheetContent(button.closest(".grade-course"), state.user) });
+    const name = pdfFileName("notas", pdfText(state.user.display_name), pdfText(course.name), pdfText(course.term));
+    button.addEventListener("click", () => downloadPdf(button, build, name).catch(showError));
+  });
 }
 
 gradebookCourseFilter.addEventListener("change", () => {

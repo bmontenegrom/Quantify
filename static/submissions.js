@@ -7,6 +7,7 @@ import {
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
 import { escapeHtml, format, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
 import { showToast, showError } from "./toast.js";
+import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
 const filterSubgroupEl = () => document.querySelector("#submission-filter-subgroup");
@@ -267,9 +268,29 @@ function restoreReviewForm(values) {
   }
 }
 
+function submissionPdf(submission) {
+  const course = state.academic?.courses.find((c) => c.id === submission.course_id);
+  const content = insertAfterTitle(domToPdf(submissionWorkspace), {
+    text: pdfText(`Entregada: ${formatDate(submission.submitted_at)}`),
+    margin: [0, 0, 0, 3],
+  });
+  return pdfDocument({
+    title: submission.practice_name,
+    header: course ? `${course.name} (${course.term})` : submission.course,
+    content,
+  });
+}
+
+function submissionPdfName({ practice_name, group_name, subgroup_number, subgroup_name, student_name }) {
+  const subgroup = subgroup_number == null ? "" : ` ${subgroup_name ? `${subgroup_number} · ${subgroup_name}` : `Subgrupo ${subgroup_number}`}`;
+  return pdfFileName("entrega", pdfText(practice_name), pdfText(`${group_name}${subgroup}`), subgroup_number == null ? pdfText(student_name) : "");
+}
+
 function renderWorkspaceShell(notice, retry) {
   submissionWorkspace.innerHTML = `
-    <button type="button" class="back-link" id="submission-workspace-back">Volver al listado</button>
+    <div class="workspace-head">
+      <button type="button" class="back-link" id="submission-workspace-back">Volver al listado</button>
+    </div>
     ${notice ? `<div class="edit-banner" id="submission-load-error" role="alert">
       <span>${escapeHtml(notice)}</span>
       <button type="button" id="submission-load-retry">Reintentar</button>
@@ -280,6 +301,18 @@ function renderWorkspaceShell(notice, retry) {
   submissionWorkspace.querySelector("#submission-load-retry")?.addEventListener("click", retry);
 }
 
+function addPdfButton() {
+  if (submissionWorkspace.querySelector("#submission-pdf")) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "submission-pdf";
+  button.dataset.pdfSkip = "";
+  button.textContent = "Descargar PDF";
+  button.disabled = pdfBlocked();
+  button.addEventListener("click", () => downloadSubmissionPdf(button));
+  submissionWorkspace.querySelector(".workspace-head").append(button);
+}
+
 async function renderSubmission(id, submission, definition) {
   const definitionFailed = submission.entry_mode === "form" && !definition;
   renderWorkspaceShell(
@@ -288,10 +321,16 @@ async function renderSubmission(id, submission, definition) {
   );
   const detailBody = submissionWorkspace.querySelector("#submission-detail-body");
   const { renderAnalysis } = await import("./analysis.js");
+  if (!detailBody.isConnected || state.activeSubmissionId !== id) return;
   renderAnalysis(detailBody, submission, canReview(state.user), definition);
+  addPdfButton();
 }
 
-async function retryDefinition(id) {
+function retryDefinition(id) {
+  return trackWorkspaceTask(id, reloadDefinition(id));
+}
+
+async function reloadDefinition(id) {
   let definition;
   try {
     definition = await fetchJson(`/api/submissions/${encodeURIComponent(id)}/definition`);
@@ -305,7 +344,11 @@ async function retryDefinition(id) {
   restoreReviewForm(values);
 }
 
-export async function openSubmissionWorkspace(id) {
+export function openSubmissionWorkspace(id) {
+  return trackWorkspaceTask(id, loadSubmissionWorkspace(id));
+}
+
+async function loadSubmissionWorkspace(id) {
   if (!canLeaveBoard(null)) return;
   state.activeSubmissionId = id;
   const { selectView } = await import("./navigation.js");
@@ -405,7 +448,7 @@ export function editBannerMarkup(submission) {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   const left = h > 0 ? `${h} h ${m} min` : `${m} min`;
-  return `<div class="edit-banner">
+  return `<div class="edit-banner" data-pdf-skip>
     <div>Podés editar esta entrega hasta el ${escapeHtml(formatDate(submission.editable_until))} — te quedan ${left}.</div>
     <div class="edit-banner-actions">
       <button type="button" class="edit-submission-btn">Editar entrega</button>
@@ -421,7 +464,7 @@ function reportScoreField(submission) {
     const stored = submission.score == null ? "" : `
       <p class="review-stored-score">Puntos guardados: ${format(submission.score)}
         <button type="button" data-clear-score class="btn-danger">Quitar puntos</button></p>`;
-    return `<div><p class="submission-meta review-no-item">Esta práctica no tiene un ítem de informe en el esquema de calificación; vinculalo para calificar el informe.</p>${stored}</div>`;
+    return `<div><p class="submission-meta review-no-item" data-pdf-skip>Esta práctica no tiene un ítem de informe en el esquema de calificación; vinculalo para calificar el informe.</p>${stored}</div>`;
   }
   return `
     <label>
@@ -430,8 +473,8 @@ function reportScoreField(submission) {
         <input name="score" type="number" min="0" max="${item.max_points}" step="any" value="${submission.score ?? ""}" />
         de ${format(item.max_points)}
       </span>
-      <small class="submission-meta">Pasa a la libreta cuando la revisión está aprobada</small>
-      ${(submission.manual_report_members ?? []).map((name) => `<small class="submission-meta review-manual-member">${escapeHtml(name)} tiene una nota manual en la libreta; no se reemplaza</small>`).join("")}
+      <small class="submission-meta" data-pdf-skip>Pasa a la libreta cuando la revisión está aprobada</small>
+      ${(submission.manual_report_members ?? []).map((name) => `<small class="submission-meta review-manual-member" data-pdf-skip>${escapeHtml(name)} tiene una nota manual en la libreta; no se reemplaza</small>`).join("")}
     </label>`;
 }
 
@@ -462,8 +505,8 @@ export function renderReviewForm(submission) {
       </label>
       <div class="review-actions">
         <button type="submit">Guardar correccion</button>
-        <span class="submission-meta">${submission.reviewed_at ? `Revisada: ${new Date(submission.reviewed_at).toLocaleString()}` : ""}</span>
-        <span class="review-status inline-status" role="status"></span>
+        <span class="submission-meta">${submission.reviewed_at ? `Revisada: ${escapeHtml(formatDate(submission.reviewed_at))}` : ""}</span>
+        <span class="review-status inline-status" role="status" data-pdf-skip></span>
       </div>
     </form>
   `;
@@ -499,7 +542,11 @@ function saveReview(event, id, definition = null) {
   return sendReview(form, id, payload, definition);
 }
 
-async function sendReview(form, id, payload, definition) {
+function sendReview(form, id, payload, definition) {
+  return trackWorkspaceTask(id, postReview(form, id, payload, definition));
+}
+
+async function postReview(form, id, payload, definition) {
   let updated;
   try {
     updated = await postJson(`/api/submissions/${id}/review`, payload);
@@ -533,7 +580,44 @@ function setFilesBusy(box, busy) {
   }
 }
 
-async function refreshSubmissionFiles(id, { recheck = false } = {}) {
+const workspaceTasks = new Map();
+let generating = false;
+
+export const pdfBlocked = () => generating || [...workspaceTasks.values()].includes(state.activeSubmissionId);
+
+function syncPdfButton() {
+  const button = submissionWorkspace?.querySelector("#submission-pdf");
+  if (button) button.disabled = pdfBlocked();
+}
+
+export function downloadSubmissionPdf(button) {
+  const submission = state.activeSubmission;
+  generating = true;
+  return Promise.resolve()
+    .then(() => downloadPdf(button, () => submissionPdf(submission), submissionPdfName(submission)))
+    .catch(showError)
+    .finally(() => {
+      generating = false;
+      syncPdfButton();
+    });
+}
+
+export function trackWorkspaceTask(id, promise) {
+  workspaceTasks.set(promise, id);
+  syncPdfButton();
+  const settle = () => {
+    workspaceTasks.delete(promise);
+    syncPdfButton();
+  };
+  promise.then(settle, settle);
+  return promise;
+}
+
+function refreshSubmissionFiles(id, options) {
+  return trackWorkspaceTask(id, reloadSubmissionFiles(id, options));
+}
+
+async function reloadSubmissionFiles(id, { recheck = false } = {}) {
   const boxes = () => [...document.querySelectorAll(".submission-files-box")].filter((b) => b.dataset.submissionId === id);
   boxes().forEach((b) => setFilesBusy(b, true));
   let canAttach = null;
@@ -544,10 +628,14 @@ async function refreshSubmissionFiles(id, { recheck = false } = {}) {
       canAttach = false;
     }
   }
-  return Promise.all(boxes().map((b) => renderSubmissionFiles(b, { id, can_attach: canAttach ?? b.dataset.canAttach === "true" })));
+  return Promise.all(boxes().map((b) => loadSubmissionFiles(b, { id, can_attach: canAttach ?? b.dataset.canAttach === "true" })));
 }
 
-export async function renderSubmissionFiles(box, submission) {
+export function renderSubmissionFiles(box, submission) {
+  return trackWorkspaceTask(submission.id, loadSubmissionFiles(box, submission));
+}
+
+async function loadSubmissionFiles(box, submission) {
   if (!box) return;
   const id = submission.id;
   const url = `/api/submissions/${encodeURIComponent(id)}/files`;
@@ -590,15 +678,17 @@ export async function renderSubmissionFiles(box, submission) {
       const name = files.find((f) => f.id === btn.dataset.fileDelete)?.original_name ?? "este adjunto";
       if (!window.confirm(`¿Borrar ${name}? Esta acción no se puede deshacer.`)) return;
       btn.disabled = true;
-      try {
-        await deleteJson(`${url}/${encodeURIComponent(btn.dataset.fileDelete)}`);
-        lastSubmissionFiles.set(id, (lastSubmissionFiles.get(id) ?? files).filter((f) => f.id !== btn.dataset.fileDelete));
-        showToast("Adjunto borrado", "success");
-      } catch (error) {
-        failed = true;
-        showError(error);
-      }
-      await refresh();
+      await trackWorkspaceTask(id, (async () => {
+        try {
+          await deleteJson(`${url}/${encodeURIComponent(btn.dataset.fileDelete)}`);
+          lastSubmissionFiles.set(id, (lastSubmissionFiles.get(id) ?? files).filter((f) => f.id !== btn.dataset.fileDelete));
+          showToast("Adjunto borrado", "success");
+        } catch (error) {
+          failed = true;
+          showError(error);
+        }
+        await refresh();
+      })());
     });
   });
   box.querySelector(".submission-file-form")?.addEventListener("submit", async (event) => {
@@ -611,17 +701,19 @@ export async function renderSubmissionFiles(box, submission) {
     }
     uploadingAttachments.add(id);
     form.querySelector('button[type="submit"]').disabled = true;
-    try {
-      const file = await postForm(url, new FormData(form));
-      lastSubmissionFiles.set(id, [...(lastSubmissionFiles.get(id) ?? files), file]);
-      showToast(`Adjunto subido: ${file.original_name}`, "success");
-    } catch (error) {
-      failed = true;
-      showError(error);
-    } finally {
-      uploadingAttachments.delete(id);
-    }
-    await refresh();
+    await trackWorkspaceTask(id, (async () => {
+      try {
+        const file = await postForm(url, new FormData(form));
+        lastSubmissionFiles.set(id, [...(lastSubmissionFiles.get(id) ?? files), file]);
+        showToast(`Adjunto subido: ${file.original_name}`, "success");
+      } catch (error) {
+        failed = true;
+        showError(error);
+      } finally {
+        uploadingAttachments.delete(id);
+      }
+      await refresh();
+    })());
   });
 }
 

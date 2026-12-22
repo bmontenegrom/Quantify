@@ -144,6 +144,12 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
 - **Backend**: Rust + Axum 0.8, SQLite vía `sqlx` 0.9, Tokio.
 - **Frontend**: HTML/CSS/JS estático (`static/`) servido por el backend con `ServeDir`. La lógica
   pura y los selectores se extraen a `static/lib.js` (ES module) para poder testearlos.
+- **PDF**: [pdfmake](https://pdfmake.github.io/docs/) 0.3.16 (MIT) en `static/vendor/pdfmake/` y las
+  fuentes DejaVu Sans 2.37 (Regular y Bold; libres, con griego, flechas y símbolos matemáticos) en
+  `static/vendor/fonts/`, cada uno con su `LICENSE`. `static/pdf.js` los carga solo al pedir el primer
+  PDF. Para actualizar pdfmake, bajar `build/pdfmake.min.js` y `LICENSE` de
+  `https://cdn.jsdelivr.net/npm/pdfmake@<versión>/` y cambiar la versión acá; `vfs_fonts.js` (Roboto)
+  no hace falta.
 - **Auth**: sesiones por cookie `quantify_session` (12 h); hash de contraseña Argon2id (re-hash
   transparente de hashes SHA-256 legacy en el primer login).
 - **Motor de cálculo**: `src/uncertainty.rs` (tipo A/B/combinada/expandida y combinación de fuentes)
@@ -551,6 +557,11 @@ aprobada). Las cédulas solo las ve el admin; para el resto del personal esa col
 al selector de curso, «Descargar libreta (CSV)» baja la del curso elegido. Van con `;`, coma
 decimal y UTF-8 con BOM para abrirse con doble clic en Excel o LibreOffice en español; el texto
 que empieza con `=`, `+`, `-` o `@` lleva `'` delante para que no se ejecute como fórmula.
+
+También hay PDF, que se arma en el navegador y baja de a uno: «Descargar PDF» en la entrega
+abierta (alumno y docente, con lo que esa persona ve), «Descargar libreta (PDF)» junto a los CSV
+(una hoja A4 apaisada con Alumno, Grupos, puntos por categoría, Total, Nota, Estado (si el curso tiene estados) y Faltas) y
+«Descargar PDF» en cada curso de la pestaña **Notas** del alumno (su hoja, tal como la ve).
 
 ## Deploy simple en Ubuntu
 

@@ -8,6 +8,8 @@ import { refreshAcademic } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { groupMembersHtml, openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
 import { gradeSavesSettled } from "./gradebook.js";
+import { attendanceSavesSettled } from "./attendance.js";
+import { downloadGradebookPdf } from "./pdf-gradebook.js";
 
 document.querySelector("#course-create-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -225,10 +227,11 @@ export function renderCoursesPage() {
       canReview(state.user)
         ? `<section class="panel workspace-panel" id="course-export">
             <h3>Exportar</h3>
-            <p class="submission-meta">CSV para abrir en Excel o LibreOffice.</p>
+            <p class="submission-meta">CSV para abrir en Excel o LibreOffice, y la libreta en PDF.</p>
             <div class="detail-actions">
               <button type="button" data-export-url="${escapeHtml(courseExportUrl(course.id, "libreta"))}">Descargar libreta (CSV)</button>
               <button type="button" data-export-url="${escapeHtml(courseExportUrl(course.id, "entregas"))}">Descargar entregas (CSV)</button>
+              <button type="button" id="course-export-pdf">Descargar libreta (PDF)</button>
             </div>
           </section>`
         : ""
@@ -274,11 +277,13 @@ export function renderCoursesPage() {
   courseWorkspace.querySelectorAll("[data-export-url]").forEach((button) => {
     button.addEventListener("click", () =>
       whileDisabled(button, async () => {
-        await gradeSavesSettled();
+        await Promise.all([gradeSavesSettled(), attendanceSavesSettled()]);
         await downloadFile(button.dataset.exportUrl);
       }).catch(showError),
     );
   });
+  const libretaPdf = courseWorkspace.querySelector("#course-export-pdf");
+  libretaPdf?.addEventListener("click", () => downloadGradebookPdf(libretaPdf, course.id).catch(showError));
   courseWorkspace.querySelector("#course-profile-form")?.addEventListener("submit", saveCourseEdit);
   courseWorkspace.querySelector("#course-archive-toggle")?.addEventListener("click", () => toggleCourseArchived(course));
   courseWorkspace.querySelector("#course-duplicate-form")?.addEventListener("input", (event) => {
