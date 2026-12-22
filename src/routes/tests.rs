@@ -2959,7 +2959,7 @@ async fn a_pending_review_hides_the_teacher_comment_from_the_student() {
         assert_eq!(detail["analysis"].is_null(), !visible, "{state} {visible}");
         let (_, staff) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
         assert_eq!(staff["teacher_comment"], "borrador");
-        assert!(!staff["reviewed_at"].is_null());
+        assert_eq!(staff["reviewed_at"].is_null(), !shown, "{state} {visible}");
     }
 }
 

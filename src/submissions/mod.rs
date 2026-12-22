@@ -1966,6 +1966,7 @@ pub async fn update_review(
         .into());
     }
     check_report_score(review.score, stored, item.map(|item| item.max_points))?;
+    let reviewed_at = (review.status != "pendiente").then(Utc::now);
     sqlx::query(
         r#"
         UPDATE submissions
@@ -1981,7 +1982,7 @@ pub async fn update_review(
     .bind(review.status)
     .bind(review.teacher_comment)
     .bind(review.score)
-    .bind(Utc::now())
+    .bind(reviewed_at)
     .bind(review.results_visible)
     .execute(&mut *tx)
     .await?;
@@ -2480,6 +2481,22 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(again.results_visible_to_student);
+        assert!(again.reviewed_at.is_some());
+
+        let draft = update_review(
+            &pool,
+            &created.id,
+            ReviewSubmission {
+                status: "pendiente".into(),
+                teacher_comment: Some("borrador".into()),
+                score: None,
+                results_visible: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(draft.reviewed_at, None);
     }
 
     #[tokio::test]

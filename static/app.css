@@ -1881,6 +1881,10 @@ button.back-link {
   padding-top: 18px;
 }
 
+.review-form > label + .submission-meta {
+  margin-top: -5px;
+}
+
 .review-row {
   display: grid;
   gap: 12px;
