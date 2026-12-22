@@ -11563,3 +11563,131 @@ async fn gradebook_export_shows_points_and_percentages_like_the_app() {
     assert_eq!(row.len(), rows[0].len());
     assert_eq!(row[4..9], ["7,9996", "7,9996", "79,99", "7,9996", "79,99"]);
 }
+
+#[tokio::test]
+async fn a_form_submission_rejects_instruments_that_do_not_fit_the_quantity() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let other_course = app.new_course(TEACHER.0).await;
+    let instrument = |course: &str, quantity: &str, unit: &str| {
+        let body = json!({ "course_id": course, "name": "Instrumento", "kind": "digital", "quantity": quantity, "unit": unit });
+        let app = &app;
+        let teacher = &teacher;
+        let unit = unit.to_string();
+        async move {
+            let (status, created) = app.post("/instruments", teacher, body).await;
+            assert_eq!(status, StatusCode::OK, "{created}");
+            let id = created["id"].as_str().unwrap().to_string();
+            let (status, scale) = app
+                .post(
+                    &format!("/instruments/{id}/scales"),
+                    teacher,
+                    json!({ "label": "1", "step": 0.01, "b_model": "resolucion", "unit": unit }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{scale}");
+            (id, scale["id"].as_str().unwrap().to_string())
+        }
+    };
+    let (clock, clock_scale) = instrument(&course_id, "tiempo", "s").await;
+    let (scale_meter, scale_meter_scale) = instrument(&course_id, "masa", "g").await;
+    let (foreign, foreign_scale) = instrument(&other_course, "tiempo", "s").await;
+
+    let student = app.login(STUDENT).await;
+    let (status, table) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{table}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    let t1 = definition["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "T1")
+        .unwrap()["id"]
+        .clone();
+    let measurement = |extra: Value| {
+        let mut m = json!({ "quantity_id": t1, "values": [5.0, 5.2, 4.9] });
+        m.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!([m])
+    };
+    let submit = |extra: Value| {
+        app.post(
+            "/submissions/form",
+            &student,
+            json!({
+                "course_id": course_id,
+                "group_id": group_id,
+                "practice_id": "p1-partes",
+                "measurements": measurement(extra),
+                "subgroup_number": 1,
+                "student_results": [],
+            }),
+        )
+    };
+    let prefix = "\"Periodo - Operador 1\" (T1): ";
+    for (extra, problem) in [
+        (
+            json!({ "scale_id": clock_scale }),
+            "elegiste una escala sin instrumento.",
+        ),
+        (
+            json!({ "instrument_id": "no-existe" }),
+            "el instrumento elegido no existe.",
+        ),
+        (
+            json!({ "instrument_id": foreign, "scale_id": foreign_scale }),
+            "el instrumento elegido no es de este curso.",
+        ),
+        (
+            json!({ "instrument_id": scale_meter, "scale_id": scale_meter_scale }),
+            "el instrumento elegido no mide esa magnitud.",
+        ),
+        (
+            json!({ "operator_instruments": [
+                { "instrument_id": clock, "scale_id": clock_scale },
+                { "instrument_id": scale_meter, "scale_id": scale_meter_scale },
+            ] }),
+            "el instrumento elegido no mide esa magnitud.",
+        ),
+    ] {
+        let (status, body) = submit(extra.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}: {body}");
+        assert_eq!(body["error"], format!("{prefix}{problem}"), "{extra}");
+    }
+
+    let (status, preview) = app
+        .post(
+            "/practices/p1-partes/analyze-preview",
+            &student,
+            json!({ "measurements": measurement(json!({ "instrument_id": scale_meter, "scale_id": scale_meter_scale })) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+
+    let (status, created) =
+        submit(json!({ "instrument_id": clock, "scale_id": clock_scale })).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": measurement(json!({ "instrument_id": scale_meter, "scale_id": scale_meter_scale })) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        format!("{prefix}el instrumento elegido no mide esa magnitud.")
+    );
+}

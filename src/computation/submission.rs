@@ -130,7 +130,14 @@ pub async fn create_form_submission(
     } = crate::practices::version_for_form(pool, &input.practice_id, input.practice_version)
         .await?;
     validate_student_results(&definition, &input.student_results)?;
-    let prepared = prepare(pool, &definition, &input.measurements, input.meta.as_ref()).await?;
+    let prepared = prepare(
+        pool,
+        Some(&input.course_id),
+        &definition,
+        &input.measurements,
+        input.meta.as_ref(),
+    )
+    .await?;
     let student_comment = input
         .student_comment
         .as_deref()
@@ -221,12 +228,52 @@ struct Prepared {
     series: std::collections::HashSet<String>,
 }
 
+async fn check_instruments(
+    pool: &sqlx::SqlitePool,
+    course_id: Option<&str>,
+    definition: &crate::practices::PracticeDefinition,
+    measurements: &[MeasurementInput],
+) -> anyhow::Result<()> {
+    for m in measurements {
+        let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
+            continue;
+        };
+        for (instrument_id, scale_id) in m.all_instruments() {
+            let problem = match (instrument_id, scale_id) {
+                (None, None) => continue,
+                (None, Some(_)) => "elegiste una escala sin instrumento",
+                (Some(id), _) => {
+                    let row: Option<(String, String)> =
+                        sqlx::query_as("SELECT course_id, quantity FROM instruments WHERE id = ?1")
+                            .bind(id)
+                            .fetch_optional(pool)
+                            .await?;
+                    match row {
+                        None => "el instrumento elegido no existe",
+                        Some((c, _)) if course_id.is_some_and(|course| course != c) => {
+                            "el instrumento elegido no es de este curso"
+                        }
+                        Some((_, quantity)) if q.quantity.as_deref() != Some(&quantity) => {
+                            "el instrumento elegido no mide esa magnitud"
+                        }
+                        Some(_) => continue,
+                    }
+                }
+            };
+            anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol);
+        }
+    }
+    Ok(())
+}
+
 async fn prepare(
     pool: &sqlx::SqlitePool,
+    course_id: Option<&str>,
     definition: &crate::practices::PracticeDefinition,
     measurements: &[MeasurementInput],
     meta: Option<&serde_json::Value>,
 ) -> anyhow::Result<Prepared> {
+    check_instruments(pool, course_id, definition, measurements).await?;
     let measurements = super::with_fixed_values(&definition.quantities, measurements);
     let analysis = analyze_definition(pool, definition, &measurements).await?;
     check_determination_groups(definition, &measurements)?;
@@ -595,7 +642,13 @@ pub async fn update_form_submission(
         validate_student_results(&definition, results)?;
     }
 
-    let prepared = prepare(pool, &definition, measurements, meta).await?;
+    let course_id: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT course_id FROM submissions WHERE id = ?1")
+            .bind(submission_id)
+            .fetch_optional(pool)
+            .await?;
+    let course_id = course_id.and_then(|(c,)| c);
+    let prepared = prepare(pool, course_id.as_deref(), &definition, measurements, meta).await?;
 
     rewrite_submission(
         pool,

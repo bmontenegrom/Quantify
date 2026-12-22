@@ -983,15 +983,17 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
         .await
         .unwrap()
         .unwrap();
-    db::seed_academic(&pool).await.unwrap();
-    crate::instruments::seed_instruments(&pool, "fisica-experimental-i-2026")
+    crate::instruments::seed_instruments(&pool, &course.id)
         .await
         .unwrap();
-    let (instrument_id, scale_id): (String, String) =
-        sqlx::query_as("SELECT instrument_id, id FROM instrument_scales WHERE unit = 's' LIMIT 1")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (instrument_id, scale_id): (String, String) = sqlx::query_as(
+        "SELECT s.instrument_id, s.id FROM instrument_scales s \
+         JOIN instruments i ON i.id = s.instrument_id \
+         WHERE i.quantity = 'tiempo' AND s.unit = 's' LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let t_id = def
         .quantities
         .iter()
