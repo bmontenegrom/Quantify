@@ -11,10 +11,17 @@ function draftKey() {
   return `quantify-draft:${uid}:${courseSelect.value}:${groupId}:${practiceSelect.value}`;
 }
 
+function canSaveDraft() {
+  if (state.draftPreviewPracticeId || state.editingSubmissionId || state.restoringCancelledSubmission || !state.practiceForm) return false;
+  if (measurementFields.dataset.groupId === undefined) return false;
+  return state.practiceForm.definition.practice_id === practiceSelect.value;
+}
+
 export function saveDraft() {
-  if (state.draftPreviewPracticeId || state.editingSubmissionId || state.restoringCancelledSubmission || !state.practiceForm) return;
-  if (measurementFields.dataset.groupId === undefined) return;
-  if (state.practiceForm.definition.practice_id !== practiceSelect.value) return;
+  if (canSaveDraft()) writeDraft(draftKey());
+}
+
+function writeDraft(key) {
   const draft = {
     measurements: collectMeasurements(),
     finalResults: collectFinalResults(),
@@ -24,7 +31,7 @@ export function saveDraft() {
     savedAt: Date.now(),
   };
   try {
-    localStorage.setItem(draftKey(), JSON.stringify(draft));
+    localStorage.setItem(key, JSON.stringify(draft));
   } catch {
   }
 }
@@ -77,6 +84,7 @@ export function loadDraft() {
 }
 
 export function clearDraft() {
+  pendingDraftKey = null;
   try {
     localStorage.removeItem(draftKey());
   } catch {
@@ -84,7 +92,16 @@ export function clearDraft() {
 }
 
 let draftSaveTimer = null;
+let pendingDraftKey = null;
 export function scheduleDraftSave() {
   clearTimeout(draftSaveTimer);
-  draftSaveTimer = setTimeout(saveDraft, 350);
+  pendingDraftKey = canSaveDraft() ? draftKey() : null;
+  draftSaveTimer = setTimeout(flushDraftSave, 350);
+}
+
+export function flushDraftSave() {
+  clearTimeout(draftSaveTimer);
+  const key = pendingDraftKey;
+  pendingDraftKey = null;
+  if (key && state.practiceForm) writeDraft(key);
 }

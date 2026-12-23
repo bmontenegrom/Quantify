@@ -30,7 +30,7 @@ import {
   renderSeriesTable, collectSeriesPointResults, seriesRowHtml, seriesRowComplete, wireSeriesRemove,
   refreshSeries, SERIES_INITIAL_ROWS,
 } from "./forms-series.js";
-import { loadDraft, clearDraft, saveDraft, scheduleDraftSave, restoreChronoDraft } from "./forms-draft.js";
+import { loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, restoreChronoDraft } from "./forms-draft.js";
 
 export function quantityNameHtml(q) {
   const base = inlineMathHtml(q.name);
@@ -144,9 +144,24 @@ let latestFormRequest = 0;
 
 export async function loadSubmissionForm() {
   if (!measurementFields) return;
+  flushDraftSave();
   const request = ++latestFormRequest;
   delete measurementFields.dataset.practiceId;
   delete measurementFields.dataset.groupId;
+  setFormLoading(true);
+  try {
+    await buildSubmissionForm(request);
+  } finally {
+    if (request === latestFormRequest) setFormLoading(false);
+  }
+}
+
+function setFormLoading(loading) {
+  measurementFields.inert = loading;
+  if (studentComment) studentComment.inert = loading;
+}
+
+async function buildSubmissionForm(request) {
   const previewing = Boolean(state.draftPreviewPracticeId);
   if (canReview(state.user) && !previewing) {
     renderPracticeFiles(null);
