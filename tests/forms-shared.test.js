@@ -14,6 +14,7 @@ import {
   isFixedGiven,
   appreciationField,
   appreciationPayload,
+  appreciationValidity,
   rememberTyped,
   typedFor,
   savedAppreciation,
@@ -152,6 +153,8 @@ test("appreciationField solo aparece con escalas de apreciación", () => {
   const scale = { b_model: "apreciacion", unit: "g/cm3", appreciation: 0.001 };
   assert.deepEqual(appreciationField(scale, ""), { unit: "g/cm3", placeholder: 0.001, value: 0.001 });
   assert.equal(appreciationField(scale, "0.002").value, 0.002);
+  const noAppreciation = { b_model: "apreciacion", unit: "mm", appreciation: null, step: 0.5 };
+  assert.deepEqual(appreciationField(noAppreciation, ""), { unit: "mm", placeholder: 0.5, value: 0.5 });
 });
 
 test("appreciationPayload solo manda una apreciación distinta de la escala", () => {
@@ -163,6 +166,9 @@ test("appreciationPayload solo manda una apreciación distinta de la escala", ()
   assert.equal(appreciationPayload(scale, "-1"), -1);
   assert.equal(appreciationPayload(scale, "abc"), null);
   assert.equal(appreciationPayload({ b_model: "resolucion", unit: "mm", appreciation: 0.001 }, "0.002"), null);
+  const byStep = { b_model: "apreciacion", unit: "mm", appreciation: null, step: 0.5 };
+  assert.equal(appreciationPayload(byStep, "0.5"), null);
+  assert.equal(appreciationPayload(byStep, "0.2"), 0.2);
 });
 
 test("rememberTyped guarda la apreciación escrita por escala: A→B→A conserva ambas", () => {
@@ -179,4 +185,12 @@ test("savedAppreciation solo restaura la apreciación guardada en su misma escal
   assert.equal(savedAppreciation(saved, "A"), 0.002);
   assert.equal(savedAppreciation(saved, "B"), null);
   assert.equal(savedAppreciation({ scale_id: "A", appreciation: null }, "A"), null);
+});
+
+test("appreciationValidity marca inválida una apreciación que no es mayor que 0", () => {
+  const message = "La apreciación tiene que ser un número mayor que 0.";
+  assert.equal(appreciationValidity("0"), message);
+  assert.equal(appreciationValidity("-1"), message);
+  assert.equal(appreciationValidity("0.002"), "");
+  assert.equal(appreciationValidity(""), "");
 });

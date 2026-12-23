@@ -644,7 +644,7 @@ fn compute_quantities(
         let values = quantity_values(measurement, operator);
         let appreciation = measurement
             .and_then(|m| m.appreciation_for(operator))
-            .filter(|_| !quantity.is_given)
+            .filter(|_| !quantity.is_given && !values.is_empty())
             .zip(instrument.1.and_then(|id| scales.get(id)))
             .filter(|(_, s)| s.b_model == "apreciacion")
             .map(|(value, s)| super::Appreciation {

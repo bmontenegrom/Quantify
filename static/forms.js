@@ -19,7 +19,7 @@ import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
   givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, inputUnits, unitSelectHtml, toDeclaredUnit, restoreUnitChoices, populateScaleOptions,
   replicaInputHtml, cellReplicaValues, definitionSections, definitionParts, formPracticeVersion,
-  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField, savedAppreciation,
+  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField, savedAppreciation, checkAppreciation,
   retiredInstrumentNote,
 } from "./forms-shared.js";
 import {
@@ -1448,6 +1448,7 @@ function fillInstrument(el, e) {
   const appreciation = el.querySelector(".measure-appreciation");
   const saved = savedAppreciation(e, scale.value);
   if (appreciation && saved != null) appreciation.value = saved;
+  checkAppreciation(appreciation);
   const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
   if (!prefilling || !state.prefillCourseId || state.practiceForm?.courseId !== state.prefillCourseId) return;
   const offered = new Set([...inst.options].map((o) => o.value));

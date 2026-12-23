@@ -72,7 +72,9 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   step("estudiante: una apreciación 0 se rechaza y no guarda nada");
   await field.fill("0");
   await sPage.click("#submit-button");
-  await sPage.waitForSelector('#submit-status:has-text("la apreciación tiene que ser un número mayor que 0.")', { timeout: 15_000 });
+  const message = await field.evaluate((el) => (el.matches(":invalid") ? el.validationMessage : null));
+  assert(message === "La apreciación tiene que ser un número mayor que 0.", `el navegador debía frenar el 0, vi ${message}`);
+  await sPage.waitForTimeout(500);
   const saved = (await getJson(page, "/api/submissions")).filter((s) => s.practice_id === ID);
   assert(saved.length === 0, "con apreciación 0 no debía guardarse la entrega");
 

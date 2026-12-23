@@ -200,14 +200,24 @@ export function populateScaleOptions(row) {
 export function appreciationField(scale, value) {
   if (scale?.b_model !== "apreciacion") return null;
   const raw = String(value ?? "").trim();
-  return { unit: scale.unit, placeholder: scale.appreciation, value: raw === "" ? scale.appreciation : Number(raw) };
+  const fallback = scale.appreciation ?? scale.step;
+  return { unit: scale.unit, placeholder: fallback, value: raw === "" ? fallback : Number(raw) };
 }
 
 export function appreciationPayload(scale, raw) {
   if (scale?.b_model !== "apreciacion") return null;
   const text = String(raw ?? "").trim();
   const n = Number(text);
-  return text !== "" && Number.isFinite(n) && n !== scale.appreciation ? n : null;
+  return text !== "" && Number.isFinite(n) && n !== (scale.appreciation ?? scale.step) ? n : null;
+}
+
+export function appreciationValidity(raw) {
+  const text = String(raw ?? "").trim();
+  return text !== "" && Number(text) <= 0 ? "La apreciación tiene que ser un número mayor que 0." : "";
+}
+
+export function checkAppreciation(input) {
+  input?.setCustomValidity(appreciationValidity(input.value));
 }
 
 export function selectedScale(selectors) {
@@ -239,6 +249,7 @@ export function syncAppreciationField(el) {
   );
   const typed = typedFor(selectors.dataset.typedAppreciations, scale.id);
   if (typed != null) selectors.querySelector(".measure-appreciation").value = typed;
+  checkAppreciation(selectors.querySelector(".measure-appreciation"));
 }
 
 export function rememberTyped(memory, scaleId, value) {
@@ -270,6 +281,9 @@ export function wireInstrumentSelectors(root) {
   root.querySelectorAll(".measure-selectors").forEach((selectors) => {
     selectors.querySelector(".measure-instrument").addEventListener("change", () => populateScaleOptions(selectors));
     selectors.querySelector(".measure-scale").addEventListener("change", () => syncAppreciationField(selectors));
+    selectors.addEventListener("input", (event) => {
+      if (event.target.matches(".measure-appreciation")) checkAppreciation(event.target);
+    });
     populateScaleOptions(selectors);
   });
 }

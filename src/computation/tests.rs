@@ -9941,3 +9941,27 @@ async fn curve_point_appreciations_skip_quantities_only_on_the_axes() {
     let listed: Vec<&str> = a.point_appreciations.keys().map(String::as_str).collect();
     assert_eq!(listed, ["V"]);
 }
+
+#[tokio::test]
+async fn an_appreciation_without_readings_is_not_reported() {
+    let (pool, _dir) = setup().await;
+    let t = t_quantity(&pool).await;
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let measurements = vec![MeasurementInput {
+        quantity_id: t.id.clone(),
+        instrument_id: Some(instrument),
+        scale_id: Some(scale),
+        appreciation: Some(0.5),
+        ..Default::default()
+    }];
+    let analysis = analyze(&pool, "p1-estadistica", &measurements)
+        .await
+        .unwrap();
+    let all = analysis
+        .quantities
+        .iter()
+        .chain(analysis.determinations.iter().flat_map(|d| &d.quantities));
+    assert!(all
+        .filter(|q| q.symbol == "T")
+        .all(|q| q.appreciation.is_none()));
+}
