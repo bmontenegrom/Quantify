@@ -1,4 +1,4 @@
-import { ADMIN, STUDENT, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, STUDENT, TEACHER, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8237";
 const L_VALUE = '.measurement-row--given:has-text("Longitud") .measure-given-value';
@@ -662,4 +662,83 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await page.click("#submit-button");
   await page.click("#latest-result .edit-submission-btn", { timeout: 10_000 });
   await editing("al editar desde el resultado");
+
+  step("docente: publica una práctica con valores por defecto");
+  const { page: teacher, context: teacherContext } = await login(TEACHER, "docente");
+  await apiPost(teacher, "/api/practices", { name: "Defecto", analysis_kind: "estadistico" });
+  const quantity = (body) => apiPost(teacher, "/api/practices/defecto/quantities", { unit: "m", repeated: false, input_widget: "teclado", ...body });
+  await quantity({ symbol: "a", name: "Aguja", default_value: 7, optional: true });
+  await quantity({ symbol: "b", name: "Barra", default_value: 5, repeated: true });
+  await quantity({ symbol: "c", name: "Cuerda", default_value: 3, default_u: 0.1, is_given: true, has_uncertainty: true });
+  await apiPost(teacher, "/api/practices/defecto/results", { symbol: "y", name: "Salida", unit: "m", formula: "b + c", is_final: true });
+  await apiPost(teacher, "/api/practices/defecto/status", { status: "publicada" });
+  await apiPost(teacher, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "defecto" });
+  await teacherContext.close();
+
+  const field = (name, input = ".measure-value") => page.locator(`.measurement-row:has-text("${name}") ${input}`);
+  const defaults = async () => {
+    const all = [field("Aguja"), field("Barra"), field("Cuerda", ".measure-given-value"), field("Cuerda", ".measure-given-u")];
+    return (await Promise.all(all.map((f) => f.evaluateAll((inputs) => inputs.map((i) => i.value).join("/"))))).join();
+  };
+  const shows = async (expected, when) => assert((await defaults()) === expected, `${when}: debía ver "${expected}", vi "${await defaults()}"`);
+  const openDefecto = () => openApp("Defecto", '.measurement-row:has-text("Aguja")');
+  const reloadDefecto = async () => {
+    await page.waitForTimeout(500);
+    await page.reload();
+    await openDefecto();
+  };
+
+  step("estudiante: sin borrador aparecen los valores por defecto");
+  await page.reload();
+  await openDefecto();
+  await shows("7,5,3,", "sin borrador");
+
+  step("estudiante: una magnitud que no está en el borrador muestra su valor por defecto");
+  await field("Barra").fill("6");
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await page.evaluate(async () => {
+    const { quantities } = await (await fetch("/api/practices/defecto/definition")).json();
+    const added = quantities.find((q) => q.symbol === "a").id;
+    const key = Object.keys(localStorage).find((k) => k.endsWith(":defecto"));
+    const draft = JSON.parse(localStorage.getItem(key));
+    draft.measurements = draft.measurements.filter((m) => m.quantity_id !== added);
+    localStorage.setItem(key, JSON.stringify(draft));
+  });
+  await openDefecto();
+  await shows("7,6,3,", "con un borrador anterior a la magnitud");
+
+  step("estudiante: los valores por defecto que borró siguen vacíos");
+  await field("Aguja").fill("");
+  await field("Barra").fill("");
+  await field("Cuerda", ".measure-given-value").fill("");
+  hold();
+  await nav("Defecto");
+  await page.waitForFunction(() => !document.querySelector("#measurement-fields").dataset.practiceId);
+  await release();
+  await loaded();
+  await shows(",,,", "al volver a abrir la práctica");
+  await reloadDefecto();
+  await shows(",,,", "al recargar la página");
+
+  step("estudiante: lo que entregó vacío sigue vacío al editar y al cancelar");
+  await field("Barra").fill("4");
+  await page.click('.measurement-row:has-text("Barra") .add-replica');
+  await field("Barra").nth(1).fill("4.5");
+  await field("Cuerda", ".measure-given-value").fill("2");
+  await field("Cuerda", ".measure-given-u").fill("0.2");
+  await page.waitForLoadState("networkidle");
+  await page.click("#submit-button");
+  await page.click("#latest-result .edit-submission-btn", { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "defecto" && document.querySelector("#practica-title").textContent.startsWith("Editar"), null, { timeout: 10_000 });
+  await shows(",4/4.5,2,0.2", "al editar la entrega");
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.click('.submission-item:has-text("Defecto")');
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "defecto" && !document.querySelector("#practica-title").textContent.startsWith("Editar"), null, { timeout: 10_000 });
+  await shows(",4/4.5,2,0.2", "al cancelar la entrega");
+  await reloadDefecto();
+  await shows(",4/4.5,2,0.2", "al recargar después de cancelar");
 });

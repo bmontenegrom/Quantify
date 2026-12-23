@@ -1390,6 +1390,7 @@ function submissionDraft(submission) {
     })),
     finalResults: submission.student_results ?? [],
     comment: submission.student_comment ?? "",
+    fromSubmission: true,
   };
 }
 
@@ -1455,6 +1456,7 @@ export function applyPrefill() {
     prefillByQuantity(state.editPrefill),
     state.editPrefillStudentResults,
     state.editPrefillComment,
+    true,
   );
 }
 
@@ -1469,11 +1471,13 @@ function applyDraftPrefill(draft) {
     draftMeasurementsByQuantity(draft.measurements),
     draft.finalResults,
     draft.comment,
+    draft.fromSubmission,
   );
 }
 
-function applyMeasurementPrefill(byQ, finalResults, comment) {
+function applyMeasurementPrefill(byQ, finalResults, comment, fromSubmission = false) {
   if (studentComment) studentComment.value = comment ?? "";
+  if (fromSubmission) measurementFields.querySelectorAll(".measure-value, .measure-given-value").forEach((input) => (input.value = ""));
 
   const seriesTable = measurementFields.querySelector(".series-table");
   if (seriesTable) {
@@ -1528,14 +1532,12 @@ function prefillGroups(byQ) {
     const e = byQ.get(groupEl.dataset.quantityId);
     if (!e) return;
     const u = groupEl.querySelector(".measure-given-u");
-    if (u && e.value_u != null) u.value = e.value_u;
+    if (u) u.value = e.value_u ?? "";
     const blocks = [...groupEl.querySelectorAll(".measurement-row")].sort(
       (a, b) => Number(a.dataset.operatorIndex) - Number(b.dataset.operatorIndex)
     );
     blocks.forEach((row, i) => {
-      const values = e.operatorGroups[i] ?? [];
-      if (!values.length && e.operatorGroups.length) row.querySelectorAll(".measure-value").forEach((input) => (input.value = ""));
-      fillReplicaRow(row, values);
+      fillReplicaRow(row, e.operatorGroups[i] ?? []);
       const own = row.querySelector(".measure-selectors");
       const choice = e.operatorInstruments?.length ? e.operatorInstruments[i] : e;
       if (own && choice) fillInstrument(own, choice);
@@ -1550,7 +1552,7 @@ function prefillStandaloneRow(row, byQ) {
     const v = row.querySelector(".measure-given-value");
     const u = row.querySelector(".measure-given-u");
     if (v) v.value = e.values[0] ?? "";
-    if (u && e.value_u != null) u.value = e.value_u;
+    if (u) u.value = e.value_u ?? "";
     return;
   }
   fillInstrument(row, e);
@@ -1611,7 +1613,7 @@ function fillReplicaRow(row, values) {
   }
   wireRemoveReplica(row);
   container.querySelectorAll(".measure-value").forEach((input, i) => {
-    if (values[i] != null) input.value = values[i];
+    input.value = values[i] ?? "";
   });
 }
 
