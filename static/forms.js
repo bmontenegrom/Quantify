@@ -30,7 +30,7 @@ import {
   renderSeriesTable, collectSeriesPointResults, seriesRowHtml, wireSeriesRemove,
   refreshSeries, SERIES_INITIAL_ROWS,
 } from "./forms-series.js";
-import { draftKey, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, restoreChronoDraft } from "./forms-draft.js";
+import { draftKey, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, restoreChronoDraft } from "./forms-draft.js";
 
 export function quantityNameHtml(q) {
   const base = inlineMathHtml(q.name);
@@ -155,7 +155,6 @@ export async function loadSubmissionForm() {
   } finally {
     if (request === latestFormRequest) setFormLoading(false);
   }
-  return request === latestFormRequest;
 }
 
 function setFormLoading(loading) {
@@ -174,14 +173,14 @@ async function buildSubmissionForm(request) {
   draftPreviewRequest++;
   latestResult.classList.add("hidden");
   submitStatus.textContent = "";
+  if (submitButton) setOtherDisabled(submitButton, false);
   const fillButton = document.querySelector("#draft-preview-fill");
   if (fillButton) fillButton.disabled = true;
   const practiceId = practiceSelect.value;
   if (state.editingSubmissionId && state.editingPracticeId !== practiceId) exitEditMode();
   if (!state.editingSubmissionId && studentComment) studentComment.value = "";
   const courseId = courseSelect.value;
-  const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
-  const instrumentsCourseId = (prefilling && state.prefillCourseId) || courseId;
+  const instrumentsCourseId = (state.editingSubmissionId && state.prefillCourseId) || courseId;
   const practice = (previewing ? state.practices : selectedCourse()?.practices)?.find((p) => p.id === practiceId);
   if (practicaTitle) {
     const practiceName = practice?.name ?? "Nueva entrega";
@@ -760,20 +759,20 @@ function finalResultSectionHtml(definition, finals, part = null) {
   `;
 }
 
-export function collectFinalResults(options) {
+export function collectFinalResults({ incomplete = false } = {}) {
   const scalar = [...measurementFields.querySelectorAll('[data-final-result="1"]')].reduce((acc, row) => {
     const valInput = row.querySelector(".final-result-value");
     const uInput = row.querySelector(".final-result-u");
     const rawVal = valInput.value.trim();
-    if (rawVal === "") return acc;
-    const value = toDeclaredUnit(rawVal, valInput.closest(".replica-input-wrap"));
-    if (!Number.isFinite(value)) return acc;
     const rawU = uInput?.value.trim() ?? "";
+    if (rawVal === "" && !(incomplete && rawU !== "")) return acc;
+    const value = rawVal === "" ? null : toDeclaredUnit(rawVal, valInput.closest(".replica-input-wrap"));
+    if (value != null && !Number.isFinite(value)) return acc;
     const u = rawU === "" ? null : toDeclaredUnit(rawU, uInput.closest(".replica-input-wrap"), { uncertainty: true });
     acc.push({ symbol: row.dataset.symbol, value, u_expanded: u != null && Number.isFinite(u) ? u : null });
     return acc;
   }, []);
-  return [...scalar, ...collectSeriesPointResults(options)];
+  return [...scalar, ...collectSeriesPointResults({ incomplete })];
 }
 
 export function wireReplicaRow(row) {
@@ -842,12 +841,12 @@ export function collectMeasurements({ incomplete = false } = {}) {
         ? { quantity_id: id, instrument_id: null, scale_id: null, values: [], given_u: null, point_replicas: replicaPoints.get(id) }
         : { quantity_id: id, instrument_id: null, scale_id: null, values: singleValues.get(id), given_u: null },
     );
-    return [...series, ...collectGroupsAndStandalone()];
+    return [...series, ...collectGroupsAndStandalone({ incomplete })];
   }
-  return collectGroupsAndStandalone();
+  return collectGroupsAndStandalone({ incomplete });
 }
 
-function collectGroupsAndStandalone() {
+function collectGroupsAndStandalone({ incomplete }) {
   const out = [...measurementFields.querySelectorAll(".operator-quantity")].map((container) => {
     const rows = [...container.querySelectorAll(".measurement-row")].sort(
       (a, b) => Number(a.dataset.operatorIndex) - Number(b.dataset.operatorIndex)
@@ -860,7 +859,7 @@ function collectGroupsAndStandalone() {
       values: [],
       given_u: sharedGivenU(container),
       operator_replicas: rows.map(rowSeriesValues),
-      operator_instruments: own.every(Boolean) ? own.map(selectedInstrument) : null,
+      operator_instruments: own.every(Boolean) ? own.map((el, i) => ({ ...selectedInstrument(el), ...(incomplete && retiredChoice(rows[i])) })) : null,
     };
   });
 
@@ -868,7 +867,7 @@ function collectGroupsAndStandalone() {
     (row) => !row.closest(".operator-quantity")
   );
   for (const row of standalone) {
-    out.push(collectStandaloneRow(row));
+    out.push({ ...collectStandaloneRow(row), ...(incomplete && retiredChoice(row)) });
   }
   return out;
 }
@@ -878,6 +877,11 @@ function selectedInstrument(selectors) {
     instrument_id: selectors.querySelector(".measure-instrument").value || null,
     scale_id: selectors.querySelector(".measure-scale").value || null,
   };
+}
+
+function retiredChoice(row) {
+  const note = row.querySelector("[data-retired]");
+  return note && { retired: JSON.parse(note.dataset.retired) };
 }
 
 function sharedGivenU(container) {
@@ -1013,6 +1017,10 @@ export async function submitFormSubmission() {
 
   if (submitButton) setOtherDisabled(submitButton, true);
   const editingId = state.editingSubmissionId;
+  const practiceId = practiceSelect.value;
+  const groupId = groupSelect.value;
+  const sameForm = () => practiceSelect.value === practiceId && groupSelect.value === groupId;
+  const onScreen = () => sameForm() && state.editingSubmissionId === editingId;
   submitStatus.textContent = editingId ? "Guardando cambios..." : "Entregando...";
   try {
     if (editingId) {
@@ -1022,8 +1030,12 @@ export async function submitFormSubmission() {
         student_results: collectFinalResults(),
         student_comment: studentComment?.value.trim() || null,
       });
-      submitStatus.textContent = "Cambios guardados";
       showToast("Cambios guardados", "success");
+      if (!onScreen()) {
+        await loadSubmissions();
+        return;
+      }
+      submitStatus.textContent = "Cambios guardados";
       exitEditMode();
       await loadSubmissions();
       openSubmissionWorkspace(editingId).catch(showError);
@@ -1031,42 +1043,43 @@ export async function submitFormSubmission() {
     }
     saveDraft();
     const submittedDraftKey = draftKey();
-    const groupId = groupSelect.value;
     const payload = {
       course_id: courseSelect.value,
       group_id: groupId,
-      practice_id: practiceSelect.value,
+      practice_id: practiceId,
       measurements,
       meta: collectMeta(),
       student_results: collectFinalResults(),
       student_comment: studentComment?.value.trim() || null,
-      practice_version: formPracticeVersion(practiceSelect.value),
+      practice_version: formPracticeVersion(practiceId),
     };
     if (subgroupSelect.value && !subgroupSelect.disabled) {
+      const course = selectedCourse();
+      const previous = selectedSubgroupAssignment();
       const assignment = await postJson(`/api/academic/groups/${groupId}/practice-subgroup`, {
-        practice_id: practiceSelect.value,
+        practice_id: practiceId,
         subgroup_number: Number(subgroupSelect.value),
       });
-      const course = selectedCourse();
       if (course && assignment) {
-        const previous = selectedSubgroupAssignment();
         course.subgroup_assignments = (course.subgroup_assignments ?? []).filter((a) => a !== previous).concat(assignment);
       }
     }
     const submission = await postJson("/api/submissions/form", payload);
-    submitStatus.textContent = "Entrega guardada";
+    if (onScreen()) submitStatus.textContent = "Entrega guardada";
     showToast("Entrega guardada", "success");
     clearDraft(submittedDraftKey);
     const { renderAnalysis } = await import("./analysis.js");
-    renderAnalysis(latestResult, submission);
-    latestResult.classList.remove("hidden");
+    if (onScreen()) {
+      renderAnalysis(latestResult, submission);
+      latestResult.classList.remove("hidden");
+    }
     await loadSubmissions();
   } catch (error) {
     if (!editingId) error.message = lateDraftMessage(error.message);
-    submitStatus.textContent = error.message;
+    if (onScreen()) submitStatus.textContent = error.message;
     showError(error);
   } finally {
-    if (submitButton) setOtherDisabled(submitButton, false);
+    if (submitButton && sameForm()) setOtherDisabled(submitButton, false);
     syncDueState();
     if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
   }
@@ -1087,7 +1100,9 @@ export async function refreshOwnSubgroups() {
       if (current) current.member_subgroups = group.member_subgroups;
     }
   }
+  const picked = subgroupSelect.disabled ? "" : subgroupSelect.value;
   updateSubgroupSelector();
+  if (!subgroupSelect.disabled && [...subgroupSelect.options].some((o) => o.value && o.value === picked)) subgroupSelect.value = picked;
 }
 
 let draftPreviewRequest = 0;
@@ -1277,36 +1292,49 @@ export async function cancelSubmission(submission, banner) {
     return;
   }
 
-  state.restoringCancelledSubmission = true;
-  state.prefillCourseId = knownCourseId(submission.course_id);
-  state.editPrefill = submission.measurements ?? [];
-  state.editPrefillStudentResults = submission.student_results ?? [];
-  state.editPrefillComment = submission.student_comment ?? "";
-
   const { selectView } = await import("./navigation.js");
   selectView("practica");
   courseSelect.value = submission.course_id ?? courseSelect.value;
   updateStudentSelectors({ autoLoad: false });
   groupSelect.value = submission.group_id ?? groupSelect.value;
+  storeDraft(
+    draftKey({
+      course_id: submission.course_id ?? courseSelect.value,
+      group_id: submission.group_id ?? groupSelect.value,
+      practice_id: submission.practice_id,
+    }),
+    submissionDraft(submission),
+  );
   practiceSelect.value = submission.practice_id;
   syncDueState();
   updateSubgroupSelector();
   if (submission.subgroup_number != null) subgroupSelect.value = String(submission.subgroup_number);
-  const restored = await loadSubmissionForm();
-
-  state.restoringCancelledSubmission = false;
-  if (restored) saveDraft();
-  state.prefillCourseId = null;
-  state.editPrefill = null;
-  state.editPrefillStudentResults = null;
-  state.editPrefillComment = null;
-
+  await loadSubmissionForm();
   await loadSubmissions();
 }
 
-function editPrefillByQuantity() {
+function submissionDraft(submission) {
+  const choice = ({ instrument_id, scale_id }) => ({ instrument_id, scale_id, retired: { instrument_id, scale_id } });
+  return {
+    measurements: [...prefillByQuantity(submission.measurements)].map(([quantity_id, e]) => ({
+      quantity_id,
+      ...choice(e),
+      appreciation: e.appreciation,
+      appreciation_unit: e.appreciation_unit,
+      values: e.values,
+      given_u: e.value_u,
+      point_replicas: e.pointGroups,
+      operator_replicas: e.operatorGroups,
+      operator_instruments: Array.from(e.operatorInstruments, (o) => o && choice(o)),
+    })),
+    finalResults: submission.student_results ?? [],
+    comment: submission.student_comment ?? "",
+  };
+}
+
+function prefillByQuantity(measurements) {
   const map = new Map();
-  for (const m of state.editPrefill ?? []) {
+  for (const m of measurements ?? []) {
     let e = map.get(m.quantity_id);
     if (!e) {
       e = {
@@ -1361,16 +1389,16 @@ function applyFinalResultsPrefillFrom(results) {
 }
 
 export function applyPrefill() {
-  if (!state.editingSubmissionId && !state.restoringCancelledSubmission) return;
+  if (!state.editingSubmissionId) return;
   applyMeasurementPrefill(
-    editPrefillByQuantity(),
+    prefillByQuantity(state.editPrefill),
     state.editPrefillStudentResults,
     state.editPrefillComment,
   );
 }
 
 function applicableDraft() {
-  if (state.draftPreviewPracticeId || state.editingSubmissionId || state.restoringCancelledSubmission) return null;
+  if (state.draftPreviewPracticeId || state.editingSubmissionId) return null;
   return loadDraft();
 }
 
@@ -1482,22 +1510,23 @@ function fillInstrument(el, e) {
   const appreciation = el.querySelector(".measure-appreciation");
   const saved = appreciation ? savedAppreciation(e, selectedScale(el)) : null;
   if (saved != null) appreciation.value = saved;
-  const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
   const courseId = state.practiceForm?.courseId;
-  if (!courseId || (prefilling && courseId !== state.prefillCourseId)) return;
+  if (!courseId || (state.editingSubmissionId && courseId !== state.prefillCourseId)) return;
   const offered = new Set([...inst.options].map((o) => o.value));
   const instruments = (state.practiceForm?.instruments ?? []).filter((i) => offered.has(i.id));
   const selectors = inst.closest(".measure-selectors");
   const picks = ".measure-instrument, .measure-scale";
   if (saved == null) showPrefillNote(selectors, lostAppreciationNote(e), `${picks}, .measure-appreciation`);
-  if (prefilling) showPrefillNote(selectors, retiredInstrumentNote(instruments, e), picks);
+  const original = state.editingSubmissionId ? e : e.retired;
+  if (original) showPrefillNote(selectors, retiredInstrumentNote(instruments, original), picks, original);
 }
 
-function showPrefillNote(selectors, note, clearedBy) {
+function showPrefillNote(selectors, note, clearedBy, retired = null) {
   if (!note) return;
   const p = document.createElement("p");
   p.className = "warnings";
   p.textContent = note;
+  if (retired) p.dataset.retired = JSON.stringify({ instrument_id: retired.instrument_id, scale_id: retired.scale_id });
   (selectors.closest(".measure-body") ?? selectors).after(p);
   const clear = (event) => {
     if (!event.target.matches(clearedBy)) return;

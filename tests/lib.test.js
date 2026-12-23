@@ -563,6 +563,11 @@ test("draftMeasurementsByQuantity conserva la apreciación con su unidad", () =>
   assert.deepEqual([e.appreciation, e.appreciation_unit], [0.5, "mm"]);
 });
 
+test("draftMeasurementsByQuantity conserva el instrumento retirado para el aviso", () => {
+  const retired = { instrument_id: "viejo", scale_id: null };
+  assert.deepEqual(draftMeasurementsByQuantity([{ quantity_id: "q1", values: [1], retired }]).get("q1").retired, retired);
+});
+
 test("draftMeasurementsByQuantity: columna con réplicas por punto", () => {
   const map = draftMeasurementsByQuantity([
     {

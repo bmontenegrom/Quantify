@@ -360,8 +360,7 @@ export function wireSeriesRemove() {
       if (measurementFields.querySelectorAll(".series-row").length <= 1) return;
       btn.closest(".series-row").remove();
       wireSeriesRemove();
-      updateSeriesLive();
-      measurementFields.dispatchEvent(new Event("input", { bubbles: true }));
+      measurementFields.querySelector(".series-table").dispatchEvent(new Event("change", { bubbles: true }));
     };
     btn.style.visibility = rows.length <= 1 ? "hidden" : "visible";
   });

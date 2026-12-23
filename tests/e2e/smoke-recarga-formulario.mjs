@@ -32,6 +32,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   const openApp = async (name, selector) => {
     await page.waitForSelector("#app-shell:not(.hidden)");
     await nav(name);
+    await page.waitForFunction((n) => document.querySelector("#practica-title").textContent.includes(n), name);
     await page.waitForSelector(selector);
     await loaded();
   };
@@ -155,6 +156,17 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await openApp("Tratamiento estad", L_VALUE);
   await expect("444", "cinco", "después de recargar la página");
 
+  step("estudiante: la U de un resultado final sin valor vuelve y no se entrega");
+  const finalRow = page.locator('[data-final-result="1"]:has(.final-result-u)').first();
+  await finalRow.locator(".final-result-u").fill("0.03");
+  await page.waitForTimeout(500);
+  await page.reload();
+  await openApp("Tratamiento estad", L_VALUE);
+  const finalSeen = [await finalRow.locator(".final-result-value").inputValue(), await finalRow.locator(".final-result-u").inputValue()];
+  assert(finalSeen.join() === ",0.03", `debía volver solo la U, vi ${JSON.stringify(finalSeen)}`);
+  const submittedResults = await page.evaluate(() => import("/forms.js").then((m) => m.collectFinalResults()));
+  assert(submittedResults.length === 0, `la U sin valor no debía entregarse, vi ${JSON.stringify(submittedResults)}`);
+
   step("estudiante: si al cambiar de subgrupo aparece un informe, no pierde lo escrito");
   const answer = Promise.withResolvers();
   const existing = /\/api\/submissions\/existing/;
@@ -220,7 +232,11 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   assert(JSON.stringify(await table()) === JSON.stringify(old), `el borrador anterior debía cargar igual, vi ${JSON.stringify(await table())}`);
 
   step("estudiante: el punto quitado de la tabla no vuelve");
+  await page.waitForLoadState("networkidle");
+  const fewPoints = '.series-preview:has-text("Cargá al menos 2 puntos completos")';
+  assert((await page.locator(fewPoints).count()) === 0, "con dos puntos completos la vista previa no debía pedir más");
   await page.locator(".remove-series-row").first().click();
+  await page.waitForSelector(fewPoints, { timeout: 5_000 });
   await reopen();
   const removed = [points[2], ...Array.from({ length: 2 }, () => Array(width).fill(""))];
   assert(JSON.stringify(await table()) === JSON.stringify(removed), `el punto quitado no debía volver, vi ${JSON.stringify(await table())}`);
@@ -256,10 +272,21 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await nav("Tratamiento estad");
   await page.waitForSelector(L_VALUE);
   await loaded();
+  await page.selectOption("#subgroup-select", "2");
   await page.fill(COMMENT, "siete");
+  const otherLock = (disabled) =>
+    page.evaluate((d) => import("/lib.js").then((m) => m.setOtherDisabled(document.querySelector("#submit-button"), d)), disabled);
+  assert(await page.isEnabled("#submit-button"), "la otra práctica debía poder entregarse");
+  await otherLock(true);
   gate.resolve();
   await page.waitForSelector('.toast:has-text("Entrega guardada")');
+  await page.waitForLoadState("networkidle");
   await page.waitForTimeout(500);
+  assert((await page.inputValue("#subgroup-select")) === "2", "el subgrupo elegido en la otra práctica debía seguir");
+  const onScreen = () => page.evaluate(() => [document.querySelector("#submit-status").textContent, document.querySelector("#latest-result").classList.contains("hidden")].join());
+  assert((await onScreen()) === ",true", `la otra práctica no debía mostrar la entrega de Filtros, vi ${await onScreen()}`);
+  assert(await page.isDisabled("#submit-button"), "el bloqueo propio de la otra práctica debía seguir");
+  await otherLock(false);
   assert(sent.practice_id === "filtros" && !sent.student_comment, `debía entregarse Filtros con sus datos, vi ${sent.practice_id} "${sent.student_comment}"`);
   const pointIds = ["f", "VRpp", "Vgpp", "a", "b"].map((s) => ids[s]);
   const counts = sent.measurements.filter((m) => pointIds.includes(m.quantity_id)).map((m) => m.values.length);
@@ -280,6 +307,76 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   assert(restored[0][0] === "4000" && restored[1][0] === "500", `la cancelación debía restaurar los puntos, vi ${JSON.stringify(restored)}`);
   await reopen();
   assert(JSON.stringify(await table()) === JSON.stringify(restored), `los valores restaurados debían seguir, vi ${JSON.stringify(await table())}`);
+
+  const cancelAgain = async () => {
+    await page.evaluate((key) => localStorage.removeItem(key), filtrosKey);
+    await page.unroute("**/api/submissions/form");
+    await apiPost(page, "/api/submissions/form", sent);
+    await page.reload();
+    await page.waitForSelector("#app-shell:not(.hidden)");
+    await loaded();
+    await page.click('.tab.student-only[data-view="submissions"]');
+    await page.click('.submission-item:has-text("Filtros")');
+    await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+  };
+  const same = async (when) => assert(JSON.stringify(await table()) === JSON.stringify(restored), `${when}: debían verse los puntos restaurados, vi ${JSON.stringify(await table())}`);
+
+  step("estudiante: si el formulario no carga al cancelar, los valores aparecen en la próxima carga");
+  await cancelAgain();
+  fail = true;
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForSelector('#measurement-fields:has-text("No se pudo cargar")');
+  fail = false;
+  await openApp("Filtros", ".series-table");
+  await same("después del error");
+
+  step("estudiante: si no hay almacenamiento local, los valores restaurados igual aparecen");
+  await cancelAgain();
+  await page.evaluate(() => {
+    window.realSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new Error("sin espacio");
+    };
+  });
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForSelector(".series-table");
+  await loaded();
+  await same("sin almacenamiento");
+
+  step("estudiante: cambiar de grupo o de práctica mientras se restaura no pierde ni mezcla los valores");
+  await cancelAgain();
+  hold();
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForFunction(() => document.querySelector("#practice-select").value === "filtros" && document.querySelector("#measurement-fields").inert);
+  await page.selectOption("#group-select", second);
+  await release();
+  await loaded();
+  assert((await table()).flat().every((v) => v === ""), `el otro grupo no debía recibir los puntos, vi ${JSON.stringify(await table())}`);
+  hold();
+  await page.selectOption("#group-select", first);
+  await nav("Tratamiento estad");
+  await release();
+  await loaded();
+  await expect("444", "siete", "al pasar a otra práctica mientras se restaura");
+  await openApp("Filtros", ".series-table");
+  assert((await page.inputValue("#group-select")) === first, "debía seguir en el grupo de la entrega");
+  await same("después de cambiar de grupo y de práctica");
+
+  step("estudiante: si la entrega falla cuando ya está en otra práctica, el error va solo en el aviso");
+  await page.route("**/api/submissions/form", async (route) => {
+    await failGate.promise;
+    await route.fulfill({ status: 400, json: { error: "Falla de prueba" } });
+  });
+  const failGate = Promise.withResolvers();
+  await page.selectOption("#subgroup-select", "1");
+  await page.click("#submit-button");
+  await page.waitForSelector('#submit-status:has-text("Entregando")');
+  await nav("Tratamiento estad");
+  await page.waitForSelector(L_VALUE);
+  await loaded();
+  failGate.resolve();
+  await page.waitForSelector('.toast:has-text("Falla de prueba")');
+  assert((await onScreen()) === ",true", `la otra práctica no debía mostrar el error, vi ${await onScreen()}`);
 
   step("estudiante: al entrar carga una sola vez y con el grupo por defecto");
   assert(secondGroup === second, "el segundo grupo debía ser el recién creado");

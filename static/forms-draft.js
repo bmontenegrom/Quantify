@@ -5,14 +5,28 @@ import { Chronometer, CHRONO_MODES } from "./chronometer.js";
 import { chronoKeyFor, chronoHelperKey } from "./forms-chrono.js";
 import { unitChoices } from "./forms-shared.js";
 
-export function draftKey() {
-  const uid = state.user?.id ?? "anon";
-  const groupId = measurementFields.dataset.groupId ?? groupSelect.value;
-  return `quantify-draft:${uid}:${courseSelect.value}:${groupId}:${practiceSelect.value}`;
+export function draftKey({
+  course_id = courseSelect.value,
+  group_id = measurementFields.dataset.groupId ?? groupSelect.value,
+  practice_id = practiceSelect.value,
+} = {}) {
+  return `quantify-draft:${state.user?.id ?? "anon"}:${course_id}:${group_id}:${practice_id}`;
+}
+
+const memoryDrafts = new Map();
+
+export function storeDraft(key, draft) {
+  const raw = JSON.stringify({ ...draft, savedAt: Date.now() });
+  try {
+    localStorage.setItem(key, raw);
+    memoryDrafts.delete(key);
+  } catch {
+    memoryDrafts.set(key, raw);
+  }
 }
 
 function canSaveDraft() {
-  if (state.draftPreviewPracticeId || state.editingSubmissionId || state.restoringCancelledSubmission || !state.practiceForm) return false;
+  if (state.draftPreviewPracticeId || state.editingSubmissionId || !state.practiceForm) return false;
   if (measurementFields.dataset.groupId === undefined) return false;
   return state.practiceForm.definition.practice_id === practiceSelect.value;
 }
@@ -22,18 +36,13 @@ export function saveDraft() {
 }
 
 function writeDraft(key) {
-  const draft = {
+  storeDraft(key, {
     measurements: collectMeasurements({ incomplete: true }),
     finalResults: collectFinalResults({ incomplete: true }),
     comment: studentComment?.value ?? "",
     chrono: chronoDraft(),
     units: unitChoices(measurementFields),
-    savedAt: Date.now(),
-  };
-  try {
-    localStorage.setItem(key, JSON.stringify(draft));
-  } catch {
-  }
+  });
 }
 
 function renderedChronoKeys() {
@@ -76,7 +85,8 @@ export function restoreChronoDraft(chrono) {
 
 export function loadDraft() {
   try {
-    const raw = localStorage.getItem(draftKey());
+    const key = draftKey();
+    const raw = memoryDrafts.get(key) ?? localStorage.getItem(key);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -85,6 +95,7 @@ export function loadDraft() {
 
 export function clearDraft(key) {
   if (pendingDraftKey === key) pendingDraftKey = null;
+  memoryDrafts.delete(key);
   try {
     localStorage.removeItem(key);
   } catch {

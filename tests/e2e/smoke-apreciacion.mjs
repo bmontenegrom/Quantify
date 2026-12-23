@@ -178,6 +178,40 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   assert((await retired.count()) === 1, "el aviso de la escala retirada debía quedar");
   await sPage.unroute("**/api/instruments?*");
 
+  step("estudiante: al cancelar, el aviso del instrumento retirado sigue al recargar hasta que elige otro");
+  await sPage.route("**/api/instruments?*", async (route) => {
+    const response = await route.fetch();
+    const instruments = await response.json();
+    instruments.find((i) => i.id === densimetro).id = "otro-densimetro";
+    await route.fulfill({ response, json: instruments });
+  });
+  await sPage.reload();
+  await sPage.waitForSelector("#app-shell:not(.hidden)");
+  await sPage.click('.tab.student-only[data-view="submissions"]');
+  await sPage.click(`.submission-item:has-text("${NAME}")`);
+  sPage.once("dialog", (dialog) => dialog.accept());
+  await sPage.click(".cancel-submission-btn");
+  const reloadForm = async () => {
+    await sPage.reload();
+    await sPage.waitForFunction((id) => document.querySelector("#measurement-fields").dataset.practiceId === id, ID);
+    await sPage.evaluate(() => import("/navigation.js").then((m) => m.selectView("practica")));
+  };
+  const gone = sPage.locator("#measurement-fields .warnings", { hasText: "ya no está disponible en el curso" });
+  await gone.waitFor();
+  await sPage.fill("#student-comment", "sigo editando");
+  await sPage.waitForTimeout(500);
+  await reloadForm();
+  assert((await gone.count()) === 1, "el aviso debía seguir después de recargar");
+  assert((await sPage.inputValue("#student-comment")) === "sigo editando", "debía volver el borrador ya guardado");
+  const payload = await sPage.evaluate(() => import("/forms.js").then((m) => m.collectMeasurements()));
+  assert(payload.every((m) => m.instrument_id === null && !("retired" in m)), `lo que se entrega no debía cambiar, vi ${JSON.stringify(payload)}`);
+  await row.locator(".measure-instrument").selectOption("otro-densimetro");
+  assert((await gone.count()) === 0, "al elegir un instrumento debía irse el aviso");
+  await sPage.waitForTimeout(500);
+  await reloadForm();
+  assert((await gone.count()) === 0, "con otro instrumento el aviso no debía volver");
+  await sPage.unroute("**/api/instruments?*");
+
   step("docente: los datos de ejemplo conservan la apreciación sin pedir confirmación");
   await page.reload();
   await page.waitForSelector("#app-shell:not(.hidden)");
