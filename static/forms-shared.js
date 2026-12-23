@@ -224,12 +224,19 @@ export function syncAppreciationField(el) {
   const current = selectors.querySelector(".measure-appreciation-field");
   const field = selectors.closest(".operator-quantity") ? null : appreciationField(scale, "");
   if (current?.dataset.scaleId === scale?.id && field) return;
-  current?.remove();
+  if (current) {
+    selectors.dataset.typedScale = current.dataset.scaleId;
+    selectors.dataset.typedAppreciation = current.querySelector(".measure-appreciation").value;
+    current.remove();
+  }
   if (!field) return;
   selectors.insertAdjacentHTML(
     "beforeend",
     `<label class="measure-appreciation-field" data-scale-id="${escapeHtml(scale.id)}">Apreciación (${unitHtml(field.unit)}) <input type="number" step="any" min="0" class="measure-appreciation" placeholder="${escapeHtml(String(field.placeholder ?? ""))}" value="${escapeHtml(String(field.value ?? ""))}" /></label>`,
   );
+  if (selectors.dataset.typedScale === scale.id) {
+    selectors.querySelector(".measure-appreciation").value = selectors.dataset.typedAppreciation;
+  }
 }
 
 export function instrumentSelectorsHtml(instruments, q, preselectChrono = false) {

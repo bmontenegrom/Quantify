@@ -893,12 +893,16 @@ function collectStandaloneRow(row) {
     quantity_id: row.dataset.quantityId,
     instrument_id: row.querySelector(".measure-instrument")?.value || null,
     scale_id: row.querySelector(".measure-scale")?.value || null,
-    appreciation: row.querySelector(".measure-selectors")
-      ? appreciationPayload(selectedScale(row), row.querySelector(".measure-appreciation")?.value)
-      : null,
+    appreciation: rowAppreciation(row),
     values: rowSeriesValues(row),
     given_u: null,
   };
+}
+
+function rowAppreciation(row) {
+  const selectors = row.querySelector(".measure-selectors");
+  const input = selectors?.querySelector(".measure-appreciation");
+  return input ? appreciationPayload(selectedScale(selectors), input.value) : null;
 }
 
 function rowSeriesValues(row) {
@@ -1110,6 +1114,8 @@ function fillExampleData() {
     const id = select.closest("[data-quantity-id]").dataset.quantityId;
     const op = select.closest(".operator-quantity [data-operator-index]")?.dataset.operatorIndex;
     if (op == null) {
+      const typed = select.closest(".measure-selectors").querySelector(".measure-appreciation")?.value;
+      if (typed && choice.scale_id === scale) choice.appreciation = Number(typed);
       chosen.set(id, { ...chosen.get(id), ...choice });
     } else {
       const c = chosen.get(id) ?? {};
@@ -1452,7 +1458,12 @@ function fillInstrument(el, e) {
   p.textContent = note;
   const selectors = inst.closest(".measure-selectors");
   (selectors.closest(".measure-body") ?? selectors).after(p);
-  selectors.addEventListener("change", () => p.remove(), { once: true });
+  const clear = (event) => {
+    if (!event.target.matches(".measure-instrument, .measure-scale")) return;
+    p.remove();
+    selectors.removeEventListener("change", clear);
+  };
+  selectors.addEventListener("change", clear);
 }
 
 function rowUnits(row) {

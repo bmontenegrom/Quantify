@@ -327,7 +327,9 @@ pub(super) async fn check_appreciations(
         let Some(a) = m.appreciation else {
             continue;
         };
-        let quantity = definition.quantities.iter().find(|q| q.id == m.quantity_id);
+        let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
+            continue;
+        };
         let readings: Vec<Option<usize>> = match &m.operator_replicas {
             Some(groups) => groups
                 .iter()
@@ -343,7 +345,7 @@ pub(super) async fn check_appreciations(
             .into_iter()
             .collect(),
         };
-        let problem = if quantity.is_some_and(|q| q.is_given) {
+        let problem = if q.is_given {
             "una magnitud dato no usa apreciación"
         } else if readings.is_empty() {
             continue;
@@ -352,27 +354,25 @@ pub(super) async fn check_appreciations(
         } else if !readings.iter().any(|&op| m.on_common_scale(op)) {
             "la apreciación solo se aplica a la escala común de la magnitud"
         } else if let Some(id) = &m.scale_id {
-            let b_model: Option<String> = sqlx::query_scalar(
-                "SELECT s.b_model FROM instrument_scales s \
-                 JOIN instruments i ON i.id = s.instrument_id \
-                 WHERE s.id = ?1 AND (?2 IS NULL OR i.course_id = ?2)",
+            let scale: Option<(String, String)> = sqlx::query_as(
+                "SELECT s.b_model, i.course_id FROM instrument_scales s \
+                 JOIN instruments i ON i.id = s.instrument_id WHERE s.id = ?1",
             )
             .bind(id)
-            .bind(course_id)
             .fetch_optional(pool)
             .await?;
-            match b_model.as_deref() {
-                Some("apreciacion") => continue,
-                Some(_) => "la escala elegida no usa apreciación",
+            match scale {
                 None => "la escala elegida no existe",
+                Some((_, c)) if course_id.is_some_and(|course| course != c) => {
+                    "la escala elegida no es de este curso"
+                }
+                Some((b_model, _)) if b_model == "apreciacion" => continue,
+                Some(_) => "la escala elegida no usa apreciación",
             }
         } else {
             "elegiste una apreciación sin escala"
         };
-        match quantity {
-            Some(q) => anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol),
-            None => anyhow::bail!("{problem}."),
-        }
+        anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol);
     }
     Ok(())
 }

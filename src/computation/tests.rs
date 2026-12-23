@@ -9870,3 +9870,41 @@ async fn a_per_point_quantity_exposes_the_entered_appreciation() {
     let default = analyze_with(None).await;
     assert!(default.point_appreciations.is_empty());
 }
+
+#[test]
+fn point_appreciations_only_list_quantities_the_analysis_uses() {
+    let scale = InstrumentScale {
+        b_model: "apreciacion".into(),
+        appreciation: Some(1.0),
+        unit: "mm".into(),
+        ..fab_scale()
+    };
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), scale)].into();
+    let on_scale = |symbol: &str, values: &[f64]| MeasurementInput {
+        instrument_id: Some("i1".into()),
+        scale_id: Some("s1".into()),
+        appreciation: Some(0.5),
+        ..measurement(symbol, values)
+    };
+    let a = compute_regresion_weighted(
+        &[quantity("px"), quantity("py"), quantity("pz")],
+        &[],
+        &[],
+        &[],
+        &[],
+        &scales,
+        "px",
+        "py",
+        &[
+            measurement("px", &[1.0, 2.0, 3.0]),
+            on_scale("py", &[2.0, 4.1, 5.9]),
+            on_scale("pz", &[7.0, 7.0, 7.0]),
+        ],
+        crate::uncertainty::DEFAULT_K,
+        false,
+        5.0,
+    )
+    .unwrap();
+    let listed: Vec<&str> = a.point_appreciations.keys().map(String::as_str).collect();
+    assert_eq!(listed, ["py"]);
+}

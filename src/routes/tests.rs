@@ -11901,7 +11901,7 @@ async fn a_form_submission_rejects_bad_appreciations() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(
         body["error"],
-        format!("{prefix}la escala elegida no existe.")
+        format!("{prefix}la escala elegida no es de este curso.")
     );
     let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
         .fetch_one(&app.pool)
@@ -11939,4 +11939,40 @@ async fn a_form_submission_rejects_bad_appreciations() {
     assert!(stored
         .iter()
         .all(|(scale, a)| scale.as_deref() == case.scales[0].1.as_str() && *a == Some(0.5)));
+}
+
+#[tokio::test]
+async fn an_appreciation_on_an_unknown_quantity_is_left_to_the_quantity_check() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let mut form = case.form(0, json!(0.5));
+    let unknown = json!({ "quantity_id": "no-existe", "values": [1.0], "appreciation": -1.0 });
+    form["measurements"].as_array_mut().unwrap().push(unknown);
+    let (status, body) = app.post("/submissions/form", &student, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "una de las mediciones no corresponde a una magnitud de esta practica"
+    );
+}
+
+#[tokio::test]
+async fn a_scale_of_another_instrument_is_rejected() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let mut form = case.form(0, Value::Null);
+    form["measurements"][0]["scale_id"] = case.scales[1].1.clone();
+    let (status, body) = app.post("/submissions/form", &student, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "la escala elegida no pertenece al instrumento seleccionado"
+    );
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }

@@ -49,11 +49,28 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await row.locator(".measure-scale").selectOption({ index: 1 });
   await field.waitFor();
 
-  step("estudiante: una apreciación 0 se rechaza y no guarda nada");
-  await field.fill("0");
+  step("estudiante: lo que escribió vuelve al volver a la misma escala");
+  await field.fill("0.005");
+  await row.locator(".measure-instrument").selectOption("");
+  assert((await field.count()) === 0, "sin instrumento el campo debía desaparecer");
+  await row.locator(".measure-instrument").selectOption(densimetro);
+  await field.waitFor();
+  assert((await field.inputValue()) === "0.005", `debía conservar 0.005, vi "${await field.inputValue()}"`);
+
+  step("estudiante: una apreciación que no es un número frena la entrega");
+  await field.fill("");
+  await field.pressSequentially("1e");
   await row.locator(".measure-value").first().fill("1.013");
   await sPage.selectOption("#subgroup-select", "1");
   await sPage.waitForLoadState("networkidle");
+  await sPage.click("#submit-button");
+  assert(await field.evaluate((el) => el.matches(":invalid")), "el navegador debía marcar la apreciación como inválida");
+  await sPage.waitForTimeout(500);
+  const blocked = (await getJson(page, "/api/submissions")).filter((s) => s.practice_id === ID);
+  assert(blocked.length === 0, "con una apreciación que no es un número no debía guardarse la entrega");
+
+  step("estudiante: una apreciación 0 se rechaza y no guarda nada");
+  await field.fill("0");
   await sPage.click("#submit-button");
   await sPage.waitForSelector('#submit-status:has-text("la apreciación tiene que ser un número mayor que 0.")', { timeout: 15_000 });
   const saved = (await getJson(page, "/api/submissions")).filter((s) => s.practice_id === ID);
