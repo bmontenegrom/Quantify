@@ -228,6 +228,20 @@ struct Prepared {
     series: std::collections::HashSet<String>,
 }
 
+fn common_used(m: &MeasurementInput) -> bool {
+    let operators = m.operator_instruments.as_deref().unwrap_or_default();
+    match &m.operator_replicas {
+        Some(groups) => groups
+            .iter()
+            .enumerate()
+            .any(|(k, reps)| !reps.is_empty() && k >= operators.len()),
+        None => match &m.point_replicas {
+            Some(groups) => groups.iter().any(|reps| !reps.is_empty()),
+            None => !m.values.is_empty(),
+        },
+    }
+}
+
 pub(super) async fn check_instruments(
     pool: &sqlx::SqlitePool,
     course_id: Option<&str>,
@@ -254,15 +268,8 @@ pub(super) async fn check_instruments(
                 .map(|(k, _)| k)
                 .collect::<Vec<_>>()
         });
-        let common_used = match &filled {
-            Some(f) => f.iter().any(|&k| k >= operators.len()),
-            None => match &m.point_replicas {
-                Some(groups) => groups.iter().any(|reps| !reps.is_empty()),
-                None => !m.values.is_empty(),
-            },
-        };
         let pairs = std::iter::once((0, m.instrument_id.as_deref(), m.scale_id.as_deref()))
-            .filter(|_| common_used)
+            .filter(|_| common_used(m))
             .chain(filled.iter().flatten().filter_map(|&k| {
                 operators
                     .get(k)
@@ -321,20 +328,21 @@ async fn check_appreciations(
         };
         let problem = if !a.is_finite() || a <= 0.0 {
             "la apreciación tiene que ser un número mayor que 0"
-        } else {
-            let b_model: Option<String> = match &m.scale_id {
-                Some(id) => {
-                    sqlx::query_scalar("SELECT b_model FROM instrument_scales WHERE id = ?1")
-                        .bind(id)
-                        .fetch_optional(pool)
-                        .await?
-                }
-                None => None,
-            };
-            if b_model.as_deref() == Some("apreciacion") {
-                continue;
+        } else if !common_used(m) {
+            "la apreciación solo se aplica a la escala común de la magnitud"
+        } else if let Some(id) = &m.scale_id {
+            let b_model: Option<String> =
+                sqlx::query_scalar("SELECT b_model FROM instrument_scales WHERE id = ?1")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?;
+            match b_model.as_deref() {
+                Some("apreciacion") => continue,
+                Some(_) => "la escala elegida no usa apreciación",
+                None => "la escala elegida no existe",
             }
-            "la escala elegida no usa apreciación"
+        } else {
+            "elegiste una apreciación sin escala"
         };
         match definition.quantities.iter().find(|q| q.id == m.quantity_id) {
             Some(q) => anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol),

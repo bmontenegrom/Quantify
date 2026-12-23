@@ -11857,16 +11857,26 @@ async fn a_form_submission_rejects_bad_appreciations() {
             "la apreciación tiene que ser un número mayor que 0.",
         ),
         (1, 0.5, "la escala elegida no usa apreciación."),
-        (2, 0.5, "la escala elegida no usa apreciación."),
+        (2, 0.5, "la escala elegida no existe."),
         (
             2,
             0.0,
             "la apreciación tiene que ser un número mayor que 0.",
         ),
+        (3, 0.5, "elegiste una apreciación sin escala."),
+        (
+            4,
+            0.5,
+            "la apreciación solo se aplica a la escala común de la magnitud.",
+        ),
     ] {
         let mut form = case.form(scale.min(1), json!(appreciation));
-        if scale == 2 {
-            form["measurements"][0]["scale_id"] = json!("no-existe");
+        let m = &mut form["measurements"][0];
+        match scale {
+            2 => m["scale_id"] = json!("no-existe"),
+            3 => m["scale_id"] = Value::Null,
+            4 => m["values"] = json!([]),
+            _ => {}
         }
         let (status, body) = app.post("/submissions/form", &student, form).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -11895,7 +11905,7 @@ async fn a_form_submission_rejects_bad_appreciations() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(
         body["error"],
-        format!("{prefix}la escala elegida no usa apreciación.")
+        format!("{prefix}la escala elegida no existe.")
     );
     let stored: Vec<(Option<String>, Option<f64>)> = sqlx::query_as(
         "SELECT scale_id, appreciation FROM submission_measurements WHERE submission_id = ?1",

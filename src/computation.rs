@@ -106,11 +106,13 @@ impl MeasurementInput {
     /// assert_eq!(m.appreciation_for(Some(1)), None);
     /// assert_eq!(m.appreciation_for(Some(2)), Some(0.5));
     /// assert_eq!(m.appreciation_for(None), Some(0.5));
+    /// let negative = MeasurementInput { appreciation: Some(-1.0), ..m };
+    /// assert_eq!(negative.appreciation_for(None), None);
     /// ```
     pub fn appreciation_for(&self, operator: Option<usize>) -> Option<f64> {
         match operator.and_then(|i| self.operator_instruments.as_ref()?.get(i)) {
             Some(_) => None,
-            None => self.appreciation,
+            None => self.appreciation.filter(|a| a.is_finite() && *a > 0.0),
         }
     }
 

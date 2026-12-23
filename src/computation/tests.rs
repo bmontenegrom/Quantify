@@ -9650,3 +9650,86 @@ async fn the_entered_appreciation_is_ignored_on_other_models() {
     assert_eq!(entered.result.u_b, default.result.u_b);
     assert_eq!(entered.appreciation, None);
 }
+
+#[tokio::test]
+async fn an_invalid_entered_appreciation_falls_back_to_the_scale_one() {
+    let (pool, _dir) = setup().await;
+    let unit = t_quantity(&pool).await.unit;
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, &unit).await;
+    let default = t_with_appreciation(&pool, &scale, None).await;
+    for bad in [-1.0, 0.0, f64::NAN] {
+        let entered = t_with_appreciation(&pool, &scale, Some(bad)).await;
+        assert_eq!(entered.result.u_b, default.result.u_b, "{bad}");
+        assert_eq!(entered.appreciation, None, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn an_appreciation_without_readings_on_the_common_scale_is_rejected() {
+    let (pool, _dir) = setup().await;
+    let course = db::create_course(
+        &pool,
+        db::CreateCourse {
+            name: "Curso".into(),
+            term: "2026".into(),
+            institute_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let group = db::create_group(
+        &pool,
+        &course.id,
+        db::CreateGroup {
+            name: "Grupo 1".into(),
+            subgroup_count: Some(4),
+            group_type: None,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let user = db::users(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
+        .unwrap();
+    let t = t_quantity(&pool).await;
+    let (common_instrument, common_scale) =
+        appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let (own_instrument, own_scale) = appreciation_scale(&pool, "apreciacion", 2.0, &t.unit).await;
+    let own = InstrumentChoice {
+        instrument_id: Some(own_instrument),
+        scale_id: Some(own_scale),
+    };
+    let input = FormSubmissionInput {
+        course_id: course.id.clone(),
+        group_id: group.id.clone(),
+        practice_id: "p1-estadistica".into(),
+        measurements: vec![MeasurementInput {
+            quantity_id: t.id.clone(),
+            instrument_id: Some(common_instrument),
+            scale_id: Some(common_scale),
+            operator_replicas: Some(vec![vec![1.0, 1.1], vec![2.0, 2.1], vec![]]),
+            operator_instruments: Some(vec![own.clone(), own]),
+            appreciation: Some(0.5),
+            ..Default::default()
+        }],
+        meta: None,
+        subgroup_number: None,
+        student_results: vec![],
+        student_comment: None,
+        practice_version: None,
+    };
+    let err = create_form_submission(&pool, &user, input)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "\"{}\" (T): la apreciación solo se aplica a la escala común de la magnitud.",
+            t.name
+        )
+    );
+}
