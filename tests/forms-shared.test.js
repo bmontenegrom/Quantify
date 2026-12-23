@@ -209,11 +209,12 @@ test("appreciationValidity marca inválida una apreciación que no es mayor que 
   assert.equal(appreciationValidity("-1", false), "");
 });
 
-test("una escala con apreciación inválida deja el campo vacío y no manda nada", () => {
+test("una escala con apreciación inválida usa el paso y no manda nada si no se toca", () => {
   for (const appreciation of [0, -1]) {
     const scale = { b_model: "apreciacion", unit: "mm", appreciation, step: 0.5 };
-    assert.deepEqual(appreciationField(scale, ""), { unit: "mm", placeholder: null, value: null });
-    assert.equal(appreciationPayload(scale, ""), null);
+    assert.deepEqual(appreciationField(scale, ""), { unit: "mm", placeholder: 0.5, value: 0.5 });
+    assert.equal(appreciationPayload(scale, "0.5"), null);
+    assert.equal(appreciationValidity("0.5", true), "");
     assert.equal(appreciationPayload(scale, "0"), 0);
     assert.equal(appreciationPayload(scale, "0.2"), 0.2);
   }

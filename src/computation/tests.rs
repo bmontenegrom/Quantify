@@ -9678,7 +9678,7 @@ async fn an_invalid_entered_appreciation_falls_back_to_the_scale_one() {
 }
 
 #[tokio::test]
-async fn an_appreciation_without_readings_on_the_common_scale_is_rejected() {
+async fn an_appreciation_needs_readings_on_the_common_scale_and_keeps_its_unit() {
     let (pool, _dir) = setup().await;
     let course = db::create_course(
         &pool,
@@ -9716,26 +9716,27 @@ async fn an_appreciation_without_readings_on_the_common_scale_is_rejected() {
         instrument_id: Some(own_instrument),
         scale_id: Some(own_scale),
     };
-    let input = FormSubmissionInput {
+    let measurements = vec![MeasurementInput {
+        quantity_id: t.id.clone(),
+        instrument_id: Some(common_instrument),
+        scale_id: Some(common_scale),
+        operator_replicas: Some(vec![vec![1.0, 1.1], vec![2.0, 2.1], vec![]]),
+        operator_instruments: Some(vec![own.clone(), own]),
+        appreciation: Some(0.5),
+        ..Default::default()
+    }];
+    let input = |measurements: &[MeasurementInput]| FormSubmissionInput {
         course_id: course.id.clone(),
         group_id: group.id.clone(),
         practice_id: "p1-estadistica".into(),
-        measurements: vec![MeasurementInput {
-            quantity_id: t.id.clone(),
-            instrument_id: Some(common_instrument),
-            scale_id: Some(common_scale),
-            operator_replicas: Some(vec![vec![1.0, 1.1], vec![2.0, 2.1], vec![]]),
-            operator_instruments: Some(vec![own.clone(), own]),
-            appreciation: Some(0.5),
-            ..Default::default()
-        }],
+        measurements: measurements.to_vec(),
         meta: None,
         subgroup_number: None,
         student_results: vec![],
         student_comment: None,
         practice_version: None,
     };
-    let err = create_form_submission(&pool, &user, input)
+    let err = create_form_submission(&pool, &user, input(&measurements))
         .await
         .unwrap_err();
     assert_eq!(
@@ -9745,6 +9746,42 @@ async fn an_appreciation_without_readings_on_the_common_scale_is_rejected() {
             t.name
         )
     );
+
+    let mut measurements = measurements;
+    measurements[0].operator_instruments = None;
+    sqlx::query("UPDATE instruments SET course_id = ?1")
+        .bind(&course.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let created = create_form_submission(&pool, &user, input(&measurements))
+        .await
+        .unwrap();
+    let id = &created.id;
+    let units = || async {
+        db::measurements_for(&pool, id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.appreciation_unit)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(units().await, vec![Some(t.unit.clone()); 4]);
+    sqlx::query("UPDATE instrument_scales SET unit = 'ms'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM submission_measurements")
+        .execute(&pool)
+        .await
+        .unwrap();
+    measurements[0].appreciation_unit = Some(t.unit.clone());
+    let mut conn = pool.acquire().await.unwrap();
+    submission::insert_measurements(&mut conn, id, &measurements, &Default::default())
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(units().await, vec![Some(t.unit.clone()); 4]);
 }
 
 #[tokio::test]

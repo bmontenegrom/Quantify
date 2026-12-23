@@ -3269,6 +3269,14 @@ pub async fn analyze_definition(
     definition: &crate::practices::PracticeDefinition,
     measurements: &[MeasurementInput],
 ) -> anyhow::Result<FormAnalysis> {
+    Ok(analyze_with_scales(pool, definition, measurements).await?.0)
+}
+
+pub(super) async fn analyze_with_scales(
+    pool: &sqlx::SqlitePool,
+    definition: &crate::practices::PracticeDefinition,
+    measurements: &[MeasurementInput],
+) -> anyhow::Result<(FormAnalysis, HashMap<String, InstrumentScale>)> {
     let by_id: HashMap<&str, &PracticeQuantity> = definition
         .quantities
         .iter()
@@ -3296,7 +3304,7 @@ pub async fn analyze_definition(
         analyze_parts(definition, &scales, measurements)?
     };
     set_compatibilities(definition, &mut analysis);
-    Ok(analysis)
+    Ok((analysis, scales))
 }
 
 type Compatibilities = std::collections::BTreeMap<String, crate::uncertainty::Compatibility>;

@@ -198,8 +198,7 @@ export function populateScaleOptions(row) {
 }
 
 function scaleAppreciation(scale) {
-  const value = scale.appreciation ?? scale.step;
-  return value > 0 ? value : null;
+  return scale.appreciation > 0 ? scale.appreciation : scale.step;
 }
 
 export function appreciationField(scale, value) {

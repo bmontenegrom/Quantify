@@ -156,7 +156,27 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await field.waitFor();
   assert((await field.inputValue()) === "0.003", `con otra unidad debía mostrar la de la escala, vi "${await field.inputValue()}"`);
   await lost.waitFor();
-  assert((await sPage.locator("#measurement-fields .warnings").count()) === 1, "debía haber un solo aviso");
+  const notices = sPage.locator("#measurement-fields .warnings");
+  assert((await notices.count()) === 1, "debía haber un solo aviso");
+
+  step("estudiante: con la escala retirada ve los dos avisos y cambiar la apreciación saca solo el suyo");
+  await sPage.route("**/api/instruments?*", async (route) => {
+    const response = await route.fetch();
+    const instruments = await response.json();
+    instruments.find((i) => i.id === densimetro).scales[0].id = "otra-escala";
+    await route.fulfill({ response, json: instruments });
+  });
+  await reopen();
+  await sPage.click(".view-existing-btn");
+  await sPage.click(".edit-submission-btn");
+  await lost.waitFor();
+  const retired = notices.filter({ hasText: "ya no está en el instrumento" });
+  assert((await notices.count()) === 2 && (await retired.count()) === 1, "debían verse los dos avisos");
+  await field.fill("0.004");
+  await field.blur();
+  assert((await lost.count()) === 0, "al cambiar la apreciación debía irse su aviso");
+  assert((await retired.count()) === 1, "el aviso de la escala retirada debía quedar");
+  await sPage.unroute("**/api/instruments?*");
 
   step("docente: los datos de ejemplo conservan la apreciación sin pedir confirmación");
   await page.reload();

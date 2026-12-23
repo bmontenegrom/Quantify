@@ -1468,15 +1468,20 @@ function fillInstrument(el, e) {
   if (!courseId || (prefilling && courseId !== state.prefillCourseId)) return;
   const offered = new Set([...inst.options].map((o) => o.value));
   const instruments = (state.practiceForm?.instruments ?? []).filter((i) => offered.has(i.id));
-  const note = (prefilling && retiredInstrumentNote(instruments, e)) || (saved == null && lostAppreciationNote(e));
+  const selectors = inst.closest(".measure-selectors");
+  const picks = ".measure-instrument, .measure-scale";
+  if (saved == null) showPrefillNote(selectors, lostAppreciationNote(e), `${picks}, .measure-appreciation`);
+  if (prefilling) showPrefillNote(selectors, retiredInstrumentNote(instruments, e), picks);
+}
+
+function showPrefillNote(selectors, note, clearedBy) {
   if (!note) return;
   const p = document.createElement("p");
   p.className = "warnings";
   p.textContent = note;
-  const selectors = inst.closest(".measure-selectors");
   (selectors.closest(".measure-body") ?? selectors).after(p);
   const clear = (event) => {
-    if (!event.target.matches(".measure-instrument, .measure-scale")) return;
+    if (!event.target.matches(clearedBy)) return;
     p.remove();
     selectors.removeEventListener("change", clear);
   };

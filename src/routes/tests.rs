@@ -11997,6 +11997,24 @@ async fn an_appreciation_entered_in_another_unit_is_rejected() {
         .post("/submissions/form", &student, form(json!("s")))
         .await;
     assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": form(json!("ms"))["measurements"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"].as_str().unwrap();
+    assert!(
+        message.ends_with(
+            "(T1): la unidad de la escala cambió desde que abriste el formulario; \
+             recargá la página y revisá la apreciación; al recargar se pierden los cambios \
+             sin guardar: copialos antes."
+        ),
+        "{message}"
+    );
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-use super::engines::analyze_definition;
+use super::engines::analyze_with_scales;
 use super::MeasurementInput;
 use crate::db::{self, AuthUser};
 use chrono::Utc;
@@ -37,7 +37,7 @@ fn series_quantity_ids(
         .collect()
 }
 
-async fn insert_measurements(
+pub(super) async fn insert_measurements(
     conn: &mut sqlx::SqliteConnection,
     submission_id: &str,
     measurements: &[MeasurementInput],
@@ -98,8 +98,7 @@ async fn insert_measurements(
                  (id, submission_id, quantity_id, instrument_id, scale_id, \
                   operator_index, point_index, replicate_index, value, value_u, appreciation, \
                   appreciation_unit) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
-                  (SELECT unit FROM instrument_scales WHERE id = ?5 AND ?11 IS NOT NULL))",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             )
             .bind(Uuid::new_v4().to_string())
             .bind(submission_id)
@@ -112,6 +111,11 @@ async fn insert_measurements(
             .bind(value)
             .bind(value_u)
             .bind(measurement.appreciation_for(operator))
+            .bind(
+                measurement
+                    .appreciation_for(operator)
+                    .and(measurement.appreciation_unit.as_deref()),
+            )
             .execute(&mut *conn)
             .await?;
         }
@@ -138,6 +142,7 @@ pub async fn create_form_submission(
         &definition,
         &input.measurements,
         input.meta.as_ref(),
+        false,
     )
     .await?;
     let student_comment = input
@@ -356,8 +361,8 @@ pub(super) async fn check_appreciations(
         } else if !readings.iter().any(|&op| m.on_common_scale(op)) {
             "la apreciación solo se aplica a la escala común de la magnitud"
         } else if let Some(id) = &m.scale_id {
-            let scale: Option<(String, String, String)> = sqlx::query_as(
-                "SELECT s.b_model, i.course_id, s.unit FROM instrument_scales s \
+            let scale: Option<(String, String)> = sqlx::query_as(
+                "SELECT s.b_model, i.course_id FROM instrument_scales s \
                  JOIN instruments i ON i.id = s.instrument_id WHERE s.id = ?1",
             )
             .bind(id)
@@ -365,22 +370,53 @@ pub(super) async fn check_appreciations(
             .await?;
             match scale {
                 None => "la escala elegida no existe",
-                Some((_, c, _)) if course_id.is_some_and(|course| course != c) => {
+                Some((_, c)) if course_id.is_some_and(|course| course != c) => {
                     "la escala elegida no es de este curso"
                 }
-                Some((b_model, _, _)) if b_model != "apreciacion" => {
-                    "la escala elegida no usa apreciación"
-                }
-                Some((_, _, unit)) if m.appreciation_unit.as_ref().is_some_and(|u| *u != unit) => {
-                    "la unidad de la escala cambió desde que abriste el formulario; \
-                     recargá la página y revisá la apreciación"
-                }
-                Some(_) => continue,
+                Some((b_model, _)) if b_model == "apreciacion" => continue,
+                Some(_) => "la escala elegida no usa apreciación",
             }
         } else {
             "elegiste una apreciación sin escala"
         };
         anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol);
+    }
+    Ok(())
+}
+
+fn settle_appreciation_units(
+    definition: &crate::practices::PracticeDefinition,
+    measurements: &mut [MeasurementInput],
+    scales: &std::collections::HashMap<String, db::InstrumentScale>,
+    editing: bool,
+) -> anyhow::Result<()> {
+    for m in measurements.iter_mut().filter(|m| m.appreciation.is_some()) {
+        let unit = m.scale_id.as_ref().and_then(|id| scales.get(id));
+        let unit = unit.map(|s| s.unit.clone());
+        let nested = [&m.point_replicas, &m.operator_replicas];
+        let has_readings = !m.values.is_empty()
+            || nested
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|reps| !reps.is_empty());
+        if has_readings && m.appreciation_unit.is_some() && m.appreciation_unit != unit {
+            let (name, symbol) = definition
+                .quantities
+                .iter()
+                .find(|q| q.id == m.quantity_id)
+                .map_or(("", ""), |q| (&q.name, &q.symbol));
+            let warning = if editing {
+                "; al recargar se pierden los cambios sin guardar: copialos antes"
+            } else {
+                ""
+            };
+            anyhow::bail!(
+                "\"{name}\" ({symbol}): la unidad de la escala cambió desde que abriste el \
+                 formulario; recargá la página y revisá la apreciación{warning}."
+            );
+        }
+        m.appreciation_unit = unit;
     }
     Ok(())
 }
@@ -391,10 +427,12 @@ async fn prepare(
     definition: &crate::practices::PracticeDefinition,
     measurements: &[MeasurementInput],
     meta: Option<&serde_json::Value>,
+    editing: bool,
 ) -> anyhow::Result<Prepared> {
-    let measurements = super::with_fixed_values(&definition.quantities, measurements);
+    let mut measurements = super::with_fixed_values(&definition.quantities, measurements);
     check_appreciations(pool, course_id, definition, &measurements).await?;
-    let analysis = analyze_definition(pool, definition, &measurements).await?;
+    let (analysis, scales) = analyze_with_scales(pool, definition, &measurements).await?;
+    settle_appreciation_units(definition, &mut measurements, &scales, editing)?;
     check_instruments(pool, course_id, definition, &measurements).await?;
     check_determination_groups(definition, &measurements)?;
     Ok(Prepared {
@@ -765,7 +803,15 @@ pub async fn update_form_submission(
     let course_id = crate::courses::submission_course_row(pool, submission_id)
         .await?
         .flatten();
-    let prepared = prepare(pool, course_id.as_deref(), &definition, measurements, meta).await?;
+    let prepared = prepare(
+        pool,
+        course_id.as_deref(),
+        &definition,
+        measurements,
+        meta,
+        true,
+    )
+    .await?;
 
     rewrite_submission(
         pool,
