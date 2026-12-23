@@ -197,10 +197,15 @@ export function populateScaleOptions(row) {
   syncAppreciationField(row);
 }
 
+function scaleAppreciation(scale) {
+  const value = scale.appreciation ?? scale.step;
+  return value > 0 ? value : null;
+}
+
 export function appreciationField(scale, value) {
   if (scale?.b_model !== "apreciacion") return null;
   const raw = String(value ?? "").trim();
-  const fallback = scale.appreciation ?? scale.step;
+  const fallback = scaleAppreciation(scale);
   return { unit: scale.unit, placeholder: fallback, value: raw === "" ? fallback : Number(raw) };
 }
 
@@ -208,16 +213,12 @@ export function appreciationPayload(scale, raw) {
   if (scale?.b_model !== "apreciacion") return null;
   const text = String(raw ?? "").trim();
   const n = Number(text);
-  return text !== "" && Number.isFinite(n) && n !== (scale.appreciation ?? scale.step) ? n : null;
+  return text !== "" && Number.isFinite(n) && n !== scaleAppreciation(scale) ? n : null;
 }
 
-export function appreciationValidity(raw) {
+export function appreciationValidity(raw, hasReadings) {
   const text = String(raw ?? "").trim();
-  return text !== "" && Number(text) <= 0 ? "La apreciación tiene que ser un número mayor que 0." : "";
-}
-
-export function checkAppreciation(input) {
-  input?.setCustomValidity(appreciationValidity(input.value));
+  return hasReadings && text !== "" && Number(text) <= 0 ? "La apreciación tiene que ser un número mayor que 0." : "";
 }
 
 export function selectedScale(selectors) {
@@ -245,11 +246,10 @@ export function syncAppreciationField(el) {
   if (!field) return;
   selectors.insertAdjacentHTML(
     "beforeend",
-    `<label class="measure-appreciation-field" data-scale-id="${escapeHtml(scale.id)}">Apreciación (${unitHtml(field.unit)}) <input type="number" step="any" min="0" class="measure-appreciation" placeholder="${escapeHtml(String(field.placeholder ?? ""))}" value="${escapeHtml(String(field.value ?? ""))}" /></label>`,
+    `<label class="measure-appreciation-field" data-scale-id="${escapeHtml(scale.id)}">Apreciación (${unitHtml(field.unit)}) <input type="number" step="any" class="measure-appreciation" placeholder="${escapeHtml(String(field.placeholder ?? ""))}" value="${escapeHtml(String(field.value ?? ""))}" /></label>`,
   );
   const typed = typedFor(selectors.dataset.typedAppreciations, scale.id);
   if (typed != null) selectors.querySelector(".measure-appreciation").value = typed;
-  checkAppreciation(selectors.querySelector(".measure-appreciation"));
 }
 
 export function rememberTyped(memory, scaleId, value) {
@@ -260,8 +260,8 @@ export function typedFor(memory, scaleId) {
   return JSON.parse(memory || "{}")[scaleId] ?? null;
 }
 
-export function savedAppreciation(saved, scaleId) {
-  return saved.appreciation != null && saved.scale_id === scaleId ? saved.appreciation : null;
+export function savedAppreciation(saved, scale) {
+  return saved.scale_id === scale?.id && saved.appreciation_unit === scale?.unit ? saved.appreciation ?? null : null;
 }
 
 export function instrumentSelectorsHtml(instruments, q, preselectChrono = false) {
@@ -281,9 +281,6 @@ export function wireInstrumentSelectors(root) {
   root.querySelectorAll(".measure-selectors").forEach((selectors) => {
     selectors.querySelector(".measure-instrument").addEventListener("change", () => populateScaleOptions(selectors));
     selectors.querySelector(".measure-scale").addEventListener("change", () => syncAppreciationField(selectors));
-    selectors.addEventListener("input", (event) => {
-      if (event.target.matches(".measure-appreciation")) checkAppreciation(event.target);
-    });
     populateScaleOptions(selectors);
   });
 }

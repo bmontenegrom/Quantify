@@ -190,6 +190,7 @@ pub struct SubmissionMeasurement {
     pub value: f64,
     pub value_u: Option<f64>,
     pub appreciation: Option<f64>,
+    pub appreciation_unit: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1603,7 +1604,7 @@ pub async fn measurements_for(
 ) -> anyhow::Result<Vec<SubmissionMeasurement>> {
     Ok(sqlx::query_as::<_, SubmissionMeasurement>(
         "SELECT quantity_id, instrument_id, scale_id, operator_index, point_index, replicate_index, \
-         value, value_u, appreciation \
+         value, value_u, appreciation, appreciation_unit \
          FROM submission_measurements WHERE submission_id = ?1 \
          ORDER BY quantity_id, operator_index, point_index, replicate_index",
     )

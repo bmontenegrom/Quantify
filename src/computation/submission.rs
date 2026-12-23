@@ -96,8 +96,10 @@ async fn insert_measurements(
             sqlx::query(
                 "INSERT INTO submission_measurements \
                  (id, submission_id, quantity_id, instrument_id, scale_id, \
-                  operator_index, point_index, replicate_index, value, value_u, appreciation) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                  operator_index, point_index, replicate_index, value, value_u, appreciation, \
+                  appreciation_unit) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
+                  (SELECT unit FROM instrument_scales WHERE id = ?5 AND ?11 IS NOT NULL))",
             )
             .bind(Uuid::new_v4().to_string())
             .bind(submission_id)

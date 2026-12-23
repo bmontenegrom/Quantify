@@ -181,16 +181,30 @@ test("rememberTyped guarda la apreciación escrita por escala: A→B→A conserv
 });
 
 test("savedAppreciation solo restaura la apreciación guardada en su misma escala", () => {
-  const saved = { scale_id: "A", appreciation: 0.002 };
-  assert.equal(savedAppreciation(saved, "A"), 0.002);
-  assert.equal(savedAppreciation(saved, "B"), null);
-  assert.equal(savedAppreciation({ scale_id: "A", appreciation: null }, "A"), null);
+  const saved = { scale_id: "A", appreciation: 0.002, appreciation_unit: "mm" };
+  assert.equal(savedAppreciation(saved, { id: "A", unit: "mm" }), 0.002);
+  assert.equal(savedAppreciation(saved, { id: "B", unit: "mm" }), null);
+  assert.equal(savedAppreciation(saved, { id: "A", unit: "cm" }), null);
+  assert.equal(savedAppreciation({ ...saved, appreciation: null }, { id: "A", unit: "mm" }), null);
+  assert.equal(savedAppreciation({ scale_id: null, appreciation: null }, null), null);
 });
 
 test("appreciationValidity marca inválida una apreciación que no es mayor que 0", () => {
   const message = "La apreciación tiene que ser un número mayor que 0.";
-  assert.equal(appreciationValidity("0"), message);
-  assert.equal(appreciationValidity("-1"), message);
-  assert.equal(appreciationValidity("0.002"), "");
-  assert.equal(appreciationValidity(""), "");
+  assert.equal(appreciationValidity("0", true), message);
+  assert.equal(appreciationValidity("-1", true), message);
+  assert.equal(appreciationValidity("0.002", true), "");
+  assert.equal(appreciationValidity("", true), "");
+  assert.equal(appreciationValidity("0", false), "");
+  assert.equal(appreciationValidity("-1", false), "");
+});
+
+test("una escala con apreciación inválida deja el campo vacío y no manda nada", () => {
+  for (const appreciation of [0, -1]) {
+    const scale = { b_model: "apreciacion", unit: "mm", appreciation, step: 0.5 };
+    assert.deepEqual(appreciationField(scale, ""), { unit: "mm", placeholder: null, value: null });
+    assert.equal(appreciationPayload(scale, ""), null);
+    assert.equal(appreciationPayload(scale, "0"), 0);
+    assert.equal(appreciationPayload(scale, "0.2"), 0.2);
+  }
 });

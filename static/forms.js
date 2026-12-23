@@ -19,7 +19,7 @@ import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
   givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, inputUnits, unitSelectHtml, toDeclaredUnit, restoreUnitChoices, populateScaleOptions,
   replicaInputHtml, cellReplicaValues, definitionSections, definitionParts, formPracticeVersion,
-  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField, savedAppreciation, checkAppreciation,
+  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField, savedAppreciation, appreciationValidity,
   retiredInstrumentNote,
 } from "./forms-shared.js";
 import {
@@ -893,7 +893,7 @@ function collectStandaloneRow(row) {
     quantity_id: row.dataset.quantityId,
     instrument_id: row.querySelector(".measure-instrument")?.value || null,
     scale_id: row.querySelector(".measure-scale")?.value || null,
-    appreciation: rowAppreciation(row),
+    ...rowAppreciation(row),
     values: rowSeriesValues(row),
     given_u: null,
   };
@@ -902,7 +902,16 @@ function collectStandaloneRow(row) {
 function rowAppreciation(row) {
   const selectors = row.querySelector(".measure-selectors");
   const input = selectors?.querySelector(".measure-appreciation");
-  return input ? appreciationPayload(selectedScale(selectors), input.value) : null;
+  const scale = input ? selectedScale(selectors) : null;
+  const appreciation = input ? appreciationPayload(scale, input.value) : null;
+  return { appreciation, appreciation_unit: appreciation == null ? null : scale.unit };
+}
+
+function checkAppreciations() {
+  for (const input of measurementFields.querySelectorAll(".measure-appreciation")) {
+    const hasReadings = rowSeriesValues(input.closest(".measurement-row")).length > 0;
+    input.setCustomValidity(appreciationValidity(input.value, hasReadings));
+  }
 }
 
 function rowSeriesValues(row) {
@@ -1114,8 +1123,12 @@ function fillExampleData() {
     const id = select.closest("[data-quantity-id]").dataset.quantityId;
     const op = select.closest(".operator-quantity [data-operator-index]")?.dataset.operatorIndex;
     if (op == null) {
-      const typed = select.closest(".measure-selectors").querySelector(".measure-appreciation")?.value;
-      if (typed && choice.scale_id === scale) choice.appreciation = Number(typed);
+      const selectors = select.closest(".measure-selectors");
+      const typed = selectors.querySelector(".measure-appreciation")?.value;
+      if (typed && choice.scale_id === scale) {
+        choice.appreciation = Number(typed);
+        choice.appreciation_unit = selectedScale(selectors).unit;
+      }
       chosen.set(id, { ...chosen.get(id), ...choice });
     } else {
       const c = chosen.get(id) ?? {};
@@ -1282,6 +1295,7 @@ function editPrefillByQuantity() {
         scale_id: m.scale_id,
         value_u: m.value_u,
         appreciation: null,
+        appreciation_unit: null,
       };
       map.set(m.quantity_id, e);
     }
@@ -1294,6 +1308,7 @@ function editPrefillByQuantity() {
     e.operators.get(oidx).push(m.value);
     if (m.value_u != null) e.value_u = m.value_u;
     e.appreciation ??= m.appreciation ?? null;
+    e.appreciation_unit ??= m.appreciation_unit ?? null;
   }
   for (const e of map.values()) {
     const pIdx = [...e.points.keys()].sort((a, b) => a - b);
@@ -1446,9 +1461,8 @@ function fillInstrument(el, e) {
   if (scale.selectedIndex < 0) scale.value = autoScale;
   syncAppreciationField(el);
   const appreciation = el.querySelector(".measure-appreciation");
-  const saved = savedAppreciation(e, scale.value);
-  if (appreciation && saved != null) appreciation.value = saved;
-  checkAppreciation(appreciation);
+  const saved = appreciation ? savedAppreciation(e, selectedScale(el)) : null;
+  if (saved != null) appreciation.value = saved;
   const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
   if (!prefilling || !state.prefillCourseId || state.practiceForm?.courseId !== state.prefillCourseId) return;
   const offered = new Set([...inst.options].map((o) => o.value));
@@ -1490,6 +1504,9 @@ submissionForm.addEventListener("submit", (event) => {
   event.preventDefault();
   submitFormSubmission().catch(showError);
 });
+measurementFields.addEventListener("input", checkAppreciations);
+measurementFields.addEventListener("change", checkAppreciations);
+submitButton?.addEventListener("click", checkAppreciations);
 measurementFields.addEventListener("input", scheduleDraftSave);
 measurementFields.addEventListener("change", scheduleDraftSave);
 studentComment?.addEventListener("input", scheduleDraftSave);

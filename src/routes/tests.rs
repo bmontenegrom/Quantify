@@ -11796,6 +11796,10 @@ async fn a_form_submission_keeps_the_entered_appreciation() {
         let rows = detail["measurements"].as_array().unwrap();
         assert!(!rows.is_empty());
         assert!(rows.iter().all(|r| r["appreciation"] == 0.5), "{rows:?}");
+        assert!(
+            rows.iter().all(|r| r["appreciation_unit"] == "s"),
+            "{rows:?}"
+        );
         let t1 = t1_of(&detail["analysis"]);
         assert!((t1["result"]["u_b"].as_f64().unwrap() - 0.5 / 6f64.sqrt()).abs() < 1e-12);
         assert_eq!(t1["appreciation"], json!({ "value": 0.5, "unit": "s" }));
@@ -11813,6 +11817,27 @@ async fn a_form_submission_keeps_the_entered_appreciation() {
     assert_eq!(status, StatusCode::OK, "{edited}");
     let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
     check(&detail);
+
+    let (instrument, scale) = &case.scales[0];
+    let (status, updated) = app
+        .post(
+            &format!(
+                "/instruments/{}/scales/{}",
+                instrument.as_str().unwrap(),
+                scale.as_str().unwrap()
+            ),
+            &teacher,
+            json!({ "label": "1", "step": 1.0, "appreciation": 1.0, "b_model": "apreciacion", "unit": "ms" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    check(&detail);
+    sqlx::query("UPDATE instrument_scales SET unit = 's' WHERE id = ?1")
+        .bind(scale.as_str().unwrap())
+        .execute(&app.pool)
+        .await
+        .unwrap();
 
     sqlx::query("UPDATE submission_measurements SET appreciation = NULL WHERE submission_id = ?1")
         .bind(&id)
@@ -11834,6 +11859,11 @@ async fn a_form_submission_keeps_the_entered_appreciation() {
         .await;
     assert_eq!(status, StatusCode::OK, "{edited}");
     let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    assert!(detail["measurements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["appreciation_unit"].is_null()));
     let t1 = t1_of(&detail["analysis"]);
     assert!((t1["result"]["u_b"].as_f64().unwrap() - 1.0 / 6f64.sqrt()).abs() < 1e-12);
     assert!(t1["appreciation"].is_null());

@@ -3645,7 +3645,9 @@ fn point_appreciations(
         .iter()
         .filter(|q| used(&q.symbol))
         .filter_map(|q| {
-            let m = by_quantity.get(q.id.as_str())?;
+            let m = by_quantity
+                .get(q.id.as_str())
+                .filter(|m| m.point_replica_matrix().iter().any(|r| !r.is_empty()))?;
             let value = m.appreciation_for(None)?;
             let scale = scales.get(m.scale_id.as_deref()?)?;
             (scale.b_model == "apreciacion").then(|| {

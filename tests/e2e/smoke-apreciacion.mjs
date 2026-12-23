@@ -35,6 +35,7 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await sPage.click(`#practice-nav-children .nav-child:has-text("${NAME}")`);
   const row = sPage.locator(`#measurement-fields .measurement-row[data-quantity-id="${rho.id}"]`);
   await row.waitFor();
+  await sPage.waitForLoadState("networkidle");
   const field = row.locator(".measure-appreciation");
   assert((await field.count()) === 0, "sin escala de apreciación no debía haber campo");
   const densimetro = await row
@@ -78,6 +79,15 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   const saved = (await getJson(page, "/api/submissions")).filter((s) => s.practice_id === ID);
   assert(saved.length === 0, "con apreciación 0 no debía guardarse la entrega");
 
+  step("estudiante: sin lecturas la apreciación inválida no frena la entrega");
+  const invalid = () => field.evaluate((el) => el.matches(":invalid"));
+  await row.locator(".measure-value").first().fill("");
+  assert(!(await invalid()), "sin lecturas el campo no debía quedar inválido");
+  await field.fill("-1");
+  assert(!(await invalid()), "sin lecturas una apreciación negativa no debía frenar la entrega");
+  await row.locator(".measure-value").first().fill("1.013");
+  assert(await invalid(), "al cargar una lectura la apreciación debía volver a ser inválida");
+
   step("estudiante: cambia la apreciación y entrega");
   await field.fill("0.002");
   await sPage.click("#submit-button");
@@ -101,4 +111,21 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await sPage.click(".edit-submission-btn");
   await field.waitFor();
   assert((await field.inputValue()) === "0.002", `al editar debía volver 0.002, vi "${await field.inputValue()}"`);
+
+  step("docente: cambia la unidad de la escala y al editar vuelve el valor de la escala");
+  const scaleId = await row.locator(".measure-scale").inputValue();
+  await apiPost(page, `/api/instruments/${densimetro}/scales/${scaleId}`, {
+    label: "Principal",
+    step: 0.001,
+    appreciation: 0.003,
+    b_model: "apreciacion",
+    unit: "kg/m3",
+  });
+  await sPage.reload();
+  await sPage.waitForSelector("#app-shell:not(.hidden)");
+  await sPage.click(`#practice-nav-children .nav-child:has-text("${NAME}")`);
+  await sPage.click(".view-existing-btn");
+  await sPage.click(".edit-submission-btn");
+  await field.waitFor();
+  assert((await field.inputValue()) === "0.003", `con otra unidad debía mostrar la de la escala, vi "${await field.inputValue()}"`);
 });

@@ -9996,6 +9996,46 @@ async fn a_regression_reports_the_appreciation_of_the_shared_scalars_it_uses() {
     assert_eq!(listed(&a.parts[0].analysis), ["b"]);
 }
 
+#[test]
+fn point_appreciations_skip_quantities_without_readings() {
+    let scale = InstrumentScale {
+        b_model: "apreciacion".into(),
+        appreciation: Some(1.0),
+        unit: "mm".into(),
+        ..fab_scale()
+    };
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), scale)].into();
+    let listed = |pz: MeasurementInput| -> Vec<String> {
+        regression_with(
+            &[quantity("px"), quantity("py"), quantity("pz")],
+            &[],
+            &[],
+            &[point_result("twice", "2*pz")],
+            &scales,
+            &[
+                measurement("px", &[1.0, 2.0, 3.0]),
+                measurement("py", &[2.0, 4.1, 5.9]),
+                MeasurementInput {
+                    instrument_id: Some("i1".into()),
+                    scale_id: Some("s1".into()),
+                    appreciation: Some(0.5),
+                    ..pz
+                },
+            ],
+        )
+        .point_appreciations
+        .into_keys()
+        .collect()
+    };
+    assert_eq!(listed(measurement("pz", &[7.0, 7.0, 7.0])), ["pz"]);
+    assert!(listed(measurement("pz", &[])).is_empty());
+    let empty_groups = MeasurementInput {
+        point_replicas: Some(vec![vec![], vec![], vec![]]),
+        ..measurement("pz", &[])
+    };
+    assert!(listed(empty_groups).is_empty());
+}
+
 #[tokio::test]
 async fn curve_point_appreciations_skip_quantities_only_on_the_axes() {
     use crate::practices::{PracticeCurve, PracticeDefinition};
