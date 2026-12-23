@@ -58,8 +58,9 @@ export function selectCourse(courseId) {
   if (!hasOption(courseSelect, courseId)) renderCourseOptions(openCourses(state.academic));
   courseSelect.value = courseId;
   updateStudentSelectors({ autoLoad: false });
-  if (!hasOption(groupSelect, groupId)) return;
-  groupSelect.value = groupId;
+  const kept = [groupId, state.user?.default_group_id].find((id) => id && hasOption(groupSelect, id));
+  if (!kept) return;
+  groupSelect.value = kept;
   updateSubgroupSelector();
 }
 
@@ -1248,6 +1249,8 @@ function knownCourseId(courseId) {
   return state.academic?.courses.some((c) => c.id === courseId) ? courseId : null;
 }
 
+const ACCESS_UNKNOWN = "No se pudo comprobar si seguís teniendo el curso y la práctica. Probá de nuevo.";
+
 async function refreshAccess(submission) {
   const fresh = await fetchJson("/api/academic/context").catch(() => null);
   if (fresh) {
@@ -1269,11 +1272,11 @@ function showBannerError(banner, error) {
 
 export async function startEditSubmission(submission, banner) {
   const { refreshed, available } = await refreshAccess(submission);
-  if (!banner.isConnected || banner.checkVisibility?.() === false) return;
+  if (!banner.isConnected || banner.getClientRects().length === 0) return;
   if (!available) {
     showBannerError(banner, new Error(refreshed
       ? "No podés editar esta entrega porque ya no tenés disponible el curso o la práctica. Consultá con tu docente."
-      : "No se pudo comprobar si seguís teniendo el curso y la práctica. Probá de nuevo."));
+      : ACCESS_UNKNOWN));
     return;
   }
   state.editingSubmissionId = submission.id;
@@ -1284,7 +1287,8 @@ export async function startEditSubmission(submission, banner) {
   state.editPrefill = submission.measurements ?? [];
   state.editPrefillStudentResults = submission.student_results ?? [];
   state.editPrefillComment = submission.student_comment ?? "";
-  import("./navigation.js").then(({ selectPracticeFromNav }) => selectPracticeFromNav(submission.practice_id, submission.course_id)).catch(showError);
+  const { selectPracticeFromNav } = await import("./navigation.js");
+  await selectPracticeFromNav(submission.practice_id, submission.course_id);
 }
 
 export function exitEditMode() {
@@ -1327,8 +1331,10 @@ export async function cancelSubmission(submission, banner) {
     return;
   }
   const { refreshed, available } = await refreshAccess(submission);
-  if (refreshed && !available) {
-    fail(new Error("No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente."));
+  if (!available) {
+    fail(new Error(refreshed
+      ? "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente."
+      : ACCESS_UNKNOWN));
     return;
   }
   const target = cancelledDraftTarget(submission);
@@ -1354,6 +1360,7 @@ export async function cancelSubmission(submission, banner) {
     return;
   }
 
+  exitEditMode();
   const { selectView } = await import("./navigation.js");
   selectView("practica");
   selectCourse(target.course_id);

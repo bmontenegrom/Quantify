@@ -9,6 +9,17 @@ import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
 export { regressionMarkup, scatterMarkup, derivedBlockMarkup };
 
+async function runBannerAction(event, action) {
+  const banner = event.currentTarget.closest(".edit-banner");
+  const setDisabled = (disabled) => banner.querySelectorAll("button").forEach((button) => (button.disabled = disabled));
+  setDisabled(true);
+  try {
+    await action(await import("./forms.js"), banner);
+  } finally {
+    setDisabled(false);
+  }
+}
+
 export function renderAnalysis(target, submission, includeReview = false, definition = null) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
   setDisplaySymbols(submission.display_symbols);
@@ -76,14 +87,12 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     target
       .querySelector(".edit-submission-btn")
       ?.addEventListener("click", (event) => {
-        const banner = event.currentTarget.closest(".edit-banner");
-        import("./forms.js").then(({ startEditSubmission }) => startEditSubmission(submission, banner)).catch(showError);
+        runBannerAction(event, ({ startEditSubmission }, banner) => startEditSubmission(submission, banner)).catch(showError);
       });
     target
       .querySelector(".cancel-submission-btn")
       ?.addEventListener("click", (event) => {
-        const banner = event.currentTarget.closest(".edit-banner");
-        trackWorkspaceTask(submission.id, import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner)));
+        trackWorkspaceTask(submission.id, runBannerAction(event, ({ cancelSubmission }, banner) => cancelSubmission(submission, banner)));
       });
     wireReviewForm(target.querySelector(".review-form"), submission, definition);
     const studentForm = target.querySelector(".student-results-form");
