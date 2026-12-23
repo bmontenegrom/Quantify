@@ -1361,40 +1361,27 @@ export function foldHtml(folds, key, { summary, body, open = false, force = fals
 
 const wiredFolds = new WeakSet();
 
-const APP_OPEN = Symbol("foldAppOpen");
-let appOpensMarked = false;
-
-function markAppOpens() {
-  if (appOpensMarked) return;
-  appOpensMarked = true;
-  const open = Object.getOwnPropertyDescriptor(HTMLDetailsElement.prototype, "open");
-  Object.defineProperty(HTMLDetailsElement.prototype, "open", {
-    ...open,
-    set(value) {
-      if (Boolean(value) !== this.open) this[APP_OPEN] = Boolean(value);
-      open.set.call(this, value);
-    },
-  });
+export function foldToggleChoice(open, { drawn, forced }) {
+  return forced || (drawn && open) ? null : open;
 }
 
-export function foldToggleChoice(open, { app, drawn, forced }) {
-  return forced || app === open || (drawn && open) ? null : open;
+export function openFold(details) {
+  if (details.open) return;
+  details.setAttribute("data-fold-drawn", "");
+  details.open = true;
 }
 
 export function wireFolds(root, folds) {
   if (wiredFolds.has(root)) return;
   wiredFolds.add(root);
-  markAppOpens();
   root.addEventListener("toggle", (event) => {
     const details = event.target;
     if (!details.matches?.("details[data-fold]")) return;
     const open = event.newState ? event.newState === "open" : details.open;
     const choice = foldToggleChoice(open, {
-      app: details[APP_OPEN],
       drawn: details.hasAttribute("data-fold-drawn"),
       forced: details.hasAttribute("data-fold-forced"),
     });
-    delete details[APP_OPEN];
     details.removeAttribute("data-fold-drawn");
     if (choice !== null) folds[details.dataset.fold] = choice;
   }, true);

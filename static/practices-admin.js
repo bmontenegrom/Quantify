@@ -35,6 +35,7 @@ import {
   foldHtml,
   wireFolds,
   revealFold,
+  openFold,
   unseenProblems,
   problemFoldsToOpen,
   layoutProblemFold,
@@ -1260,7 +1261,7 @@ async function renderProblems(practiceId) {
     const keyOf = (problem) => foldKey(problemFoldId(problem));
     for (const key of problemFoldsToOpen(state.folds, blocking, fresh, keyOf)) {
       const fold = practiceWorkspace.querySelector(`[data-fold="${key}"]`);
-      if (fold) fold.open = true;
+      if (fold) openFold(fold);
     }
     for (const problem of fresh) state.folds[keyOf(problem)] = true;
   } catch (error) {
@@ -1550,7 +1551,7 @@ function openProblemFolds(practiceId) {
     const key = foldKey(problemFoldId(problem));
     if (problem.warning || key in state.folds) continue;
     const fold = practiceWorkspace.querySelector(`[data-fold="${key}"]`);
-    if (fold) fold.open = true;
+    if (fold) openFold(fold);
   }
 }
 
