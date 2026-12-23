@@ -84,10 +84,9 @@ export async function selectPracticeFromNav(practiceId, courseId = null) {
     withPractice.find((c) => c.id === courseId) ??
     withPractice.find((c) => c.id === courseSelect.value) ??
     withPractice[0];
-  if (course && course.id !== courseSelect.value) {
-    courseSelect.value = course.id;
-    const { updateStudentSelectors } = await import("./forms.js");
-    updateStudentSelectors({ autoLoad: false });
+  if (course && (course.id !== courseSelect.value || ![...practiceSelect.options].some((o) => o.value === practiceId))) {
+    const { selectCourse } = await import("./forms.js");
+    selectCourse(course.id);
   }
   practiceSelect.value = practiceId;
   practiceSelect.dispatchEvent(new Event("change", { bubbles: true }));

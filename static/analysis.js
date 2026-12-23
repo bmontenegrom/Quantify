@@ -1,12 +1,34 @@
 import { state } from "./state.js";
 import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock } from "./lib.js";
 import { postJson } from "./api.js";
+import { showError } from "./toast.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
 import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
 import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup, pointAppreciationsMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
 export { regressionMarkup, scatterMarkup, derivedBlockMarkup };
+
+const pendingBannerActions = new Set();
+
+function syncBannerButtons(id, root = document) {
+  root
+    .querySelectorAll(`.edit-banner[data-submission-id="${cssEscape(id)}"] button`)
+    .forEach((button) => (button.disabled = pendingBannerActions.has(id)));
+}
+
+async function runBannerAction(event, action) {
+  const banner = event.currentTarget.closest(".edit-banner");
+  const id = banner.dataset.submissionId;
+  pendingBannerActions.add(id);
+  syncBannerButtons(id);
+  try {
+    await action(await import("./forms.js"), banner);
+  } finally {
+    pendingBannerActions.delete(id);
+    syncBannerButtons(id);
+  }
+}
 
 export function renderAnalysis(target, submission, includeReview = false, definition = null) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
@@ -72,16 +94,16 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       ${includeReview ? renderReviewForm(submission) : ""}
       ${includeReview ? membersEditorMarkup(submission) : ""}
     `;
+    syncBannerButtons(submission.id, target);
     target
       .querySelector(".edit-submission-btn")
-      ?.addEventListener("click", () =>
-        import("./forms.js").then(({ startEditSubmission }) => startEditSubmission(submission))
-      );
+      ?.addEventListener("click", (event) => {
+        runBannerAction(event, ({ startEditSubmission }, banner) => startEditSubmission(submission, banner)).catch(showError);
+      });
     target
       .querySelector(".cancel-submission-btn")
       ?.addEventListener("click", (event) => {
-        const banner = event.currentTarget.closest(".edit-banner");
-        trackWorkspaceTask(submission.id, import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner)));
+        trackWorkspaceTask(submission.id, runBannerAction(event, ({ cancelSubmission }, banner) => cancelSubmission(submission, banner)).catch(showError));
       });
     wireReviewForm(target.querySelector(".review-form"), submission, definition);
     const studentForm = target.querySelector(".student-results-form");

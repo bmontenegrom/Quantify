@@ -9558,6 +9558,362 @@ async fn cancelling_a_submission_deletes_its_files() {
 }
 
 #[tokio::test]
+async fn a_student_without_the_course_or_practice_cannot_cancel() {
+    let lose = [
+        "UPDATE course_practices SET enabled = 0 WHERE practice_id = 'p1-partes'",
+        "DELETE FROM course_members WHERE user_id = (SELECT id FROM users WHERE email = 'estudiante@quantify.local')",
+        "UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'",
+    ];
+    for sql in lose {
+        let app = TestApp::new().await;
+        let (teacher, student, id) = app.submission_with_files().await;
+        let uri = format!("/submissions/{id}");
+        let (_, file) = app
+            .upload_to(&student, &format!("{uri}/files"), "informe.pdf", b"x")
+            .await;
+        let fid = file["id"].as_str().unwrap();
+        let (_, before) = app.get(&uri, Some(&teacher)).await;
+        assert!(!before["measurements"].as_array().unwrap().is_empty());
+        let changed = sqlx::query(sql).execute(&app.pool).await.unwrap();
+        assert!(changed.rows_affected() > 0, "{sql}");
+
+        let (status, body) = app.delete(&uri, &student).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{sql}: {body}");
+        assert_eq!(
+            body["error"],
+            "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente."
+        );
+        let (status, after) = app.get(&uri, Some(&teacher)).await;
+        assert_eq!(status, StatusCode::OK, "{sql}");
+        assert_eq!(after["measurements"], before["measurements"], "{sql}");
+        let (_, files) = app.get(&format!("{uri}/files"), Some(&teacher)).await;
+        assert_eq!(files[0]["id"], fid, "{sql}");
+        assert!(app.stored(fid).exists(), "{sql}");
+
+        if sql.contains("enabled") {
+            let course = before["course_id"].as_str().unwrap();
+            let (status, body) = app
+                .post(
+                    &format!("/academic/courses/{course}/practices"),
+                    &teacher,
+                    json!({ "practice_id": "p1-partes" }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let (status, body) = app.delete(&uri, &student).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_student_out_of_the_group_but_still_enrolled_can_cancel() {
+    let app = TestApp::new().await;
+    let (teacher, student, id) = app.submission_with_files().await;
+    let uri = format!("/submissions/{id}");
+    let (_, detail) = app.get(&uri, Some(&student)).await;
+    let user = app.user_id(&teacher, STUDENT.0).await;
+    let (status, body) = app
+        .post(
+            &format!(
+                "/academic/groups/{}/members/remove",
+                detail["group_id"].as_str().unwrap()
+            ),
+            &teacher,
+            json!({ "user_id": user }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app.delete(&uri, &student).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn course_staff_can_delete_a_submission_of_a_disabled_practice() {
+    let app = TestApp::new().await;
+    let (teacher, _, id) = app.submission_with_files().await;
+    sqlx::query("UPDATE course_practices SET enabled = 0 WHERE practice_id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app.delete(&format!("/submissions/{id}"), &teacher).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+const OTHER_GROUP_REPORTED: &str = "No podés cancelar esta entrega: ahora estás en otro grupo y tu subgrupo ya tiene un informe de esta práctica, así que no podrías volver a entregar. Consultá con tu docente.";
+const OTHER_GROUP_LATE: &str = "No podés cancelar esta entrega: ahora estás en otro grupo y el plazo para entregar esta práctica ya venció, así que no podrías volver a entregar. Consultá con tu docente.";
+
+struct Moved {
+    app: TestApp,
+    teacher: Session,
+    student: Session,
+    student_id: String,
+    course_id: String,
+    old_group: String,
+    uri: String,
+    file: String,
+}
+
+impl Moved {
+    async fn new() -> Self {
+        let app = TestApp::new().await;
+        let (teacher, student, id) = app.submission_with_files().await;
+        let uri = format!("/submissions/{id}");
+        let (_, file) = app
+            .upload_to(&student, &format!("{uri}/files"), "informe.pdf", b"x")
+            .await;
+        let (_, detail) = app.get(&uri, Some(&student)).await;
+        let text = |value: &Value| value.as_str().unwrap().to_string();
+        let student_id = app.user_id(&teacher, STUDENT.0).await;
+        Self {
+            student_id,
+            course_id: text(&detail["course_id"]),
+            old_group: text(&detail["group_id"]),
+            file: text(&file["id"]),
+            app,
+            teacher,
+            student,
+            uri,
+        }
+    }
+
+    async fn post(&self, uri: &str, session: &Session, body: Value) -> Value {
+        let (status, answer) = self.app.post(uri, session, body).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {answer}");
+        answer
+    }
+
+    async fn join(&self, name: &str) -> String {
+        let group = self
+            .post(
+                &format!("/academic/courses/{}/groups", self.course_id),
+                &self.teacher,
+                json!({ "name": name, "subgroup_count": 4 }),
+            )
+            .await;
+        let id = group["id"].as_str().unwrap().to_string();
+        self.post(
+            &format!("/academic/groups/{id}/members"),
+            &self.teacher,
+            json!({ "user_id": self.student_id }),
+        )
+        .await;
+        id
+    }
+
+    async fn leave_old_group(&self) {
+        self.post(
+            &format!("/academic/groups/{}/members/remove", self.old_group),
+            &self.teacher,
+            json!({ "user_id": self.student_id }),
+        )
+        .await;
+    }
+
+    async fn pick_first_subgroup(&self, group_id: &str) {
+        self.post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &self.student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    }
+
+    async fn assign_first_subgroup(&self, group_id: &str, practice_id: Value) {
+        self.post(
+            &format!("/academic/groups/{group_id}/subgroups"),
+            &self.teacher,
+            json!({
+                "practice_id": practice_id,
+                "assignments": [{ "user_id": self.student_id, "subgroup_number": 1 }],
+            }),
+        )
+        .await;
+    }
+
+    async fn due(&self, group_id: &str, days_from_today: i64) {
+        let due =
+            crate::courses::today_uy(chrono::Utc::now()) + chrono::Duration::days(days_from_today);
+        self.post(
+            &format!("/academic/groups/{group_id}/practices/p1-partes/dates"),
+            &self.teacher,
+            json!({ "due_date": due.to_string() }),
+        )
+        .await;
+    }
+
+    async fn report_by_someone_else(&self, group_id: &str) {
+        let email = "otro@quantify.local";
+        let other = self.app.new_student(&self.teacher, email).await;
+        self.app
+            .enroll(&self.teacher, &self.course_id, group_id, &other)
+            .await;
+        let session = self.app.login((email, "clave-segura")).await;
+        let (status, body) = self
+            .app
+            .form_submission(&session, &self.course_id, group_id, 1)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    async fn exec(&self, sql: &'static str, binds: &[&str]) {
+        let mut query = sqlx::query(sql);
+        for bind in binds {
+            query = query.bind(bind.to_string());
+        }
+        let done = query.execute(&self.app.pool).await.unwrap();
+        assert!(done.rows_affected() > 0, "{sql}");
+    }
+
+    async fn refused(&self, message: &str) {
+        let (_, before) = self.app.get(&self.uri, Some(&self.teacher)).await;
+        assert!(!before["measurements"].as_array().unwrap().is_empty());
+        let (status, body) = self.app.delete(&self.uri, &self.student).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], message);
+        let (status, after) = self.app.get(&self.uri, Some(&self.teacher)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(after["measurements"], before["measurements"]);
+        assert_eq!(after["members"], before["members"]);
+        let (_, files) = self
+            .app
+            .get(&format!("{}/files", self.uri), Some(&self.teacher))
+            .await;
+        assert_eq!(files[0]["id"], self.file.as_str());
+        assert!(self.app.stored(&self.file).exists());
+    }
+
+    async fn cancelled_by(&self, session: &Session) {
+        let (status, body) = self.app.delete(&self.uri, session).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_moved_student_can_cancel_if_they_picked_a_subgroup_that_already_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.pick_first_subgroup(&group).await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_if_their_usual_subgroup_already_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved.assign_first_subgroup(&group, Value::Null).await;
+    moved.refused(OTHER_GROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_a_pick_that_their_usual_subgroup_locks() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.pick_first_subgroup(&group).await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved
+        .exec(
+            "UPDATE group_members SET subgroup_number = 2 WHERE group_id = ?1 AND user_id = ?2",
+            &[&group, &moved.student_id],
+        )
+        .await;
+    moved.refused(OTHER_GROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_if_the_subgroup_the_teacher_assigned_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved
+        .assign_first_subgroup(&group, json!("p1-partes"))
+        .await;
+    moved.refused(OTHER_GROUP_REPORTED).await;
+    moved
+        .exec(
+            "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND user_id = ?2",
+            &[&group, &moved.student_id],
+        )
+        .await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_if_the_new_group_is_past_due() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.due(&group, -1).await;
+    moved.refused(OTHER_GROUP_LATE).await;
+    moved.due(&group, 0).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn cancelling_looks_at_the_default_group_before_the_first_one() {
+    let moved = Moved::new().await;
+    let first = moved.join("Grupo 2").await;
+    let default = moved.join("Grupo 3").await;
+    moved.leave_old_group().await;
+    moved.due(&first, -1).await;
+    moved.refused(OTHER_GROUP_LATE).await;
+    moved
+        .exec(
+            "UPDATE users SET default_group_id = ?1 WHERE id = ?2",
+            &[&default, &moved.student_id],
+        )
+        .await;
+    moved.due(&first, 0).await;
+    moved.due(&default, -1).await;
+    moved.refused(OTHER_GROUP_LATE).await;
+    moved.due(&first, -1).await;
+    moved.due(&default, 0).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_still_in_the_submission_group_cancels_even_if_another_group_is_past_due() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 0").await;
+    moved.due(&group, -1).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_without_any_group_can_cancel() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.due(&group, -1).await;
+    moved
+        .exec(
+            "DELETE FROM group_members WHERE user_id = ?1",
+            &[&moved.student_id],
+        )
+        .await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn staff_cancel_even_if_their_own_group_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.report_by_someone_else(&group).await;
+    moved
+        .exec(
+            "INSERT INTO group_members (group_id, user_id, subgroup_number, created_at) SELECT ?1, id, 1, '2026-01-01T00:00:00Z' FROM users WHERE email = ?2",
+            &[&group, TEACHER.0],
+        )
+        .await;
+    moved.cancelled_by(&moved.teacher).await;
+}
+
+#[tokio::test]
 async fn a_file_row_needs_its_practice_to_exist() {
     let app = TestApp::new().await;
     let file = |owner: &str| crate::files::StoredFile {

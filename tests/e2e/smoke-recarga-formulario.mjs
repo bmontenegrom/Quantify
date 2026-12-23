@@ -1,4 +1,4 @@
-import { ADMIN, STUDENT, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, STUDENT, TEACHER, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8237";
 const L_VALUE = '.measurement-row--given:has-text("Longitud") .measure-given-value';
@@ -111,7 +111,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await loaded();
   await expect("333", "tres", "al volver al primer grupo");
 
-  step("estudiante: la barra espaciadora no marca el cronómetro mientras carga y las marcas previas siguen");
+  step("estudiante: el cronómetro en marcha sin marcas sigue al volver a abrir la práctica");
   const chrono = page.locator("#measurement-fields .chrono-widget").first();
   const marks = async () => parseInt(await chrono.locator(".chrono-count").textContent(), 10);
   const space = () =>
@@ -119,7 +119,28 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
       document.activeElement?.blur();
       document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true, cancelable: true }));
     });
+  const seconds = async () => parseFloat(await chrono.locator(".chrono-display").textContent());
+  const running = async () => (await chrono.locator(".chrono-mark").isEnabled()) && (await chrono.locator(".chrono-stop").isEnabled());
+  const chronoShows = async (isRunning, count, when) => {
+    const seen = [await running(), await marks()];
+    assert(seen[0] === isRunning && seen[1] === count, `${when}: el cronómetro debía estar ${isRunning ? "en marcha" : "detenido"} con ${count} marcas, vi ${seen}`);
+  };
+  const reopenTratamiento = async () => {
+    hold();
+    await nav("Tratamiento estad");
+    await page.waitForFunction(() => !document.querySelector("#measurement-fields").dataset.practiceId);
+    await release();
+    await page.waitForSelector(L_VALUE);
+    await loaded();
+  };
   await chrono.locator(".chrono-start").click();
+  await page.waitForTimeout(300);
+  const elapsed = await seconds();
+  await reopenTratamiento();
+  await chronoShows(true, 0, "sin marcas, al volver a abrir");
+  assert((await seconds()) > elapsed && elapsed > 0, `el tiempo debía seguir desde ${elapsed}, vi ${await seconds()}`);
+
+  step("estudiante: la barra espaciadora no marca el cronómetro mientras carga y las marcas previas siguen");
   await space();
   await space();
   assert((await marks()) === 2, `antes de recargar debía haber 2 marcas, vi ${await marks()}`);
@@ -129,7 +150,10 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await space();
   assert((await marks()) === 2, `mientras carga la barra no debía marcar, vi ${await marks()}`);
   await release();
-  assert((await marks()) === 2, `al terminar de cargar debían seguir las 2 marcas, vi ${await marks()}`);
+  await chronoShows(true, 2, "al terminar de cargar");
+  await chrono.locator(".chrono-mark").click();
+  await space();
+  await chronoShows(true, 4, "después de marcar con el botón y con la barra");
 
   step("estudiante: si la carga falla, se desbloquea y el borrador sigue");
   fail = true;
@@ -144,6 +168,40 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await loaded();
   await expect("444", "cuatro", "después de un error de carga");
   assert(!(await inert()).some(Boolean), "al cargar bien, el comentario debía desbloquearse");
+  await chronoShows(true, 4, "después de un error de carga");
+  await chrono.locator(".chrono-stop").click();
+  await chronoShows(false, 4, "al detenerlo");
+  const stoppedAt = await seconds();
+  await page.waitForTimeout(200);
+  assert((await seconds()) === stoppedAt, "detenido, el tiempo no debía avanzar");
+
+  step("estudiante: al pasar a otra práctica o a otro grupo y volver, el cronómetro aparece detenido con sus marcas");
+  const startWithMark = async () => {
+    await chrono.locator(".chrono-reset").click();
+    await chrono.locator(".chrono-start").click();
+    await chrono.locator(".chrono-mark").click();
+    await chronoShows(true, 1, "al iniciarlo de nuevo");
+  };
+  await startWithMark();
+  await nav("Relajacion Exponencial");
+  await page.waitForSelector(".series-table", { state: "attached" });
+  await loaded();
+  await reopenTratamiento();
+  await chronoShows(false, 1, "al volver de otra práctica");
+  await startWithMark();
+  await page.selectOption("#group-select", second);
+  await loaded();
+  await chronoShows(false, 0, "en el otro grupo");
+  await page.selectOption("#group-select", first);
+  await loaded();
+  await chronoShows(false, 1, "al volver al primer grupo");
+  await startWithMark();
+  fail = true;
+  await nav("Relajacion Exponencial");
+  await page.waitForSelector('#measurement-fields:has-text("No se pudo cargar")');
+  fail = false;
+  await reopenTratamiento();
+  await chronoShows(false, 1, "al volver de otra práctica que no cargó");
 
   step("estudiante: lo escrito justo antes de recargar la página no se pierde");
   await page.evaluate((selector) => {
@@ -420,6 +478,21 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await loaded();
   await same("al reemplazar el borrador");
 
+  step("estudiante: al cancelar se marca la práctica en el menú y se avisa una vez si la lista no se actualiza");
+  await cancelAgain();
+  assert((await page.inputValue("#practice-select")) !== "filtros", "antes de cancelar debía estar elegida otra práctica");
+  const listUrl = /\/api\/submissions$/;
+  await page.route(listUrl, (route) => route.fulfill({ status: 500, json: { error: "Falla al actualizar la lista" } }));
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForSelector(".series-table");
+  await loaded();
+  const marked = await page.locator("#practice-nav-children .nav-child.active").evaluateAll((items) => items.map((i) => i.dataset.practiceId).join());
+  assert(marked === "filtros", `en el menú debía quedar marcada Filtros, vi "${marked}"`);
+  const toasts = (text) => page.locator(`.toast:has-text("${text}")`);
+  await toasts("Falla al actualizar la lista").first().waitFor({ timeout: 5_000 });
+  assert((await toasts("Falla al actualizar la lista").count()) === 1, "la falla al actualizar la lista debía avisarse una vez");
+  await page.unroute(listUrl);
+
   step("estudiante: si no hay almacenamiento local, los valores restaurados igual aparecen");
   await cancelAgain();
   await page.evaluate(() => {
@@ -521,4 +594,434 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await reopen();
   assert((await page.inputValue("#group-select")) === second, "al recargar debía seguir en el grupo que le queda");
   await same("en el grupo que le queda, al recargar");
+
+  step("estudiante: si la práctica ya no está disponible, no puede editar ni cancelar y la entrega sigue");
+  await apiPost(page, `/api/academic/groups/${second}/practice-subgroup`, { practice_id: "filtros", subgroup_number: 1 });
+  const { id: blocked } = await apiPost(page, "/api/submissions/form", { ...sent, group_id: second, subgroup_number: 1 });
+  await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(":filtros")).forEach((k) => localStorage.removeItem(k)));
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await openFiltros();
+  const { page: manager, context: managerContext } = await login(ADMIN, "admin");
+  await apiPost(manager, `/api/academic/courses/${sent.course_id}/practices/remove`, { practice_id: "filtros" });
+  const refusal = async (button, text) => {
+    await page.evaluate(() => (document.querySelector("#submission-detail-body .edit-banner-status").textContent = ""));
+    await page.click(`#submission-detail-body .${button}-submission-btn`);
+    await page.waitForSelector(`.edit-banner-status:has-text("${text}")`, { timeout: 10_000 });
+  };
+  const noEdit = "No podés editar esta entrega porque ya no tenés disponible el curso o la práctica. Consultá con tu docente.";
+  const noCancel = "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente.";
+  const deletes = [];
+  page.on("request", (r) => r.method() === "DELETE" && deletes.push(r.url()));
+  const unknown = "No se pudo comprobar si seguís teniendo el curso y la práctica. Probá de nuevo.";
+  const contextFails = () => page.route("**/api/academic/context", (route) => route.fulfill({ status: 500, json: { error: "Sin contexto" } }));
+  const asked = warnings.length;
+  await contextFails();
+  await refusal("cancel", noCancel);
+  assert(warnings.length === asked + 1 && deletes.length === 1, "si no pudo actualizarse y antes estaba disponible, debía responder el servidor");
+  await page.unroute("**/api/academic/context");
+  const inProgress = () => page.evaluate(() => {
+    const fields = document.querySelector("#measurement-fields");
+    return [fields.dataset.practiceId, fields.dataset.groupId, document.querySelector("#student-comment").value, document.querySelector("#practice-nav-children .active")?.dataset.practiceId].join();
+  });
+  const navFiltros = page.locator('#practice-nav-children .nav-child:has-text("Filtros")');
+  await page.evaluate(() => (document.querySelector("#student-comment").value = "en curso"));
+  const before = await inProgress();
+  assert((await navFiltros.count()) === 1, "antes de comprobar el acceso, Filtros debía seguir en el menú");
+  await refusal("edit", noEdit);
+  assert((await navFiltros.count()) === 0, "al rechazar la edición, Filtros debía salir del menú");
+  assert((await inProgress()) === before, `el formulario en curso no debía cambiar: era ${before}, vi ${await inProgress()}`);
+  await refusal("cancel", noCancel);
+  assert(warnings.length === asked + 1 && deletes.length === 1, "sin acceso no debía pedir confirmación ni borrar");
+  await contextFails();
+  await refusal("edit", unknown);
+  await refusal("cancel", unknown);
+  assert(warnings.length === asked + 1 && deletes.length === 1, "si no pudo comprobarse el acceso no debía pedir confirmación ni borrar");
+  await page.unroute("**/api/academic/context");
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.waitForSelector(`.submission-item[data-id="${blocked}"]`, { timeout: 10_000 });
+  const remaining = await page.evaluate(() => fetch("/api/submissions").then((r) => r.json()));
+  assert(remaining.some((s) => s.id === blocked), "la entrega debía seguir en el servidor");
+  await page.waitForTimeout(500);
+  assert(!(await draftKeys()).some((k) => k.endsWith(":filtros")), `no debía guardarse un borrador, vi ${await draftKeys()}`);
+
+  step("estudiante: si la práctica se vuelve a habilitar, puede abrirla y editar sin recargar la página");
+  await apiPost(manager, `/api/academic/groups/${first}/members`, { user_id: studentId });
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await openFiltros();
+  await apiPost(manager, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "filtros" });
+  accept = false;
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await navFiltros.click({ timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector("#practica-title").textContent.includes("Filtros"), null, { timeout: 10_000 });
+  assert((await page.inputValue("#group-select")) === second, "al abrir la práctica habilitada debía seguir en su grupo");
+  accept = true;
+  await openFiltros();
+  await page.evaluate(() => delete Element.prototype.checkVisibility);
+  const holdContext = async () => {
+    const gate = Promise.withResolvers();
+    await page.route("**/api/academic/context", async (route) => {
+      await gate.promise;
+      await route.continue();
+    });
+    return async () => {
+      const answered = page.waitForResponse("**/api/academic/context");
+      gate.resolve();
+      await answered;
+      await page.unroute("**/api/academic/context");
+    };
+  };
+  const locked = () => page.locator("#submission-detail-body .edit-banner-actions button").evaluateAll((buttons) => buttons.map((b) => b.disabled).join());
+  for (const button of ["edit", "cancel"]) {
+    accept = false;
+    const releaseContext = await holdContext();
+    await page.click(`#submission-detail-body .${button}-submission-btn`);
+    assert((await locked()) === "true,true", `con ${button} en curso los dos botones debían quedar bloqueados, vi ${await locked()}`);
+    if (button === "edit") {
+      await nav("Tratamiento estad");
+      await page.waitForSelector(L_VALUE);
+      await loaded();
+    }
+    await releaseContext();
+    await page.waitForFunction(() => [...document.querySelectorAll("#submission-detail-body .edit-banner-actions button")].every((b) => !b.disabled), null, { timeout: 10_000 });
+    if (button === "edit") {
+      const title = await page.textContent("#practica-title");
+      assert(title.includes("Tratamiento"), `si ya se fue a otra práctica no debía abrirse la edición, vi ${title}`);
+      await openFiltros();
+    }
+  }
+  accept = true;
+  const editing = async (when) => {
+    await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "filtros" && document.querySelector("#practica-title").textContent.startsWith("Editar"), null, { timeout: 10_000 });
+    await same(when);
+  };
+  await page.click("#submission-detail-body .edit-submission-btn");
+  await editing("al editar con la práctica habilitada de nuevo");
+
+  const course = await manager.evaluate((id) => fetch("/api/academic/context").then((r) => r.json()).then((c) => c.courses.find((x) => x.id === id)), sent.course_id);
+  const setActive = (active) => apiPost(manager, `/api/academic/courses/${course.id}`, { ...course, active });
+  const courseRestored = async () => {
+    await setActive(false);
+    await page.reload();
+    await page.waitForSelector("#app-shell:not(.hidden)");
+    await page.waitForSelector('#course-select option:has-text("Sin cursos asignados")', { state: "attached" });
+    await setActive(true);
+    await openFiltros();
+    assert((await page.locator(`#course-select option[value="${course.id}"]`).count()) === 0, "el curso reactivado todavía no debía estar en el selector");
+  };
+
+  step("estudiante: si reactivan el curso, puede editar sin recargar la página");
+  await courseRestored();
+  await page.click("#submission-detail-body .edit-submission-btn");
+  await editing("al editar con el curso reactivado");
+  assert((await page.inputValue("#course-select")) === sent.course_id, "debía quedar elegido el curso de la entrega");
+  assert((await page.inputValue("#group-select")) === second, "sin un grupo anterior debía quedar elegido el grupo por defecto");
+
+  step("estudiante: si reactivan el curso, al cancelar los valores quedan en el formulario");
+  await courseRestored();
+  await managerContext.close();
+  await page.evaluate((id) => import("/state.js").then(({ state }) => Object.assign(state, { editingSubmissionId: id, editingPracticeId: "filtros" })), blocked);
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "filtros", null, { timeout: 10_000 });
+  assert((await page.inputValue("#group-select")) === second, "debía quedar elegido el grupo de la entrega");
+  await same("al cancelar con el curso reactivado");
+  assert(!(await page.textContent("#practica-title")).startsWith("Editar"), "después de cancelar no debía quedar editando la entrega borrada");
+
+  step("estudiante: puede editar desde el resultado que aparece al entregar");
+  assert((await page.inputValue("#subgroup-select")) === "1", "debía seguir el subgrupo de la entrega");
+  await page.click("#submit-button");
+  await page.click("#latest-result .edit-submission-btn", { timeout: 10_000 });
+  await editing("al editar desde el resultado");
+
+  step("docente: publica una práctica con valores por defecto");
+  const { page: teacher, context: teacherContext } = await login(TEACHER, "docente");
+  await apiPost(teacher, "/api/practices", { name: "Defecto", analysis_kind: "estadistico" });
+  const quantity = (body) => apiPost(teacher, "/api/practices/defecto/quantities", { unit: "m", repeated: false, input_widget: "teclado", ...body });
+  await quantity({ symbol: "a", name: "Aguja", default_value: 7, optional: true });
+  await quantity({ symbol: "b", name: "Barra", default_value: 5, repeated: true });
+  await quantity({ symbol: "c", name: "Cuerda", default_value: 3, default_u: 0.1, is_given: true, has_uncertainty: true });
+  await apiPost(teacher, "/api/practices/defecto/results", { symbol: "y", name: "Salida", unit: "m", formula: "b + c", is_final: true });
+  await apiPost(teacher, "/api/practices/defecto/status", { status: "publicada" });
+  await apiPost(teacher, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "defecto" });
+  await apiPost(teacher, "/api/practices", { name: "Oscilador", analysis_kind: "estadistico" });
+  await apiPost(teacher, "/api/practices/oscilador/quantities", { symbol: "d", name: "Vaivén", unit: "s", quantity: "tiempo", repeated: true, input_widget: "cronometro" });
+  await apiPost(teacher, "/api/practices/oscilador/results", { symbol: "y", name: "Salida", unit: "s", formula: "d", is_final: true });
+  await apiPost(teacher, "/api/practices/oscilador/status", { status: "publicada" });
+  await apiPost(teacher, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "oscilador" });
+  await apiPost(teacher, "/api/practices", { name: "Tardía", analysis_kind: "estadistico" });
+  await apiPost(teacher, "/api/practices/tardia/determinations", { determinations: { count: 2, label: "Medida", average: true, display: "bloques" } });
+  const late = {
+    p: { symbol: "p", name: "Pesa" },
+    r: { symbol: "r", name: "Soga", per_determination: true },
+    g: { symbol: "g", name: "Gravedad", is_given: true, has_uncertainty: true },
+    t: { symbol: "t", name: "Tirante" },
+  };
+  for (const [symbol, body] of Object.entries(late)) {
+    late[symbol] = { unit: "m", repeated: false, input_widget: "teclado", ...body };
+    late[symbol].id = (await apiPost(teacher, "/api/practices/tardia/quantities", late[symbol])).id;
+  }
+  await apiPost(teacher, "/api/practices/tardia/results", { symbol: "y", name: "Salida", unit: "m", formula: "p + r + g + t", is_final: true });
+  await apiPost(teacher, "/api/practices/tardia/status", { status: "publicada" });
+  await apiPost(teacher, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "tardia" });
+
+  const field = (name, input = ".measure-value") => page.locator(`.measurement-row:has-text("${name}") ${input}`);
+  const defaults = async () => {
+    const all = [field("Aguja"), field("Barra"), field("Cuerda", ".measure-given-value"), field("Cuerda", ".measure-given-u")];
+    return (await Promise.all(all.map((f) => f.evaluateAll((inputs) => inputs.map((i) => i.value).join("/"))))).join();
+  };
+  const shows = async (expected, when) => assert((await defaults()) === expected, `${when}: debía ver "${expected}", vi "${await defaults()}"`);
+  const openDefecto = () => openApp("Defecto", '.measurement-row:has-text("Aguja")');
+  const reloadDefecto = async () => {
+    await page.waitForTimeout(500);
+    await page.reload();
+    await openDefecto();
+  };
+
+  step("estudiante: sin borrador aparecen los valores por defecto");
+  await page.reload();
+  await openDefecto();
+  await shows("7,5,3,", "sin borrador");
+
+  step("estudiante: una magnitud que no está en el borrador muestra su valor por defecto");
+  await field("Barra").fill("6");
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await page.evaluate(async () => {
+    const { quantities } = await (await fetch("/api/practices/defecto/definition")).json();
+    const added = quantities.find((q) => q.symbol === "a").id;
+    const key = Object.keys(localStorage).find((k) => k.endsWith(":defecto"));
+    const draft = JSON.parse(localStorage.getItem(key));
+    draft.measurements = draft.measurements.filter((m) => m.quantity_id !== added);
+    localStorage.setItem(key, JSON.stringify(draft));
+  });
+  await openDefecto();
+  await shows("7,6,3,", "con un borrador anterior a la magnitud");
+
+  step("estudiante: los valores por defecto que borró siguen vacíos");
+  await field("Aguja").fill("");
+  await field("Barra").fill("");
+  await field("Cuerda", ".measure-given-value").fill("");
+  hold();
+  await nav("Defecto");
+  await page.waitForFunction(() => !document.querySelector("#measurement-fields").dataset.practiceId);
+  await release();
+  await loaded();
+  await shows(",,,", "al volver a abrir la práctica");
+  await reloadDefecto();
+  await shows(",,,", "al recargar la página");
+
+  step("estudiante: ve el valor por defecto que el docente agrega después a una magnitud que ya estaba en el borrador");
+  const openTardia = () => openApp("Tardía", '.measurement-row:has-text("Pesa")');
+  const reloadTardia = async () => {
+    await page.waitForTimeout(500);
+    await page.reload();
+    await openTardia();
+  };
+  const lateShows = async (expected, when) => {
+    const all = [field("Pesa"), field("Soga"), field("Gravedad", ".measure-given-value"), field("Tirante")];
+    const seen = (await Promise.all(all.map((f) => f.evaluateAll((inputs) => inputs.map((i) => i.value).join("/"))))).join();
+    assert(seen === expected, `${when}: debía ver "${expected}", vi "${seen}"`);
+  };
+  await openTardia();
+  await field("Tirante").fill("1.5");
+  await page.fill(COMMENT, "solo el comentario");
+  await reloadTardia();
+  await lateShows(",/,,1.5", "sin valores por defecto");
+  for (const [symbol, value] of [["p", 5], ["r", 6], ["g", 9.8], ["t", 8]]) {
+    const { id, ...body } = late[symbol];
+    await apiPost(teacher, `/api/practices/tardia/quantities/${id}`, { ...body, default_value: value });
+  }
+  await apiPost(teacher, "/api/practices/tardia/versions", {});
+  await teacherContext.close();
+  await reloadTardia();
+  await lateShows("5,6/6,9.8,1.5", "con los valores por defecto nuevos");
+  await field("Pesa").fill("");
+  await field("Soga").nth(1).fill("");
+  await field("Gravedad", ".measure-given-value").fill("");
+  await reloadTardia();
+  await lateShows(",6/,,1.5", "después de borrar los valores por defecto nuevos");
+  await openDefecto();
+
+  step("estudiante: lo que entregó vacío sigue vacío al editar y al cancelar");
+  await field("Barra").fill("4");
+  await page.click('.measurement-row:has-text("Barra") .add-replica');
+  await field("Barra").nth(1).fill("4.5");
+  await field("Cuerda", ".measure-given-value").fill("2");
+  await field("Cuerda", ".measure-given-u").fill("0.2");
+  await page.waitForLoadState("networkidle");
+  await page.click("#submit-button");
+  await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+  const openDefectoDetail = async () => {
+    await page.click('.tab.student-only[data-view="submissions"]');
+    await page.click('.submission-item:has-text("Defecto")');
+    await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+  };
+  const cancelUrl = /\/api\/submissions\/[^/]+\?attachments=/;
+  const holdCancel = async (banner, answer) => {
+    const gate = Promise.withResolvers();
+    await page.route(cancelUrl, async (route) => {
+      await gate.promise;
+      await answer(route);
+    });
+    const requested = page.waitForRequest(cancelUrl);
+    await page.click(`${banner} .cancel-submission-btn`);
+    await requested;
+    await openDefectoDetail();
+    assert((await locked()) === "true,true", `con la cancelación en curso, al reabrir la entrega los botones debían seguir bloqueados, vi ${await locked()}`);
+    return gate.resolve;
+  };
+  const failCancel = await holdCancel("#latest-result", (route) => route.fulfill({ status: 500, json: { error: "Falla al cancelar" } }));
+  await openFiltros();
+  assert((await locked()) === "false,false", `la cancelación de una entrega no debía bloquear otra, vi ${await locked()}`);
+  await openDefectoDetail();
+  failCancel();
+  await page.waitForSelector("#submission-detail-body .cancel-submission-btn:enabled", { timeout: 10_000 });
+  assert((await toasts("Falla al cancelar").count()) === 1, "la falla al cancelar debía avisarse una vez");
+  assert((await locked()) === "false,false", `si la cancelación falla los botones debían habilitarse, vi ${await locked()}`);
+  await page.unroute(cancelUrl);
+  await page.click("#submission-detail-body .edit-submission-btn");
+  await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "defecto" && document.querySelector("#practica-title").textContent.startsWith("Editar"), null, { timeout: 10_000 });
+  await shows(",4/4.5,2,0.2", "al editar la entrega");
+  await openDefectoDetail();
+  const finishCancel = await holdCancel("#submission-detail-body", (route) => route.continue());
+  finishCancel();
+  await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "defecto" && !document.querySelector("#practica-title").textContent.startsWith("Editar"), null, { timeout: 10_000 });
+  await shows(",4/4.5,2,0.2", "al cancelar la entrega");
+  await reloadDefecto();
+  await shows(",4/4.5,2,0.2", "al recargar después de cancelar");
+
+  const submitState = async () => [await page.textContent("#submit-status"), (await page.isEnabled("#submit-button")) ? "habilitado" : "bloqueado"].join();
+  const submitShows = async (expected, when) => assert((await submitState()) === expected, `${when}: debía ver "${expected}", vi "${await submitState()}"`);
+  const holdPost = async (url) => {
+    const gate = Promise.withResolvers();
+    const posts = [];
+    await page.route(url, async (route) => {
+      posts.push(route.request().url());
+      const answer = await gate.promise;
+      await (answer ? route.fulfill(answer) : route.continue());
+    });
+    return { posts, finish: gate.resolve };
+  };
+  const formUrl = "**/api/submissions/form";
+  const editUrl = "**/api/submissions/*/edit";
+  const refused = (error) => ({ status: 400, json: { error } });
+  const reopenDefecto = async () => {
+    hold();
+    await nav("Defecto");
+    await page.waitForFunction(() => !document.querySelector("#measurement-fields").dataset.practiceId);
+    await release();
+    await loaded();
+  };
+  const openEdit = async (openDetail) => {
+    await openDetail();
+    const definition = page.waitForResponse(/\/api\/submissions\/[^/]+\/definition/);
+    await page.click("#submission-detail-body .edit-submission-btn");
+    await definition;
+    await loaded();
+  };
+
+  step("estudiante: con una entrega en curso, cada formulario sigue el estado de su propio envío");
+  const failing = await holdPost(formUrl);
+  await page.click("#submit-button");
+  await page.waitForSelector('#submit-status:has-text("Entregando")');
+  await reopenDefecto();
+  await submitShows("Entregando...,bloqueado", "al volver a abrir la práctica durante la entrega");
+  await openApp("Tratamiento estad", L_VALUE);
+  await submitShows(",habilitado", "en otra práctica");
+  await openEdit(openFiltros);
+  await submitShows(",habilitado", "al editar la entrega de otra práctica");
+  const failingEdit = await holdPost(editUrl);
+  await page.click("#submit-button");
+  await page.waitForSelector('#submit-status:has-text("Guardando cambios")');
+  await openDefecto();
+  await submitShows("Entregando...,bloqueado", "al volver a la práctica que se está entregando");
+  failingEdit.finish(refused("Falla al editar Filtros"));
+  await page.waitForSelector('.toast:has-text("Falla al editar Filtros")');
+  await submitShows("Entregando...,bloqueado", "cuando termina el otro envío");
+  await page.unroute(editUrl);
+  failing.finish(refused("Falla al entregar Defecto"));
+  await page.waitForSelector("#submit-button:enabled", { timeout: 10_000 });
+  await submitShows("Falla al entregar Defecto,habilitado", "cuando la entrega falla");
+  await page.unroute(formUrl);
+
+  step("estudiante: volver a abrir la práctica durante la entrega no permite entregar dos veces");
+  await page.waitForLoadState("networkidle");
+  const saving = await holdPost(formUrl);
+  await page.click("#submit-button");
+  await page.waitForSelector('#submit-status:has-text("Entregando")');
+  await reopenDefecto();
+  await page.evaluate(() => document.querySelector("#submission-form").dispatchEvent(new Event("submit", { cancelable: true })));
+  await page.waitForTimeout(300);
+  await submitShows("Entregando...,bloqueado", "después de intentar entregar otra vez");
+  const list = await holdPost(/\/api\/submissions$/);
+  saving.finish();
+  await page.waitForSelector('#submit-status:has-text("Entrega guardada")', { timeout: 10_000 });
+  await page.waitForSelector("#latest-result .cancel-submission-btn");
+  await nav("Defecto");
+  await page.waitForSelector("#measurement-fields .view-existing-btn");
+  list.finish();
+  await page.waitForSelector("#submit-button:enabled", { timeout: 10_000 });
+  await submitShows(",habilitado", "al volver a abrir la práctica recién entregada");
+  await page.unroute(/\/api\/submissions$/);
+  assert(saving.posts.length === 1, `debía entregarse una sola vez, vi ${saving.posts.length}`);
+  await page.unroute(formUrl);
+
+  step("estudiante: volver a abrir la edición mientras se guarda no permite guardar dos veces");
+  await openEdit(openDefectoDetail);
+  for (const answer of [refused("Falla al guardar Defecto"), null]) {
+    const savingEdit = await holdPost(editUrl);
+    await page.click("#submit-button");
+    await page.waitForSelector('#submit-status:has-text("Guardando cambios")');
+    await openEdit(openDefectoDetail);
+    await submitShows("Guardando cambios...,bloqueado", "al volver a abrir la edición");
+    savingEdit.finish(answer);
+    if (answer) {
+      await page.waitForSelector("#submit-button:enabled", { timeout: 10_000 });
+      await submitShows("Falla al guardar Defecto,habilitado", "cuando el guardado falla");
+    } else {
+      await page.waitForSelector("#submission-detail-body .cancel-submission-btn", { timeout: 10_000 });
+      assert(await page.isEnabled("#submit-button"), "después de guardar no debía quedar trabado el botón");
+    }
+    assert(savingEdit.posts.length === 1, `debía guardarse una sola vez, vi ${savingEdit.posts.length}`);
+    await page.unroute(editUrl);
+  }
+
+  step("estudiante: al cancelar una entrega se ven sus lecturas y ningún cronómetro queda en marcha");
+  const openOscilador = () => openApp("Oscilador", '.measurement-row:has-text("Vaivén")');
+  const cancelOscilador = async (when) => {
+    await page.click('.tab.student-only[data-view="submissions"]');
+    await page.click('.submission-item:has-text("Oscilador")');
+    await page.click("#submission-detail-body .cancel-submission-btn");
+    await page.waitForSelector("#measurement-fields .measure-value", { timeout: 10_000 });
+    await loaded();
+    const readings = await field("Vaivén").evaluateAll((inputs) => inputs.map((i) => Number(i.value)));
+    assert(JSON.stringify(readings) === JSON.stringify(timed.measurements[0].values), `${when}: debían verse las lecturas entregadas, vi ${readings}`);
+    const live = await page.evaluate(() => import("/state.js").then(({ state }) => [...state.chronometers.values()].filter((c) => c.state === "running").length));
+    assert(live === 0, `${when}: no debía quedar ningún cronómetro en marcha, vi ${live}`);
+  };
+  await openOscilador();
+  await chrono.locator(".chrono-start").click();
+  for (let i = 0; i < 6; i++) {
+    await page.waitForTimeout(60 + 10 * i);
+    await chrono.locator(".chrono-mark").click();
+  }
+  const posted = page.waitForRequest(formUrl);
+  await page.click("#submit-button");
+  const timed = (await posted).postDataJSON();
+  await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+  await chronoShows(true, 6, "al entregar sin detenerlo");
+  await cancelOscilador("con el cronómetro en marcha al entregar");
+
+  await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(":oscilador")).forEach((k) => localStorage.removeItem(k)));
+  await page.reload();
+  await openOscilador();
+  await chrono.locator(".chrono-start").click();
+  await chrono.locator(".chrono-mark").click();
+  await apiPost(page, "/api/submissions/form", timed);
+  await cancelOscilador("con el cronómetro iniciado después de entregar");
 });
