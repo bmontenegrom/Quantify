@@ -88,17 +88,16 @@ async fn insert_measurements(
                     .collect()
             };
         for (operator_index, point_index, replicate_index, value, value_u) in rows {
-            let (instrument_id, scale_id) = measurement.instrument_for(
-                measurement
-                    .operator_replicas
-                    .as_ref()
-                    .map(|_| operator_index as usize),
-            );
+            let operator = measurement
+                .operator_replicas
+                .as_ref()
+                .map(|_| operator_index as usize);
+            let (instrument_id, scale_id) = measurement.instrument_for(operator);
             sqlx::query(
                 "INSERT INTO submission_measurements \
                  (id, submission_id, quantity_id, instrument_id, scale_id, \
-                  operator_index, point_index, replicate_index, value, value_u) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                  operator_index, point_index, replicate_index, value, value_u, appreciation) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )
             .bind(Uuid::new_v4().to_string())
             .bind(submission_id)
@@ -110,6 +109,7 @@ async fn insert_measurements(
             .bind(replicate_index)
             .bind(value)
             .bind(value_u)
+            .bind(measurement.appreciation_for(operator))
             .execute(&mut *conn)
             .await?;
         }
@@ -310,6 +310,40 @@ pub(super) async fn check_instruments(
     Ok(())
 }
 
+async fn check_appreciations(
+    pool: &sqlx::SqlitePool,
+    definition: &crate::practices::PracticeDefinition,
+    measurements: &[MeasurementInput],
+) -> anyhow::Result<()> {
+    for m in measurements {
+        let Some(a) = m.appreciation else {
+            continue;
+        };
+        let problem = if !a.is_finite() || a <= 0.0 {
+            "la apreciación tiene que ser un número mayor que 0"
+        } else {
+            let b_model: Option<String> = match &m.scale_id {
+                Some(id) => {
+                    sqlx::query_scalar("SELECT b_model FROM instrument_scales WHERE id = ?1")
+                        .bind(id)
+                        .fetch_optional(pool)
+                        .await?
+                }
+                None => None,
+            };
+            if b_model.as_deref() == Some("apreciacion") {
+                continue;
+            }
+            "la escala elegida no usa apreciación"
+        };
+        match definition.quantities.iter().find(|q| q.id == m.quantity_id) {
+            Some(q) => anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol),
+            None => anyhow::bail!("{problem}."),
+        }
+    }
+    Ok(())
+}
+
 async fn prepare(
     pool: &sqlx::SqlitePool,
     course_id: Option<&str>,
@@ -320,6 +354,7 @@ async fn prepare(
     let measurements = super::with_fixed_values(&definition.quantities, measurements);
     let analysis = analyze_definition(pool, definition, &measurements).await?;
     check_instruments(pool, course_id, definition, &measurements).await?;
+    check_appreciations(pool, definition, &measurements).await?;
     check_determination_groups(definition, &measurements)?;
     Ok(Prepared {
         analysis_json: serde_json::to_string(&analysis)?,

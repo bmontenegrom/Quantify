@@ -84,6 +84,7 @@ fn scale_type_b(
     quantity: &PracticeQuantity,
     scale_id: Option<&str>,
     scales: &HashMap<String, InstrumentScale>,
+    appreciation: Option<f64>,
     has_values: bool,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<Option<TypeB>> {
@@ -93,7 +94,10 @@ fn scale_type_b(
     let Some(scale) = scales.get(scale_id) else {
         anyhow::bail!("la escala seleccionada no existe");
     };
-    let spec = scale_spec(scale)?;
+    let mut spec = scale_spec(scale)?;
+    if matches!(spec.b_model, BModel::Apreciacion) && appreciation.is_some() {
+        spec.appreciation = appreciation;
+    }
     let (factor, offset) = scale_to_quantity(scale, &quantity.unit).unwrap_or_else(|w| {
         if has_values {
             warnings.push(format!("\"{}\" ({}): {w}.", quantity.name, quantity.symbol));
@@ -175,7 +179,14 @@ fn point_uncertainties<'a>(
         };
         let replicas = m.point_replica_matrix();
         let has_values = replicas.iter().any(|r| !r.is_empty());
-        let type_b = match scale_type_b(q, m.instrument_for(None).1, scales, has_values, warnings) {
+        let type_b = match scale_type_b(
+            q,
+            m.instrument_for(None).1,
+            scales,
+            m.appreciation_for(None),
+            has_values,
+            warnings,
+        ) {
             Ok(type_b) => type_b,
             Err(e) => {
                 warnings.push(format!(
@@ -631,10 +642,26 @@ fn compute_quantities(
         let measurement = by_quantity.get(quantity.id.as_str()).copied();
         let instrument = measurement.map_or((None, None), |m| m.instrument_for(operator));
         let values = quantity_values(measurement, operator);
+        let appreciation = measurement
+            .and_then(|m| m.appreciation_for(operator))
+            .filter(|_| !quantity.is_given)
+            .zip(instrument.1.and_then(|id| scales.get(id)))
+            .filter(|(_, s)| s.b_model == "apreciacion")
+            .map(|(value, s)| super::Appreciation {
+                value,
+                unit: s.unit.clone(),
+            });
         let mut result = if quantity.is_given {
             given_result(quantity, measurement, values, warnings)
         } else {
-            measured_result(quantity, instrument.1, values, scales, warnings)?
+            measured_result(
+                quantity,
+                instrument.1,
+                appreciation.as_ref().map(|a| a.value),
+                values,
+                scales,
+                warnings,
+            )?
         };
         result.u_expanded = expanded_quietly(coverage, result.u_c, result.nu);
         means.insert(quantity.symbol.clone(), result.mean);
@@ -648,6 +675,7 @@ fn compute_quantities(
             scale_id: instrument.1.map(Into::into),
             values: values.to_vec(),
             result,
+            appreciation,
         });
     }
     Ok(computed)
@@ -690,6 +718,7 @@ fn given_result(
 fn measured_result(
     quantity: &PracticeQuantity,
     scale_id: Option<&str>,
+    appreciation: Option<f64>,
     values: &[f64],
     scales: &HashMap<String, InstrumentScale>,
     warnings: &mut Vec<String>,
@@ -701,7 +730,14 @@ fn measured_result(
         ));
     }
     Ok(
-        match scale_type_b(quantity, scale_id, scales, !values.is_empty(), warnings)? {
+        match scale_type_b(
+            quantity,
+            scale_id,
+            scales,
+            appreciation,
+            !values.is_empty(),
+            warnings,
+        )? {
             Some(type_b) => uncertainty::measured_with(values, uncertainty::DEFAULT_K, type_b),
             None => uncertainty::measured_quantity(values, None, uncertainty::DEFAULT_K),
         },
@@ -724,6 +760,7 @@ fn measured_result(
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
+/// #     appreciation: None,
 /// # };
 /// let g = PracticeResult {
 ///     id: "g".into(), practice_id: "p".into(), symbol: "g".into(), name: "g".into(),
@@ -1574,6 +1611,7 @@ fn axis_derivatives(
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
+/// #     appreciation: None,
 /// # };
 /// let p = PracticeIntermediate {
 ///     symbol: "P".into(), formula: "I*I*R".into(), show_live: true, ..Default::default()
@@ -2454,6 +2492,7 @@ fn aggregate_warning(agg: &PracticeAggregate, value: f64, u: f64, kink: bool) ->
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
+/// #     appreciation: None,
 /// # };
 /// let analysis = compute_regresion(
 ///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
@@ -2507,6 +2546,7 @@ pub fn compute_regresion(
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
+/// #     appreciation: None,
 /// # };
 /// let analysis = compute_regresion_weighted(
 ///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
@@ -2825,6 +2865,7 @@ pub fn compute_regresion_weighted(
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
+/// #     appreciation: None,
 /// # };
 /// let curve = CurveSpec { x_formula: "R", y_formula: "I*I*R", x_log: false };
 /// let (analysis, _) = compute_curva(

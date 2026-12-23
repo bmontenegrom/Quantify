@@ -836,6 +836,7 @@ async fn analyze_p1_estadistica_con_operadores_opcionales() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            appreciation: None,
         };
 
     let (l, t_med) = (1.0_f64, 2.006_f64);
@@ -847,6 +848,7 @@ async fn analyze_p1_estadistica_con_operadores_opcionales() {
         crate::computation::MeasurementInput {
             operator_replicas: Some(vec![t1_vals, vec![], vec![]]),
             operator_instruments: None,
+            appreciation: None,
             ..mk("T", vec![], None)
         },
     ];
@@ -976,6 +978,7 @@ async fn seeded_p3_formulas_compute() {
                 point_replicas: None,
                 operator_replicas: None,
                 operator_instruments: None,
+                appreciation: None,
             }
         })
         .collect();
@@ -1059,6 +1062,7 @@ async fn seeded_p3_desfasaje_fits_known_tau() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            appreciation: None,
         },
         crate::computation::MeasurementInput {
             quantity_id: id("a"),
@@ -1069,6 +1073,7 @@ async fn seeded_p3_desfasaje_fits_known_tau() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            appreciation: None,
         },
         crate::computation::MeasurementInput {
             quantity_id: id("b"),
@@ -1079,6 +1084,7 @@ async fn seeded_p3_desfasaje_fits_known_tau() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            appreciation: None,
         },
     ];
     let full = crate::computation::analyze(&pool, "p3-relajacion", &measurements)
@@ -1149,6 +1155,7 @@ async fn seeded_fluidos2_populates_and_computes() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        appreciation: None,
     };
     let scalar = |sym: &str, value: f64| per_point(sym, vec![value]);
     let measurements = vec![
@@ -1285,6 +1292,7 @@ async fn seeded_filtros_populates_and_computes() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        appreciation: None,
     };
     let measurements = vec![
         pt("f", vec![100.0, 1000.0, 10000.0]),
@@ -1387,6 +1395,7 @@ async fn analyze_p2_cc_derives_results_and_aliases() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        appreciation: None,
     };
 
     let (r1, r2, r3) = (100.0_f64, 200.0_f64, 200.0_f64);
@@ -1522,6 +1531,7 @@ async fn analyze_filtros_derives_fpasaje_fbloqueo() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        appreciation: None,
     };
 
     let r = 1000.0_f64;
@@ -4147,6 +4157,7 @@ async fn a_part_with_determinations_is_analyzed_and_round_trips() {
         point_replicas: None,
         operator_replicas: Some(vec![vec![2.0, 2.0], vec![4.0, 4.0]]),
         operator_instruments: None,
+        appreciation: None,
     }];
     let analysis = crate::computation::analyze(&pool, &practice.id, &measurements)
         .await
@@ -4229,6 +4240,7 @@ async fn a_per_determination_quantity_only_accepts_groups() {
                 point_replicas: points,
                 operator_replicas: groups,
                 operator_instruments: None,
+                appreciation: None,
             }];
             let pool = pool.clone();
             let id = practice.id.clone();
@@ -4246,6 +4258,7 @@ async fn a_per_determination_quantity_only_accepts_groups() {
         point_replicas: None,
         operator_replicas: Some(vec![vec![2.0], vec![4.0]]),
         operator_instruments: None,
+        appreciation: None,
     };
     let repeated = crate::computation::analyze(&pool, &practice.id, &[twice.clone(), twice]).await;
     assert!(repeated.unwrap_err().to_string().contains("más de una vez"));

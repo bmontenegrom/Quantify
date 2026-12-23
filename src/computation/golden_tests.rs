@@ -199,6 +199,7 @@ async fn golden_measurements(
                 point_replicas: m.point_replicas.clone(),
                 operator_replicas: m.operator_replicas.clone(),
                 operator_instruments: None,
+                appreciation: None,
             }
         })
         .collect()

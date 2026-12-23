@@ -32,6 +32,8 @@ pub struct MeasurementInput {
     pub operator_replicas: Option<Vec<Vec<f64>>>,
     #[serde(default)]
     pub operator_instruments: Option<Vec<InstrumentChoice>>,
+    #[serde(default)]
+    pub appreciation: Option<f64>,
 }
 
 pub fn with_fixed_values(
@@ -75,6 +77,7 @@ impl MeasurementInput {
     ///     quantity_id: "m".into(), instrument_id: Some("comun".into()), scale_id: Some("comun".into()),
     ///     values: vec![], given_u: None, point_replicas: None, operator_replicas: None,
     ///     operator_instruments: Some(vec![choice(None), choice(Some("balanza"))]),
+    ///     appreciation: None,
     /// };
     /// assert_eq!(m.instrument_for(Some(0)), (None, None));
     /// assert_eq!(m.instrument_for(Some(1)), (Some("balanza"), Some("balanza")));
@@ -85,6 +88,29 @@ impl MeasurementInput {
         match operator.and_then(|i| self.operator_instruments.as_ref()?.get(i)) {
             Some(c) => (c.instrument_id.as_deref(), c.scale_id.as_deref()),
             None => (self.instrument_id.as_deref(), self.scale_id.as_deref()),
+        }
+    }
+
+    /// Apreciación ingresada por el alumno, solo para las lecturas que usan la escala común de la magnitud.
+    ///
+    /// ```
+    /// use quantify::computation::{InstrumentChoice, MeasurementInput};
+    /// let choice = |s: Option<&str>| InstrumentChoice { instrument_id: s.map(Into::into), scale_id: s.map(Into::into) };
+    /// let m = MeasurementInput {
+    ///     quantity_id: "m".into(), instrument_id: Some("comun".into()), scale_id: Some("comun".into()),
+    ///     values: vec![], given_u: None, point_replicas: None, operator_replicas: None,
+    ///     operator_instruments: Some(vec![choice(None), choice(Some("balanza"))]),
+    ///     appreciation: Some(0.5),
+    /// };
+    /// assert_eq!(m.appreciation_for(Some(0)), None);
+    /// assert_eq!(m.appreciation_for(Some(1)), None);
+    /// assert_eq!(m.appreciation_for(Some(2)), Some(0.5));
+    /// assert_eq!(m.appreciation_for(None), Some(0.5));
+    /// ```
+    pub fn appreciation_for(&self, operator: Option<usize>) -> Option<f64> {
+        match operator.and_then(|i| self.operator_instruments.as_ref()?.get(i)) {
+            Some(_) => None,
+            None => self.appreciation,
         }
     }
 
@@ -131,6 +157,14 @@ pub struct QuantityComputation {
     pub scale_id: Option<String>,
     pub values: Vec<f64>,
     pub result: crate::uncertainty::QuantityResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub appreciation: Option<Appreciation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Appreciation {
+    pub value: f64,
+    pub unit: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
