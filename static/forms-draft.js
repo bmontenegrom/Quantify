@@ -5,7 +5,7 @@ import { Chronometer, CHRONO_MODES } from "./chronometer.js";
 import { chronoKeyFor, chronoHelperKey } from "./forms-chrono.js";
 import { unitChoices } from "./forms-shared.js";
 
-function draftKey() {
+export function draftKey() {
   const uid = state.user?.id ?? "anon";
   const groupId = measurementFields.dataset.groupId ?? groupSelect.value;
   return `quantify-draft:${uid}:${courseSelect.value}:${groupId}:${practiceSelect.value}`;
@@ -23,8 +23,8 @@ export function saveDraft() {
 
 function writeDraft(key) {
   const draft = {
-    measurements: collectMeasurements(),
-    finalResults: collectFinalResults(),
+    measurements: collectMeasurements({ incomplete: true }),
+    finalResults: collectFinalResults({ incomplete: true }),
     comment: studentComment?.value ?? "",
     chrono: chronoDraft(),
     units: unitChoices(measurementFields),
@@ -83,10 +83,10 @@ export function loadDraft() {
   }
 }
 
-export function clearDraft() {
-  pendingDraftKey = null;
+export function clearDraft(key) {
+  if (pendingDraftKey === key) pendingDraftKey = null;
   try {
-    localStorage.removeItem(draftKey());
+    localStorage.removeItem(key);
   } catch {
   }
 }

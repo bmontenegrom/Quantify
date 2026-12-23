@@ -1,19 +1,24 @@
-import { STUDENT, addStudentToSecondGroup, assert, step, withE2E } from "./lib.mjs";
+import { STUDENT, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8237";
 const L_VALUE = '.measurement-row--given:has-text("Longitud") .measure-given-value';
 const COMMENT = "#student-comment";
 
 await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({ login }) => {
-  await addStudentToSecondGroup(login);
+  const secondGroup = await addStudentToSecondGroup(login);
   const { page } = await login(STUDENT, "estudiante");
   await page.waitForLoadState("networkidle");
 
   let held = null;
   let fail = false;
+  let pointResult = false;
   await page.route(/\/api\/practices\/[^/]+\/definition/, async (route) => {
     if (held) await held.promise;
     if (fail) await route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"No se pudo cargar"}' });
+    else if (pointResult) {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), point_results: [{ symbol: "G" }] } });
+    }
     else await route.continue();
   });
   const hold = () => (held = Promise.withResolvers());
@@ -24,6 +29,12 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   };
   const nav = (name) => page.click(`#practice-nav-children .nav-child:has-text("${name}")`);
   const loaded = () => page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId);
+  const openApp = async (name, selector) => {
+    await page.waitForSelector("#app-shell:not(.hidden)");
+    await nav(name);
+    await page.waitForSelector(selector);
+    await loaded();
+  };
   const inert = () =>
     page.evaluate((comment) => ["#measurement-fields", comment].map((s) => document.querySelector(s).inert), COMMENT);
   const typeAnd = (values, action) =>
@@ -58,10 +69,22 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await typeAnd([["L", "111"], [COMMENT, "uno"]], { click: "Tratamiento estad" });
   await page.waitForFunction(() => !document.querySelector("#measurement-fields").dataset.practiceId);
 
-  step("estudiante: mientras carga no se puede escribir");
+  step("estudiante: mientras carga no se puede escribir ni entregar");
   assert((await inert()).every(Boolean), `el formulario debía estar bloqueado: ${await inert()}`);
+  const clickSubmit = async () => {
+    await page.locator("#submit-button").scrollIntoViewIfNeeded();
+    const box = await page.locator("#submit-button").boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    return page.evaluate(() => window.submitClicks);
+  };
+  await page.evaluate(() => {
+    window.submitClicks = 0;
+    document.querySelector("#submit-button").addEventListener("click", () => (window.submitClicks += 1));
+  });
+  assert((await clickSubmit()) === 0, "mientras carga, Entregar no debía responder");
   await release();
   assert(!(await inert()).some(Boolean), "al terminar de cargar debía poder escribirse");
+  assert((await clickSubmit()) === 1, "al terminar de cargar, Entregar debía responder");
   await expect("111", "uno", "al recargar la misma práctica");
 
   step("estudiante: pasar a otra práctica guarda lo escrito en la que deja");
@@ -113,10 +136,167 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await typeAnd([["L", "444"], [COMMENT, "cuatro"]], { click: "Tratamiento estad" });
   await page.waitForFunction(() => !document.querySelector("#measurement-fields").dataset.practiceId);
   await release();
-  assert(!(await inert()).some(Boolean), "después del error no debía quedar bloqueado");
+  assert((await inert()).join() === "false,true", `después del error solo debía quedar bloqueado el comentario: ${await inert()}`);
   fail = false;
   await nav("Tratamiento estad");
   await page.waitForSelector(L_VALUE);
   await loaded();
   await expect("444", "cuatro", "después de un error de carga");
+  assert(!(await inert()).some(Boolean), "al cargar bien, el comentario debía desbloquearse");
+
+  step("estudiante: lo escrito justo antes de recargar la página no se pierde");
+  await page.evaluate((selector) => {
+    const field = document.querySelector(selector);
+    field.value = "cinco";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    location.reload();
+  }, COMMENT);
+  await page.waitForEvent("load");
+  await openApp("Tratamiento estad", L_VALUE);
+  await expect("444", "cinco", "después de recargar la página");
+
+  step("estudiante: si al cambiar de subgrupo aparece un informe, no pierde lo escrito");
+  const answer = Promise.withResolvers();
+  const existing = /\/api\/submissions\/existing/;
+  await page.route(existing, async (route) => {
+    await answer.promise;
+    await route.fulfill({ json: { submission_id: "otro", is_member: false, can_accept: false, late: null } });
+  });
+  await page.selectOption("#subgroup-select", "1");
+  await page.evaluate((selector) => {
+    const field = document.querySelector(selector);
+    field.value = "seis";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }, COMMENT);
+  answer.resolve();
+  await page.waitForSelector("#measurement-fields .edit-banner");
+  assert((await inert()).join() === "false,true", `con el aviso el comentario debía quedar bloqueado: ${await inert()}`);
+  await page.unroute(existing);
+  await page.selectOption("#subgroup-select", "2");
+  await page.waitForSelector(L_VALUE);
+  await loaded();
+  await expect("444", "seis", "después del aviso de informe existente");
+  assert(!(await inert()).some(Boolean), "al volver el formulario, el comentario debía desbloquearse");
+
+  step("estudiante: la tabla de puntos conserva las filas incompletas en su lugar");
+  pointResult = true;
+  await nav("Filtros");
+  await page.waitForSelector(".series-table");
+  await loaded();
+  const table = () =>
+    page.locator(".series-table .series-row").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("input")].map((i) => i.value)));
+  const reopen = async () => {
+    await page.waitForTimeout(500);
+    await page.reload();
+    await openApp("Filtros", ".series-table");
+  };
+  const fillRow = async (index, values) => {
+    const inputs = page.locator(".series-table .series-row").nth(index).locator("input");
+    for (const [i, value] of values.entries()) if (value !== "") await inputs.nth(i).fill(value);
+  };
+  const width = (await table())[0].length;
+  assert(width === 6, `la tabla debía tener cinco medidas y un resultado por punto (vi ${width} columnas)`);
+  const points = [
+    ["500", "1.2", "5", "5", "1.2", "10"],
+    ["1500", "", "5", "", "2.9", "20"],
+    ["4000", "0.8", "5", "5", "0.7", "30"],
+  ];
+  for (const [i, row] of points.entries()) await fillRow(i, row);
+  await reopen();
+  assert(JSON.stringify(await table()) === JSON.stringify(points), `la tabla debía volver igual, vi ${JSON.stringify(await table())}`);
+
+  step("estudiante: un borrador anterior, solo con filas completas, sigue cargando");
+  const draftKeys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("quantify-draft:")));
+  const filtrosKey = (await draftKeys()).find((k) => k.endsWith(":filtros"));
+  await page.evaluate((key) => {
+    const draft = JSON.parse(localStorage.getItem(key));
+    for (const m of draft.measurements) if (m.values?.length === 3) m.values.splice(1, 1);
+    draft.finalResults = draft.finalResults.filter((r) => !r.symbol.endsWith("#1")).map((r) => ({ ...r, symbol: r.symbol.replace("#2", "#1") }));
+    localStorage.setItem(key, JSON.stringify(draft));
+  }, filtrosKey);
+  await page.reload();
+  await openApp("Filtros", ".series-table");
+  const old = [points[0], points[2], Array(width).fill("")];
+  assert(JSON.stringify(await table()) === JSON.stringify(old), `el borrador anterior debía cargar igual, vi ${JSON.stringify(await table())}`);
+
+  step("estudiante: el punto quitado de la tabla no vuelve");
+  await page.locator(".remove-series-row").first().click();
+  await reopen();
+  const removed = [points[2], ...Array.from({ length: 2 }, () => Array(width).fill(""))];
+  assert(JSON.stringify(await table()) === JSON.stringify(removed), `el punto quitado no debía volver, vi ${JSON.stringify(await table())}`);
+
+  step("estudiante: entregar una práctica mientras escribe en otra no borra el borrador de la otra");
+  pointResult = false;
+  await reopen();
+  await page.selectOption("#subgroup-select", "1");
+  const ids = await page.evaluate(async () => {
+    const def = await (await fetch("/api/practices/filtros/definition")).json();
+    return Object.fromEntries(def.quantities.map((q) => [q.symbol, q.id]));
+  });
+  for (const [symbol, value] of Object.entries({ R: "220", C1: "1e-8", C2: "4.7e-8", fpasaje_exp: "2200", fbloqueo_exp: "950" })) {
+    await page.locator(`.measurement-row[data-quantity-id="${ids[symbol]}"] .measure-value`).first().fill(value);
+  }
+  const l = page.locator(`.measurement-row--given[data-quantity-id="${ids.L}"]`);
+  await l.locator(".measure-given-value").fill("0.047");
+  await l.locator(".measure-given-u").fill("0.001");
+  await fillRow(1, points[0].slice(0, 5));
+  await fillRow(2, ["1500", "", "5", "", "2.9"]);
+  const gate = Promise.withResolvers();
+  let sent = null;
+  await page.route("**/practice-subgroup", async (route) => {
+    await gate.promise;
+    await route.continue();
+  });
+  await page.route("**/api/submissions/form", async (route) => {
+    sent = route.request().postDataJSON();
+    await route.continue();
+  });
+  await page.click("#submit-button");
+  await page.waitForSelector('#submit-status:has-text("Entregando")');
+  await nav("Tratamiento estad");
+  await page.waitForSelector(L_VALUE);
+  await loaded();
+  await page.fill(COMMENT, "siete");
+  gate.resolve();
+  await page.waitForSelector('.toast:has-text("Entrega guardada")');
+  await page.waitForTimeout(500);
+  assert(sent.practice_id === "filtros" && !sent.student_comment, `debía entregarse Filtros con sus datos, vi ${sent.practice_id} "${sent.student_comment}"`);
+  const pointIds = ["f", "VRpp", "Vgpp", "a", "b"].map((s) => ids[s]);
+  const counts = sent.measurements.filter((m) => pointIds.includes(m.quantity_id)).map((m) => m.values.length);
+  assert(counts.join() === "2,2,2,2,2", `la fila incompleta no debía entregarse, vi ${counts}`);
+  assert(!(await draftKeys()).includes(filtrosKey), "el borrador entregado debía borrarse");
+  await page.reload();
+  await openApp("Tratamiento estad", L_VALUE);
+  await expect("444", "siete", "después de entregar la otra práctica");
+
+  step("estudiante: lo restaurado al cancelar una entrega queda como borrador");
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.click('.submission-item:has-text("Filtros")');
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForSelector(".series-table");
+  await loaded();
+  const restored = await table();
+  assert(restored[0][0] === "4000" && restored[1][0] === "500", `la cancelación debía restaurar los puntos, vi ${JSON.stringify(restored)}`);
+  await reopen();
+  assert(JSON.stringify(await table()) === JSON.stringify(restored), `los valores restaurados debían seguir, vi ${JSON.stringify(await table())}`);
+
+  step("estudiante: al entrar carga una sola vez y con el grupo por defecto");
+  assert(secondGroup === second, "el segundo grupo debía ser el recién creado");
+  await page.evaluate(() => fetch("/api/auth/me").then((r) => r.json())).then(({ user }) =>
+    apiPost(page, "/api/auth/profile", {
+      display_name: user.display_name,
+      email: user.email,
+      role: user.role,
+      default_group_id: second,
+      default_subgroup_number: 1,
+    }),
+  );
+  const checks = [];
+  page.on("request", (r) => existing.test(r.url()) && checks.push(new URL(r.url()).searchParams.get("group_id")));
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await page.waitForLoadState("networkidle");
+  assert(checks.join() === second, `debía consultar una vez el grupo ${second}, vi ${checks}`);
 });

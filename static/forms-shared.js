@@ -313,9 +313,9 @@ export function replicaInputHtml(quantityId, k) {
   return `<input class="series-replica" type="number" step="any" data-quantity-id="${escapeHtml(quantityId)}" placeholder="valor ${k + 1}" />`;
 }
 
-export function cellReplicaValues(cell) {
+export function cellReplicaValues(cell, { incomplete = false } = {}) {
   return [...cell.querySelectorAll(".series-replica")]
     .map((input) => input.value.trim())
-    .filter((raw) => raw !== "")
-    .map((raw) => toDeclaredUnit(raw, cell));
+    .filter((raw) => incomplete || raw !== "")
+    .map((raw) => (raw === "" ? NaN : toDeclaredUnit(raw, cell)));
 }

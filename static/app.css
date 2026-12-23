@@ -885,7 +885,8 @@ textarea {
 }
 
 .measurement-fields[inert],
-#student-comment[inert] {
+#student-comment[inert],
+#submit-button[inert] {
   opacity: 0.6;
   transition: opacity 0.15s 0.2s;
 }
