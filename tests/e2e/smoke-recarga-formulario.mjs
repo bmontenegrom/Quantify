@@ -522,7 +522,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   assert((await page.inputValue("#group-select")) === second, "al recargar debía seguir en el grupo que le queda");
   await same("en el grupo que le queda, al recargar");
 
-  step("estudiante: si la práctica ya no está disponible, no puede cancelar y la entrega sigue");
+  step("estudiante: si la práctica ya no está disponible, no puede editar ni cancelar y la entrega sigue");
   await apiPost(page, `/api/academic/groups/${second}/practice-subgroup`, { practice_id: "filtros", subgroup_number: 1 });
   const { id: blocked } = await apiPost(page, "/api/submissions/form", { ...sent, group_id: second, subgroup_number: 1 });
   await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(":filtros")).forEach((k) => localStorage.removeItem(k)));
@@ -532,13 +532,38 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await openFiltros();
   const { page: manager, context: managerContext } = await login(ADMIN, "admin");
   await apiPost(manager, `/api/academic/courses/${sent.course_id}/practices/remove`, { practice_id: "filtros" });
-  await managerContext.close();
-  await page.click("#submission-detail-body .cancel-submission-btn");
-  await page.waitForSelector('.edit-banner-status:has-text("No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica")', { timeout: 10_000 });
+  const refusal = async (button, text) => {
+    await page.click(`#submission-detail-body .${button}-submission-btn`);
+    await page.waitForSelector(`.edit-banner-status:has-text("${text}")`, { timeout: 10_000 });
+  };
+  const noEdit = "No podés editar esta entrega porque ya no tenés disponible el curso o la práctica. Consultá con tu docente.";
+  const noCancel = "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente.";
+  const deletes = [];
+  page.on("request", (r) => r.method() === "DELETE" && deletes.push(r.url()));
+  const asked = warnings.length;
+  await refusal("edit", noEdit);
+  await refusal("cancel", noCancel);
+  assert(warnings.length === asked && deletes.length === 0, `no debía pedir confirmación ni borrar, vi ${warnings.length - asked} avisos y ${deletes.length} borrados`);
+  await page.route("**/api/academic/context", (route) => route.fulfill({ status: 500, json: { error: "Sin contexto" } }));
+  await refusal("edit", noEdit);
+  await refusal("cancel", noCancel);
+  assert(warnings.length === asked + 1 && deletes.length === 1, "sin contexto actualizado debía responder el servidor");
+  await page.unroute("**/api/academic/context");
   await page.click('.tab.student-only[data-view="submissions"]');
   await page.waitForSelector(`.submission-item[data-id="${blocked}"]`, { timeout: 10_000 });
   const remaining = await page.evaluate(() => fetch("/api/submissions").then((r) => r.json()));
   assert(remaining.some((s) => s.id === blocked), "la entrega debía seguir en el servidor");
   await page.waitForTimeout(500);
   assert(!(await draftKeys()).some((k) => k.endsWith(":filtros")), `no debía guardarse un borrador, vi ${await draftKeys()}`);
+
+  step("estudiante: si la práctica se vuelve a habilitar, puede editar sin recargar la página");
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await openFiltros();
+  await apiPost(manager, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "filtros" });
+  await managerContext.close();
+  await page.click("#submission-detail-body .edit-submission-btn");
+  await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "filtros", null, { timeout: 10_000 });
+  await same("al editar con la práctica habilitada de nuevo");
 });

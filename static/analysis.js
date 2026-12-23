@@ -1,6 +1,7 @@
 import { state } from "./state.js";
 import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock } from "./lib.js";
 import { postJson } from "./api.js";
+import { showError } from "./toast.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
 import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
 import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup, pointAppreciationsMarkup } from "./analysis-compare.js";
@@ -74,9 +75,10 @@ export function renderAnalysis(target, submission, includeReview = false, defini
     `;
     target
       .querySelector(".edit-submission-btn")
-      ?.addEventListener("click", () =>
-        import("./forms.js").then(({ startEditSubmission }) => startEditSubmission(submission))
-      );
+      ?.addEventListener("click", (event) => {
+        const banner = event.currentTarget.closest(".edit-banner");
+        import("./forms.js").then(({ startEditSubmission }) => startEditSubmission(submission, banner)).catch(showError);
+      });
     target
       .querySelector(".cancel-submission-btn")
       ?.addEventListener("click", (event) => {

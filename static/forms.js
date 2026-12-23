@@ -3,7 +3,7 @@ import { canLeaveBoard } from "./group-board.js";
 import {
   courseSelect, groupSelect, practiceSelect, subgroupSelect,
   measurementFields, practiceFilesBox, latestResult, submitStatus, submitButton,
-  practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
+  practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment, submissionWorkspace,
 } from "./dom.js";
 import { fetchJson, postJson, deleteJson, send, readJson, wireFileDownloads } from "./api.js";
 import { showToast, showError } from "./toast.js";
@@ -1232,7 +1232,28 @@ function knownCourseId(courseId) {
   return state.academic?.courses.some((c) => c.id === courseId) ? courseId : null;
 }
 
-export function startEditSubmission(submission) {
+async function refreshAccess(submission) {
+  const fresh = await fetchJson("/api/academic/context").catch(() => null);
+  if (fresh) state.academic = fresh;
+  const course = state.academic?.courses.find((c) => c.id === submission.course_id);
+  const available = !submission.course_id || Boolean(course?.practices.some((p) => p.id === submission.practice_id));
+  return { refreshed: Boolean(fresh), available };
+}
+
+function showBannerError(banner, error) {
+  const status = banner?.querySelector(".edit-banner-status");
+  if (status) status.textContent = error.message;
+  showError(error);
+}
+
+export async function startEditSubmission(submission, banner) {
+  const { available } = await refreshAccess(submission);
+  if (state.activeSubmissionId !== submission.id || !submissionWorkspace.checkVisibility()) return;
+  if (!available) {
+    showBannerError(banner, new Error("No podés editar esta entrega porque ya no tenés disponible el curso o la práctica. Consultá con tu docente."));
+    return;
+  }
+  if (![...practiceSelect.options].some((o) => o.value === submission.practice_id)) updateStudentSelectors({ autoLoad: false });
   state.editingSubmissionId = submission.id;
   state.editingPracticeId = submission.practice_id;
   state.editingGroupId = submission.group_id ?? null;
@@ -1275,11 +1296,7 @@ function cancelledDraftTarget(submission) {
 }
 
 export async function cancelSubmission(submission, banner) {
-  const fail = (error) => {
-    const status = banner?.querySelector(".edit-banner-status");
-    if (status) status.textContent = error.message;
-    showError(error);
-  };
+  const fail = (error) => showBannerError(banner, error);
   let shown;
   try {
     shown = (await fetchJson(`/api/submissions/${encodeURIComponent(submission.id)}/files`)).map((f) => f.id);
@@ -1287,7 +1304,11 @@ export async function cancelSubmission(submission, banner) {
     fail(error);
     return;
   }
-  state.academic = await fetchJson("/api/academic/context").catch(() => state.academic);
+  const { refreshed, available } = await refreshAccess(submission);
+  if (refreshed && !available) {
+    fail(new Error("No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente."));
+    return;
+  }
   const target = cancelledDraftTarget(submission);
   flushDraftSave();
   const draftWarning = loadDraft(draftKey(target))
