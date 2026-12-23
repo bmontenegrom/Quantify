@@ -27,10 +27,10 @@ import {
   wireChronometerWidget, chronoWidgetInnerHtml,
 } from "./forms-chrono.js";
 import {
-  renderSeriesTable, collectSeriesPointResults, seriesRowHtml, seriesRowComplete, wireSeriesRemove,
+  renderSeriesTable, collectSeriesPointResults, seriesRowHtml, wireSeriesRemove,
   refreshSeries, SERIES_INITIAL_ROWS,
 } from "./forms-series.js";
-import { loadDraft, clearDraft, saveDraft, scheduleDraftSave, restoreChronoDraft } from "./forms-draft.js";
+import { draftKey, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, restoreChronoDraft } from "./forms-draft.js";
 
 export function quantityNameHtml(q) {
   const base = inlineMathHtml(q.name);
@@ -57,13 +57,14 @@ export function renderStudentSelectors() {
     if (defaultCourse) courseSelect.value = defaultCourse.id;
   }
 
-  updateStudentSelectors();
+  updateStudentSelectors({ autoLoad: false });
 
   if (defaultGroupId && groupSelect.querySelector(`option[value="${CSS.escape(defaultGroupId)}"]`)) {
     groupSelect.value = defaultGroupId;
     updateSubgroupSelector();
     syncDueState();
   }
+  loadSubmissionForm().catch(showError);
 }
 
 export function updateStudentSelectors({ autoLoad = true } = {}) {
@@ -144,9 +145,25 @@ let latestFormRequest = 0;
 
 export async function loadSubmissionForm() {
   if (!measurementFields) return;
+  flushDraftSave();
   const request = ++latestFormRequest;
   delete measurementFields.dataset.practiceId;
   delete measurementFields.dataset.groupId;
+  setFormLoading(true);
+  try {
+    await buildSubmissionForm(request);
+  } finally {
+    if (request === latestFormRequest) setFormLoading(false);
+  }
+}
+
+function setFormLoading(loading) {
+  measurementFields.inert = loading;
+  if (submitButton) submitButton.inert = loading;
+  if (studentComment) studentComment.inert = loading || !state.practiceForm;
+}
+
+async function buildSubmissionForm(request) {
   const previewing = Boolean(state.draftPreviewPracticeId);
   if (canReview(state.user) && !previewing) {
     renderPracticeFiles(null);
@@ -156,14 +173,14 @@ export async function loadSubmissionForm() {
   draftPreviewRequest++;
   latestResult.classList.add("hidden");
   submitStatus.textContent = "";
+  if (submitButton) setOtherDisabled(submitButton, false);
   const fillButton = document.querySelector("#draft-preview-fill");
   if (fillButton) fillButton.disabled = true;
   const practiceId = practiceSelect.value;
   if (state.editingSubmissionId && state.editingPracticeId !== practiceId) exitEditMode();
   if (!state.editingSubmissionId && studentComment) studentComment.value = "";
   const courseId = courseSelect.value;
-  const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
-  const instrumentsCourseId = (prefilling && state.prefillCourseId) || courseId;
+  const instrumentsCourseId = (state.editingSubmissionId && state.prefillCourseId) || courseId;
   const practice = (previewing ? state.practices : selectedCourse()?.practices)?.find((p) => p.id === practiceId);
   if (practicaTitle) {
     const practiceName = practice?.name ?? "Nueva entrega";
@@ -288,6 +305,7 @@ async function checkExistingReport(practiceId, request) {
       syncDueState();
     }
     if (!existing?.submission_id) return false;
+    flushDraftSave();
     const { submission_id, is_member, can_accept, late } = existing;
     if (is_member) {
       state.practiceForm = null;
@@ -741,20 +759,20 @@ function finalResultSectionHtml(definition, finals, part = null) {
   `;
 }
 
-export function collectFinalResults() {
+export function collectFinalResults({ incomplete = false } = {}) {
   const scalar = [...measurementFields.querySelectorAll('[data-final-result="1"]')].reduce((acc, row) => {
     const valInput = row.querySelector(".final-result-value");
     const uInput = row.querySelector(".final-result-u");
     const rawVal = valInput.value.trim();
-    if (rawVal === "") return acc;
-    const value = toDeclaredUnit(rawVal, valInput.closest(".replica-input-wrap"));
-    if (!Number.isFinite(value)) return acc;
     const rawU = uInput?.value.trim() ?? "";
+    if (rawVal === "" && !(incomplete && rawU !== "")) return acc;
+    const value = rawVal === "" ? null : toDeclaredUnit(rawVal, valInput.closest(".replica-input-wrap"));
+    if (value != null && !Number.isFinite(value)) return acc;
     const u = rawU === "" ? null : toDeclaredUnit(rawU, uInput.closest(".replica-input-wrap"), { uncertainty: true });
     acc.push({ symbol: row.dataset.symbol, value, u_expanded: u != null && Number.isFinite(u) ? u : null });
     return acc;
   }, []);
-  return [...scalar, ...collectSeriesPointResults()];
+  return [...scalar, ...collectSeriesPointResults({ incomplete })];
 }
 
 export function wireReplicaRow(row) {
@@ -786,7 +804,7 @@ function wireRemoveReplica(row) {
   }
 }
 
-export function collectMeasurements() {
+export function collectMeasurements({ incomplete = false } = {}) {
   const seriesTable = measurementFields.querySelector(".series-table");
   if (seriesTable) {
     const quantityIds = [...seriesTable.querySelectorAll("th[data-quantity-id]")].map((th) => th.dataset.quantityId);
@@ -800,7 +818,7 @@ export function collectMeasurements() {
       const parsed = cells.map((cell) => {
         const replicaInput = cell.querySelector(".series-replica");
         if (replicaInput) {
-          const reps = cellReplicaValues(cell);
+          const reps = cellReplicaValues(cell, { incomplete });
           return {
             id: replicaInput.dataset.quantityId,
             replicas: reps,
@@ -812,7 +830,7 @@ export function collectMeasurements() {
         const v = raw === "" ? NaN : toDeclaredUnit(raw, cell);
         return { id: input.dataset.quantityId, value: v, ok: Number.isFinite(v) };
       });
-      if (parsed.some((p) => !p.ok)) return;
+      if (!incomplete && parsed.some((p) => !p.ok)) return;
       parsed.forEach((p) => {
         if (p.replicas) replicaPoints.get(p.id).push(p.replicas);
         else singleValues.get(p.id).push(p.value);
@@ -823,12 +841,12 @@ export function collectMeasurements() {
         ? { quantity_id: id, instrument_id: null, scale_id: null, values: [], given_u: null, point_replicas: replicaPoints.get(id) }
         : { quantity_id: id, instrument_id: null, scale_id: null, values: singleValues.get(id), given_u: null },
     );
-    return [...series, ...collectGroupsAndStandalone()];
+    return [...series, ...collectGroupsAndStandalone({ incomplete })];
   }
-  return collectGroupsAndStandalone();
+  return collectGroupsAndStandalone({ incomplete });
 }
 
-function collectGroupsAndStandalone() {
+function collectGroupsAndStandalone({ incomplete }) {
   const out = [...measurementFields.querySelectorAll(".operator-quantity")].map((container) => {
     const rows = [...container.querySelectorAll(".measurement-row")].sort(
       (a, b) => Number(a.dataset.operatorIndex) - Number(b.dataset.operatorIndex)
@@ -841,7 +859,7 @@ function collectGroupsAndStandalone() {
       values: [],
       given_u: sharedGivenU(container),
       operator_replicas: rows.map(rowSeriesValues),
-      operator_instruments: own.every(Boolean) ? own.map(selectedInstrument) : null,
+      operator_instruments: own.every(Boolean) ? own.map((el, i) => ({ ...selectedInstrument(el), ...(incomplete && retiredChoice(rows[i])) })) : null,
     };
   });
 
@@ -849,7 +867,7 @@ function collectGroupsAndStandalone() {
     (row) => !row.closest(".operator-quantity")
   );
   for (const row of standalone) {
-    out.push(collectStandaloneRow(row));
+    out.push({ ...collectStandaloneRow(row), ...(incomplete && retiredChoice(row)) });
   }
   return out;
 }
@@ -859,6 +877,11 @@ function selectedInstrument(selectors) {
     instrument_id: selectors.querySelector(".measure-instrument").value || null,
     scale_id: selectors.querySelector(".measure-scale").value || null,
   };
+}
+
+function retiredChoice(row) {
+  const note = row.querySelector("[data-retired]");
+  return note && { retired: JSON.parse(note.dataset.retired) };
 }
 
 function sharedGivenU(container) {
@@ -994,6 +1017,10 @@ export async function submitFormSubmission() {
 
   if (submitButton) setOtherDisabled(submitButton, true);
   const editingId = state.editingSubmissionId;
+  const practiceId = practiceSelect.value;
+  const groupId = groupSelect.value;
+  const sameForm = () => practiceSelect.value === practiceId && (editingId || groupSelect.value === groupId);
+  const onScreen = () => sameForm() && state.editingSubmissionId === editingId;
   submitStatus.textContent = editingId ? "Guardando cambios..." : "Entregando...";
   try {
     if (editingId) {
@@ -1003,49 +1030,56 @@ export async function submitFormSubmission() {
         student_results: collectFinalResults(),
         student_comment: studentComment?.value.trim() || null,
       });
-      submitStatus.textContent = "Cambios guardados";
       showToast("Cambios guardados", "success");
+      if (!onScreen()) {
+        await loadSubmissions();
+        return;
+      }
+      submitStatus.textContent = "Cambios guardados";
       exitEditMode();
       await loadSubmissions();
       openSubmissionWorkspace(editingId).catch(showError);
       return;
     }
     saveDraft();
-    const groupId = groupSelect.value;
-    if (subgroupSelect.value && !subgroupSelect.disabled) {
-      const assignment = await postJson(`/api/academic/groups/${groupId}/practice-subgroup`, {
-        practice_id: practiceSelect.value,
-        subgroup_number: Number(subgroupSelect.value),
-      });
-      const course = selectedCourse();
-      if (course && assignment) {
-        const previous = selectedSubgroupAssignment();
-        course.subgroup_assignments = (course.subgroup_assignments ?? []).filter((a) => a !== previous).concat(assignment);
-      }
-    }
-    const submission = await postJson("/api/submissions/form", {
+    const submittedDraftKey = draftKey();
+    const payload = {
       course_id: courseSelect.value,
       group_id: groupId,
-      practice_id: practiceSelect.value,
+      practice_id: practiceId,
       measurements,
       meta: collectMeta(),
       student_results: collectFinalResults(),
       student_comment: studentComment?.value.trim() || null,
-      practice_version: formPracticeVersion(practiceSelect.value),
-    });
-    submitStatus.textContent = "Entrega guardada";
+      practice_version: formPracticeVersion(practiceId),
+    };
+    if (subgroupSelect.value && !subgroupSelect.disabled) {
+      const course = selectedCourse();
+      const previous = selectedSubgroupAssignment();
+      const assignment = await postJson(`/api/academic/groups/${groupId}/practice-subgroup`, {
+        practice_id: practiceId,
+        subgroup_number: Number(subgroupSelect.value),
+      });
+      if (course && assignment) {
+        course.subgroup_assignments = (course.subgroup_assignments ?? []).filter((a) => a !== previous).concat(assignment);
+      }
+    }
+    const submission = await postJson("/api/submissions/form", payload);
+    if (onScreen()) submitStatus.textContent = "Entrega guardada";
     showToast("Entrega guardada", "success");
-    clearDraft();
+    clearDraft(submittedDraftKey);
     const { renderAnalysis } = await import("./analysis.js");
-    renderAnalysis(latestResult, submission);
-    latestResult.classList.remove("hidden");
+    if (onScreen()) {
+      renderAnalysis(latestResult, submission);
+      latestResult.classList.remove("hidden");
+    }
     await loadSubmissions();
   } catch (error) {
     if (!editingId) error.message = lateDraftMessage(error.message);
-    submitStatus.textContent = error.message;
+    if (onScreen()) submitStatus.textContent = error.message;
     showError(error);
   } finally {
-    if (submitButton) setOtherDisabled(submitButton, false);
+    if (submitButton && sameForm()) setOtherDisabled(submitButton, false);
     syncDueState();
     if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
   }
@@ -1066,7 +1100,9 @@ export async function refreshOwnSubgroups() {
       if (current) current.member_subgroups = group.member_subgroups;
     }
   }
+  const picked = subgroupSelect.disabled || !changedFromRender(subgroupSelect) ? "" : subgroupSelect.value;
   updateSubgroupSelector();
+  if (!subgroupSelect.disabled && [...subgroupSelect.options].some((o) => o.value && o.value === picked)) subgroupSelect.value = picked;
 }
 
 let draftPreviewRequest = 0;
@@ -1225,6 +1261,19 @@ export function exitEditMode() {
   state.editPrefillStudentResults = null;
 }
 
+function cancelledDraftTarget(submission) {
+  const course_id = submission.course_id ?? courseSelect.value;
+  const course = state.academic?.courses.find((c) => c.id === course_id);
+  const groups = course?.groups ?? [];
+  const wanted = [submission.group_id, state.user?.default_group_id, ...groups.map((g) => g.id)];
+  const isMember = (id) => groups.some((g) => g.id === id && g.members.some((m) => m.id === state.user?.id));
+  const group_id =
+    wanted.find(isMember) ??
+    wanted.find((id) => groups.some((g) => g.id === id)) ??
+    (course ? "" : submission.group_id ?? "");
+  return { course_id, group_id, practice_id: submission.practice_id };
+}
+
 export async function cancelSubmission(submission, banner) {
   const fail = (error) => {
     const status = banner?.querySelector(".edit-banner-status");
@@ -1238,6 +1287,12 @@ export async function cancelSubmission(submission, banner) {
     fail(error);
     return;
   }
+  state.academic = await fetchJson("/api/academic/context").catch(() => state.academic);
+  const target = cancelledDraftTarget(submission);
+  flushDraftSave();
+  const draftWarning = loadDraft(draftKey(target))
+    ? " Ya tenés un borrador guardado de esta práctica: se va a reemplazar por los valores de esta entrega."
+    : "";
   const attachments = shown.length;
   const filesWarning = attachments
     ? ` Se borran también ${attachments === 1 ? "el adjunto" : `los ${attachments} adjuntos`} de la entrega ` +
@@ -1245,7 +1300,7 @@ export async function cancelSubmission(submission, banner) {
     : "";
   const confirmed = window.confirm(
     "¿Cancelar esta entrega? Se va a borrar del servidor; tus valores quedan cargados en el " +
-      `formulario para que sigas editando.${filesWarning} Esta acción no se puede deshacer.`,
+      `formulario para que sigas editando.${filesWarning}${draftWarning} Esta acción no se puede deshacer.`,
   );
   if (!confirmed) return;
 
@@ -1256,35 +1311,42 @@ export async function cancelSubmission(submission, banner) {
     return;
   }
 
-  state.restoringCancelledSubmission = true;
-  state.prefillCourseId = knownCourseId(submission.course_id);
-  state.editPrefill = submission.measurements ?? [];
-  state.editPrefillStudentResults = submission.student_results ?? [];
-  state.editPrefillComment = submission.student_comment ?? "";
-
   const { selectView } = await import("./navigation.js");
   selectView("practica");
-  courseSelect.value = submission.course_id ?? courseSelect.value;
+  courseSelect.value = target.course_id;
   updateStudentSelectors({ autoLoad: false });
-  groupSelect.value = submission.group_id ?? groupSelect.value;
-  practiceSelect.value = submission.practice_id;
+  groupSelect.value = target.group_id;
+  storeDraft(draftKey(target), submissionDraft(submission));
+  practiceSelect.value = target.practice_id;
   syncDueState();
   updateSubgroupSelector();
-  if (submission.subgroup_number != null) subgroupSelect.value = String(submission.subgroup_number);
+  if (submission.subgroup_number != null && target.group_id === submission.group_id) subgroupSelect.value = String(submission.subgroup_number);
   await loadSubmissionForm();
-
-  state.restoringCancelledSubmission = false;
-  state.prefillCourseId = null;
-  state.editPrefill = null;
-  state.editPrefillStudentResults = null;
-  state.editPrefillComment = null;
-
   await loadSubmissions();
 }
 
-function editPrefillByQuantity() {
+function submissionDraft(submission) {
+  const choice = ({ instrument_id, scale_id }) => ({ instrument_id, scale_id, retired: { instrument_id, scale_id } });
+  return {
+    measurements: [...prefillByQuantity(submission.measurements)].map(([quantity_id, e]) => ({
+      quantity_id,
+      ...choice(e),
+      appreciation: e.appreciation,
+      appreciation_unit: e.appreciation_unit,
+      values: e.values,
+      given_u: e.value_u,
+      point_replicas: e.pointGroups,
+      operator_replicas: e.operatorGroups,
+      operator_instruments: Array.from(e.operatorInstruments, (o) => o && choice(o)),
+    })),
+    finalResults: submission.student_results ?? [],
+    comment: submission.student_comment ?? "",
+  };
+}
+
+function prefillByQuantity(measurements) {
   const map = new Map();
-  for (const m of state.editPrefill ?? []) {
+  for (const m of measurements ?? []) {
     let e = map.get(m.quantity_id);
     if (!e) {
       e = {
@@ -1330,10 +1392,7 @@ function applyFinalResultsPrefillFrom(results) {
     const uInput = row.querySelector(".final-result-u");
     if (uInput && s.u_expanded != null) uInput.value = s.u_expanded;
   });
-  let k = -1;
-  measurementFields.querySelectorAll(".series-row").forEach((row) => {
-    if (!seriesRowComplete(row)) return;
-    k += 1;
+  measurementFields.querySelectorAll(".series-row").forEach((row, k) => {
     row.querySelectorAll(".series-point-result").forEach((input) => {
       const s = saved.get(`${input.dataset.symbol}#${k}`);
       if (s) input.value = s.value;
@@ -1342,16 +1401,16 @@ function applyFinalResultsPrefillFrom(results) {
 }
 
 export function applyPrefill() {
-  if (!state.editingSubmissionId && !state.restoringCancelledSubmission) return;
+  if (!state.editingSubmissionId) return;
   applyMeasurementPrefill(
-    editPrefillByQuantity(),
+    prefillByQuantity(state.editPrefill),
     state.editPrefillStudentResults,
     state.editPrefillComment,
   );
 }
 
 function applicableDraft() {
-  if (state.draftPreviewPracticeId || state.editingSubmissionId || state.restoringCancelledSubmission) return null;
+  if (state.draftPreviewPracticeId || state.editingSubmissionId) return null;
   return loadDraft();
 }
 
@@ -1463,22 +1522,23 @@ function fillInstrument(el, e) {
   const appreciation = el.querySelector(".measure-appreciation");
   const saved = appreciation ? savedAppreciation(e, selectedScale(el)) : null;
   if (saved != null) appreciation.value = saved;
-  const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
   const courseId = state.practiceForm?.courseId;
-  if (!courseId || (prefilling && courseId !== state.prefillCourseId)) return;
+  if (!courseId || (state.editingSubmissionId && courseId !== state.prefillCourseId)) return;
   const offered = new Set([...inst.options].map((o) => o.value));
   const instruments = (state.practiceForm?.instruments ?? []).filter((i) => offered.has(i.id));
   const selectors = inst.closest(".measure-selectors");
   const picks = ".measure-instrument, .measure-scale";
   if (saved == null) showPrefillNote(selectors, lostAppreciationNote(e), `${picks}, .measure-appreciation`);
-  if (prefilling) showPrefillNote(selectors, retiredInstrumentNote(instruments, e), picks);
+  const original = state.editingSubmissionId ? e : e.retired;
+  if (original) showPrefillNote(selectors, retiredInstrumentNote(instruments, original), picks, original);
 }
 
-function showPrefillNote(selectors, note, clearedBy) {
+function showPrefillNote(selectors, note, clearedBy, retired = null) {
   if (!note) return;
   const p = document.createElement("p");
   p.className = "warnings";
   p.textContent = note;
+  if (retired) p.dataset.retired = JSON.stringify({ instrument_id: retired.instrument_id, scale_id: retired.scale_id });
   (selectors.closest(".measure-body") ?? selectors).after(p);
   const clear = (event) => {
     if (!event.target.matches(clearedBy)) return;
@@ -1516,6 +1576,7 @@ submitButton?.addEventListener("click", checkAppreciations);
 measurementFields.addEventListener("input", scheduleDraftSave);
 measurementFields.addEventListener("change", scheduleDraftSave);
 studentComment?.addEventListener("input", scheduleDraftSave);
+window.addEventListener("pagehide", flushDraftSave);
 courseSelect.addEventListener("change", updateStudentSelectors);
 function recheckExistingReport() {
   if (state.editingSubmissionId || !practiceSelect.value) return;
@@ -1523,7 +1584,12 @@ function recheckExistingReport() {
     return void loadSubmissionForm().catch(showError);
   }
   saveDraft();
-  checkExistingReport(practiceSelect.value, ++latestFormRequest).catch(showError);
+  const request = ++latestFormRequest;
+  checkExistingReport(practiceSelect.value, request)
+    .then(() => {
+      if (request === latestFormRequest) setFormLoading(false);
+    })
+    .catch(showError);
 }
 groupSelect.addEventListener("change", () => {
   updateSubgroupSelector();

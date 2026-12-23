@@ -890,6 +890,7 @@ export function draftMeasurementsByQuantity(measurements) {
       scale_id: m.scale_id ?? null,
       appreciation: m.appreciation ?? null,
       appreciation_unit: m.appreciation_unit ?? null,
+      ...(m.retired && { retired: m.retired }),
     });
   }
   return map;

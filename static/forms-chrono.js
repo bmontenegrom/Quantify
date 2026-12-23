@@ -180,6 +180,7 @@ export function wireChronometerWidget(row, quantityId) {
     const typing = e.target.isContentEditable || ["BUTTON", "SELECT", "INPUT", "TEXTAREA"].includes(e.target.tagName);
     if (e.code === "Space" && !typing && spaceTarget() === quantityId) {
       e.preventDefault();
+      if (measurementFields.inert) return;
       chrono.mark();
       saveDraft();
       updatePreview();

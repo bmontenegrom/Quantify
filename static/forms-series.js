@@ -247,11 +247,11 @@ export function seriesRowComplete(row) {
   });
 }
 
-export function collectSeriesPointResults() {
+export function collectSeriesPointResults({ incomplete = false } = {}) {
   const out = [];
   let k = -1;
   measurementFields.querySelectorAll(".series-row").forEach((row) => {
-    if (!seriesRowComplete(row)) return;
+    if (!incomplete && !seriesRowComplete(row)) return;
     k += 1;
     row.querySelectorAll(".series-point-result").forEach((input) => {
       const raw = input.value.trim();
@@ -360,7 +360,7 @@ export function wireSeriesRemove() {
       if (measurementFields.querySelectorAll(".series-row").length <= 1) return;
       btn.closest(".series-row").remove();
       wireSeriesRemove();
-      updateSeriesLive();
+      measurementFields.querySelector(".series-table").dispatchEvent(new Event("change", { bubbles: true }));
     };
     btn.style.visibility = rows.length <= 1 ? "hidden" : "visible";
   });
