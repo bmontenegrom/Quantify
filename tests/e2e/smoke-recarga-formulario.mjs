@@ -87,6 +87,26 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await loaded();
   await expect("333", "tres", "al volver al primer grupo");
 
+  step("estudiante: la barra espaciadora no marca el cronómetro mientras carga y las marcas previas siguen");
+  const chrono = page.locator("#measurement-fields .chrono-widget").first();
+  const marks = async () => parseInt(await chrono.locator(".chrono-count").textContent(), 10);
+  const space = () =>
+    page.evaluate(() => {
+      document.activeElement?.blur();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true, cancelable: true }));
+    });
+  await chrono.locator(".chrono-start").click();
+  await space();
+  await space();
+  assert((await marks()) === 2, `antes de recargar debía haber 2 marcas, vi ${await marks()}`);
+  hold();
+  await nav("Tratamiento estad");
+  await page.waitForFunction(() => !document.querySelector("#measurement-fields").dataset.practiceId);
+  await space();
+  assert((await marks()) === 2, `mientras carga la barra no debía marcar, vi ${await marks()}`);
+  await release();
+  assert((await marks()) === 2, `al terminar de cargar debían seguir las 2 marcas, vi ${await marks()}`);
+
   step("estudiante: si la carga falla, se desbloquea y el borrador sigue");
   fail = true;
   hold();
