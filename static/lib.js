@@ -891,6 +891,7 @@ export function draftMeasurementsByQuantity(measurements) {
       appreciation: m.appreciation ?? null,
       appreciation_unit: m.appreciation_unit ?? null,
       ...(m.retired && { retired: m.retired }),
+      ...("default_value" in m && { default_value: m.default_value }),
     });
   }
   return map;

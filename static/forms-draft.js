@@ -1,6 +1,6 @@
 import { state } from "./state.js";
 import { courseSelect, groupSelect, measurementFields, practiceSelect, studentComment } from "./dom.js";
-import { collectMeasurements, collectFinalResults } from "./forms.js";
+import { collectDraftMeasurements, collectFinalResults } from "./forms.js";
 import { Chronometer, CHRONO_MODES } from "./chronometer.js";
 import { chronoKeyFor, chronoHelperKey } from "./forms-chrono.js";
 import { unitChoices } from "./forms-shared.js";
@@ -37,7 +37,7 @@ export function saveDraft() {
 
 function writeDraft(key) {
   storeDraft(key, {
-    measurements: collectMeasurements({ incomplete: true }),
+    measurements: collectDraftMeasurements({ incomplete: true }),
     finalResults: collectFinalResults({ incomplete: true }),
     comment: studentComment?.value ?? "",
     chrono: chronoDraft(),

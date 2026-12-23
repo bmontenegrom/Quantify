@@ -751,7 +751,21 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await apiPost(teacher, "/api/practices/oscilador/results", { symbol: "y", name: "Salida", unit: "s", formula: "d", is_final: true });
   await apiPost(teacher, "/api/practices/oscilador/status", { status: "publicada" });
   await apiPost(teacher, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "oscilador" });
-  await teacherContext.close();
+  await apiPost(teacher, "/api/practices", { name: "Tardía", analysis_kind: "estadistico" });
+  await apiPost(teacher, "/api/practices/tardia/determinations", { determinations: { count: 2, label: "Medida", average: true, display: "bloques" } });
+  const late = {
+    p: { symbol: "p", name: "Pesa" },
+    r: { symbol: "r", name: "Soga", per_determination: true },
+    g: { symbol: "g", name: "Gravedad", is_given: true, has_uncertainty: true },
+    t: { symbol: "t", name: "Tirante" },
+  };
+  for (const [symbol, body] of Object.entries(late)) {
+    late[symbol] = { unit: "m", repeated: false, input_widget: "teclado", ...body };
+    late[symbol].id = (await apiPost(teacher, "/api/practices/tardia/quantities", late[symbol])).id;
+  }
+  await apiPost(teacher, "/api/practices/tardia/results", { symbol: "y", name: "Salida", unit: "m", formula: "p + r + g + t", is_final: true });
+  await apiPost(teacher, "/api/practices/tardia/status", { status: "publicada" });
+  await apiPost(teacher, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "tardia" });
 
   const field = (name, input = ".measure-value") => page.locator(`.measurement-row:has-text("${name}") ${input}`);
   const defaults = async () => {
@@ -800,6 +814,38 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await shows(",,,", "al volver a abrir la práctica");
   await reloadDefecto();
   await shows(",,,", "al recargar la página");
+
+  step("estudiante: ve el valor por defecto que el docente agrega después a una magnitud que ya estaba en el borrador");
+  const openTardia = () => openApp("Tardía", '.measurement-row:has-text("Pesa")');
+  const reloadTardia = async () => {
+    await page.waitForTimeout(500);
+    await page.reload();
+    await openTardia();
+  };
+  const lateShows = async (expected, when) => {
+    const all = [field("Pesa"), field("Soga"), field("Gravedad", ".measure-given-value"), field("Tirante")];
+    const seen = (await Promise.all(all.map((f) => f.evaluateAll((inputs) => inputs.map((i) => i.value).join("/"))))).join();
+    assert(seen === expected, `${when}: debía ver "${expected}", vi "${seen}"`);
+  };
+  await openTardia();
+  await field("Tirante").fill("1.5");
+  await page.fill(COMMENT, "solo el comentario");
+  await reloadTardia();
+  await lateShows(",/,,1.5", "sin valores por defecto");
+  for (const [symbol, value] of [["p", 5], ["r", 6], ["g", 9.8], ["t", 8]]) {
+    const { id, ...body } = late[symbol];
+    await apiPost(teacher, `/api/practices/tardia/quantities/${id}`, { ...body, default_value: value });
+  }
+  await apiPost(teacher, "/api/practices/tardia/versions", {});
+  await teacherContext.close();
+  await reloadTardia();
+  await lateShows("5,6/6,9.8,1.5", "con los valores por defecto nuevos");
+  await field("Pesa").fill("");
+  await field("Soga").nth(1).fill("");
+  await field("Gravedad", ".measure-given-value").fill("");
+  await reloadTardia();
+  await lateShows(",6/,,1.5", "después de borrar los valores por defecto nuevos");
+  await openDefecto();
 
   step("estudiante: lo que entregó vacío sigue vacío al editar y al cancelar");
   await field("Barra").fill("4");

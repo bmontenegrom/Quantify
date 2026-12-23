@@ -241,7 +241,7 @@ async function buildSubmissionForm(request) {
 
   const carried =
     previewing && state.practiceForm?.definition.practice_id === practiceId
-      ? { measurements: collectMeasurements(), finalResults: collectFinalResults() }
+      ? { measurements: collectDraftMeasurements(), finalResults: collectFinalResults() }
       : null;
   try {
     const [definition, instruments] = await Promise.all([
@@ -878,6 +878,13 @@ export function collectMeasurements({ incomplete = false } = {}) {
   return collectGroupsAndStandalone({ incomplete });
 }
 
+const defaultValues = () => new Map(state.practiceForm.definition.quantities.map((q) => [q.id, q.default_value ?? null]));
+
+export function collectDraftMeasurements(options) {
+  const defaults = defaultValues();
+  return collectMeasurements(options).map((m) => ({ ...m, default_value: defaults.get(m.quantity_id) }));
+}
+
 function collectGroupsAndStandalone({ incomplete }) {
   const out = [...measurementFields.querySelectorAll(".operator-quantity")].map((container) => {
     const rows = [...container.querySelectorAll(".measurement-row")].sort(
@@ -1501,7 +1508,11 @@ function applyDraftPrefill(draft) {
 
 function applyMeasurementPrefill(byQ, finalResults, comment, fromSubmission = false) {
   if (studentComment) studentComment.value = comment ?? "";
-  if (fromSubmission) measurementFields.querySelectorAll(".measure-value, .measure-given-value").forEach((input) => (input.value = ""));
+  const defaults = defaultValues();
+  measurementFields.querySelectorAll(".measure-value, .measure-given-value").forEach((input) => {
+    const id = input.closest("[data-quantity-id]").dataset.quantityId;
+    if (fromSubmission || byQ.get(id)?.default_value === defaults.get(id)) input.value = "";
+  });
 
   const seriesTable = measurementFields.querySelector(".series-table");
   if (seriesTable) {
@@ -1575,7 +1586,7 @@ function prefillStandaloneRow(row, byQ) {
   if (row.dataset.isGiven === "1") {
     const v = row.querySelector(".measure-given-value");
     const u = row.querySelector(".measure-given-u");
-    if (v) v.value = e.values[0] ?? "";
+    if (v && e.values[0] != null) v.value = e.values[0];
     if (u) u.value = e.value_u ?? "";
     return;
   }
@@ -1637,7 +1648,7 @@ function fillReplicaRow(row, values) {
   }
   wireRemoveReplica(row);
   container.querySelectorAll(".measure-value").forEach((input, i) => {
-    input.value = values[i] ?? "";
+    if (values[i] != null) input.value = values[i];
   });
 }
 
