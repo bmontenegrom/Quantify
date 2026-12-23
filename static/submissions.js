@@ -450,7 +450,7 @@ export function editBannerMarkup(submission) {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   const left = h > 0 ? `${h} h ${m} min` : `${m} min`;
-  return `<div class="edit-banner" data-pdf-skip>
+  return `<div class="edit-banner" data-submission-id="${escapeHtml(submission.id)}" data-pdf-skip>
     <div>Podés editar esta entrega hasta el ${escapeHtml(formatDate(submission.editable_until))} — te quedan ${left}.</div>
     <div class="edit-banner-actions">
       <button type="button" class="edit-submission-btn">Editar entrega</button>

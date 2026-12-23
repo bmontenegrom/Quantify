@@ -9,14 +9,24 @@ import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
 export { regressionMarkup, scatterMarkup, derivedBlockMarkup };
 
+const pendingBannerActions = new Set();
+
+function syncBannerButtons(id, root = document) {
+  root
+    .querySelectorAll(`.edit-banner[data-submission-id="${cssEscape(id)}"] button`)
+    .forEach((button) => (button.disabled = pendingBannerActions.has(id)));
+}
+
 async function runBannerAction(event, action) {
   const banner = event.currentTarget.closest(".edit-banner");
-  const setDisabled = (disabled) => banner.querySelectorAll("button").forEach((button) => (button.disabled = disabled));
-  setDisabled(true);
+  const id = banner.dataset.submissionId;
+  pendingBannerActions.add(id);
+  syncBannerButtons(id);
   try {
     await action(await import("./forms.js"), banner);
   } finally {
-    setDisabled(false);
+    pendingBannerActions.delete(id);
+    syncBannerButtons(id);
   }
 }
 
@@ -84,6 +94,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       ${includeReview ? renderReviewForm(submission) : ""}
       ${includeReview ? membersEditorMarkup(submission) : ""}
     `;
+    syncBannerButtons(submission.id, target);
     target
       .querySelector(".edit-submission-btn")
       ?.addEventListener("click", (event) => {

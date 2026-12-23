@@ -731,12 +731,40 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await field("Cuerda", ".measure-given-u").fill("0.2");
   await page.waitForLoadState("networkidle");
   await page.click("#submit-button");
-  await page.click("#latest-result .edit-submission-btn", { timeout: 10_000 });
+  await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+  const openDefectoDetail = async () => {
+    await page.click('.tab.student-only[data-view="submissions"]');
+    await page.click('.submission-item:has-text("Defecto")');
+    await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+  };
+  const cancelUrl = /\/api\/submissions\/[^/]+\?attachments=/;
+  const holdCancel = async (banner, answer) => {
+    const gate = Promise.withResolvers();
+    await page.route(cancelUrl, async (route) => {
+      await gate.promise;
+      await answer(route);
+    });
+    const requested = page.waitForRequest(cancelUrl);
+    await page.click(`${banner} .cancel-submission-btn`);
+    await requested;
+    await openDefectoDetail();
+    assert((await locked()) === "true,true", `con la cancelación en curso, al reabrir la entrega los botones debían seguir bloqueados, vi ${await locked()}`);
+    return gate.resolve;
+  };
+  const failCancel = await holdCancel("#latest-result", (route) => route.fulfill({ status: 500, json: { error: "Falla al cancelar" } }));
+  await openFiltros();
+  assert((await locked()) === "false,false", `la cancelación de una entrega no debía bloquear otra, vi ${await locked()}`);
+  await openDefectoDetail();
+  failCancel();
+  await page.waitForSelector("#submission-detail-body .cancel-submission-btn:enabled", { timeout: 10_000 });
+  assert((await locked()) === "false,false", `si la cancelación falla los botones debían habilitarse, vi ${await locked()}`);
+  await page.unroute(cancelUrl);
+  await page.click("#submission-detail-body .edit-submission-btn");
   await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "defecto" && document.querySelector("#practica-title").textContent.startsWith("Editar"), null, { timeout: 10_000 });
   await shows(",4/4.5,2,0.2", "al editar la entrega");
-  await page.click('.tab.student-only[data-view="submissions"]');
-  await page.click('.submission-item:has-text("Defecto")');
-  await page.click("#submission-detail-body .cancel-submission-btn");
+  await openDefectoDetail();
+  const finishCancel = await holdCancel("#submission-detail-body", (route) => route.continue());
+  finishCancel();
   await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "defecto" && !document.querySelector("#practica-title").textContent.startsWith("Editar"), null, { timeout: 10_000 });
   await shows(",4/4.5,2,0.2", "al cancelar la entrega");
   await reloadDefecto();
