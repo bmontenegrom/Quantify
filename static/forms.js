@@ -180,6 +180,19 @@ function setFormLoading(loading) {
   if (studentComment) studentComment.inert = loading || !state.practiceForm;
 }
 
+const inFlight = new Set();
+
+function submissionKey() {
+  if (state.draftPreviewPracticeId) return null;
+  return state.editingSubmissionId ?? `${groupSelect.value}:${practiceSelect.value}`;
+}
+
+const sendingText = () => (state.editingSubmissionId ? "Guardando cambios..." : "Entregando...");
+
+function syncSubmitLock() {
+  if (submitButton) setOtherDisabled(submitButton, inFlight.has(submissionKey()));
+}
+
 async function buildSubmissionForm(request) {
   const previewing = Boolean(state.draftPreviewPracticeId);
   if (canReview(state.user) && !previewing) {
@@ -189,12 +202,12 @@ async function buildSubmissionForm(request) {
   }
   draftPreviewRequest++;
   latestResult.classList.add("hidden");
-  submitStatus.textContent = "";
-  if (submitButton) setOtherDisabled(submitButton, false);
   const fillButton = document.querySelector("#draft-preview-fill");
   if (fillButton) fillButton.disabled = true;
   const practiceId = practiceSelect.value;
   if (state.editingSubmissionId && state.editingPracticeId !== practiceId) exitEditMode();
+  syncSubmitLock();
+  submitStatus.textContent = inFlight.has(submissionKey()) ? sendingText() : "";
   if (!state.editingSubmissionId && studentComment) studentComment.value = "";
   const courseId = courseSelect.value;
   const instrumentsCourseId = (state.editingSubmissionId && state.prefillCourseId) || courseId;
@@ -609,7 +622,7 @@ export function renderMeasurementFields(draft) {
   const { definition, instruments } = state.practiceForm;
   setDisplaySymbols(definition.display_symbols);
   applyFormResultFormat();
-  if (submitButton) setOtherDisabled(submitButton, false);
+  syncSubmitLock();
   syncDueState();
   if (definition.quantities.length === 0) {
     measurementFields.innerHTML = `<p class="submission-meta">Esta practica todavia no tiene magnitudes definidas.</p>`;
@@ -1014,7 +1027,8 @@ function buildMetaMap(measurements) {
 }
 
 export async function submitFormSubmission() {
-  if (!practiceSelect.value) return;
+  const key = submissionKey();
+  if (!practiceSelect.value || inFlight.has(key)) return;
   if (state.draftPreviewPracticeId) latestResult.classList.add("hidden");
 
   const measurements = collectMeasurements();
@@ -1032,13 +1046,15 @@ export async function submitFormSubmission() {
     return;
   }
 
-  if (submitButton) setOtherDisabled(submitButton, true);
+  inFlight.add(key);
+  syncSubmitLock();
   const editingId = state.editingSubmissionId;
   const practiceId = practiceSelect.value;
   const groupId = groupSelect.value;
   const sameForm = () => practiceSelect.value === practiceId && (editingId || groupSelect.value === groupId);
   const onScreen = () => sameForm() && state.editingSubmissionId === editingId;
-  submitStatus.textContent = editingId ? "Guardando cambios..." : "Entregando...";
+  const sending = sendingText();
+  submitStatus.textContent = sending;
   try {
     if (editingId) {
       await postJson(`/api/submissions/${editingId}/edit`, {
@@ -1096,7 +1112,11 @@ export async function submitFormSubmission() {
     if (onScreen()) submitStatus.textContent = error.message;
     showError(error);
   } finally {
-    if (submitButton && sameForm()) setOtherDisabled(submitButton, false);
+    inFlight.delete(key);
+    if (sameForm()) {
+      syncSubmitLock();
+      if (submitStatus.textContent === sending && !inFlight.has(submissionKey())) submitStatus.textContent = "";
+    }
     syncDueState();
     if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
   }

@@ -769,4 +769,100 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await shows(",4/4.5,2,0.2", "al cancelar la entrega");
   await reloadDefecto();
   await shows(",4/4.5,2,0.2", "al recargar después de cancelar");
+
+  const submitState = async () => [await page.textContent("#submit-status"), (await page.isEnabled("#submit-button")) ? "habilitado" : "bloqueado"].join();
+  const submitShows = async (expected, when) => assert((await submitState()) === expected, `${when}: debía ver "${expected}", vi "${await submitState()}"`);
+  const holdPost = async (url) => {
+    const gate = Promise.withResolvers();
+    const posts = [];
+    await page.route(url, async (route) => {
+      posts.push(route.request().url());
+      const answer = await gate.promise;
+      await (answer ? route.fulfill(answer) : route.continue());
+    });
+    return { posts, finish: gate.resolve };
+  };
+  const formUrl = "**/api/submissions/form";
+  const editUrl = "**/api/submissions/*/edit";
+  const refused = (error) => ({ status: 400, json: { error } });
+  const reopenDefecto = async () => {
+    hold();
+    await nav("Defecto");
+    await page.waitForFunction(() => !document.querySelector("#measurement-fields").dataset.practiceId);
+    await release();
+    await loaded();
+  };
+  const openEdit = async (openDetail) => {
+    await openDetail();
+    const definition = page.waitForResponse(/\/api\/submissions\/[^/]+\/definition/);
+    await page.click("#submission-detail-body .edit-submission-btn");
+    await definition;
+    await loaded();
+  };
+
+  step("estudiante: con una entrega en curso, cada formulario sigue el estado de su propio envío");
+  const failing = await holdPost(formUrl);
+  await page.click("#submit-button");
+  await page.waitForSelector('#submit-status:has-text("Entregando")');
+  await reopenDefecto();
+  await submitShows("Entregando...,bloqueado", "al volver a abrir la práctica durante la entrega");
+  await openApp("Tratamiento estad", L_VALUE);
+  await submitShows(",habilitado", "en otra práctica");
+  await openEdit(openFiltros);
+  await submitShows(",habilitado", "al editar la entrega de otra práctica");
+  const failingEdit = await holdPost(editUrl);
+  await page.click("#submit-button");
+  await page.waitForSelector('#submit-status:has-text("Guardando cambios")');
+  await openDefecto();
+  await submitShows("Entregando...,bloqueado", "al volver a la práctica que se está entregando");
+  failingEdit.finish(refused("Falla al editar Filtros"));
+  await page.waitForSelector('.toast:has-text("Falla al editar Filtros")');
+  await submitShows("Entregando...,bloqueado", "cuando termina el otro envío");
+  await page.unroute(editUrl);
+  failing.finish(refused("Falla al entregar Defecto"));
+  await page.waitForSelector("#submit-button:enabled", { timeout: 10_000 });
+  await submitShows("Falla al entregar Defecto,habilitado", "cuando la entrega falla");
+  await page.unroute(formUrl);
+
+  step("estudiante: volver a abrir la práctica durante la entrega no permite entregar dos veces");
+  await page.waitForLoadState("networkidle");
+  const saving = await holdPost(formUrl);
+  await page.click("#submit-button");
+  await page.waitForSelector('#submit-status:has-text("Entregando")');
+  await reopenDefecto();
+  await page.evaluate(() => document.querySelector("#submission-form").dispatchEvent(new Event("submit", { cancelable: true })));
+  await page.waitForTimeout(300);
+  await submitShows("Entregando...,bloqueado", "después de intentar entregar otra vez");
+  const list = await holdPost(/\/api\/submissions$/);
+  saving.finish();
+  await page.waitForSelector('#submit-status:has-text("Entrega guardada")', { timeout: 10_000 });
+  await page.waitForSelector("#latest-result .cancel-submission-btn");
+  await nav("Defecto");
+  await page.waitForSelector("#measurement-fields .view-existing-btn");
+  list.finish();
+  await page.waitForSelector("#submit-button:enabled", { timeout: 10_000 });
+  await submitShows(",habilitado", "al volver a abrir la práctica recién entregada");
+  await page.unroute(/\/api\/submissions$/);
+  assert(saving.posts.length === 1, `debía entregarse una sola vez, vi ${saving.posts.length}`);
+  await page.unroute(formUrl);
+
+  step("estudiante: volver a abrir la edición mientras se guarda no permite guardar dos veces");
+  await openEdit(openDefectoDetail);
+  for (const answer of [refused("Falla al guardar Defecto"), null]) {
+    const savingEdit = await holdPost(editUrl);
+    await page.click("#submit-button");
+    await page.waitForSelector('#submit-status:has-text("Guardando cambios")');
+    await openEdit(openDefectoDetail);
+    await submitShows("Guardando cambios...,bloqueado", "al volver a abrir la edición");
+    savingEdit.finish(answer);
+    if (answer) {
+      await page.waitForSelector("#submit-button:enabled", { timeout: 10_000 });
+      await submitShows("Falla al guardar Defecto,habilitado", "cuando el guardado falla");
+    } else {
+      await page.waitForSelector("#submission-detail-body .cancel-submission-btn", { timeout: 10_000 });
+      assert(await page.isEnabled("#submit-button"), "después de guardar no debía quedar trabado el botón");
+    }
+    assert(savingEdit.posts.length === 1, `debía guardarse una sola vez, vi ${savingEdit.posts.length}`);
+    await page.unroute(editUrl);
+  }
 });
