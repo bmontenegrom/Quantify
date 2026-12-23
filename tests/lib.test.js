@@ -552,7 +552,15 @@ test("draftMeasurementsByQuantity: columna de un valor por punto", () => {
     value_u: null,
     instrument_id: null,
     scale_id: null,
+    appreciation: null,
+    appreciation_unit: null,
   });
+});
+
+test("draftMeasurementsByQuantity conserva la apreciación con su unidad", () => {
+  const draft = { quantity_id: "q1", scale_id: "A", values: [1], appreciation: 0.5, appreciation_unit: "mm" };
+  const e = draftMeasurementsByQuantity([draft]).get("q1");
+  assert.deepEqual([e.appreciation, e.appreciation_unit], [0.5, "mm"]);
 });
 
 test("draftMeasurementsByQuantity: columna con réplicas por punto", () => {

@@ -194,6 +194,73 @@ export function populateScaleOptions(row) {
     .concat(scales.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)} (${escapeHtml(s.unit)})</option>`))
     .join("");
   if (scales.length === 1) scaleSelect.value = scales[0].id;
+  syncAppreciationField(row);
+}
+
+function scaleAppreciation(scale) {
+  return scale.appreciation > 0 ? scale.appreciation : scale.step;
+}
+
+export function appreciationField(scale, value) {
+  if (scale?.b_model !== "apreciacion") return null;
+  const raw = String(value ?? "").trim();
+  const fallback = scaleAppreciation(scale);
+  return { unit: scale.unit, placeholder: fallback, value: raw === "" ? fallback : Number(raw) };
+}
+
+export function appreciationPayload(scale, raw) {
+  if (scale?.b_model !== "apreciacion") return null;
+  const text = String(raw ?? "").trim();
+  const n = Number(text);
+  return text !== "" && Number.isFinite(n) && n !== scaleAppreciation(scale) ? n : null;
+}
+
+export function appreciationValidity(raw, hasReadings) {
+  const text = String(raw ?? "").trim();
+  return hasReadings && text !== "" && Number(text) <= 0 ? "La apreciación tiene que ser un número mayor que 0." : "";
+}
+
+export function selectedScale(selectors) {
+  const instrumentId = selectors.querySelector(".measure-instrument")?.value;
+  const scaleId = selectors.querySelector(".measure-scale")?.value;
+  const instrument = state.practiceForm?.instruments.find((i) => i.id === instrumentId);
+  return instrument?.scales?.find((s) => s.id === scaleId) ?? null;
+}
+
+export function syncAppreciationField(el) {
+  const selectors = el.matches(".measure-selectors") ? el : el.querySelector(".measure-selectors");
+  if (!selectors) return;
+  const scale = selectedScale(selectors);
+  const current = selectors.querySelector(".measure-appreciation-field");
+  const field = selectors.closest(".operator-quantity") ? null : appreciationField(scale, "");
+  if (current?.dataset.scaleId === scale?.id && field) return;
+  if (current) {
+    selectors.dataset.typedAppreciations = rememberTyped(
+      selectors.dataset.typedAppreciations,
+      current.dataset.scaleId,
+      current.querySelector(".measure-appreciation").value,
+    );
+    current.remove();
+  }
+  if (!field) return;
+  selectors.insertAdjacentHTML(
+    "beforeend",
+    `<label class="measure-appreciation-field" data-scale-id="${escapeHtml(scale.id)}">Apreciación (${unitHtml(field.unit)}) <input type="number" step="any" class="measure-appreciation" placeholder="${escapeHtml(String(field.placeholder ?? ""))}" value="${escapeHtml(String(field.value ?? ""))}" /></label>`,
+  );
+  const typed = typedFor(selectors.dataset.typedAppreciations, scale.id);
+  if (typed != null) selectors.querySelector(".measure-appreciation").value = typed;
+}
+
+export function rememberTyped(memory, scaleId, value) {
+  return JSON.stringify({ ...JSON.parse(memory || "{}"), [scaleId]: value });
+}
+
+export function typedFor(memory, scaleId) {
+  return JSON.parse(memory || "{}")[scaleId] ?? null;
+}
+
+export function savedAppreciation(saved, scale) {
+  return saved.scale_id === scale?.id && saved.appreciation_unit === scale?.unit ? saved.appreciation ?? null : null;
 }
 
 export function instrumentSelectorsHtml(instruments, q, preselectChrono = false) {
@@ -212,8 +279,15 @@ export function instrumentSelectorsHtml(instruments, q, preselectChrono = false)
 export function wireInstrumentSelectors(root) {
   root.querySelectorAll(".measure-selectors").forEach((selectors) => {
     selectors.querySelector(".measure-instrument").addEventListener("change", () => populateScaleOptions(selectors));
+    selectors.querySelector(".measure-scale").addEventListener("change", () => syncAppreciationField(selectors));
     populateScaleOptions(selectors);
   });
+}
+
+export function lostAppreciationNote(e) {
+  if (e.appreciation == null) return null;
+  const original = `${exactNumber(e.appreciation)} ${e.appreciation_unit ?? ""}`.trim();
+  return `Tu apreciación anterior (${original}) no se recuperó porque la escala cambió. Revisala antes de guardar.`;
 }
 
 export function retiredInstrumentNote(instruments, e) {

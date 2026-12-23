@@ -19,7 +19,7 @@ import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
   givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, inputUnits, unitSelectHtml, toDeclaredUnit, restoreUnitChoices, populateScaleOptions,
   replicaInputHtml, cellReplicaValues, definitionSections, definitionParts, formPracticeVersion,
-  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors,
+  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField, savedAppreciation, lostAppreciationNote, appreciationValidity,
   retiredInstrumentNote,
 } from "./forms-shared.js";
 import {
@@ -893,9 +893,25 @@ function collectStandaloneRow(row) {
     quantity_id: row.dataset.quantityId,
     instrument_id: row.querySelector(".measure-instrument")?.value || null,
     scale_id: row.querySelector(".measure-scale")?.value || null,
+    ...rowAppreciation(row),
     values: rowSeriesValues(row),
     given_u: null,
   };
+}
+
+function rowAppreciation(row) {
+  const selectors = row.querySelector(".measure-selectors");
+  const input = selectors?.querySelector(".measure-appreciation");
+  const scale = input ? selectedScale(selectors) : null;
+  const appreciation = input ? appreciationPayload(scale, input.value) : null;
+  return { appreciation, appreciation_unit: appreciation == null ? null : scale.unit };
+}
+
+function checkAppreciations() {
+  for (const input of measurementFields.querySelectorAll(".measure-appreciation")) {
+    const hasReadings = rowSeriesValues(input.closest(".measurement-row")).length > 0;
+    input.setCustomValidity(appreciationValidity(input.value, hasReadings));
+  }
 }
 
 function rowSeriesValues(row) {
@@ -1087,7 +1103,7 @@ function changedFromRender(el) {
 function hasTypedReadings() {
   return (
     [...state.chronometers.values()].some((c) => c.count > 0) ||
-    [...measurementFields.querySelectorAll("input, select:not(.measure-instrument):not(.measure-scale)")].some(changedFromRender)
+    [...measurementFields.querySelectorAll("input:not(.measure-appreciation), select:not(.measure-instrument):not(.measure-scale)")].some(changedFromRender)
   );
 }
 
@@ -1107,6 +1123,12 @@ function fillExampleData() {
     const id = select.closest("[data-quantity-id]").dataset.quantityId;
     const op = select.closest(".operator-quantity [data-operator-index]")?.dataset.operatorIndex;
     if (op == null) {
+      const selectors = select.closest(".measure-selectors");
+      const typed = selectors.querySelector(".measure-appreciation")?.value;
+      if (typed && choice.scale_id === scale) {
+        choice.appreciation = Number(typed);
+        choice.appreciation_unit = selectedScale(selectors).unit;
+      }
       chosen.set(id, { ...chosen.get(id), ...choice });
     } else {
       const c = chosen.get(id) ?? {};
@@ -1272,6 +1294,8 @@ function editPrefillByQuantity() {
         instrument_id: m.instrument_id,
         scale_id: m.scale_id,
         value_u: m.value_u,
+        appreciation: null,
+        appreciation_unit: null,
       };
       map.set(m.quantity_id, e);
     }
@@ -1283,6 +1307,8 @@ function editPrefillByQuantity() {
     if (!e.operators.has(oidx)) e.operators.set(oidx, []);
     e.operators.get(oidx).push(m.value);
     if (m.value_u != null) e.value_u = m.value_u;
+    e.appreciation ??= m.appreciation ?? null;
+    e.appreciation_unit ??= m.appreciation_unit ?? null;
   }
   for (const e of map.values()) {
     const pIdx = [...e.points.keys()].sort((a, b) => a - b);
@@ -1433,18 +1459,33 @@ function fillInstrument(el, e) {
   const autoScale = scale.value;
   scale.value = e.scale_id ?? "";
   if (scale.selectedIndex < 0) scale.value = autoScale;
+  syncAppreciationField(el);
+  const appreciation = el.querySelector(".measure-appreciation");
+  const saved = appreciation ? savedAppreciation(e, selectedScale(el)) : null;
+  if (saved != null) appreciation.value = saved;
   const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
-  if (!prefilling || !state.prefillCourseId || state.practiceForm?.courseId !== state.prefillCourseId) return;
+  const courseId = state.practiceForm?.courseId;
+  if (!courseId || (prefilling && courseId !== state.prefillCourseId)) return;
   const offered = new Set([...inst.options].map((o) => o.value));
   const instruments = (state.practiceForm?.instruments ?? []).filter((i) => offered.has(i.id));
-  const note = retiredInstrumentNote(instruments, e);
+  const selectors = inst.closest(".measure-selectors");
+  const picks = ".measure-instrument, .measure-scale";
+  if (saved == null) showPrefillNote(selectors, lostAppreciationNote(e), `${picks}, .measure-appreciation`);
+  if (prefilling) showPrefillNote(selectors, retiredInstrumentNote(instruments, e), picks);
+}
+
+function showPrefillNote(selectors, note, clearedBy) {
   if (!note) return;
   const p = document.createElement("p");
   p.className = "warnings";
   p.textContent = note;
-  const selectors = inst.closest(".measure-selectors");
   (selectors.closest(".measure-body") ?? selectors).after(p);
-  selectors.addEventListener("change", () => p.remove(), { once: true });
+  const clear = (event) => {
+    if (!event.target.matches(clearedBy)) return;
+    p.remove();
+    selectors.removeEventListener("change", clear);
+  };
+  selectors.addEventListener("change", clear);
 }
 
 function rowUnits(row) {
@@ -1469,6 +1510,9 @@ submissionForm.addEventListener("submit", (event) => {
   event.preventDefault();
   submitFormSubmission().catch(showError);
 });
+measurementFields.addEventListener("input", checkAppreciations);
+measurementFields.addEventListener("change", checkAppreciations);
+submitButton?.addEventListener("click", checkAppreciations);
 measurementFields.addEventListener("input", scheduleDraftSave);
 measurementFields.addEventListener("change", scheduleDraftSave);
 studentComment?.addEventListener("input", scheduleDraftSave);

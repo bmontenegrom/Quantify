@@ -207,6 +207,15 @@ fn validate_scale(input: &ScaleInput) -> Result<(), AppError> {
     if input.step <= 0.0 || input.step.is_nan() {
         return Err(AppError::bad_request("step debe ser positivo"));
     }
+    if input.b_model.trim() == "apreciacion"
+        && input
+            .appreciation
+            .is_some_and(|a| !a.is_finite() || a <= 0.0)
+    {
+        return Err(AppError::bad_request(
+            "la apreciación de la escala tiene que ser un número mayor que 0",
+        ));
+    }
     if input.b_model.trim() == "fabricante"
         && ![
             input.spec_pct_reading,
@@ -279,6 +288,19 @@ mod tests {
     }
 
     #[test]
+    fn validate_scale_checks_the_appreciation_only_where_it_is_used() {
+        let with = |b_model: &str, a: f64| ScaleInput {
+            appreciation: Some(a),
+            ..scale(b_model, 1.0)
+        };
+        for bad in [0.0, -0.5, f64::NAN, f64::INFINITY] {
+            assert!(validate_scale(&with("apreciacion", bad)).is_err());
+            assert!(validate_scale(&with("resolucion", bad)).is_ok());
+        }
+        assert!(validate_scale(&with("apreciacion", 0.5)).is_ok());
+    }
+
+    #[test]
     fn validate_import_checks_every_instrument_and_scale() {
         let item = |scales| instruments::InstrumentExport {
             name: "Tester".into(),
@@ -289,6 +311,11 @@ mod tests {
         };
         assert!(validate_import(&[item(vec![scale("resolucion", 0.1)])]).is_ok());
         assert!(validate_import(&[item(vec![scale("resolucion", 0.0)])]).is_err());
+        let zero = ScaleInput {
+            appreciation: Some(0.0),
+            ..scale("apreciacion", 1.0)
+        };
+        assert!(validate_import(&[item(vec![zero])]).is_err());
         let mut nameless = item(vec![]);
         nameless.quantity = "  ".into();
         assert!(validate_import(&[item(vec![]), nameless]).is_err());

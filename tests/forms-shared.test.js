@@ -12,6 +12,13 @@ import {
   fromDeclaredUnit,
   restoreUnitChoices,
   isFixedGiven,
+  appreciationField,
+  appreciationPayload,
+  appreciationValidity,
+  rememberTyped,
+  typedFor,
+  savedAppreciation,
+  lostAppreciationNote,
 } from "../static/forms-shared.js";
 import { state } from "../static/state.js";
 
@@ -140,4 +147,75 @@ test("isFixedGiven: un dato fijo sin valor se carga como cualquier dato", () => 
 test("fixedGivenHtml muestra el k con el que la cátedra dio la U", () => {
   const q = { id: "q", is_given: true, fixed: true, has_uncertainty: true, default_value: 1, default_u: 0.002, given_k: 1.96, unit: "" };
   assert.ok(fixedGivenHtml(q, "d").includes("± 0,002 (k = 1,96)"));
+});
+
+test("appreciationField solo aparece con escalas de apreciación", () => {
+  assert.equal(appreciationField({ b_model: "resolucion", unit: "mm", appreciation: null }, ""), null);
+  const scale = { b_model: "apreciacion", unit: "g/cm3", appreciation: 0.001 };
+  assert.deepEqual(appreciationField(scale, ""), { unit: "g/cm3", placeholder: 0.001, value: 0.001 });
+  assert.equal(appreciationField(scale, "0.002").value, 0.002);
+  const noAppreciation = { b_model: "apreciacion", unit: "mm", appreciation: null, step: 0.5 };
+  assert.deepEqual(appreciationField(noAppreciation, ""), { unit: "mm", placeholder: 0.5, value: 0.5 });
+});
+
+test("appreciationPayload solo manda una apreciación distinta de la escala", () => {
+  const scale = { b_model: "apreciacion", unit: "g/cm3", appreciation: 0.001 };
+  assert.equal(appreciationPayload(scale, "0.001"), null);
+  assert.equal(appreciationPayload(scale, ""), null);
+  assert.equal(appreciationPayload(scale, "0.002"), 0.002);
+  assert.equal(appreciationPayload(scale, "0"), 0);
+  assert.equal(appreciationPayload(scale, "-1"), -1);
+  assert.equal(appreciationPayload(scale, "abc"), null);
+  assert.equal(appreciationPayload({ b_model: "resolucion", unit: "mm", appreciation: 0.001 }, "0.002"), null);
+  const byStep = { b_model: "apreciacion", unit: "mm", appreciation: null, step: 0.5 };
+  assert.equal(appreciationPayload(byStep, "0.5"), null);
+  assert.equal(appreciationPayload(byStep, "0.2"), 0.2);
+});
+
+test("rememberTyped guarda la apreciación escrita por escala: A→B→A conserva ambas", () => {
+  let memory = rememberTyped(undefined, "A", "0.005");
+  memory = rememberTyped(memory, "B", "0.02");
+  assert.equal(typedFor(memory, "A"), "0.005");
+  assert.equal(typedFor(memory, "B"), "0.02");
+  assert.equal(typedFor(memory, "C"), null);
+  assert.equal(typedFor(undefined, "A"), null);
+});
+
+test("savedAppreciation solo restaura la apreciación guardada en su misma escala", () => {
+  const saved = { scale_id: "A", appreciation: 0.002, appreciation_unit: "mm" };
+  assert.equal(savedAppreciation(saved, { id: "A", unit: "mm" }), 0.002);
+  assert.equal(savedAppreciation(saved, { id: "B", unit: "mm" }), null);
+  assert.equal(savedAppreciation(saved, { id: "A", unit: "cm" }), null);
+  assert.equal(savedAppreciation({ ...saved, appreciation: null }, { id: "A", unit: "mm" }), null);
+  assert.equal(savedAppreciation({ scale_id: null, appreciation: null }, null), null);
+});
+
+test("lostAppreciationNote dice el valor y la unidad originales", () => {
+  assert.equal(
+    lostAppreciationNote({ appreciation: 0.002, appreciation_unit: "g/cm3" }),
+    "Tu apreciación anterior (0,002 g/cm3) no se recuperó porque la escala cambió. Revisala antes de guardar.",
+  );
+  assert.match(lostAppreciationNote({ appreciation: 0.5, appreciation_unit: null }), /\(0,5\)/);
+  assert.equal(lostAppreciationNote({ appreciation: null }), null);
+});
+
+test("appreciationValidity marca inválida una apreciación que no es mayor que 0", () => {
+  const message = "La apreciación tiene que ser un número mayor que 0.";
+  assert.equal(appreciationValidity("0", true), message);
+  assert.equal(appreciationValidity("-1", true), message);
+  assert.equal(appreciationValidity("0.002", true), "");
+  assert.equal(appreciationValidity("", true), "");
+  assert.equal(appreciationValidity("0", false), "");
+  assert.equal(appreciationValidity("-1", false), "");
+});
+
+test("una escala con apreciación inválida usa el paso y no manda nada si no se toca", () => {
+  for (const appreciation of [0, -1]) {
+    const scale = { b_model: "apreciacion", unit: "mm", appreciation, step: 0.5 };
+    assert.deepEqual(appreciationField(scale, ""), { unit: "mm", placeholder: 0.5, value: 0.5 });
+    assert.equal(appreciationPayload(scale, "0.5"), null);
+    assert.equal(appreciationValidity("0.5", true), "");
+    assert.equal(appreciationPayload(scale, "0"), 0);
+    assert.equal(appreciationPayload(scale, "0.2"), 0.2);
+  }
 });

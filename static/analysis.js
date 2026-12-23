@@ -3,7 +3,7 @@ import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDis
 import { postJson } from "./api.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
 import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
-import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
+import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup, pointAppreciationsMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
 export { regressionMarkup, scatterMarkup, derivedBlockMarkup };
@@ -242,6 +242,7 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
     return `
       <h3>Ajuste lineal</h3>
       ${regressionMarkup(analysis.regression, analysis)}
+      ${pointAppreciationsMarkup(analysis.point_appreciations)}
       ${derivedBlock}
       ${pointResultsMarkup([...(analysis.intermediates ?? []), ...(analysis.point_results ?? [])], analysis)}
       ${aggregatesMarkup(analysis.aggregates ?? [], analysis)}
@@ -266,6 +267,7 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
     return `
       <h3>${title}</h3>
       ${blocks}
+      ${pointAppreciationsMarkup(analysis.point_appreciations)}
       ${pointResultsMarkup(analysis.intermediates ?? [], analysis)}
       ${quantitiesSection}
       ${derivedBlock}

@@ -73,6 +73,7 @@ fn hidrostatica_input(
                 .per_determination
                 .then(|| (1..=3).map(|k| vec![value(&q.symbol, k)]).collect()),
             operator_instruments: None,
+            ..Default::default()
         })
         .collect()
 }
@@ -287,6 +288,7 @@ fn measurement(symbol: &str, values: &[f64]) -> MeasurementInput {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        ..Default::default()
     }
 }
 
@@ -476,6 +478,19 @@ fn scale_spec_maps_models_and_options() {
     assert_eq!(spec.spec_step_coeff, 5.0);
     assert_eq!(spec.spec_fixed, 0.0);
 
+    let with = |a: f64| InstrumentScale {
+        b_model: "apreciacion".into(),
+        step: 0.5,
+        appreciation: Some(a),
+        ..fab_scale()
+    };
+    let u_b = |a: f64| crate::uncertainty::type_b(&scale_spec(&with(a)).unwrap(), 1.0);
+    assert_eq!(scale_spec(&with(0.2)).unwrap().appreciation, Some(0.2));
+    for ignored in [0.0, -0.2, f64::NAN, f64::INFINITY] {
+        assert_eq!(scale_spec(&with(ignored)).unwrap().appreciation, None);
+        assert_eq!(u_b(ignored), u_b(0.5));
+    }
+
     let mut bad = fab_scale();
     bad.b_model = "otro".into();
     assert!(scale_spec(&bad).is_err());
@@ -636,6 +651,7 @@ async fn analyze_uses_type_a_with_replicas() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        ..Default::default()
     }];
     let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
     let q_t = analysis
@@ -704,6 +720,7 @@ async fn create_form_submission_persists_and_reads_back() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }],
         meta: Some(serde_json::json!({ "q1": { "bins": 8, "discarded": [9.9] } })),
         subgroup_number: None,
@@ -775,6 +792,7 @@ async fn create_form_submission_trims_and_persists_student_comment() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -858,6 +876,7 @@ async fn create_form_submission_persists_optional_student_result() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -931,6 +950,7 @@ async fn create_form_submission_rejects_unknown_student_result_symbol() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -1020,6 +1040,7 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
                     scale_id: Some(scale_id.clone()),
                 },
             ]),
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -1140,6 +1161,7 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
             point_replicas: None,
             operator_replicas: Some(vec![vec![1.0, 1.1], vec![2.0, 2.1, 2.2]]),
             operator_instruments: None,
+            ..Default::default()
         }]
     };
     let detail = create_form_submission(
@@ -1419,6 +1441,7 @@ async fn point_based_submission_stores_point_index_per_point() {
                 point_replicas: None,
                 operator_replicas: None,
                 operator_instruments: None,
+                ..Default::default()
             },
             MeasurementInput {
                 quantity_id: qid("T3"),
@@ -1429,6 +1452,7 @@ async fn point_based_submission_stores_point_index_per_point() {
                 point_replicas: None,
                 operator_replicas: None,
                 operator_instruments: None,
+                ..Default::default()
             },
             MeasurementInput {
                 quantity_id: qid("T2"),
@@ -1439,6 +1463,7 @@ async fn point_based_submission_stores_point_index_per_point() {
                 point_replicas: Some(vec![vec![4.0, 4.2], vec![5.0, 5.1], vec![6.0, 5.9]]),
                 operator_replicas: None,
                 operator_instruments: None,
+                ..Default::default()
             },
         ],
         meta: None,
@@ -1556,6 +1581,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
                 point_replicas: None,
                 operator_replicas: None,
                 operator_instruments: None,
+                ..Default::default()
             },
             MeasurementInput {
                 quantity_id: qid("T2"),
@@ -1566,6 +1592,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
                 point_replicas: Some(vec![vec![4.0], vec![5.0, 5.1, 5.2], vec![6.0, 6.1]]),
                 operator_replicas: None,
                 operator_instruments: None,
+                ..Default::default()
             },
         ],
         meta: None,
@@ -1658,6 +1685,7 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -1752,6 +1780,7 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: Some(1),
@@ -1852,6 +1881,7 @@ async fn update_form_submission_replaces_student_comment() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        ..Default::default()
     }];
     let input = FormSubmissionInput {
         course_id: course.id.clone(),
@@ -1902,6 +1932,7 @@ async fn analyze_rejects_foreign_quantity_id() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        ..Default::default()
     }];
     assert!(analyze(&pool, "p1-estadistica", &measurements)
         .await
@@ -1942,6 +1973,7 @@ async fn create_form_submission_rejects_unknown_course_and_rolls_back() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -2033,6 +2065,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number,
@@ -2399,6 +2432,7 @@ fn compute_regresion_uses_per_point_intermediate_averaged_over_replicas() {
         point_replicas: Some(groups),
         operator_replicas: None,
         operator_instruments: None,
+        ..Default::default()
     };
     let measurements = vec![
         rep(vec![vec![10.0, 10.0], vec![20.0, 20.0]], "q-V"),
@@ -2420,6 +2454,7 @@ fn point_rep(id: &str, groups: Vec<Vec<f64>>) -> MeasurementInput {
         point_replicas: Some(groups),
         operator_replicas: None,
         operator_instruments: None,
+        ..Default::default()
     }
 }
 
@@ -3020,6 +3055,7 @@ fn build_points_averages_per_point_replicas() {
             point_replicas: Some(vec![vec![3.0, 5.0], vec![8.0, 10.0, 12.0]]),
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         },
     ];
     let a = reg(&quantities, &[], &[], "px", "py", &measurements).unwrap();
@@ -3049,6 +3085,7 @@ fn measurement_for(
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        ..Default::default()
     }
 }
 
@@ -3083,6 +3120,7 @@ async fn seeded_fluidos_1_computes_regression_mu_and_reynolds() {
             point_replicas,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }
     };
     let measurements = vec![
@@ -3160,6 +3198,7 @@ async fn seeded_viscosidad_computes_regression_mu_and_reynolds() {
             point_replicas,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         }
     };
     let measurements = vec![
@@ -3335,6 +3374,7 @@ async fn analyze_ca_rlc_matches_series_rlc_theory() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         });
     };
     push("R", 100.0);
@@ -3638,6 +3678,7 @@ async fn analyze_rejects_a_slot_outside_the_balance() {
             point_replicas: None,
             operator_replicas: Some(vec![vec![4.0], vec![value], vec![4.0]]),
             operator_instruments: None,
+            ..Default::default()
         }]
     };
     for bad in [0.0, 4.5, 10.0] {
@@ -3687,6 +3728,7 @@ async fn analyze_validates_the_instruments_per_determination() {
             point_replicas: None,
             operator_replicas: Some(vec![vec![2.0]; groups]),
             operator_instruments: Some(vec![Default::default(); instruments]),
+            ..Default::default()
         }]
     };
     let m8 = |instruments: usize| with(None, 3, instruments);
@@ -3726,6 +3768,7 @@ async fn analyze_validates_the_instruments_per_determination() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: Some(vec![]),
+        ..Default::default()
     }];
     let err = err_of(given).await;
     assert!(
@@ -3742,6 +3785,7 @@ async fn analyze_validates_the_instruments_per_determination() {
         point_replicas: None,
         operator_replicas: Some(vec![vec![12.5], vec![12.6]]),
         operator_instruments: None,
+        ..Default::default()
     }];
     let err = err_of(grouped).await;
     assert!(err.contains("no se carga por determinación"), "{err}");
@@ -3926,6 +3970,7 @@ async fn curve_results_chain_and_skip_what_depends_on_series_values() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
+            ..Default::default()
         })
         .collect();
     let a = analyze(&pool, "filtros", &measurements).await.unwrap();
@@ -4016,6 +4061,7 @@ async fn editing_a_published_practice_does_not_change_old_submissions() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        ..Default::default()
     };
     let measurements = vec![
         m("L", vec![1.0], Some(0.002)),
@@ -4259,6 +4305,7 @@ async fn a_retired_quantity_stays_in_the_submissions_that_used_it() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
+        ..Default::default()
     };
     let measurements = vec![
         m("L", vec![1.0], Some(0.002)),
@@ -4485,6 +4532,7 @@ fn determinations_match_separate_symbols_and_a_hand_written_average() {
         MeasurementInput {
             operator_replicas: Some(replicas.clone()),
             operator_instruments: None,
+            appreciation: None,
             ..measurement("T", &[])
         },
         measurement("L", &[1.0, 1.02, 0.98]),
@@ -4640,6 +4688,7 @@ fn determination_warnings_are_grouped_and_the_average_is_not_blamed_on_one() {
     let measurements = vec![MeasurementInput {
         operator_replicas: Some(vec![vec![2.0], vec![0.0], vec![4.0]]),
         operator_instruments: None,
+        appreciation: None,
         ..measurement("T", &[])
     }];
     let a = compute(
@@ -4688,6 +4737,7 @@ fn a_quantity_missing_in_every_determination_warns_once() {
         &[MeasurementInput {
             operator_replicas: Some(vec![vec![], vec![], vec![]]),
             operator_instruments: None,
+            appreciation: None,
             ..measurement("T", &[])
         }],
         Some(&determinations(false)),
@@ -4718,6 +4768,7 @@ fn an_average_named_after_one_determination_is_not_blamed_on_it() {
         &[MeasurementInput {
             operator_replicas: Some(vec![vec![2.0], vec![0.0], vec![4.0]]),
             operator_instruments: None,
+            appreciation: None,
             ..measurement("T", &[])
         }],
         Some(&determinations(true)),
@@ -4753,6 +4804,7 @@ fn a_result_named_like_a_generated_symbol_keeps_its_name_and_determination() {
         &[MeasurementInput {
             operator_replicas: Some(vec![vec![0.0], vec![2.0], vec![4.0]]),
             operator_instruments: None,
+            appreciation: None,
             ..measurement("T", &[])
         }],
         Some(&determinations(false)),
@@ -4781,6 +4833,7 @@ fn a_formula_quoted_in_a_compile_error_shows_the_original_symbols() {
         &[MeasurementInput {
             operator_replicas: Some(vec![vec![2.0], vec![3.0], vec![4.0]]),
             operator_instruments: None,
+            appreciation: None,
             ..measurement("T", &[])
         }],
         Some(&determinations(false)),
@@ -4808,6 +4861,7 @@ fn a_result_named_like_a_generated_symbol_does_not_crash() {
         &[MeasurementInput {
             operator_replicas: Some(vec![vec![2.0], vec![4.0], vec![5.0]]),
             operator_instruments: None,
+            appreciation: None,
             ..measurement("T", &[])
         }],
         Some(&determinations(false)),
@@ -4841,6 +4895,7 @@ fn a_common_result_can_use_an_average() {
     let measurements = vec![MeasurementInput {
         operator_replicas: Some(vec![vec![2.0, 2.1], vec![4.0, 4.2], vec![5.0, 5.1]]),
         operator_instruments: None,
+        appreciation: None,
         ..measurement("T", &[])
     }];
     let a = compute(
@@ -4866,6 +4921,7 @@ fn a_submission_needs_every_determination_of_a_required_quantity() {
         vec![MeasurementInput {
             operator_replicas: Some(g),
             operator_instruments: None,
+            appreciation: None,
             ..measurement("T", &[])
         }]
     };
@@ -4948,6 +5004,7 @@ async fn per_determination_measurements_are_checked_against_the_determinations()
     let groups = |n: usize| MeasurementInput {
         operator_replicas: Some(vec![vec![2.0]; n]),
         operator_instruments: None,
+        appreciation: None,
         ..measurement("T", &[])
     };
     assert!(analyze(groups(3)).await.is_ok());
@@ -6792,6 +6849,7 @@ async fn analyze_rejects_instruments_on_a_quantity_without_determinations() {
     };
     let measurements = vec![MeasurementInput {
         operator_instruments: Some(vec![]),
+        appreciation: None,
         ..measurement("a", &[1.0])
     }];
     let err = analyze_definition(&pool, &def, &measurements)
@@ -6813,6 +6871,7 @@ async fn analyze_rejects_instruments_on_a_given_quantity_per_determination() {
     };
     let measurements = vec![MeasurementInput {
         operator_instruments: Some(vec![]),
+        appreciation: None,
         ..measurement("a", &[1.0])
     }];
     let err = analyze_definition(&pool, &def, &measurements)
@@ -9450,4 +9509,636 @@ async fn leaving_the_linear_regression_clears_the_weighted_fit() {
         def.part_view(&def.parts[0]).regression,
         Some(weighted(true))
     );
+}
+
+async fn appreciation_scale(
+    pool: &SqlitePool,
+    b_model: &str,
+    appreciation: f64,
+    unit: &str,
+) -> (String, String) {
+    let course = db::create_course(
+        pool,
+        db::CreateCourse {
+            name: "Curso".into(),
+            term: "2026".into(),
+            institute_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let instrument = uuid::Uuid::new_v4().to_string();
+    let scale = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO instruments (id, course_id, name, kind, quantity, unit, created_at) \
+         VALUES (?1, ?2, 'Cronómetro', 'analogico', 'tiempo', ?3, '2026-01-01')",
+    )
+    .bind(&instrument)
+    .bind(&course.id)
+    .bind(unit)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO instrument_scales (id, instrument_id, label, step, appreciation, b_model, unit, created_at) \
+         VALUES (?1, ?2, 'escala', ?3, ?3, ?4, ?5, '2026-01-01')",
+    )
+    .bind(&scale)
+    .bind(&instrument)
+    .bind(appreciation)
+    .bind(b_model)
+    .bind(unit)
+    .execute(pool)
+    .await
+    .unwrap();
+    (instrument, scale)
+}
+
+async fn t_quantity(pool: &SqlitePool) -> PracticeQuantity {
+    crate::practices::definition(pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap()
+        .quantities
+        .into_iter()
+        .find(|q| q.symbol == "T")
+        .unwrap()
+}
+
+async fn t_with_appreciation(
+    pool: &SqlitePool,
+    (instrument, scale): &(String, String),
+    appreciation: Option<f64>,
+) -> QuantityComputation {
+    let t = t_quantity(pool).await;
+    let measurements = vec![MeasurementInput {
+        quantity_id: t.id.clone(),
+        instrument_id: Some(instrument.clone()),
+        scale_id: Some(scale.clone()),
+        operator_replicas: Some(vec![vec![1.0, 1.0, 1.0]]),
+        appreciation,
+        ..Default::default()
+    }];
+    analyze(pool, "p1-estadistica", &measurements)
+        .await
+        .unwrap()
+        .determinations
+        .swap_remove(0)
+        .quantities
+        .into_iter()
+        .find(|q| q.symbol == "T")
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_entered_appreciation_replaces_the_scale_one() {
+    let (pool, _dir) = setup().await;
+    let unit = t_quantity(&pool).await.unit;
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, &unit).await;
+    let entered = t_with_appreciation(&pool, &scale, Some(0.5)).await;
+    assert!(close(entered.result.u_b, 0.5 / 6f64.sqrt(), 1e-12));
+    assert_eq!(
+        entered.appreciation,
+        Some(Appreciation {
+            value: 0.5,
+            unit: unit.clone()
+        })
+    );
+    let default = t_with_appreciation(&pool, &scale, None).await;
+    assert!(close(default.result.u_b, 1.0 / 6f64.sqrt(), 1e-12));
+    assert_eq!(default.appreciation, None);
+}
+
+#[tokio::test]
+async fn the_entered_appreciation_is_converted_to_the_quantity_unit() {
+    let (pool, _dir) = setup().await;
+    assert_eq!(t_quantity(&pool).await.unit, "s");
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, "ms").await;
+    let entered = t_with_appreciation(&pool, &scale, Some(0.5)).await;
+    assert!(close(entered.result.u_b, 0.0005 / 6f64.sqrt(), 1e-12));
+}
+
+#[tokio::test]
+async fn only_determinations_on_the_common_scale_use_the_entered_appreciation() {
+    let (pool, _dir) = setup().await;
+    let t = t_quantity(&pool).await;
+    let (common_instrument, common_scale) =
+        appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let (own_instrument, own_scale) = appreciation_scale(&pool, "apreciacion", 2.0, &t.unit).await;
+    let measurements = vec![MeasurementInput {
+        quantity_id: t.id.clone(),
+        instrument_id: Some(common_instrument),
+        scale_id: Some(common_scale),
+        operator_replicas: Some(vec![vec![1.0, 1.0], vec![1.0, 1.0]]),
+        operator_instruments: Some(vec![InstrumentChoice {
+            instrument_id: Some(own_instrument),
+            scale_id: Some(own_scale),
+        }]),
+        appreciation: Some(0.5),
+        ..Default::default()
+    }];
+    let analysis = analyze(&pool, "p1-estadistica", &measurements)
+        .await
+        .unwrap();
+    let t_of = |k: usize| {
+        analysis.determinations[k]
+            .quantities
+            .iter()
+            .find(|q| q.symbol == "T")
+            .unwrap()
+    };
+    assert!(close(t_of(0).result.u_b, 2.0 / 6f64.sqrt(), 1e-12));
+    assert_eq!(t_of(0).appreciation, None);
+    assert!(close(t_of(1).result.u_b, 0.5 / 6f64.sqrt(), 1e-12));
+    assert_eq!(t_of(1).appreciation.as_ref().map(|a| a.value), Some(0.5));
+}
+
+#[tokio::test]
+async fn the_entered_appreciation_is_ignored_on_other_models() {
+    let (pool, _dir) = setup().await;
+    let unit = t_quantity(&pool).await.unit;
+    let scale = appreciation_scale(&pool, "resolucion", 1.0, &unit).await;
+    let entered = t_with_appreciation(&pool, &scale, Some(0.5)).await;
+    let default = t_with_appreciation(&pool, &scale, None).await;
+    assert_eq!(entered.result.u_b, default.result.u_b);
+    assert_eq!(entered.appreciation, None);
+}
+
+#[tokio::test]
+async fn an_invalid_entered_appreciation_falls_back_to_the_scale_one() {
+    let (pool, _dir) = setup().await;
+    let unit = t_quantity(&pool).await.unit;
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, &unit).await;
+    let default = t_with_appreciation(&pool, &scale, None).await;
+    for bad in [-1.0, 0.0, f64::NAN] {
+        let entered = t_with_appreciation(&pool, &scale, Some(bad)).await;
+        assert_eq!(entered.result.u_b, default.result.u_b, "{bad}");
+        assert_eq!(entered.appreciation, None, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn an_appreciation_needs_readings_on_the_common_scale_and_keeps_its_unit() {
+    let (pool, _dir) = setup().await;
+    let course = db::create_course(
+        &pool,
+        db::CreateCourse {
+            name: "Curso".into(),
+            term: "2026".into(),
+            institute_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let group = db::create_group(
+        &pool,
+        &course.id,
+        db::CreateGroup {
+            name: "Grupo 1".into(),
+            subgroup_count: Some(4),
+            group_type: None,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let user = db::users(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|u| u.email.as_deref() == Some("docente@quantify.local"))
+        .unwrap();
+    let t = t_quantity(&pool).await;
+    let (common_instrument, common_scale) =
+        appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let (own_instrument, own_scale) = appreciation_scale(&pool, "apreciacion", 2.0, &t.unit).await;
+    let own = InstrumentChoice {
+        instrument_id: Some(own_instrument),
+        scale_id: Some(own_scale),
+    };
+    let measurements = vec![MeasurementInput {
+        quantity_id: t.id.clone(),
+        instrument_id: Some(common_instrument),
+        scale_id: Some(common_scale),
+        operator_replicas: Some(vec![vec![1.0, 1.1], vec![2.0, 2.1], vec![]]),
+        operator_instruments: Some(vec![own.clone(), own]),
+        appreciation: Some(0.5),
+        ..Default::default()
+    }];
+    let input = |measurements: &[MeasurementInput]| FormSubmissionInput {
+        course_id: course.id.clone(),
+        group_id: group.id.clone(),
+        practice_id: "p1-estadistica".into(),
+        measurements: measurements.to_vec(),
+        meta: None,
+        subgroup_number: None,
+        student_results: vec![],
+        student_comment: None,
+        practice_version: None,
+    };
+    let err = create_form_submission(&pool, &user, input(&measurements))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "\"{}\" (T): la apreciación solo se aplica a la escala común de la magnitud.",
+            t.name
+        )
+    );
+
+    let mut measurements = measurements;
+    measurements[0].operator_instruments = None;
+    sqlx::query("UPDATE instruments SET course_id = ?1")
+        .bind(&course.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let created = create_form_submission(&pool, &user, input(&measurements))
+        .await
+        .unwrap();
+    let id = &created.id;
+    let units = || async {
+        db::measurements_for(&pool, id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.appreciation_unit)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(units().await, vec![Some(t.unit.clone()); 4]);
+    sqlx::query("UPDATE instrument_scales SET unit = 'ms'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM submission_measurements")
+        .execute(&pool)
+        .await
+        .unwrap();
+    measurements[0].appreciation_unit = Some(t.unit.clone());
+    let mut conn = pool.acquire().await.unwrap();
+    submission::insert_measurements(&mut conn, id, &measurements, &Default::default())
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(units().await, vec![Some(t.unit.clone()); 4]);
+}
+
+#[tokio::test]
+async fn appreciations_are_checked_only_where_they_apply() {
+    let (pool, _dir) = setup().await;
+    let mut def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    let t = t_quantity(&pool).await;
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let measurement = |operator_replicas: Vec<Vec<f64>>, appreciation: f64| {
+        vec![MeasurementInput {
+            quantity_id: t.id.clone(),
+            instrument_id: Some(instrument.clone()),
+            scale_id: Some(scale.clone()),
+            operator_replicas: Some(operator_replicas),
+            appreciation: Some(appreciation),
+            ..Default::default()
+        }]
+    };
+    submission::check_appreciations(&pool, None, &def, &measurement(vec![vec![], vec![]], 0.0))
+        .await
+        .unwrap();
+    submission::check_appreciations(&pool, None, &def, &measurement(vec![vec![1.0]], 0.5))
+        .await
+        .unwrap();
+    def.quantities
+        .iter_mut()
+        .find(|q| q.id == t.id)
+        .unwrap()
+        .is_given = true;
+    submission::check_appreciations(&pool, None, &def, &measurement(vec![vec![], vec![]], 0.5))
+        .await
+        .unwrap();
+    let err =
+        submission::check_appreciations(&pool, None, &def, &measurement(vec![vec![1.0]], 0.5))
+            .await
+            .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("\"{}\" (T): una magnitud dato no usa apreciación.", t.name)
+    );
+}
+
+#[tokio::test]
+async fn a_determination_copying_the_common_scale_uses_the_entered_appreciation() {
+    let (pool, _dir) = setup().await;
+    let t = t_quantity(&pool).await;
+    let (common_instrument, common_scale) =
+        appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let (own_instrument, own_scale) = appreciation_scale(&pool, "apreciacion", 2.0, &t.unit).await;
+    let measurements = vec![MeasurementInput {
+        quantity_id: t.id.clone(),
+        instrument_id: Some(common_instrument.clone()),
+        scale_id: Some(common_scale.clone()),
+        operator_replicas: Some(vec![vec![1.0, 1.0], vec![1.0, 1.0]]),
+        operator_instruments: Some(vec![
+            InstrumentChoice {
+                instrument_id: Some(common_instrument),
+                scale_id: Some(common_scale),
+            },
+            InstrumentChoice {
+                instrument_id: Some(own_instrument),
+                scale_id: Some(own_scale),
+            },
+        ]),
+        appreciation: Some(0.5),
+        ..Default::default()
+    }];
+    let def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    submission::check_appreciations(&pool, None, &def, &measurements)
+        .await
+        .unwrap();
+    let analysis = analyze(&pool, "p1-estadistica", &measurements)
+        .await
+        .unwrap();
+    let t_of = |k: usize| {
+        analysis.determinations[k]
+            .quantities
+            .iter()
+            .find(|q| q.symbol == "T")
+            .unwrap()
+    };
+    assert!(close(t_of(0).result.u_b, 0.5 / 6f64.sqrt(), 1e-12));
+    assert_eq!(t_of(0).appreciation.as_ref().map(|a| a.value), Some(0.5));
+    assert!(close(t_of(1).result.u_b, 2.0 / 6f64.sqrt(), 1e-12));
+    assert_eq!(t_of(1).appreciation, None);
+}
+
+#[tokio::test]
+async fn a_per_point_quantity_exposes_the_entered_appreciation() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::definition(&pool, "viscosidad")
+        .await
+        .unwrap()
+        .unwrap();
+    let q = |sym: &str| def.quantities.iter().find(|q| q.symbol == sym).unwrap();
+    let t = q("t");
+    assert!(t.measured_per_point());
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let mk = |sym: &str, values: Vec<f64>, given_u: Option<f64>| MeasurementInput {
+        quantity_id: q(sym).id.clone(),
+        values,
+        given_u,
+        ..Default::default()
+    };
+    let analyze_with = |appreciation: Option<f64>| {
+        let measurements = vec![
+            mk("R", vec![1e-3, 2e-3], None),
+            MeasurementInput {
+                quantity_id: t.id.clone(),
+                instrument_id: Some(instrument.clone()),
+                scale_id: Some(scale.clone()),
+                point_replicas: Some(vec![vec![20.0, 20.0, 20.0], vec![5.0, 5.0, 5.0]]),
+                appreciation,
+                ..Default::default()
+            },
+            mk("dx", vec![0.20], Some(1e-3)),
+            mk("rho_e", vec![7800.0], None),
+            mk("rho_f", vec![1260.0], None),
+            mk("g", vec![9.8], Some(0.01)),
+            mk("Temp", vec![20.0], None),
+        ];
+        let pool = pool.clone();
+        async move { analyze(&pool, "viscosidad", &measurements).await.unwrap() }
+    };
+    let entered = analyze_with(Some(0.2)).await;
+    assert_eq!(
+        entered.point_appreciations.get("t"),
+        Some(&Appreciation {
+            value: 0.2,
+            unit: t.unit.clone()
+        })
+    );
+    let default = analyze_with(None).await;
+    assert!(default.point_appreciations.is_empty());
+}
+
+#[test]
+fn point_appreciations_only_list_quantities_the_analysis_uses() {
+    let scale = InstrumentScale {
+        b_model: "apreciacion".into(),
+        appreciation: Some(1.0),
+        unit: "mm".into(),
+        ..fab_scale()
+    };
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), scale)].into();
+    let on_scale = |symbol: &str, values: &[f64]| MeasurementInput {
+        instrument_id: Some("i1".into()),
+        scale_id: Some("s1".into()),
+        appreciation: Some(0.5),
+        ..measurement(symbol, values)
+    };
+    let a = compute_regresion_weighted(
+        &[quantity("px"), quantity("py"), quantity("pz")],
+        &[],
+        &[],
+        &[],
+        &[],
+        &scales,
+        "px",
+        "py",
+        &[
+            measurement("px", &[1.0, 2.0, 3.0]),
+            on_scale("py", &[2.0, 4.1, 5.9]),
+            on_scale("pz", &[7.0, 7.0, 7.0]),
+        ],
+        crate::uncertainty::DEFAULT_K,
+        false,
+        5.0,
+    )
+    .unwrap();
+    let listed: Vec<&str> = a.point_appreciations.keys().map(String::as_str).collect();
+    assert_eq!(listed, ["py"]);
+}
+
+#[tokio::test]
+async fn a_regression_reports_the_appreciation_of_the_shared_scalars_it_uses() {
+    use crate::practices::{PracticeDefinition, PracticePart, PracticeSection};
+    let (pool, _dir) = setup().await;
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, "mm").await;
+    let scalar = |symbol: &str| PracticeQuantity {
+        per_point: false,
+        ..quantity(symbol)
+    };
+    let def = PracticeDefinition {
+        analysis_kind: Some("regresion_lineal".into()),
+        x_formula: Some("px".into()),
+        y_formula: Some("py*b".into()),
+        quantities: vec![
+            quantity("px"),
+            quantity("py"),
+            scalar("b"),
+            scalar("c"),
+            scalar("spare"),
+            scalar("empty"),
+        ],
+        results: vec![result("m", "slope*c"), result("n", "slope + empty")],
+        ..Default::default()
+    };
+    let measurements = |appreciation: Option<f64>| {
+        let on_scale = |symbol: &str, values: &[f64]| MeasurementInput {
+            instrument_id: Some(instrument.clone()),
+            scale_id: Some(scale.clone()),
+            appreciation,
+            ..measurement(symbol, values)
+        };
+        vec![
+            measurement("px", &[1.0, 2.0, 3.0]),
+            measurement("py", &[2.0, 4.1, 5.9]),
+            on_scale("b", &[1.0]),
+            on_scale("c", &[3.0]),
+            on_scale("spare", &[4.0]),
+            on_scale("empty", &[]),
+        ]
+    };
+    let listed =
+        |a: &FormAnalysis| -> Vec<String> { a.point_appreciations.keys().cloned().collect() };
+
+    let entered = analyze_definition(&pool, &def, &measurements(Some(0.5)))
+        .await
+        .unwrap();
+    let default = analyze_definition(&pool, &def, &measurements(None))
+        .await
+        .unwrap();
+    assert!(entered.derived[0].u < default.derived[0].u);
+    assert_eq!(listed(&entered), ["b", "c"]);
+    assert_eq!(
+        entered.point_appreciations["c"],
+        Appreciation {
+            value: 0.5,
+            unit: "mm".into()
+        }
+    );
+    assert!(default.point_appreciations.is_empty());
+
+    let parted = PracticeDefinition {
+        parts: vec![PracticePart {
+            id: "a".into(),
+            title: "A".into(),
+            ..Default::default()
+        }],
+        sections: vec![PracticeSection {
+            id: "s".into(),
+            part_id: Some("a".into()),
+            quantities: vec!["px".into(), "py".into(), "b".into()],
+            results: vec!["m".into(), "n".into()],
+            ..Default::default()
+        }],
+        ..def
+    };
+    let a = analyze_definition(&pool, &parted, &measurements(Some(0.5)))
+        .await
+        .unwrap();
+    let shared = a.quantities.iter().find(|q| q.symbol == "c").unwrap();
+    assert_eq!(shared.appreciation.as_ref().map(|x| x.value), Some(0.5));
+    assert_eq!(a.parts[0].analysis_kind, "regresion_lineal");
+    assert_eq!(listed(&a.parts[0].analysis), ["b"]);
+}
+
+#[test]
+fn point_appreciations_skip_quantities_without_readings() {
+    let scale = InstrumentScale {
+        b_model: "apreciacion".into(),
+        appreciation: Some(1.0),
+        unit: "mm".into(),
+        ..fab_scale()
+    };
+    let scales: HashMap<String, InstrumentScale> = [("s1".to_string(), scale)].into();
+    let listed = |pz: MeasurementInput| -> Vec<String> {
+        regression_with(
+            &[quantity("px"), quantity("py"), quantity("pz")],
+            &[],
+            &[],
+            &[point_result("twice", "2*pz")],
+            &scales,
+            &[
+                measurement("px", &[1.0, 2.0, 3.0]),
+                measurement("py", &[2.0, 4.1, 5.9]),
+                MeasurementInput {
+                    instrument_id: Some("i1".into()),
+                    scale_id: Some("s1".into()),
+                    appreciation: Some(0.5),
+                    ..pz
+                },
+            ],
+        )
+        .point_appreciations
+        .into_keys()
+        .collect()
+    };
+    assert_eq!(listed(measurement("pz", &[7.0, 7.0, 7.0])), ["pz"]);
+    assert!(listed(measurement("pz", &[])).is_empty());
+    let empty_groups = MeasurementInput {
+        point_replicas: Some(vec![vec![], vec![], vec![]]),
+        ..measurement("pz", &[])
+    };
+    assert!(listed(empty_groups).is_empty());
+}
+
+#[tokio::test]
+async fn curve_point_appreciations_skip_quantities_only_on_the_axes() {
+    use crate::practices::{PracticeCurve, PracticeDefinition};
+    let (pool, _dir) = setup().await;
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, "mm").await;
+    let def = PracticeDefinition {
+        analysis_kind: Some("curva".into()),
+        quantities: vec![quantity("f"), quantity("V")],
+        intermediates: vec![intermediate("q", "2*V", false)],
+        curves: vec![PracticeCurve {
+            x_formula: "f".into(),
+            y_formula: "q".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let on_scale = |m: MeasurementInput| MeasurementInput {
+        instrument_id: Some(instrument.clone()),
+        scale_id: Some(scale.clone()),
+        appreciation: Some(0.5),
+        ..m
+    };
+    let measurements = vec![
+        on_scale(measurement("f", &[1.0, 2.0, 3.0])),
+        on_scale(measurement("V", &[1.0, 2.0, 3.0])),
+    ];
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let listed: Vec<&str> = a.point_appreciations.keys().map(String::as_str).collect();
+    assert_eq!(listed, ["V"]);
+}
+
+#[tokio::test]
+async fn an_appreciation_without_readings_is_not_reported() {
+    let (pool, _dir) = setup().await;
+    let t = t_quantity(&pool).await;
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let measurements = vec![MeasurementInput {
+        quantity_id: t.id.clone(),
+        instrument_id: Some(instrument),
+        scale_id: Some(scale),
+        appreciation: Some(0.5),
+        ..Default::default()
+    }];
+    let analysis = analyze(&pool, "p1-estadistica", &measurements)
+        .await
+        .unwrap();
+    let all = analysis
+        .quantities
+        .iter()
+        .chain(analysis.determinations.iter().flat_map(|d| &d.quantities));
+    assert!(all
+        .filter(|q| q.symbol == "T")
+        .all(|q| q.appreciation.is_none()));
 }

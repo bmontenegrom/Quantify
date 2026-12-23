@@ -11684,3 +11684,371 @@ async fn a_form_submission_rejects_instruments_that_do_not_fit_the_quantity() {
         format!("{prefix}el instrumento elegido no mide esa magnitud.")
     );
 }
+
+struct AppreciationCase {
+    course_id: String,
+    group_id: String,
+    t1: Value,
+    scales: [(Value, Value); 2],
+}
+
+async fn appreciation_case(app: &TestApp) -> AppreciationCase {
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let mut scales = vec![];
+    for b_model in ["apreciacion", "resolucion"] {
+        let (status, created) = app
+            .post(
+                "/instruments",
+                &teacher,
+                json!({ "course_id": course_id, "name": "Cronómetro", "kind": "analogico", "quantity": "tiempo", "unit": "s" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        let (status, scale) = app
+            .post(
+                &format!("/instruments/{}/scales", created["id"].as_str().unwrap()),
+                &teacher,
+                json!({ "label": "1", "step": 1.0, "appreciation": 1.0, "b_model": b_model, "unit": "s" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{scale}");
+        scales.push((created["id"].clone(), scale["id"].clone()));
+    }
+    let student = app.login(STUDENT).await;
+    let (status, table) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{table}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    let t1 = definition["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "T1")
+        .unwrap()["id"]
+        .clone();
+    AppreciationCase {
+        course_id,
+        group_id,
+        t1,
+        scales: scales.try_into().unwrap(),
+    }
+}
+
+impl AppreciationCase {
+    fn measurements(&self, scale: usize, appreciation: Value) -> Value {
+        let (instrument, scale) = &self.scales[scale];
+        json!([{
+            "quantity_id": self.t1,
+            "instrument_id": instrument,
+            "scale_id": scale,
+            "values": [5.0, 5.2, 4.9],
+            "appreciation": appreciation,
+        }])
+    }
+
+    fn form(&self, scale: usize, appreciation: Value) -> Value {
+        json!({
+            "course_id": self.course_id,
+            "group_id": self.group_id,
+            "practice_id": "p1-partes",
+            "measurements": self.measurements(scale, appreciation),
+            "subgroup_number": 1,
+            "student_results": [],
+        })
+    }
+}
+
+fn t1_of(analysis: &Value) -> Value {
+    std::iter::once(analysis)
+        .chain(
+            analysis["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| &p["analysis"]),
+        )
+        .flat_map(|a| a["quantities"].as_array().into_iter().flatten())
+        .find(|q| q["symbol"] == "T1")
+        .unwrap_or_else(|| panic!("{analysis}"))
+        .clone()
+}
+
+#[tokio::test]
+async fn a_form_submission_keeps_the_entered_appreciation() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let teacher = app.login(TEACHER).await;
+    let (status, created) = app
+        .post("/submissions/form", &student, case.form(0, json!(0.5)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    let check = |detail: &Value| {
+        let rows = detail["measurements"].as_array().unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| r["appreciation"] == 0.5), "{rows:?}");
+        assert!(
+            rows.iter().all(|r| r["appreciation_unit"] == "s"),
+            "{rows:?}"
+        );
+        let t1 = t1_of(&detail["analysis"]);
+        assert!((t1["result"]["u_b"].as_f64().unwrap() - 0.5 / 6f64.sqrt()).abs() < 1e-12);
+        assert_eq!(t1["appreciation"], json!({ "value": 0.5, "unit": "s" }));
+    };
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    check(&detail);
+
+    let (status, edited) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": case.measurements(0, json!(0.5)) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    check(&detail);
+
+    let (instrument, scale) = &case.scales[0];
+    let (status, updated) = app
+        .post(
+            &format!(
+                "/instruments/{}/scales/{}",
+                instrument.as_str().unwrap(),
+                scale.as_str().unwrap()
+            ),
+            &teacher,
+            json!({ "label": "1", "step": 1.0, "appreciation": 1.0, "b_model": "apreciacion", "unit": "ms" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    check(&detail);
+    sqlx::query("UPDATE instrument_scales SET unit = 's' WHERE id = ?1")
+        .bind(scale.as_str().unwrap())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    sqlx::query("UPDATE submission_measurements SET appreciation = NULL WHERE submission_id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    assert!(detail["measurements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["appreciation"].is_null()));
+    let (status, edited) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": case.measurements(0, Value::Null) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    assert!(detail["measurements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["appreciation_unit"].is_null()));
+    let t1 = t1_of(&detail["analysis"]);
+    assert!((t1["result"]["u_b"].as_f64().unwrap() - 1.0 / 6f64.sqrt()).abs() < 1e-12);
+    assert!(t1["appreciation"].is_null());
+}
+
+#[tokio::test]
+async fn a_form_submission_rejects_bad_appreciations() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let prefix = "\"Periodo - Operador 1\" (T1): ";
+    for (scale, appreciation, problem) in [
+        (
+            0,
+            0.0,
+            "la apreciación tiene que ser un número mayor que 0.",
+        ),
+        (
+            0,
+            -1.0,
+            "la apreciación tiene que ser un número mayor que 0.",
+        ),
+        (1, 0.5, "la escala elegida no usa apreciación."),
+        (2, 0.5, "la escala elegida no existe."),
+        (
+            2,
+            0.0,
+            "la apreciación tiene que ser un número mayor que 0.",
+        ),
+        (3, 0.5, "elegiste una apreciación sin escala."),
+    ] {
+        let mut form = case.form(scale.min(1), json!(appreciation));
+        let m = &mut form["measurements"][0];
+        match scale {
+            2 => m["scale_id"] = json!("no-existe"),
+            3 => m["scale_id"] = Value::Null,
+            _ => {}
+        }
+        let (status, body) = app.post("/submissions/form", &student, form).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], format!("{prefix}{problem}"));
+    }
+    let teacher = app.login(TEACHER).await;
+    let other_course = app.new_course(TEACHER.0).await;
+    let (status, foreign) = app
+        .post(
+            "/instruments",
+            &teacher,
+            json!({ "course_id": other_course, "name": "Cronómetro", "kind": "analogico", "quantity": "tiempo", "unit": "s" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{foreign}");
+    let (status, foreign_scale) = app
+        .post(
+            &format!("/instruments/{}/scales", foreign["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "label": "1", "step": 1.0, "appreciation": 1.0, "b_model": "resolucion", "unit": "s" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{foreign_scale}");
+    let mut form = case.form(0, json!(0.5));
+    form["measurements"][0]["instrument_id"] = foreign["id"].clone();
+    form["measurements"][0]["scale_id"] = foreign_scale["id"].clone();
+    let (status, body) = app.post("/submissions/form", &student, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        format!("{prefix}la escala elegida no es de este curso.")
+    );
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    let (status, created) = app
+        .post("/submissions/form", &student, case.form(0, json!(0.5)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let mut measurements = case.measurements(0, json!(0.7));
+    measurements[0]["scale_id"] = json!("no-existe");
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": measurements }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        format!("{prefix}la escala elegida no existe.")
+    );
+    let stored: Vec<(Option<String>, Option<f64>)> = sqlx::query_as(
+        "SELECT scale_id, appreciation FROM submission_measurements WHERE submission_id = ?1",
+    )
+    .bind(id)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert!(!stored.is_empty());
+    assert!(stored
+        .iter()
+        .all(|(scale, a)| scale.as_deref() == case.scales[0].1.as_str() && *a == Some(0.5)));
+}
+
+#[tokio::test]
+async fn an_appreciation_entered_in_another_unit_is_rejected() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let form = |unit: Value| {
+        let mut form = case.form(0, json!(0.5));
+        form["measurements"][0]["appreciation_unit"] = unit;
+        form
+    };
+    let (status, body) = app
+        .post("/submissions/form", &student, form(json!("ms")))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"].as_str().unwrap();
+    assert!(
+        message.ends_with(
+            "(T1): la unidad de la escala cambió desde que abriste el formulario; \
+             recargá la página y revisá la apreciación."
+        ),
+        "{message}"
+    );
+    let (status, created) = app
+        .post("/submissions/form", &student, form(json!("s")))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": form(json!("ms"))["measurements"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"].as_str().unwrap();
+    assert!(
+        message.ends_with(
+            "(T1): la unidad de la escala cambió desde que abriste el formulario; \
+             recargá la página y revisá la apreciación; al recargar se pierden los cambios \
+             sin guardar: copialos antes."
+        ),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn an_appreciation_on_an_unknown_quantity_is_left_to_the_quantity_check() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let mut form = case.form(0, json!(0.5));
+    let unknown = json!({ "quantity_id": "no-existe", "values": [1.0], "appreciation": -1.0 });
+    form["measurements"].as_array_mut().unwrap().push(unknown);
+    let (status, body) = app.post("/submissions/form", &student, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "una de las mediciones no corresponde a una magnitud de esta practica"
+    );
+}
+
+#[tokio::test]
+async fn a_scale_of_another_instrument_is_rejected() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let mut form = case.form(0, Value::Null);
+    form["measurements"][0]["scale_id"] = case.scales[1].1.clone();
+    let (status, body) = app.post("/submissions/form", &student, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "la escala elegida no pertenece al instrumento seleccionado"
+    );
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
