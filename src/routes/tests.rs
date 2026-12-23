@@ -9642,6 +9642,7 @@ async fn course_staff_can_delete_a_submission_of_a_disabled_practice() {
 
 const OTHER_GROUP_REPORTED: &str = "No podés cancelar esta entrega: ahora estás en otro grupo y tu subgrupo ya tiene un informe de esta práctica, así que no podrías volver a entregar. Consultá con tu docente.";
 const OTHER_GROUP_LATE: &str = "No podés cancelar esta entrega: ahora estás en otro grupo y el plazo para entregar esta práctica ya venció, así que no podrías volver a entregar. Consultá con tu docente.";
+const NEW_SUBGROUP_REPORTED: &str = "No podés cancelar esta entrega: tu subgrupo cambió y el nuevo ya tiene un informe de esta práctica, así que no podrías volver a entregar. Consultá con tu docente.";
 
 struct Moved {
     app: TestApp,
@@ -9720,12 +9721,21 @@ impl Moved {
     }
 
     async fn assign_first_subgroup(&self, group_id: &str, practice_id: Value) {
+        self.assign_subgroup(group_id, practice_id, json!(1)).await;
+    }
+
+    async fn usual_subgroup(&self, number: Value) {
+        self.assign_subgroup(&self.old_group, Value::Null, number)
+            .await;
+    }
+
+    async fn assign_subgroup(&self, group_id: &str, practice_id: Value, number: Value) {
         self.post(
             &format!("/academic/groups/{group_id}/subgroups"),
             &self.teacher,
             json!({
                 "practice_id": practice_id,
-                "assignments": [{ "user_id": self.student_id, "subgroup_number": 1 }],
+                "assignments": [{ "user_id": self.student_id, "subgroup_number": number }],
             }),
         )
         .await;
@@ -9743,6 +9753,10 @@ impl Moved {
     }
 
     async fn report_by_someone_else(&self, group_id: &str) {
+        self.report_in_subgroup(group_id, 1).await;
+    }
+
+    async fn report_in_subgroup(&self, group_id: &str, number: i64) {
         let email = "otro@quantify.local";
         let other = self.app.new_student(&self.teacher, email).await;
         self.app
@@ -9751,7 +9765,7 @@ impl Moved {
         let session = self.app.login((email, "clave-segura")).await;
         let (status, body) = self
             .app
-            .form_submission(&session, &self.course_id, group_id, 1)
+            .form_submission(&session, &self.course_id, group_id, number)
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
@@ -9911,6 +9925,49 @@ async fn staff_cancel_even_if_their_own_group_has_a_report() {
         )
         .await;
     moved.cancelled_by(&moved.teacher).await;
+}
+
+#[tokio::test]
+async fn a_student_cannot_cancel_if_their_new_subgroup_in_the_same_group_has_a_report() {
+    let moved = Moved::new().await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.refused(NEW_SUBGROUP_REPORTED).await;
+    moved.cancelled_by(&moved.teacher).await;
+}
+
+#[tokio::test]
+async fn a_student_can_cancel_if_their_new_subgroup_in_the_same_group_has_no_report() {
+    let moved = Moved::new().await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.report_in_subgroup(&moved.old_group, 3).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_who_picked_their_subgroup_can_cancel_even_if_others_have_reports() {
+    let moved = Moved::new().await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_with_the_same_usual_subgroup_can_cancel() {
+    let moved = Moved::new().await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_whose_usual_subgroup_was_cleared_can_cancel() {
+    let moved = Moved::new().await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.usual_subgroup(Value::Null).await;
+    moved.cancelled_by(&moved.student).await;
 }
 
 #[tokio::test]

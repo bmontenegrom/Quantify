@@ -1820,8 +1820,12 @@ pub async fn delete_submission(
     let report = report_course(&mut tx, id).await?;
     if let (Some(user_id), Some((practice_id, Some(course_id)))) = (by_user, &report) {
         ensure_student_keeps_access(&mut tx, user_id, course_id, practice_id).await?;
-        ensure_student_can_submit_again(&mut tx, user_id, id, course_id, practice_id).await?;
     }
+    let group_id: Option<String> =
+        sqlx::query_scalar("SELECT group_id FROM submissions WHERE id = ?1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
     let members = accepted_members(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
@@ -1852,6 +1856,11 @@ pub async fn delete_submission(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    if let (Some(user_id), Some(group_id), Some((practice_id, Some(course_id)))) =
+        (by_user, &group_id, &report)
+    {
+        ensure_student_can_submit_again(&mut tx, user_id, group_id, course_id, practice_id).await?;
+    }
     sync_report_grades(&mut tx, report, &members).await?;
     tx.commit().await?;
     for file in files {
@@ -1890,28 +1899,26 @@ async fn ensure_student_keeps_access(
 async fn ensure_student_can_submit_again(
     conn: &mut SqliteConnection,
     user_id: &str,
-    submission_id: &str,
+    cancelled_group: &str,
     course_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<()> {
-    let moved_to: Option<String> = sqlx::query_scalar(
-        "SELECT g.id FROM submissions s \
-         JOIN users u ON u.id = ?2 AND u.role = 'estudiante' \
+    let current_group: Option<String> = sqlx::query_scalar(
+        "SELECT g.id FROM users u \
          JOIN group_members gm ON gm.user_id = u.id \
          JOIN lab_groups g ON g.id = gm.group_id AND g.course_id = ?3 \
-         WHERE s.id = ?1 AND s.group_id IS NOT NULL \
-         AND NOT EXISTS (SELECT 1 FROM group_members own \
-         WHERE own.group_id = s.group_id AND own.user_id = u.id) \
-         ORDER BY g.id = u.default_group_id DESC, g.name LIMIT 1",
+         WHERE u.id = ?2 AND u.role = 'estudiante' \
+         ORDER BY g.id = ?1 DESC, g.id = u.default_group_id DESC, g.name LIMIT 1",
     )
-    .bind(submission_id)
+    .bind(cancelled_group)
     .bind(user_id)
     .bind(course_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some(group_id) = moved_to else {
+    let Some(group_id) = current_group else {
         return Ok(());
     };
+    let moved = group_id != cancelled_group;
     let can_pick_another: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM practice_subgroup_assignments pta \
          JOIN group_members gm ON gm.group_id = pta.group_id AND gm.user_id = pta.user_id \
@@ -1925,18 +1932,25 @@ async fn ensure_student_can_submit_again(
     .await?;
     let assigned = resolve_user_subgroup(&mut *conn, user_id, &group_id, practice_id).await?;
     if let Some(number) = assigned.filter(|_| !can_pick_another) {
+        let reported = find_existing_report(&mut *conn, practice_id, &group_id, number)
+            .await?
+            .is_some();
         anyhow::ensure!(
-            find_existing_report(&mut *conn, practice_id, &group_id, number)
-                .await?
-                .is_none(),
+            !reported || !moved,
             "No podés cancelar esta entrega: ahora estás en otro grupo y tu subgrupo ya tiene un \
              informe de esta práctica, así que no podrías volver a entregar. Consultá con tu docente."
         );
+        anyhow::ensure!(
+            !reported,
+            "No podés cancelar esta entrega: tu subgrupo cambió y el nuevo ya tiene un informe de \
+             esta práctica, así que no podrías volver a entregar. Consultá con tu docente."
+        );
     }
     anyhow::ensure!(
-        crate::courses::late_in(conn, Some(user_id), &group_id, practice_id, Utc::now())
-            .await?
-            .is_none(),
+        !moved
+            || crate::courses::late_in(conn, Some(user_id), &group_id, practice_id, Utc::now())
+                .await?
+                .is_none(),
         "No podés cancelar esta entrega: ahora estás en otro grupo y el plazo para entregar esta \
          práctica ya venció, así que no podrías volver a entregar. Consultá con tu docente."
     );
