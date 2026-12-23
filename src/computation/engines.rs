@@ -3777,29 +3777,8 @@ fn run_curva(
         scales,
         &mut analysis.warnings,
     );
-    let allowed: Vec<String> = definition
-        .quantities
-        .iter()
-        .map(|q| q.symbol.clone())
-        .chain(definition.intermediates.iter().map(|it| it.symbol.clone()))
-        .collect();
-    let on_axes: Vec<Node> = definition
-        .curves
-        .iter()
-        .flat_map(|c| [&c.x_formula, &c.y_formula])
-        .filter_map(|f| super::formula::compile_formula(f, &allowed).ok())
-        .collect();
-    analysis.point_appreciations = point_appreciations(
-        &per_point,
-        |s| {
-            used.contains(s)
-                || on_axes
-                    .iter()
-                    .any(|t| t.iter_variable_identifiers().any(|v| v == s))
-        },
-        &by_quantity,
-        scales,
-    );
+    analysis.point_appreciations =
+        point_appreciations(&per_point, |s| used.contains(s), &by_quantity, scales);
     let formulas: HashMap<&str, &Node> = compiled_intermediates
         .iter()
         .map(|(it, tree)| (it.symbol.as_str(), tree))

@@ -14,6 +14,9 @@ import {
   isFixedGiven,
   appreciationField,
   appreciationPayload,
+  rememberTyped,
+  typedFor,
+  savedAppreciation,
 } from "../static/forms-shared.js";
 import { state } from "../static/state.js";
 
@@ -160,4 +163,20 @@ test("appreciationPayload solo manda una apreciación distinta de la escala", ()
   assert.equal(appreciationPayload(scale, "-1"), -1);
   assert.equal(appreciationPayload(scale, "abc"), null);
   assert.equal(appreciationPayload({ b_model: "resolucion", unit: "mm", appreciation: 0.001 }, "0.002"), null);
+});
+
+test("rememberTyped guarda la apreciación escrita por escala: A→B→A conserva ambas", () => {
+  let memory = rememberTyped(undefined, "A", "0.005");
+  memory = rememberTyped(memory, "B", "0.02");
+  assert.equal(typedFor(memory, "A"), "0.005");
+  assert.equal(typedFor(memory, "B"), "0.02");
+  assert.equal(typedFor(memory, "C"), null);
+  assert.equal(typedFor(undefined, "A"), null);
+});
+
+test("savedAppreciation solo restaura la apreciación guardada en su misma escala", () => {
+  const saved = { scale_id: "A", appreciation: 0.002 };
+  assert.equal(savedAppreciation(saved, "A"), 0.002);
+  assert.equal(savedAppreciation(saved, "B"), null);
+  assert.equal(savedAppreciation({ scale_id: "A", appreciation: null }, "A"), null);
 });

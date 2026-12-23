@@ -9908,3 +9908,36 @@ fn point_appreciations_only_list_quantities_the_analysis_uses() {
     let listed: Vec<&str> = a.point_appreciations.keys().map(String::as_str).collect();
     assert_eq!(listed, ["py"]);
 }
+
+#[tokio::test]
+async fn curve_point_appreciations_skip_quantities_only_on_the_axes() {
+    use crate::practices::{PracticeCurve, PracticeDefinition};
+    let (pool, _dir) = setup().await;
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, "mm").await;
+    let def = PracticeDefinition {
+        analysis_kind: Some("curva".into()),
+        quantities: vec![quantity("f"), quantity("V")],
+        intermediates: vec![intermediate("q", "2*V", false)],
+        curves: vec![PracticeCurve {
+            x_formula: "f".into(),
+            y_formula: "q".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let on_scale = |m: MeasurementInput| MeasurementInput {
+        instrument_id: Some(instrument.clone()),
+        scale_id: Some(scale.clone()),
+        appreciation: Some(0.5),
+        ..m
+    };
+    let measurements = vec![
+        on_scale(measurement("f", &[1.0, 2.0, 3.0])),
+        on_scale(measurement("V", &[1.0, 2.0, 3.0])),
+    ];
+    let a = analyze_definition(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let listed: Vec<&str> = a.point_appreciations.keys().map(String::as_str).collect();
+    assert_eq!(listed, ["V"]);
+}

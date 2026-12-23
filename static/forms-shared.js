@@ -225,8 +225,11 @@ export function syncAppreciationField(el) {
   const field = selectors.closest(".operator-quantity") ? null : appreciationField(scale, "");
   if (current?.dataset.scaleId === scale?.id && field) return;
   if (current) {
-    selectors.dataset.typedScale = current.dataset.scaleId;
-    selectors.dataset.typedAppreciation = current.querySelector(".measure-appreciation").value;
+    selectors.dataset.typedAppreciations = rememberTyped(
+      selectors.dataset.typedAppreciations,
+      current.dataset.scaleId,
+      current.querySelector(".measure-appreciation").value,
+    );
     current.remove();
   }
   if (!field) return;
@@ -234,9 +237,20 @@ export function syncAppreciationField(el) {
     "beforeend",
     `<label class="measure-appreciation-field" data-scale-id="${escapeHtml(scale.id)}">Apreciación (${unitHtml(field.unit)}) <input type="number" step="any" min="0" class="measure-appreciation" placeholder="${escapeHtml(String(field.placeholder ?? ""))}" value="${escapeHtml(String(field.value ?? ""))}" /></label>`,
   );
-  if (selectors.dataset.typedScale === scale.id) {
-    selectors.querySelector(".measure-appreciation").value = selectors.dataset.typedAppreciation;
-  }
+  const typed = typedFor(selectors.dataset.typedAppreciations, scale.id);
+  if (typed != null) selectors.querySelector(".measure-appreciation").value = typed;
+}
+
+export function rememberTyped(memory, scaleId, value) {
+  return JSON.stringify({ ...JSON.parse(memory || "{}"), [scaleId]: value });
+}
+
+export function typedFor(memory, scaleId) {
+  return JSON.parse(memory || "{}")[scaleId] ?? null;
+}
+
+export function savedAppreciation(saved, scaleId) {
+  return saved.appreciation != null && saved.scale_id === scaleId ? saved.appreciation : null;
 }
 
 export function instrumentSelectorsHtml(instruments, q, preselectChrono = false) {

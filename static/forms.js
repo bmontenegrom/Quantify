@@ -19,7 +19,7 @@ import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
   givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, inputUnits, unitSelectHtml, toDeclaredUnit, restoreUnitChoices, populateScaleOptions,
   replicaInputHtml, cellReplicaValues, definitionSections, definitionParts, formPracticeVersion,
-  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField,
+  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField, savedAppreciation,
   retiredInstrumentNote,
 } from "./forms-shared.js";
 import {
@@ -1446,7 +1446,8 @@ function fillInstrument(el, e) {
   if (scale.selectedIndex < 0) scale.value = autoScale;
   syncAppreciationField(el);
   const appreciation = el.querySelector(".measure-appreciation");
-  if (appreciation && e.appreciation != null) appreciation.value = e.appreciation;
+  const saved = savedAppreciation(e, scale.value);
+  if (appreciation && saved != null) appreciation.value = saved;
   const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
   if (!prefilling || !state.prefillCourseId || state.practiceForm?.courseId !== state.prefillCourseId) return;
   const offered = new Set([...inst.options].map((o) => o.value));
