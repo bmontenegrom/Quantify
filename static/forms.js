@@ -3,7 +3,7 @@ import { canLeaveBoard } from "./group-board.js";
 import {
   courseSelect, groupSelect, practiceSelect, subgroupSelect,
   measurementFields, practiceFilesBox, latestResult, submitStatus, submitButton,
-  practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment, submissionWorkspace,
+  practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
 } from "./dom.js";
 import { fetchJson, postJson, deleteJson, send, readJson, wireFileDownloads } from "./api.js";
 import { showToast, showError } from "./toast.js";
@@ -43,13 +43,29 @@ export function quantityNameHtml(q) {
   return base;
 }
 
-export function renderStudentSelectors() {
-  const courses = openCourses(state.academic);
+function renderCourseOptions(courses) {
   courseSelect.innerHTML = courses.length
     ? courses
         .map((course) => `<option value="${escapeHtml(course.id)}">${escapeHtml(course.name)} (${escapeHtml(course.term)})</option>`)
         .join("")
     : `<option value="">Sin cursos asignados</option>`;
+}
+
+const hasOption = (select, value) => [...select.options].some((o) => o.value === value);
+
+export function selectCourse(courseId) {
+  const groupId = groupSelect.value;
+  if (!hasOption(courseSelect, courseId)) renderCourseOptions(openCourses(state.academic));
+  courseSelect.value = courseId;
+  updateStudentSelectors({ autoLoad: false });
+  if (!hasOption(groupSelect, groupId)) return;
+  groupSelect.value = groupId;
+  updateSubgroupSelector();
+}
+
+export function renderStudentSelectors() {
+  const courses = openCourses(state.academic);
+  renderCourseOptions(courses);
 
   const defaultGroupId = state.user?.default_group_id;
   if (defaultGroupId) {
@@ -1234,7 +1250,12 @@ function knownCourseId(courseId) {
 
 async function refreshAccess(submission) {
   const fresh = await fetchJson("/api/academic/context").catch(() => null);
-  if (fresh) state.academic = fresh;
+  if (fresh) {
+    state.academic = fresh;
+    const { renderPracticeNav, highlightPracticeNav } = await import("./navigation.js");
+    renderPracticeNav();
+    if (document.querySelector("#practica-view").classList.contains("active")) highlightPracticeNav();
+  }
   const course = state.academic?.courses.find((c) => c.id === submission.course_id);
   const available = !submission.course_id || Boolean(course?.practices.some((p) => p.id === submission.practice_id));
   return { refreshed: Boolean(fresh), available };
@@ -1247,13 +1268,14 @@ function showBannerError(banner, error) {
 }
 
 export async function startEditSubmission(submission, banner) {
-  const { available } = await refreshAccess(submission);
-  if (state.activeSubmissionId !== submission.id || !submissionWorkspace.checkVisibility()) return;
+  const { refreshed, available } = await refreshAccess(submission);
+  if (!banner.isConnected || banner.checkVisibility?.() === false) return;
   if (!available) {
-    showBannerError(banner, new Error("No podés editar esta entrega porque ya no tenés disponible el curso o la práctica. Consultá con tu docente."));
+    showBannerError(banner, new Error(refreshed
+      ? "No podés editar esta entrega porque ya no tenés disponible el curso o la práctica. Consultá con tu docente."
+      : "No se pudo comprobar si seguís teniendo el curso y la práctica. Probá de nuevo."));
     return;
   }
-  if (![...practiceSelect.options].some((o) => o.value === submission.practice_id)) updateStudentSelectors({ autoLoad: false });
   state.editingSubmissionId = submission.id;
   state.editingPracticeId = submission.practice_id;
   state.editingGroupId = submission.group_id ?? null;
@@ -1334,8 +1356,7 @@ export async function cancelSubmission(submission, banner) {
 
   const { selectView } = await import("./navigation.js");
   selectView("practica");
-  courseSelect.value = target.course_id;
-  updateStudentSelectors({ autoLoad: false });
+  selectCourse(target.course_id);
   groupSelect.value = target.group_id;
   storeDraft(draftKey(target), submissionDraft(submission));
   practiceSelect.value = target.practice_id;
