@@ -11857,14 +11857,18 @@ async fn a_form_submission_rejects_bad_appreciations() {
             "la apreciación tiene que ser un número mayor que 0.",
         ),
         (1, 0.5, "la escala elegida no usa apreciación."),
+        (2, 0.5, "la escala elegida no usa apreciación."),
+        (
+            2,
+            0.0,
+            "la apreciación tiene que ser un número mayor que 0.",
+        ),
     ] {
-        let (status, body) = app
-            .post(
-                "/submissions/form",
-                &student,
-                case.form(scale, json!(appreciation)),
-            )
-            .await;
+        let mut form = case.form(scale.min(1), json!(appreciation));
+        if scale == 2 {
+            form["measurements"][0]["scale_id"] = json!("no-existe");
+        }
+        let (status, body) = app.post("/submissions/form", &student, form).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(body["error"], format!("{prefix}{problem}"));
     }
@@ -11873,4 +11877,35 @@ async fn a_form_submission_rejects_bad_appreciations() {
         .await
         .unwrap();
     assert_eq!(count, 0);
+
+    let (status, created) = app
+        .post("/submissions/form", &student, case.form(0, json!(0.5)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let mut measurements = case.measurements(0, json!(0.7));
+    measurements[0]["scale_id"] = json!("no-existe");
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": measurements }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        format!("{prefix}la escala elegida no usa apreciación.")
+    );
+    let stored: Vec<(Option<String>, Option<f64>)> = sqlx::query_as(
+        "SELECT scale_id, appreciation FROM submission_measurements WHERE submission_id = ?1",
+    )
+    .bind(id)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert!(!stored.is_empty());
+    assert!(stored
+        .iter()
+        .all(|(scale, a)| scale.as_deref() == case.scales[0].1.as_str() && *a == Some(0.5)));
 }

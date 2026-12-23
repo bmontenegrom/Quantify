@@ -352,9 +352,9 @@ async fn prepare(
     meta: Option<&serde_json::Value>,
 ) -> anyhow::Result<Prepared> {
     let measurements = super::with_fixed_values(&definition.quantities, measurements);
+    check_appreciations(pool, definition, &measurements).await?;
     let analysis = analyze_definition(pool, definition, &measurements).await?;
     check_instruments(pool, course_id, definition, &measurements).await?;
-    check_appreciations(pool, definition, &measurements).await?;
     check_determination_groups(definition, &measurements)?;
     Ok(Prepared {
         analysis_json: serde_json::to_string(&analysis)?,
