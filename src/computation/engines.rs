@@ -2596,7 +2596,7 @@ pub fn compute_regresion_weighted(
         .collect();
     let mut means: HashMap<String, f64> = HashMap::new();
     let mut us = Us::new();
-    compute_quantities(
+    let computed = compute_quantities(
         &shared,
         &by_quantity,
         scales,
@@ -2732,7 +2732,18 @@ pub fn compute_regresion_weighted(
         scales,
         &mut warnings,
     );
-    let appreciations = point_appreciations(&per_point, |s| used.contains(s), &by_quantity, scales);
+    let in_formulas: std::collections::HashSet<&str> = formulas
+        .values()
+        .flat_map(|tree| tree.iter_variable_identifiers())
+        .collect();
+    let mut appreciations =
+        point_appreciations(&per_point, |s| used.contains(s), &by_quantity, scales);
+    appreciations.extend(
+        computed
+            .into_iter()
+            .filter(|q| used.contains(&q.symbol) || in_formulas.contains(q.symbol.as_str()))
+            .filter_map(|q| Some((q.symbol, q.appreciation?))),
+    );
     let run = RunCtx {
         means: Some(&means),
         exact: Some(&exact),
@@ -3583,6 +3594,9 @@ fn analyze_parts(
                 .collect();
             part_analysis.quantities.splice(0..0, missing);
         }
+        part_analysis
+            .point_appreciations
+            .retain(|s, _| !shared_symbols.contains(&s.as_str()));
         part_analysis
             .derived
             .retain(|d| !shared_results.contains(&d.symbol.as_str()));

@@ -345,10 +345,10 @@ pub(super) async fn check_appreciations(
             .into_iter()
             .collect(),
         };
-        let problem = if q.is_given {
-            "una magnitud dato no usa apreciación"
-        } else if readings.is_empty() {
+        let problem = if readings.is_empty() {
             continue;
+        } else if q.is_given {
+            "una magnitud dato no usa apreciación"
         } else if !a.is_finite() || a <= 0.0 {
             "la apreciación tiene que ser un número mayor que 0"
         } else if !readings.iter().any(|&op| m.on_common_scale(op)) {

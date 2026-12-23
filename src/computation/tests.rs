@@ -9764,6 +9764,9 @@ async fn appreciations_are_checked_only_where_they_apply() {
         .find(|q| q.id == t.id)
         .unwrap()
         .is_given = true;
+    submission::check_appreciations(&pool, None, &def, &measurement(vec![vec![], vec![]], 0.5))
+        .await
+        .unwrap();
     let err =
         submission::check_appreciations(&pool, None, &def, &measurement(vec![vec![1.0]], 0.5))
             .await
@@ -9907,6 +9910,90 @@ fn point_appreciations_only_list_quantities_the_analysis_uses() {
     .unwrap();
     let listed: Vec<&str> = a.point_appreciations.keys().map(String::as_str).collect();
     assert_eq!(listed, ["py"]);
+}
+
+#[tokio::test]
+async fn a_regression_reports_the_appreciation_of_the_shared_scalars_it_uses() {
+    use crate::practices::{PracticeDefinition, PracticePart, PracticeSection};
+    let (pool, _dir) = setup().await;
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, "mm").await;
+    let scalar = |symbol: &str| PracticeQuantity {
+        per_point: false,
+        ..quantity(symbol)
+    };
+    let def = PracticeDefinition {
+        analysis_kind: Some("regresion_lineal".into()),
+        x_formula: Some("px".into()),
+        y_formula: Some("py*b".into()),
+        quantities: vec![
+            quantity("px"),
+            quantity("py"),
+            scalar("b"),
+            scalar("c"),
+            scalar("spare"),
+            scalar("empty"),
+        ],
+        results: vec![result("m", "slope*c"), result("n", "slope + empty")],
+        ..Default::default()
+    };
+    let measurements = |appreciation: Option<f64>| {
+        let on_scale = |symbol: &str, values: &[f64]| MeasurementInput {
+            instrument_id: Some(instrument.clone()),
+            scale_id: Some(scale.clone()),
+            appreciation,
+            ..measurement(symbol, values)
+        };
+        vec![
+            measurement("px", &[1.0, 2.0, 3.0]),
+            measurement("py", &[2.0, 4.1, 5.9]),
+            on_scale("b", &[1.0]),
+            on_scale("c", &[3.0]),
+            on_scale("spare", &[4.0]),
+            on_scale("empty", &[]),
+        ]
+    };
+    let listed =
+        |a: &FormAnalysis| -> Vec<String> { a.point_appreciations.keys().cloned().collect() };
+
+    let entered = analyze_definition(&pool, &def, &measurements(Some(0.5)))
+        .await
+        .unwrap();
+    let default = analyze_definition(&pool, &def, &measurements(None))
+        .await
+        .unwrap();
+    assert!(entered.derived[0].u < default.derived[0].u);
+    assert_eq!(listed(&entered), ["b", "c"]);
+    assert_eq!(
+        entered.point_appreciations["c"],
+        Appreciation {
+            value: 0.5,
+            unit: "mm".into()
+        }
+    );
+    assert!(default.point_appreciations.is_empty());
+
+    let parted = PracticeDefinition {
+        parts: vec![PracticePart {
+            id: "a".into(),
+            title: "A".into(),
+            ..Default::default()
+        }],
+        sections: vec![PracticeSection {
+            id: "s".into(),
+            part_id: Some("a".into()),
+            quantities: vec!["px".into(), "py".into(), "b".into()],
+            results: vec!["m".into(), "n".into()],
+            ..Default::default()
+        }],
+        ..def
+    };
+    let a = analyze_definition(&pool, &parted, &measurements(Some(0.5)))
+        .await
+        .unwrap();
+    let shared = a.quantities.iter().find(|q| q.symbol == "c").unwrap();
+    assert_eq!(shared.appreciation.as_ref().map(|x| x.value), Some(0.5));
+    assert_eq!(a.parts[0].analysis_kind, "regresion_lineal");
+    assert_eq!(listed(&a.parts[0].analysis), ["b"]);
 }
 
 #[tokio::test]
