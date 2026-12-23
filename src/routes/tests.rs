@@ -9710,6 +9710,27 @@ impl Moved {
         .await;
     }
 
+    async fn pick_first_subgroup(&self, group_id: &str) {
+        self.post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &self.student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    }
+
+    async fn assign_first_subgroup(&self, group_id: &str, practice_id: Value) {
+        self.post(
+            &format!("/academic/groups/{group_id}/subgroups"),
+            &self.teacher,
+            json!({
+                "practice_id": practice_id,
+                "assignments": [{ "user_id": self.student_id, "subgroup_number": 1 }],
+            }),
+        )
+        .await;
+    }
+
     async fn due(&self, group_id: &str, days_from_today: i64) {
         let due =
             crate::courses::today_uy(chrono::Utc::now()) + chrono::Duration::days(days_from_today);
@@ -9769,18 +9790,50 @@ impl Moved {
 }
 
 #[tokio::test]
-async fn a_moved_student_cannot_cancel_if_the_new_subgroup_already_has_a_report() {
+async fn a_moved_student_can_cancel_if_they_picked_a_subgroup_that_already_has_a_report() {
     let moved = Moved::new().await;
     let group = moved.join("Grupo 2").await;
-    moved
-        .post(
-            &format!("/academic/groups/{group}/practice-subgroup"),
-            &moved.student,
-            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
-        )
-        .await;
+    moved.pick_first_subgroup(&group).await;
     moved.leave_old_group().await;
     moved.report_by_someone_else(&group).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_if_their_usual_subgroup_already_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved.assign_first_subgroup(&group, Value::Null).await;
+    moved.refused(OTHER_GROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_a_pick_that_their_usual_subgroup_locks() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.pick_first_subgroup(&group).await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved
+        .exec(
+            "UPDATE group_members SET subgroup_number = 2 WHERE group_id = ?1 AND user_id = ?2",
+            &[&group, &moved.student_id],
+        )
+        .await;
+    moved.refused(OTHER_GROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_if_the_subgroup_the_teacher_assigned_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved
+        .assign_first_subgroup(&group, json!("p1-partes"))
+        .await;
     moved.refused(OTHER_GROUP_REPORTED).await;
     moved
         .exec(

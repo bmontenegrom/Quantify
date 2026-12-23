@@ -420,6 +420,21 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await loaded();
   await same("al reemplazar el borrador");
 
+  step("estudiante: al cancelar se marca la práctica en el menú y se avisa una vez si la lista no se actualiza");
+  await cancelAgain();
+  assert((await page.inputValue("#practice-select")) !== "filtros", "antes de cancelar debía estar elegida otra práctica");
+  const listUrl = /\/api\/submissions$/;
+  await page.route(listUrl, (route) => route.fulfill({ status: 500, json: { error: "Falla al actualizar la lista" } }));
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForSelector(".series-table");
+  await loaded();
+  const marked = await page.locator("#practice-nav-children .nav-child.active").evaluateAll((items) => items.map((i) => i.dataset.practiceId).join());
+  assert(marked === "filtros", `en el menú debía quedar marcada Filtros, vi "${marked}"`);
+  const toasts = (text) => page.locator(`.toast:has-text("${text}")`);
+  await toasts("Falla al actualizar la lista").first().waitFor({ timeout: 5_000 });
+  assert((await toasts("Falla al actualizar la lista").count()) === 1, "la falla al actualizar la lista debía avisarse una vez");
+  await page.unroute(listUrl);
+
   step("estudiante: si no hay almacenamiento local, los valores restaurados igual aparecen");
   await cancelAgain();
   await page.evaluate(() => {
@@ -757,6 +772,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await openDefectoDetail();
   failCancel();
   await page.waitForSelector("#submission-detail-body .cancel-submission-btn:enabled", { timeout: 10_000 });
+  assert((await toasts("Falla al cancelar").count()) === 1, "la falla al cancelar debía avisarse una vez");
   assert((await locked()) === "false,false", `si la cancelación falla los botones debían habilitarse, vi ${await locked()}`);
   await page.unroute(cancelUrl);
   await page.click("#submission-detail-body .edit-submission-btn");

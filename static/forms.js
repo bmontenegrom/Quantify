@@ -1381,12 +1381,13 @@ export async function cancelSubmission(submission, banner) {
   }
 
   exitEditMode();
-  const { selectView } = await import("./navigation.js");
+  const { selectView, highlightPracticeNav } = await import("./navigation.js");
   selectView("practica");
   selectCourse(target.course_id);
   groupSelect.value = target.group_id;
   storeDraft(draftKey(target), submissionDraft(submission));
   practiceSelect.value = target.practice_id;
+  highlightPracticeNav();
   syncDueState();
   updateSubgroupSelector();
   if (submission.subgroup_number != null && target.group_id === submission.group_id) subgroupSelect.value = String(submission.subgroup_number);

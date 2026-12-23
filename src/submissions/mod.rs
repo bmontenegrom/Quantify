@@ -1912,8 +1912,19 @@ async fn ensure_student_can_submit_again(
     let Some(group_id) = moved_to else {
         return Ok(());
     };
-    if let Some(number) = resolve_user_subgroup(&mut *conn, user_id, &group_id, practice_id).await?
-    {
+    let can_pick_another: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM practice_subgroup_assignments pta \
+         JOIN group_members gm ON gm.group_id = pta.group_id AND gm.user_id = pta.user_id \
+         WHERE pta.group_id = ?1 AND pta.user_id = ?2 AND pta.practice_id = ?3 \
+         AND pta.self_assigned AND gm.subgroup_number IS NULL)",
+    )
+    .bind(&group_id)
+    .bind(user_id)
+    .bind(practice_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let assigned = resolve_user_subgroup(&mut *conn, user_id, &group_id, practice_id).await?;
+    if let Some(number) = assigned.filter(|_| !can_pick_another) {
         anyhow::ensure!(
             find_existing_report(&mut *conn, practice_id, &group_id, number)
                 .await?
