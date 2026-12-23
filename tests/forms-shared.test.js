@@ -12,6 +12,8 @@ import {
   fromDeclaredUnit,
   restoreUnitChoices,
   isFixedGiven,
+  appreciationField,
+  appreciationPayload,
 } from "../static/forms-shared.js";
 import { state } from "../static/state.js";
 
@@ -140,4 +142,20 @@ test("isFixedGiven: un dato fijo sin valor se carga como cualquier dato", () => 
 test("fixedGivenHtml muestra el k con el que la cátedra dio la U", () => {
   const q = { id: "q", is_given: true, fixed: true, has_uncertainty: true, default_value: 1, default_u: 0.002, given_k: 1.96, unit: "" };
   assert.ok(fixedGivenHtml(q, "d").includes("± 0,002 (k = 1,96)"));
+});
+
+test("appreciationField solo aparece con escalas de apreciación", () => {
+  assert.equal(appreciationField({ b_model: "resolucion", unit: "mm", appreciation: null }, ""), null);
+  const scale = { b_model: "apreciacion", unit: "g/cm3", appreciation: 0.001 };
+  assert.deepEqual(appreciationField(scale, ""), { unit: "g/cm3", placeholder: 0.001, value: 0.001 });
+  assert.equal(appreciationField(scale, "0.002").value, 0.002);
+});
+
+test("appreciationPayload solo manda una apreciación distinta de la escala", () => {
+  const scale = { b_model: "apreciacion", unit: "g/cm3", appreciation: 0.001 };
+  assert.equal(appreciationPayload(scale, "0.001"), null);
+  assert.equal(appreciationPayload(scale, ""), null);
+  assert.equal(appreciationPayload(scale, "0.002"), 0.002);
+  assert.equal(appreciationPayload(scale, "0"), null);
+  assert.equal(appreciationPayload({ b_model: "resolucion", unit: "mm", appreciation: 0.001 }, "0.002"), null);
 });

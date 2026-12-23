@@ -940,6 +940,21 @@ textarea {
   min-width: 0;
 }
 
+.measure-appreciation-field {
+  align-items: center;
+  display: flex;
+  font-size: 0.8rem;
+  gap: 6px;
+  grid-column: 1 / -1;
+  white-space: nowrap;
+}
+
+.measure-appreciation-field input {
+  height: 32px;
+  padding: 5px 6px;
+  width: 9rem;
+}
+
 .measure-selectors select {
   font-size: 0.8rem;
   padding: 5px 4px;

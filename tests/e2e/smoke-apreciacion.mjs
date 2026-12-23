@@ -1,0 +1,78 @@
+import { join } from "node:path";
+import { ARTIFACTS, STUDENT, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
+
+const PORT = process.env.E2E_PORT ?? "8182";
+const NAME = "Apreciación";
+const ID = "apreciacion";
+
+const getJson = (page, url) => page.evaluate(async (u) => (await fetch(u)).json(), url);
+
+await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login }) => {
+  step("docente: crea una práctica con una densidad y la habilita en el curso");
+  const { page } = await login(TEACHER, "docente");
+  const base = `/api/practices/${ID}`;
+  await apiPost(page, "/api/practices", { name: NAME, analysis_kind: "estadistico" });
+  const rho = await apiPost(page, `${base}/quantities`, {
+    symbol: "rho",
+    name: "Densidad",
+    unit: "g/cm3",
+    repeated: false,
+    quantity: "densidad",
+    input_widget: "teclado",
+  });
+  await apiPost(page, `${base}/results`, { symbol: "y", name: "Salida", unit: "g/cm3", formula: "rho", is_final: true });
+  await apiPost(page, `${base}/status`, { status: "publicada" });
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await page.click('.tab.teacher-only[data-view="courses"]');
+  await page.click("[data-course-open]");
+  await page.selectOption('#course-practice-form select[name="practice_id"]', ID);
+  await page.click('#course-practice-form button[type="submit"]');
+  await page.waitForSelector(`[data-disable-practice][data-practice-id="${ID}"]`);
+
+  step("estudiante: elige el densímetro y aparece la apreciación de la escala");
+  const { page: sPage } = await login(STUDENT, "estudiante");
+  await sPage.click(`#practice-nav-children .nav-child:has-text("${NAME}")`);
+  const row = sPage.locator(`#measurement-fields .measurement-row[data-quantity-id="${rho.id}"]`);
+  await row.waitFor();
+  const field = row.locator(".measure-appreciation");
+  assert((await field.count()) === 0, "sin escala de apreciación no debía haber campo");
+  const densimetro = await row
+    .locator(".measure-instrument option")
+    .evaluateAll((opts) => opts.find((o) => /densimetro/i.test(o.textContent))?.value);
+  assert(densimetro, "el curso debía tener el densímetro");
+  await row.locator(".measure-instrument").selectOption(densimetro);
+  await field.waitFor();
+  assert((await field.inputValue()) === "0.001", `debía precargar la apreciación de la escala, vi "${await field.inputValue()}"`);
+  await row.locator(".measure-scale").selectOption("");
+  assert((await field.count()) === 0, "sin escala el campo debía desaparecer");
+  await row.locator(".measure-scale").selectOption({ index: 1 });
+  await field.waitFor();
+
+  step("estudiante: cambia la apreciación y entrega");
+  await field.fill("0.002");
+  await row.locator(".measure-value").first().fill("1.013");
+  await sPage.selectOption("#subgroup-select", "1");
+  await sPage.waitForLoadState("networkidle");
+  await sPage.click("#submit-button");
+  await sPage.waitForSelector('#submit-status:has-text("Entrega guardada")', { timeout: 15_000 });
+
+  step("docente: el detalle muestra la apreciación ingresada");
+  const [submission] = (await getJson(page, "/api/submissions")).filter((s) => s.practice_id === ID);
+  assert(submission, "la entrega debía estar en la lista del docente");
+  const detail = await getJson(page, `/api/submissions/${submission.id}`);
+  const q = detail.analysis.quantities.find((x) => x.symbol === "rho");
+  assert(q.appreciation?.value === 0.002, `el análisis debía usar 0.002: ${JSON.stringify(q.appreciation)}`);
+  await page.evaluate((id) => import("/submissions.js").then((mod) => mod.openSubmissionWorkspace(id)), submission.id);
+  await page.waitForSelector("text=apreciación ingresada 0,002");
+  await page.screenshot({ path: join(ARTIFACTS, "apreciacion-detalle.png"), fullPage: true });
+
+  step("estudiante: al editar vuelve la apreciación ingresada");
+  await sPage.reload();
+  await sPage.waitForSelector("#app-shell:not(.hidden)");
+  await sPage.click(`#practice-nav-children .nav-child:has-text("${NAME}")`);
+  await sPage.click(".view-existing-btn");
+  await sPage.click(".edit-submission-btn");
+  await field.waitFor();
+  assert((await field.inputValue()) === "0.002", `al editar debía volver 0.002, vi "${await field.inputValue()}"`);
+});

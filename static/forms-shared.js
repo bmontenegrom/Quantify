@@ -194,6 +194,42 @@ export function populateScaleOptions(row) {
     .concat(scales.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)} (${escapeHtml(s.unit)})</option>`))
     .join("");
   if (scales.length === 1) scaleSelect.value = scales[0].id;
+  syncAppreciationField(row);
+}
+
+export function appreciationField(scale, value) {
+  if (scale?.b_model !== "apreciacion") return null;
+  const raw = String(value ?? "").trim();
+  return { unit: scale.unit, placeholder: scale.appreciation, value: raw === "" ? scale.appreciation : Number(raw) };
+}
+
+export function appreciationPayload(scale, raw) {
+  if (scale?.b_model !== "apreciacion") return null;
+  const text = String(raw ?? "").trim();
+  const n = Number(text);
+  return text !== "" && Number.isFinite(n) && n > 0 && n !== scale.appreciation ? n : null;
+}
+
+export function selectedScale(selectors) {
+  const instrumentId = selectors.querySelector(".measure-instrument")?.value;
+  const scaleId = selectors.querySelector(".measure-scale")?.value;
+  const instrument = state.practiceForm?.instruments.find((i) => i.id === instrumentId);
+  return instrument?.scales?.find((s) => s.id === scaleId) ?? null;
+}
+
+export function syncAppreciationField(el) {
+  const selectors = el.matches(".measure-selectors") ? el : el.querySelector(".measure-selectors");
+  if (!selectors) return;
+  const scale = selectedScale(selectors);
+  const current = selectors.querySelector(".measure-appreciation-field");
+  const field = selectors.closest(".operator-quantity") ? null : appreciationField(scale, "");
+  if (current?.dataset.scaleId === scale?.id && field) return;
+  current?.remove();
+  if (!field) return;
+  selectors.insertAdjacentHTML(
+    "beforeend",
+    `<label class="measure-appreciation-field" data-scale-id="${escapeHtml(scale.id)}">Apreciación (${unitHtml(field.unit)}) <input type="number" step="any" min="0" class="measure-appreciation" placeholder="${escapeHtml(String(field.placeholder ?? ""))}" value="${escapeHtml(String(field.value ?? ""))}" /></label>`,
+  );
 }
 
 export function instrumentSelectorsHtml(instruments, q, preselectChrono = false) {
@@ -212,6 +248,7 @@ export function instrumentSelectorsHtml(instruments, q, preselectChrono = false)
 export function wireInstrumentSelectors(root) {
   root.querySelectorAll(".measure-selectors").forEach((selectors) => {
     selectors.querySelector(".measure-instrument").addEventListener("change", () => populateScaleOptions(selectors));
+    selectors.querySelector(".measure-scale").addEventListener("change", () => syncAppreciationField(selectors));
     populateScaleOptions(selectors);
   });
 }

@@ -552,6 +552,7 @@ test("draftMeasurementsByQuantity: columna de un valor por punto", () => {
     value_u: null,
     instrument_id: null,
     scale_id: null,
+    appreciation: null,
   });
 });
 

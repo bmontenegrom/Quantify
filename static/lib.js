@@ -888,6 +888,7 @@ export function draftMeasurementsByQuantity(measurements) {
       value_u: m.given_u ?? null,
       instrument_id: m.instrument_id ?? null,
       scale_id: m.scale_id ?? null,
+      appreciation: m.appreciation ?? null,
     });
   }
   return map;

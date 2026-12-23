@@ -19,7 +19,7 @@ import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
   givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, inputUnits, unitSelectHtml, toDeclaredUnit, restoreUnitChoices, populateScaleOptions,
   replicaInputHtml, cellReplicaValues, definitionSections, definitionParts, formPracticeVersion,
-  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors,
+  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField,
   retiredInstrumentNote,
 } from "./forms-shared.js";
 import {
@@ -893,6 +893,9 @@ function collectStandaloneRow(row) {
     quantity_id: row.dataset.quantityId,
     instrument_id: row.querySelector(".measure-instrument")?.value || null,
     scale_id: row.querySelector(".measure-scale")?.value || null,
+    appreciation: row.querySelector(".measure-selectors")
+      ? appreciationPayload(selectedScale(row), row.querySelector(".measure-appreciation")?.value)
+      : null,
     values: rowSeriesValues(row),
     given_u: null,
   };
@@ -1272,6 +1275,7 @@ function editPrefillByQuantity() {
         instrument_id: m.instrument_id,
         scale_id: m.scale_id,
         value_u: m.value_u,
+        appreciation: null,
       };
       map.set(m.quantity_id, e);
     }
@@ -1283,6 +1287,7 @@ function editPrefillByQuantity() {
     if (!e.operators.has(oidx)) e.operators.set(oidx, []);
     e.operators.get(oidx).push(m.value);
     if (m.value_u != null) e.value_u = m.value_u;
+    e.appreciation ??= m.appreciation ?? null;
   }
   for (const e of map.values()) {
     const pIdx = [...e.points.keys()].sort((a, b) => a - b);
@@ -1433,6 +1438,9 @@ function fillInstrument(el, e) {
   const autoScale = scale.value;
   scale.value = e.scale_id ?? "";
   if (scale.selectedIndex < 0) scale.value = autoScale;
+  syncAppreciationField(el);
+  const appreciation = el.querySelector(".measure-appreciation");
+  if (appreciation && e.appreciation != null) appreciation.value = e.appreciation;
   const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
   if (!prefilling || !state.prefillCourseId || state.practiceForm?.courseId !== state.prefillCourseId) return;
   const offered = new Set([...inst.options].map((o) => o.value));
