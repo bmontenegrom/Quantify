@@ -9558,6 +9558,89 @@ async fn cancelling_a_submission_deletes_its_files() {
 }
 
 #[tokio::test]
+async fn a_student_without_the_course_or_practice_cannot_cancel() {
+    let lose = [
+        "UPDATE course_practices SET enabled = 0 WHERE practice_id = 'p1-partes'",
+        "DELETE FROM course_members WHERE user_id = (SELECT id FROM users WHERE email = 'estudiante@quantify.local')",
+        "UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'",
+    ];
+    for sql in lose {
+        let app = TestApp::new().await;
+        let (teacher, student, id) = app.submission_with_files().await;
+        let uri = format!("/submissions/{id}");
+        let (_, file) = app
+            .upload_to(&student, &format!("{uri}/files"), "informe.pdf", b"x")
+            .await;
+        let fid = file["id"].as_str().unwrap();
+        let (_, before) = app.get(&uri, Some(&teacher)).await;
+        assert!(!before["measurements"].as_array().unwrap().is_empty());
+        let changed = sqlx::query(sql).execute(&app.pool).await.unwrap();
+        assert!(changed.rows_affected() > 0, "{sql}");
+
+        let (status, body) = app.delete(&uri, &student).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{sql}: {body}");
+        assert_eq!(
+            body["error"],
+            "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente."
+        );
+        let (status, after) = app.get(&uri, Some(&teacher)).await;
+        assert_eq!(status, StatusCode::OK, "{sql}");
+        assert_eq!(after["measurements"], before["measurements"], "{sql}");
+        let (_, files) = app.get(&format!("{uri}/files"), Some(&teacher)).await;
+        assert_eq!(files[0]["id"], fid, "{sql}");
+        assert!(app.stored(fid).exists(), "{sql}");
+
+        if sql.contains("enabled") {
+            let course = before["course_id"].as_str().unwrap();
+            let (status, body) = app
+                .post(
+                    &format!("/academic/courses/{course}/practices"),
+                    &teacher,
+                    json!({ "practice_id": "p1-partes" }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let (status, body) = app.delete(&uri, &student).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_student_out_of_the_group_but_still_enrolled_can_cancel() {
+    let app = TestApp::new().await;
+    let (teacher, student, id) = app.submission_with_files().await;
+    let uri = format!("/submissions/{id}");
+    let (_, detail) = app.get(&uri, Some(&student)).await;
+    let user = app.user_id(&teacher, STUDENT.0).await;
+    let (status, body) = app
+        .post(
+            &format!(
+                "/academic/groups/{}/members/remove",
+                detail["group_id"].as_str().unwrap()
+            ),
+            &teacher,
+            json!({ "user_id": user }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app.delete(&uri, &student).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn course_staff_can_delete_a_submission_of_a_disabled_practice() {
+    let app = TestApp::new().await;
+    let (teacher, _, id) = app.submission_with_files().await;
+    sqlx::query("UPDATE course_practices SET enabled = 0 WHERE practice_id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app.delete(&format!("/submissions/{id}"), &teacher).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
 async fn a_file_row_needs_its_practice_to_exist() {
     let app = TestApp::new().await;
     let file = |owner: &str| crate::files::StoredFile {

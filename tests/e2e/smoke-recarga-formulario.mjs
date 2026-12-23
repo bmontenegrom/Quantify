@@ -521,4 +521,24 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await reopen();
   assert((await page.inputValue("#group-select")) === second, "al recargar debía seguir en el grupo que le queda");
   await same("en el grupo que le queda, al recargar");
+
+  step("estudiante: si la práctica ya no está disponible, no puede cancelar y la entrega sigue");
+  await apiPost(page, `/api/academic/groups/${second}/practice-subgroup`, { practice_id: "filtros", subgroup_number: 1 });
+  const { id: blocked } = await apiPost(page, "/api/submissions/form", { ...sent, group_id: second, subgroup_number: 1 });
+  await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(":filtros")).forEach((k) => localStorage.removeItem(k)));
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await openFiltros();
+  const { page: manager, context: managerContext } = await login(ADMIN, "admin");
+  await apiPost(manager, `/api/academic/courses/${sent.course_id}/practices/remove`, { practice_id: "filtros" });
+  await managerContext.close();
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForSelector('.edit-banner-status:has-text("No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica")', { timeout: 10_000 });
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.waitForSelector(`.submission-item[data-id="${blocked}"]`, { timeout: 10_000 });
+  const remaining = await page.evaluate(() => fetch("/api/submissions").then((r) => r.json()));
+  assert(remaining.some((s) => s.id === blocked), "la entrega debía seguir en el servidor");
+  await page.waitForTimeout(500);
+  assert(!(await draftKeys()).some((k) => k.endsWith(":filtros")), `no debía guardarse un borrador, vi ${await draftKeys()}`);
 });

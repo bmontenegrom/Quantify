@@ -1818,6 +1818,9 @@ pub async fn delete_submission(
             .await?;
     }
     let report = report_course(&mut tx, id).await?;
+    if let (Some(user_id), Some((practice_id, Some(course_id)))) = (by_user, &report) {
+        ensure_student_keeps_access(&mut tx, user_id, course_id, practice_id).await?;
+    }
     let members = accepted_members(&mut tx, id).await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(id)
@@ -1853,6 +1856,33 @@ pub async fn delete_submission(
     for file in files {
         crate::files::remove_from_disk(upload_dir, &file).await;
     }
+    Ok(())
+}
+
+async fn ensure_student_keeps_access(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    course_id: &str,
+    practice_id: &str,
+) -> anyhow::Result<()> {
+    let lost: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND role = 'estudiante') \
+         AND NOT EXISTS (SELECT 1 FROM course_members cm \
+         JOIN course_practices cp ON cp.course_id = cm.course_id \
+         JOIN practices p ON p.id = cp.practice_id \
+         WHERE cm.user_id = ?1 AND cm.course_id = ?2 AND cp.practice_id = ?3 \
+         AND cp.enabled = 1 AND p.status = 'publicada')",
+    )
+    .bind(user_id)
+    .bind(course_id)
+    .bind(practice_id)
+    .fetch_one(conn)
+    .await?;
+    anyhow::ensure!(
+        !lost,
+        "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, \
+         y perderías de vista tus datos. Consultá con tu docente."
+    );
     Ok(())
 }
 
