@@ -317,7 +317,7 @@ pub(super) async fn check_instruments(
     Ok(())
 }
 
-async fn check_appreciations(
+pub(super) async fn check_appreciations(
     pool: &sqlx::SqlitePool,
     definition: &crate::practices::PracticeDefinition,
     measurements: &[MeasurementInput],
@@ -326,9 +326,29 @@ async fn check_appreciations(
         let Some(a) = m.appreciation else {
             continue;
         };
-        let problem = if !a.is_finite() || a <= 0.0 {
+        let quantity = definition.quantities.iter().find(|q| q.id == m.quantity_id);
+        let readings: Vec<Option<usize>> = match &m.operator_replicas {
+            Some(groups) => groups
+                .iter()
+                .enumerate()
+                .filter(|(_, reps)| !reps.is_empty())
+                .map(|(k, _)| Some(k))
+                .collect(),
+            None => match &m.point_replicas {
+                Some(groups) => groups.iter().any(|reps| !reps.is_empty()),
+                None => !m.values.is_empty(),
+            }
+            .then_some(None)
+            .into_iter()
+            .collect(),
+        };
+        let problem = if quantity.is_some_and(|q| q.is_given) {
+            "una magnitud dato no usa apreciación"
+        } else if readings.is_empty() {
+            continue;
+        } else if !a.is_finite() || a <= 0.0 {
             "la apreciación tiene que ser un número mayor que 0"
-        } else if !common_used(m) {
+        } else if !readings.iter().any(|&op| m.on_common_scale(op)) {
             "la apreciación solo se aplica a la escala común de la magnitud"
         } else if let Some(id) = &m.scale_id {
             let b_model: Option<String> =
@@ -344,7 +364,7 @@ async fn check_appreciations(
         } else {
             "elegiste una apreciación sin escala"
         };
-        match definition.quantities.iter().find(|q| q.id == m.quantity_id) {
+        match quantity {
             Some(q) => anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol),
             None => anyhow::bail!("{problem}."),
         }

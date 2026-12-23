@@ -9733,3 +9733,90 @@ async fn an_appreciation_without_readings_on_the_common_scale_is_rejected() {
         )
     );
 }
+
+#[tokio::test]
+async fn appreciations_are_checked_only_where_they_apply() {
+    let (pool, _dir) = setup().await;
+    let mut def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    let t = t_quantity(&pool).await;
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let measurement = |operator_replicas: Vec<Vec<f64>>, appreciation: f64| {
+        vec![MeasurementInput {
+            quantity_id: t.id.clone(),
+            instrument_id: Some(instrument.clone()),
+            scale_id: Some(scale.clone()),
+            operator_replicas: Some(operator_replicas),
+            appreciation: Some(appreciation),
+            ..Default::default()
+        }]
+    };
+    submission::check_appreciations(&pool, &def, &measurement(vec![vec![], vec![]], 0.0))
+        .await
+        .unwrap();
+    submission::check_appreciations(&pool, &def, &measurement(vec![vec![1.0]], 0.5))
+        .await
+        .unwrap();
+    def.quantities
+        .iter_mut()
+        .find(|q| q.id == t.id)
+        .unwrap()
+        .is_given = true;
+    let err = submission::check_appreciations(&pool, &def, &measurement(vec![vec![1.0]], 0.5))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("\"{}\" (T): una magnitud dato no usa apreciación.", t.name)
+    );
+}
+
+#[tokio::test]
+async fn a_determination_copying_the_common_scale_uses_the_entered_appreciation() {
+    let (pool, _dir) = setup().await;
+    let t = t_quantity(&pool).await;
+    let (common_instrument, common_scale) =
+        appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let (own_instrument, own_scale) = appreciation_scale(&pool, "apreciacion", 2.0, &t.unit).await;
+    let measurements = vec![MeasurementInput {
+        quantity_id: t.id.clone(),
+        instrument_id: Some(common_instrument.clone()),
+        scale_id: Some(common_scale.clone()),
+        operator_replicas: Some(vec![vec![1.0, 1.0], vec![1.0, 1.0]]),
+        operator_instruments: Some(vec![
+            InstrumentChoice {
+                instrument_id: Some(common_instrument),
+                scale_id: Some(common_scale),
+            },
+            InstrumentChoice {
+                instrument_id: Some(own_instrument),
+                scale_id: Some(own_scale),
+            },
+        ]),
+        appreciation: Some(0.5),
+        ..Default::default()
+    }];
+    let def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    submission::check_appreciations(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    let analysis = analyze(&pool, "p1-estadistica", &measurements)
+        .await
+        .unwrap();
+    let t_of = |k: usize| {
+        analysis.determinations[k]
+            .quantities
+            .iter()
+            .find(|q| q.symbol == "T")
+            .unwrap()
+    };
+    assert!(close(t_of(0).result.u_b, 0.5 / 6f64.sqrt(), 1e-12));
+    assert_eq!(t_of(0).appreciation.as_ref().map(|a| a.value), Some(0.5));
+    assert!(close(t_of(1).result.u_b, 2.0 / 6f64.sqrt(), 1e-12));
+    assert_eq!(t_of(1).appreciation, None);
+}

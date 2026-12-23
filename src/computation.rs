@@ -99,21 +99,25 @@ impl MeasurementInput {
     /// let m = MeasurementInput {
     ///     quantity_id: "m".into(), instrument_id: Some("comun".into()), scale_id: Some("comun".into()),
     ///     values: vec![], given_u: None, point_replicas: None, operator_replicas: None,
-    ///     operator_instruments: Some(vec![choice(None), choice(Some("balanza"))]),
+    ///     operator_instruments: Some(vec![choice(None), choice(Some("balanza")), choice(Some("comun"))]),
     ///     appreciation: Some(0.5),
     /// };
     /// assert_eq!(m.appreciation_for(Some(0)), None);
     /// assert_eq!(m.appreciation_for(Some(1)), None);
     /// assert_eq!(m.appreciation_for(Some(2)), Some(0.5));
+    /// assert_eq!(m.appreciation_for(Some(3)), Some(0.5));
     /// assert_eq!(m.appreciation_for(None), Some(0.5));
     /// let negative = MeasurementInput { appreciation: Some(-1.0), ..m };
     /// assert_eq!(negative.appreciation_for(None), None);
     /// ```
     pub fn appreciation_for(&self, operator: Option<usize>) -> Option<f64> {
-        match operator.and_then(|i| self.operator_instruments.as_ref()?.get(i)) {
-            Some(_) => None,
-            None => self.appreciation.filter(|a| a.is_finite() && *a > 0.0),
-        }
+        self.appreciation
+            .filter(|a| a.is_finite() && *a > 0.0)
+            .filter(|_| self.on_common_scale(operator))
+    }
+
+    pub(crate) fn on_common_scale(&self, operator: Option<usize>) -> bool {
+        self.instrument_for(operator).1 == self.scale_id.as_deref()
     }
 
     fn all_instruments(&self) -> impl Iterator<Item = (Option<&str>, Option<&str>)> {

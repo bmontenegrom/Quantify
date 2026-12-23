@@ -11864,18 +11864,12 @@ async fn a_form_submission_rejects_bad_appreciations() {
             "la apreciación tiene que ser un número mayor que 0.",
         ),
         (3, 0.5, "elegiste una apreciación sin escala."),
-        (
-            4,
-            0.5,
-            "la apreciación solo se aplica a la escala común de la magnitud.",
-        ),
     ] {
         let mut form = case.form(scale.min(1), json!(appreciation));
         let m = &mut form["measurements"][0];
         match scale {
             2 => m["scale_id"] = json!("no-existe"),
             3 => m["scale_id"] = Value::Null,
-            4 => m["values"] = json!([]),
             _ => {}
         }
         let (status, body) = app.post("/submissions/form", &student, form).await;
