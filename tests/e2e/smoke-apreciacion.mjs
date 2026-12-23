@@ -49,11 +49,18 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await row.locator(".measure-scale").selectOption({ index: 1 });
   await field.waitFor();
 
-  step("estudiante: cambia la apreciación y entrega");
-  await field.fill("0.002");
+  step("estudiante: una apreciación 0 se rechaza y no guarda nada");
+  await field.fill("0");
   await row.locator(".measure-value").first().fill("1.013");
   await sPage.selectOption("#subgroup-select", "1");
   await sPage.waitForLoadState("networkidle");
+  await sPage.click("#submit-button");
+  await sPage.waitForSelector('#submit-status:has-text("la apreciación tiene que ser un número mayor que 0.")', { timeout: 15_000 });
+  const saved = (await getJson(page, "/api/submissions")).filter((s) => s.practice_id === ID);
+  assert(saved.length === 0, "con apreciación 0 no debía guardarse la entrega");
+
+  step("estudiante: cambia la apreciación y entrega");
+  await field.fill("0.002");
   await sPage.click("#submit-button");
   await sPage.waitForSelector('#submit-status:has-text("Entrega guardada")', { timeout: 15_000 });
 

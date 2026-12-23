@@ -156,6 +156,8 @@ test("appreciationPayload solo manda una apreciación distinta de la escala", ()
   assert.equal(appreciationPayload(scale, "0.001"), null);
   assert.equal(appreciationPayload(scale, ""), null);
   assert.equal(appreciationPayload(scale, "0.002"), 0.002);
-  assert.equal(appreciationPayload(scale, "0"), null);
+  assert.equal(appreciationPayload(scale, "0"), 0);
+  assert.equal(appreciationPayload(scale, "-1"), -1);
+  assert.equal(appreciationPayload(scale, "abc"), null);
   assert.equal(appreciationPayload({ b_model: "resolucion", unit: "mm", appreciation: 0.001 }, "0.002"), null);
 });

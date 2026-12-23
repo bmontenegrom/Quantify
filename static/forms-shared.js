@@ -207,7 +207,7 @@ export function appreciationPayload(scale, raw) {
   if (scale?.b_model !== "apreciacion") return null;
   const text = String(raw ?? "").trim();
   const n = Number(text);
-  return text !== "" && Number.isFinite(n) && n > 0 && n !== scale.appreciation ? n : null;
+  return text !== "" && Number.isFinite(n) && n !== scale.appreciation ? n : null;
 }
 
 export function selectedScale(selectors) {
