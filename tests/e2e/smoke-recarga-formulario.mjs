@@ -111,7 +111,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await loaded();
   await expect("333", "tres", "al volver al primer grupo");
 
-  step("estudiante: la barra espaciadora no marca el cronómetro mientras carga y las marcas previas siguen");
+  step("estudiante: el cronómetro en marcha sin marcas sigue al volver a abrir la práctica");
   const chrono = page.locator("#measurement-fields .chrono-widget").first();
   const marks = async () => parseInt(await chrono.locator(".chrono-count").textContent(), 10);
   const space = () =>
@@ -119,7 +119,28 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
       document.activeElement?.blur();
       document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true, cancelable: true }));
     });
+  const seconds = async () => parseFloat(await chrono.locator(".chrono-display").textContent());
+  const running = async () => (await chrono.locator(".chrono-mark").isEnabled()) && (await chrono.locator(".chrono-stop").isEnabled());
+  const chronoShows = async (isRunning, count, when) => {
+    const seen = [await running(), await marks()];
+    assert(seen[0] === isRunning && seen[1] === count, `${when}: el cronómetro debía estar ${isRunning ? "en marcha" : "detenido"} con ${count} marcas, vi ${seen}`);
+  };
+  const reopenTratamiento = async () => {
+    hold();
+    await nav("Tratamiento estad");
+    await page.waitForFunction(() => !document.querySelector("#measurement-fields").dataset.practiceId);
+    await release();
+    await page.waitForSelector(L_VALUE);
+    await loaded();
+  };
   await chrono.locator(".chrono-start").click();
+  await page.waitForTimeout(300);
+  const elapsed = await seconds();
+  await reopenTratamiento();
+  await chronoShows(true, 0, "sin marcas, al volver a abrir");
+  assert((await seconds()) > elapsed && elapsed > 0, `el tiempo debía seguir desde ${elapsed}, vi ${await seconds()}`);
+
+  step("estudiante: la barra espaciadora no marca el cronómetro mientras carga y las marcas previas siguen");
   await space();
   await space();
   assert((await marks()) === 2, `antes de recargar debía haber 2 marcas, vi ${await marks()}`);
@@ -129,7 +150,10 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await space();
   assert((await marks()) === 2, `mientras carga la barra no debía marcar, vi ${await marks()}`);
   await release();
-  assert((await marks()) === 2, `al terminar de cargar debían seguir las 2 marcas, vi ${await marks()}`);
+  await chronoShows(true, 2, "al terminar de cargar");
+  await chrono.locator(".chrono-mark").click();
+  await space();
+  await chronoShows(true, 4, "después de marcar con el botón y con la barra");
 
   step("estudiante: si la carga falla, se desbloquea y el borrador sigue");
   fail = true;
@@ -144,6 +168,40 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await loaded();
   await expect("444", "cuatro", "después de un error de carga");
   assert(!(await inert()).some(Boolean), "al cargar bien, el comentario debía desbloquearse");
+  await chronoShows(true, 4, "después de un error de carga");
+  await chrono.locator(".chrono-stop").click();
+  await chronoShows(false, 4, "al detenerlo");
+  const stoppedAt = await seconds();
+  await page.waitForTimeout(200);
+  assert((await seconds()) === stoppedAt, "detenido, el tiempo no debía avanzar");
+
+  step("estudiante: al pasar a otra práctica o a otro grupo y volver, el cronómetro aparece detenido con sus marcas");
+  const startWithMark = async () => {
+    await chrono.locator(".chrono-reset").click();
+    await chrono.locator(".chrono-start").click();
+    await chrono.locator(".chrono-mark").click();
+    await chronoShows(true, 1, "al iniciarlo de nuevo");
+  };
+  await startWithMark();
+  await nav("Relajacion Exponencial");
+  await page.waitForSelector(".series-table", { state: "attached" });
+  await loaded();
+  await reopenTratamiento();
+  await chronoShows(false, 1, "al volver de otra práctica");
+  await startWithMark();
+  await page.selectOption("#group-select", second);
+  await loaded();
+  await chronoShows(false, 0, "en el otro grupo");
+  await page.selectOption("#group-select", first);
+  await loaded();
+  await chronoShows(false, 1, "al volver al primer grupo");
+  await startWithMark();
+  fail = true;
+  await nav("Relajacion Exponencial");
+  await page.waitForSelector('#measurement-fields:has-text("No se pudo cargar")');
+  fail = false;
+  await reopenTratamiento();
+  await chronoShows(false, 1, "al volver de otra práctica que no cargó");
 
   step("estudiante: lo escrito justo antes de recargar la página no se pierde");
   await page.evaluate((selector) => {
@@ -688,6 +746,11 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await apiPost(teacher, "/api/practices/defecto/results", { symbol: "y", name: "Salida", unit: "m", formula: "b + c", is_final: true });
   await apiPost(teacher, "/api/practices/defecto/status", { status: "publicada" });
   await apiPost(teacher, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "defecto" });
+  await apiPost(teacher, "/api/practices", { name: "Oscilador", analysis_kind: "estadistico" });
+  await apiPost(teacher, "/api/practices/oscilador/quantities", { symbol: "d", name: "Vaivén", unit: "s", quantity: "tiempo", repeated: true, input_widget: "cronometro" });
+  await apiPost(teacher, "/api/practices/oscilador/results", { symbol: "y", name: "Salida", unit: "s", formula: "d", is_final: true });
+  await apiPost(teacher, "/api/practices/oscilador/status", { status: "publicada" });
+  await apiPost(teacher, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "oscilador" });
   await teacherContext.close();
 
   const field = (name, input = ".measure-value") => page.locator(`.measurement-row:has-text("${name}") ${input}`);
@@ -881,4 +944,38 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     assert(savingEdit.posts.length === 1, `debía guardarse una sola vez, vi ${savingEdit.posts.length}`);
     await page.unroute(editUrl);
   }
+
+  step("estudiante: al cancelar una entrega se ven sus lecturas y ningún cronómetro queda en marcha");
+  const openOscilador = () => openApp("Oscilador", '.measurement-row:has-text("Vaivén")');
+  const cancelOscilador = async (when) => {
+    await page.click('.tab.student-only[data-view="submissions"]');
+    await page.click('.submission-item:has-text("Oscilador")');
+    await page.click("#submission-detail-body .cancel-submission-btn");
+    await page.waitForSelector("#measurement-fields .measure-value", { timeout: 10_000 });
+    await loaded();
+    const readings = await field("Vaivén").evaluateAll((inputs) => inputs.map((i) => Number(i.value)));
+    assert(JSON.stringify(readings) === JSON.stringify(timed.measurements[0].values), `${when}: debían verse las lecturas entregadas, vi ${readings}`);
+    const live = await page.evaluate(() => import("/state.js").then(({ state }) => [...state.chronometers.values()].filter((c) => c.state === "running").length));
+    assert(live === 0, `${when}: no debía quedar ningún cronómetro en marcha, vi ${live}`);
+  };
+  await openOscilador();
+  await chrono.locator(".chrono-start").click();
+  for (let i = 0; i < 6; i++) {
+    await page.waitForTimeout(60 + 10 * i);
+    await chrono.locator(".chrono-mark").click();
+  }
+  const posted = page.waitForRequest(formUrl);
+  await page.click("#submit-button");
+  const timed = (await posted).postDataJSON();
+  await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+  await chronoShows(true, 6, "al entregar sin detenerlo");
+  await cancelOscilador("con el cronómetro en marcha al entregar");
+
+  await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(":oscilador")).forEach((k) => localStorage.removeItem(k)));
+  await page.reload();
+  await openOscilador();
+  await chrono.locator(".chrono-start").click();
+  await chrono.locator(".chrono-mark").click();
+  await apiPost(page, "/api/submissions/form", timed);
+  await cancelOscilador("con el cronómetro iniciado después de entregar");
 });

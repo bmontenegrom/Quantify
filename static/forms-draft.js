@@ -66,7 +66,15 @@ function chronoDraft() {
   return out;
 }
 
-export function restoreChronoDraft(chrono) {
+let chronoDraftKey = null;
+
+export function forgetOtherChronos(key) {
+  if (chronoDraftKey !== key) chronoDraftKey = null;
+}
+
+export function restoreChronoDraft(chrono, key = null) {
+  const running = key && key === chronoDraftKey ? [...state.chronometers].filter(([, c]) => c.state === "running") : [];
+  chronoDraftKey = key;
   state.chronometers.clear();
   state.seriesDebug.clear();
   state.chronoModes.clear();
@@ -81,6 +89,7 @@ export function restoreChronoDraft(chrono) {
       state.seriesDebug.set(key, { discarded: new Set(discarded), bins });
     }
   }
+  for (const [key, live] of running) state.chronometers.set(key, live);
 }
 
 export function loadDraft(key = draftKey()) {
@@ -94,6 +103,7 @@ export function loadDraft(key = draftKey()) {
 
 export function clearDraft(key) {
   if (pendingDraftKey === key) pendingDraftKey = null;
+  if (chronoDraftKey === key) chronoDraftKey = null;
   memoryDrafts.delete(key);
   try {
     localStorage.removeItem(key);

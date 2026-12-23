@@ -30,7 +30,7 @@ import {
   renderSeriesTable, collectSeriesPointResults, seriesRowHtml, wireSeriesRemove,
   refreshSeries, SERIES_INITIAL_ROWS,
 } from "./forms-series.js";
-import { draftKey, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, restoreChronoDraft } from "./forms-draft.js";
+import { draftKey, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, forgetOtherChronos, restoreChronoDraft } from "./forms-draft.js";
 
 export function quantityNameHtml(q) {
   const base = inlineMathHtml(q.name);
@@ -206,6 +206,8 @@ async function buildSubmissionForm(request) {
   if (fillButton) fillButton.disabled = true;
   const practiceId = practiceSelect.value;
   if (state.editingSubmissionId && state.editingPracticeId !== practiceId) exitEditMode();
+  const chronoKey = previewing || state.editingSubmissionId ? null : draftKey();
+  forgetOtherChronos(chronoKey);
   syncSubmitLock();
   submitStatus.textContent = inFlight.has(submissionKey()) ? sendingText() : "";
   if (!state.editingSubmissionId && studentComment) studentComment.value = "";
@@ -262,7 +264,7 @@ async function buildSubmissionForm(request) {
     };
     if (practicaSubtitle) practicaSubtitle.textContent = definition.description || DEFAULT_SUBTITLE;
     const draft = applicableDraft();
-    restoreChronoDraft(draft?.chrono);
+    restoreChronoDraft(draft?.chrono, chronoKey);
     renderPartTabs(practiceId);
     renderMeasurementFields(draft);
     applyPrefill();
@@ -1385,6 +1387,7 @@ export async function cancelSubmission(submission, banner) {
   selectView("practica");
   selectCourse(target.course_id);
   groupSelect.value = target.group_id;
+  clearDraft(draftKey(target));
   storeDraft(draftKey(target), submissionDraft(submission));
   practiceSelect.value = target.practice_id;
   highlightPracticeNav();
