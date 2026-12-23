@@ -18,6 +18,7 @@ import {
   rememberTyped,
   typedFor,
   savedAppreciation,
+  lostAppreciationNote,
 } from "../static/forms-shared.js";
 import { state } from "../static/state.js";
 
@@ -187,6 +188,15 @@ test("savedAppreciation solo restaura la apreciación guardada en su misma escal
   assert.equal(savedAppreciation(saved, { id: "A", unit: "cm" }), null);
   assert.equal(savedAppreciation({ ...saved, appreciation: null }, { id: "A", unit: "mm" }), null);
   assert.equal(savedAppreciation({ scale_id: null, appreciation: null }, null), null);
+});
+
+test("lostAppreciationNote dice el valor y la unidad originales", () => {
+  assert.equal(
+    lostAppreciationNote({ appreciation: 0.002, appreciation_unit: "g/cm3" }),
+    "Tu apreciación anterior (0,002 g/cm3) no se recuperó porque la escala cambió. Revisala antes de guardar.",
+  );
+  assert.match(lostAppreciationNote({ appreciation: 0.5, appreciation_unit: null }), /\(0,5\)/);
+  assert.equal(lostAppreciationNote({ appreciation: null }), null);
 });
 
 test("appreciationValidity marca inválida una apreciación que no es mayor que 0", () => {

@@ -34,6 +34,8 @@ pub struct MeasurementInput {
     pub operator_instruments: Option<Vec<InstrumentChoice>>,
     #[serde(default)]
     pub appreciation: Option<f64>,
+    #[serde(default)]
+    pub appreciation_unit: Option<String>,
 }
 
 pub fn with_fixed_values(
@@ -77,7 +79,7 @@ impl MeasurementInput {
     ///     quantity_id: "m".into(), instrument_id: Some("comun".into()), scale_id: Some("comun".into()),
     ///     values: vec![], given_u: None, point_replicas: None, operator_replicas: None,
     ///     operator_instruments: Some(vec![choice(None), choice(Some("balanza"))]),
-    ///     appreciation: None,
+    ///     ..Default::default()
     /// };
     /// assert_eq!(m.instrument_for(Some(0)), (None, None));
     /// assert_eq!(m.instrument_for(Some(1)), (Some("balanza"), Some("balanza")));
@@ -101,6 +103,7 @@ impl MeasurementInput {
     ///     values: vec![], given_u: None, point_replicas: None, operator_replicas: None,
     ///     operator_instruments: Some(vec![choice(None), choice(Some("balanza")), choice(Some("comun"))]),
     ///     appreciation: Some(0.5),
+    ///     ..Default::default()
     /// };
     /// assert_eq!(m.appreciation_for(Some(0)), None);
     /// assert_eq!(m.appreciation_for(Some(1)), None);

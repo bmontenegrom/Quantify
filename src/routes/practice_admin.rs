@@ -6000,7 +6000,7 @@ mod tests {
                 point_replicas: None,
                 operator_replicas: None,
                 operator_instruments: None,
-                appreciation: None,
+                ..Default::default()
             };
         let analysis = computation::analyze(
             &pool,

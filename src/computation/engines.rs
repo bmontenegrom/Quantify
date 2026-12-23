@@ -51,7 +51,7 @@ pub fn scale_spec(scale: &InstrumentScale) -> anyhow::Result<ScaleSpec> {
     Ok(ScaleSpec {
         b_model,
         step: scale.step,
-        appreciation: scale.appreciation,
+        appreciation: scale.appreciation.filter(|a| a.is_finite() && *a > 0.0),
         spec_pct_reading: scale.spec_pct_reading.unwrap_or(0.0),
         spec_step_coeff: scale.spec_step_coeff.unwrap_or(0.0),
         spec_fixed: scale.spec_fixed.unwrap_or(0.0),
@@ -760,7 +760,7 @@ fn measured_result(
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
-/// #     appreciation: None,
+/// #     ..Default::default()
 /// # };
 /// let g = PracticeResult {
 ///     id: "g".into(), practice_id: "p".into(), symbol: "g".into(), name: "g".into(),
@@ -1613,7 +1613,7 @@ fn axis_derivatives(
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
-/// #     appreciation: None,
+/// #     ..Default::default()
 /// # };
 /// let p = PracticeIntermediate {
 ///     symbol: "P".into(), formula: "I*I*R".into(), show_live: true, ..Default::default()
@@ -2494,7 +2494,7 @@ fn aggregate_warning(agg: &PracticeAggregate, value: f64, u: f64, kink: bool) ->
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
-/// #     appreciation: None,
+/// #     ..Default::default()
 /// # };
 /// let analysis = compute_regresion(
 ///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
@@ -2548,7 +2548,7 @@ pub fn compute_regresion(
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
-/// #     appreciation: None,
+/// #     ..Default::default()
 /// # };
 /// let analysis = compute_regresion_weighted(
 ///     &[q("x"), q("y")], &[], &[], &[], &[], &HashMap::new(), "x", "y",
@@ -2880,7 +2880,7 @@ pub fn compute_regresion_weighted(
 /// #     quantity_id: id.into(), instrument_id: None, scale_id: None, values, given_u: None,
 /// #     point_replicas: None, operator_replicas: None,
 /// #     operator_instruments: None,
-/// #     appreciation: None,
+/// #     ..Default::default()
 /// # };
 /// let curve = CurveSpec { x_formula: "R", y_formula: "I*I*R", x_log: false };
 /// let (analysis, _) = compute_curva(

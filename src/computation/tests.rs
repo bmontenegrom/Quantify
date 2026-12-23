@@ -73,7 +73,7 @@ fn hidrostatica_input(
                 .per_determination
                 .then(|| (1..=3).map(|k| vec![value(&q.symbol, k)]).collect()),
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         })
         .collect()
 }
@@ -288,7 +288,7 @@ fn measurement(symbol: &str, values: &[f64]) -> MeasurementInput {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     }
 }
 
@@ -478,6 +478,19 @@ fn scale_spec_maps_models_and_options() {
     assert_eq!(spec.spec_step_coeff, 5.0);
     assert_eq!(spec.spec_fixed, 0.0);
 
+    let with = |a: f64| InstrumentScale {
+        b_model: "apreciacion".into(),
+        step: 0.5,
+        appreciation: Some(a),
+        ..fab_scale()
+    };
+    let u_b = |a: f64| crate::uncertainty::type_b(&scale_spec(&with(a)).unwrap(), 1.0);
+    assert_eq!(scale_spec(&with(0.2)).unwrap().appreciation, Some(0.2));
+    for ignored in [0.0, -0.2, f64::NAN, f64::INFINITY] {
+        assert_eq!(scale_spec(&with(ignored)).unwrap().appreciation, None);
+        assert_eq!(u_b(ignored), u_b(0.5));
+    }
+
     let mut bad = fab_scale();
     bad.b_model = "otro".into();
     assert!(scale_spec(&bad).is_err());
@@ -638,7 +651,7 @@ async fn analyze_uses_type_a_with_replicas() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     }];
     let analysis = analyze(&pool, "p1-partes", &measurements).await.unwrap();
     let q_t = analysis
@@ -707,7 +720,7 @@ async fn create_form_submission_persists_and_reads_back() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }],
         meta: Some(serde_json::json!({ "q1": { "bins": 8, "discarded": [9.9] } })),
         subgroup_number: None,
@@ -779,7 +792,7 @@ async fn create_form_submission_trims_and_persists_student_comment() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -863,7 +876,7 @@ async fn create_form_submission_persists_optional_student_result() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -937,7 +950,7 @@ async fn create_form_submission_rejects_unknown_student_result_symbol() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -1027,7 +1040,7 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
                     scale_id: Some(scale_id.clone()),
                 },
             ]),
-            appreciation: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -1148,7 +1161,7 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
             point_replicas: None,
             operator_replicas: Some(vec![vec![1.0, 1.1], vec![2.0, 2.1, 2.2]]),
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }]
     };
     let detail = create_form_submission(
@@ -1428,7 +1441,7 @@ async fn point_based_submission_stores_point_index_per_point() {
                 point_replicas: None,
                 operator_replicas: None,
                 operator_instruments: None,
-                appreciation: None,
+                ..Default::default()
             },
             MeasurementInput {
                 quantity_id: qid("T3"),
@@ -1439,7 +1452,7 @@ async fn point_based_submission_stores_point_index_per_point() {
                 point_replicas: None,
                 operator_replicas: None,
                 operator_instruments: None,
-                appreciation: None,
+                ..Default::default()
             },
             MeasurementInput {
                 quantity_id: qid("T2"),
@@ -1450,7 +1463,7 @@ async fn point_based_submission_stores_point_index_per_point() {
                 point_replicas: Some(vec![vec![4.0, 4.2], vec![5.0, 5.1], vec![6.0, 5.9]]),
                 operator_replicas: None,
                 operator_instruments: None,
-                appreciation: None,
+                ..Default::default()
             },
         ],
         meta: None,
@@ -1568,7 +1581,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
                 point_replicas: None,
                 operator_replicas: None,
                 operator_instruments: None,
-                appreciation: None,
+                ..Default::default()
             },
             MeasurementInput {
                 quantity_id: qid("T2"),
@@ -1579,7 +1592,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
                 point_replicas: Some(vec![vec![4.0], vec![5.0, 5.1, 5.2], vec![6.0, 6.1]]),
                 operator_replicas: None,
                 operator_instruments: None,
-                appreciation: None,
+                ..Default::default()
             },
         ],
         meta: None,
@@ -1672,7 +1685,7 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -1767,7 +1780,7 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: Some(1),
@@ -1868,7 +1881,7 @@ async fn update_form_submission_replaces_student_comment() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     }];
     let input = FormSubmissionInput {
         course_id: course.id.clone(),
@@ -1919,7 +1932,7 @@ async fn analyze_rejects_foreign_quantity_id() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     }];
     assert!(analyze(&pool, "p1-estadistica", &measurements)
         .await
@@ -1960,7 +1973,7 @@ async fn create_form_submission_rejects_unknown_course_and_rolls_back() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number: None,
@@ -2052,7 +2065,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }],
         meta: None,
         subgroup_number,
@@ -2419,7 +2432,7 @@ fn compute_regresion_uses_per_point_intermediate_averaged_over_replicas() {
         point_replicas: Some(groups),
         operator_replicas: None,
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     };
     let measurements = vec![
         rep(vec![vec![10.0, 10.0], vec![20.0, 20.0]], "q-V"),
@@ -2441,7 +2454,7 @@ fn point_rep(id: &str, groups: Vec<Vec<f64>>) -> MeasurementInput {
         point_replicas: Some(groups),
         operator_replicas: None,
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     }
 }
 
@@ -3042,7 +3055,7 @@ fn build_points_averages_per_point_replicas() {
             point_replicas: Some(vec![vec![3.0, 5.0], vec![8.0, 10.0, 12.0]]),
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         },
     ];
     let a = reg(&quantities, &[], &[], "px", "py", &measurements).unwrap();
@@ -3072,7 +3085,7 @@ fn measurement_for(
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     }
 }
 
@@ -3107,7 +3120,7 @@ async fn seeded_fluidos_1_computes_regression_mu_and_reynolds() {
             point_replicas,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }
     };
     let measurements = vec![
@@ -3185,7 +3198,7 @@ async fn seeded_viscosidad_computes_regression_mu_and_reynolds() {
             point_replicas,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }
     };
     let measurements = vec![
@@ -3361,7 +3374,7 @@ async fn analyze_ca_rlc_matches_series_rlc_theory() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         });
     };
     push("R", 100.0);
@@ -3665,7 +3678,7 @@ async fn analyze_rejects_a_slot_outside_the_balance() {
             point_replicas: None,
             operator_replicas: Some(vec![vec![4.0], vec![value], vec![4.0]]),
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         }]
     };
     for bad in [0.0, 4.5, 10.0] {
@@ -3715,7 +3728,7 @@ async fn analyze_validates_the_instruments_per_determination() {
             point_replicas: None,
             operator_replicas: Some(vec![vec![2.0]; groups]),
             operator_instruments: Some(vec![Default::default(); instruments]),
-            appreciation: None,
+            ..Default::default()
         }]
     };
     let m8 = |instruments: usize| with(None, 3, instruments);
@@ -3755,7 +3768,7 @@ async fn analyze_validates_the_instruments_per_determination() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: Some(vec![]),
-        appreciation: None,
+        ..Default::default()
     }];
     let err = err_of(given).await;
     assert!(
@@ -3772,7 +3785,7 @@ async fn analyze_validates_the_instruments_per_determination() {
         point_replicas: None,
         operator_replicas: Some(vec![vec![12.5], vec![12.6]]),
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     }];
     let err = err_of(grouped).await;
     assert!(err.contains("no se carga por determinación"), "{err}");
@@ -3957,7 +3970,7 @@ async fn curve_results_chain_and_skip_what_depends_on_series_values() {
             point_replicas: None,
             operator_replicas: None,
             operator_instruments: None,
-            appreciation: None,
+            ..Default::default()
         })
         .collect();
     let a = analyze(&pool, "filtros", &measurements).await.unwrap();
@@ -4048,7 +4061,7 @@ async fn editing_a_published_practice_does_not_change_old_submissions() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     };
     let measurements = vec![
         m("L", vec![1.0], Some(0.002)),
@@ -4292,7 +4305,7 @@ async fn a_retired_quantity_stays_in_the_submissions_that_used_it() {
         point_replicas: None,
         operator_replicas: None,
         operator_instruments: None,
-        appreciation: None,
+        ..Default::default()
     };
     let measurements = vec![
         m("L", vec![1.0], Some(0.002)),

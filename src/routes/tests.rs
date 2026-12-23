@@ -11972,6 +11972,34 @@ async fn a_form_submission_rejects_bad_appreciations() {
 }
 
 #[tokio::test]
+async fn an_appreciation_entered_in_another_unit_is_rejected() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let form = |unit: Value| {
+        let mut form = case.form(0, json!(0.5));
+        form["measurements"][0]["appreciation_unit"] = unit;
+        form
+    };
+    let (status, body) = app
+        .post("/submissions/form", &student, form(json!("ms")))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"].as_str().unwrap();
+    assert!(
+        message.ends_with(
+            "(T1): la unidad de la escala cambió desde que abriste el formulario; \
+             recargá la página y revisá la apreciación."
+        ),
+        "{message}"
+    );
+    let (status, created) = app
+        .post("/submissions/form", &student, form(json!("s")))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+}
+
+#[tokio::test]
 async fn an_appreciation_on_an_unknown_quantity_is_left_to_the_quantity_check() {
     let app = TestApp::new().await;
     let case = appreciation_case(&app).await;

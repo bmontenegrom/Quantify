@@ -19,7 +19,7 @@ import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
   givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, inputUnits, unitSelectHtml, toDeclaredUnit, restoreUnitChoices, populateScaleOptions,
   replicaInputHtml, cellReplicaValues, definitionSections, definitionParts, formPracticeVersion,
-  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField, savedAppreciation, appreciationValidity,
+  formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField, savedAppreciation, lostAppreciationNote, appreciationValidity,
   retiredInstrumentNote,
 } from "./forms-shared.js";
 import {
@@ -1103,7 +1103,7 @@ function changedFromRender(el) {
 function hasTypedReadings() {
   return (
     [...state.chronometers.values()].some((c) => c.count > 0) ||
-    [...measurementFields.querySelectorAll("input, select:not(.measure-instrument):not(.measure-scale)")].some(changedFromRender)
+    [...measurementFields.querySelectorAll("input:not(.measure-appreciation), select:not(.measure-instrument):not(.measure-scale)")].some(changedFromRender)
   );
 }
 
@@ -1464,10 +1464,11 @@ function fillInstrument(el, e) {
   const saved = appreciation ? savedAppreciation(e, selectedScale(el)) : null;
   if (saved != null) appreciation.value = saved;
   const prefilling = state.editingSubmissionId || state.restoringCancelledSubmission;
-  if (!prefilling || !state.prefillCourseId || state.practiceForm?.courseId !== state.prefillCourseId) return;
+  const courseId = state.practiceForm?.courseId;
+  if (!courseId || (prefilling && courseId !== state.prefillCourseId)) return;
   const offered = new Set([...inst.options].map((o) => o.value));
   const instruments = (state.practiceForm?.instruments ?? []).filter((i) => offered.has(i.id));
-  const note = retiredInstrumentNote(instruments, e);
+  const note = (prefilling && retiredInstrumentNote(instruments, e)) || (saved == null && lostAppreciationNote(e));
   if (!note) return;
   const p = document.createElement("p");
   p.className = "warnings";

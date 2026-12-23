@@ -356,8 +356,8 @@ pub(super) async fn check_appreciations(
         } else if !readings.iter().any(|&op| m.on_common_scale(op)) {
             "la apreciación solo se aplica a la escala común de la magnitud"
         } else if let Some(id) = &m.scale_id {
-            let scale: Option<(String, String)> = sqlx::query_as(
-                "SELECT s.b_model, i.course_id FROM instrument_scales s \
+            let scale: Option<(String, String, String)> = sqlx::query_as(
+                "SELECT s.b_model, i.course_id, s.unit FROM instrument_scales s \
                  JOIN instruments i ON i.id = s.instrument_id WHERE s.id = ?1",
             )
             .bind(id)
@@ -365,11 +365,17 @@ pub(super) async fn check_appreciations(
             .await?;
             match scale {
                 None => "la escala elegida no existe",
-                Some((_, c)) if course_id.is_some_and(|course| course != c) => {
+                Some((_, c, _)) if course_id.is_some_and(|course| course != c) => {
                     "la escala elegida no es de este curso"
                 }
-                Some((b_model, _)) if b_model == "apreciacion" => continue,
-                Some(_) => "la escala elegida no usa apreciación",
+                Some((b_model, _, _)) if b_model != "apreciacion" => {
+                    "la escala elegida no usa apreciación"
+                }
+                Some((_, _, unit)) if m.appreciation_unit.as_ref().is_some_and(|u| *u != unit) => {
+                    "la unidad de la escala cambió desde que abriste el formulario; \
+                     recargá la página y revisá la apreciación"
+                }
+                Some(_) => continue,
             }
         } else {
             "elegiste una apreciación sin escala"

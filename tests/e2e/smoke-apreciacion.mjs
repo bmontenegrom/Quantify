@@ -88,6 +88,40 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await row.locator(".measure-value").first().fill("1.013");
   assert(await invalid(), "al cargar una lectura la apreciación debía volver a ser inválida");
 
+  step("estudiante: si la unidad de la escala cambió, se rechaza y al recargar se avisa");
+  const scaleId = await row.locator(".measure-scale").inputValue();
+  const setScale = (unit, appreciation) =>
+    apiPost(page, `/api/instruments/${densimetro}/scales/${scaleId}`, {
+      label: "Principal",
+      step: 0.001,
+      appreciation,
+      b_model: "apreciacion",
+      unit,
+    });
+  const lost = sPage.locator("#measurement-fields .warnings", {
+    hasText: "Tu apreciación anterior (0,002 g/cm3) no se recuperó porque la escala cambió.",
+  });
+  const reopen = async () => {
+    await sPage.reload();
+    await sPage.waitForSelector("#app-shell:not(.hidden)");
+    await sPage.click(`#practice-nav-children .nav-child:has-text("${NAME}")`);
+  };
+  await field.fill("0.002");
+  await setScale("kg/m3", 0.003);
+  await sPage.click("#submit-button");
+  await sPage.waitForSelector('#submit-status:has-text("la unidad de la escala cambió")', { timeout: 15_000 });
+  await reopen();
+  await lost.waitFor();
+  assert((await field.inputValue()) === "0.003", `el borrador debía mostrar la de la escala, vi "${await field.inputValue()}"`);
+  await setScale("g/cm3", 0.001);
+  await reopen();
+  await field.waitFor();
+  await sPage.waitForLoadState("networkidle");
+  assert((await field.inputValue()) === "0.002", `con la unidad original debía volver 0.002, vi "${await field.inputValue()}"`);
+  assert((await lost.count()) === 0, "sin cambios en la escala no debía haber aviso");
+  await sPage.selectOption("#subgroup-select", "1");
+  await sPage.waitForLoadState("networkidle");
+
   step("estudiante: cambia la apreciación y entrega");
   await field.fill("0.002");
   await sPage.click("#submit-button");
@@ -113,14 +147,7 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   assert((await field.inputValue()) === "0.002", `al editar debía volver 0.002, vi "${await field.inputValue()}"`);
 
   step("docente: cambia la unidad de la escala y al editar vuelve el valor de la escala");
-  const scaleId = await row.locator(".measure-scale").inputValue();
-  await apiPost(page, `/api/instruments/${densimetro}/scales/${scaleId}`, {
-    label: "Principal",
-    step: 0.001,
-    appreciation: 0.003,
-    b_model: "apreciacion",
-    unit: "kg/m3",
-  });
+  await setScale("kg/m3", 0.003);
   await sPage.reload();
   await sPage.waitForSelector("#app-shell:not(.hidden)");
   await sPage.click(`#practice-nav-children .nav-child:has-text("${NAME}")`);
@@ -128,4 +155,23 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await sPage.click(".edit-submission-btn");
   await field.waitFor();
   assert((await field.inputValue()) === "0.003", `con otra unidad debía mostrar la de la escala, vi "${await field.inputValue()}"`);
+  await lost.waitFor();
+  assert((await sPage.locator("#measurement-fields .warnings").count()) === 1, "debía haber un solo aviso");
+
+  step("docente: los datos de ejemplo conservan la apreciación sin pedir confirmación");
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await page.click('.tab.teacher-only[data-view="practices"]');
+  await page.click(`[data-practice-open][data-practice-id="${ID}"]`);
+  await page.click("[data-practice-try-draft]");
+  await page.waitForSelector("#draft-preview-fill:not([disabled])");
+  const preview = page.locator(`#measurement-fields .measurement-row[data-quantity-id="${rho.id}"]`);
+  await preview.locator(".measure-instrument").selectOption(densimetro);
+  await preview.locator(".measure-appreciation").fill("0.004");
+  let asked = false;
+  page.once("dialog", (d) => { asked = true; return d.dismiss(); });
+  await page.click("#draft-preview-fill");
+  assert(!asked, "una apreciación sola no debía pedir confirmación");
+  assert((await preview.locator(".measure-value").first().inputValue()) !== "", "debía cargar los datos de ejemplo");
+  assert((await preview.locator(".measure-appreciation").inputValue()) === "0.004", "debía conservar la apreciación");
 });

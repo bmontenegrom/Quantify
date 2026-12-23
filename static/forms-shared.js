@@ -285,6 +285,12 @@ export function wireInstrumentSelectors(root) {
   });
 }
 
+export function lostAppreciationNote(e) {
+  if (e.appreciation == null) return null;
+  const original = `${exactNumber(e.appreciation)} ${e.appreciation_unit ?? ""}`.trim();
+  return `Tu apreciación anterior (${original}) no se recuperó porque la escala cambió. Revisala antes de guardar.`;
+}
+
 export function retiredInstrumentNote(instruments, e) {
   if (!e.instrument_id) return null;
   const instrument = instruments.find((i) => i.id === e.instrument_id);
