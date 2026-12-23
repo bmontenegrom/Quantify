@@ -1,4 +1,4 @@
-import { STUDENT, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, STUDENT, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8237";
 const L_VALUE = '.measurement-row--given:has-text("Longitud") .measure-given-value';
@@ -296,13 +296,50 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await openApp("Tratamiento estad", L_VALUE);
   await expect("444", "siete", "después de entregar la otra práctica");
 
+  const openFiltros = async () => {
+    await page.click('.tab.student-only[data-view="submissions"]');
+    await page.click('.submission-item:has-text("Filtros")');
+    await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+  };
+
+  step("estudiante: cambiar de grupo mientras se guarda una edición no traba el formulario");
+  await openFiltros();
+  await page.click("#submission-detail-body .edit-submission-btn");
+  await page.waitForSelector(".series-table");
+  await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "filtros");
+  const saveEdit = async (group, fulfill) => {
+    const answer = Promise.withResolvers();
+    await page.route("**/api/submissions/*/edit", async (route) => {
+      await answer.promise;
+      await fulfill(route);
+    });
+    await page.click("#submit-button");
+    await page.waitForSelector('#submit-status:has-text("Guardando cambios")');
+    await page.selectOption("#group-select", group);
+    answer.resolve();
+  };
+  await saveEdit(second, (route) => route.fulfill({ status: 400, json: { error: "Falla al editar" } }));
+  await page.waitForSelector('#submit-status:has-text("Falla al editar")', { timeout: 5_000 });
+  assert(await page.isEnabled("#submit-button"), "después del error debía poder guardarse de nuevo");
+  await page.unroute("**/api/submissions/*/edit");
+  await page.selectOption("#subgroup-select", "1");
+  await saveEdit(first, (route) => route.continue());
+  await page.waitForSelector("#submission-detail-body .cancel-submission-btn", { timeout: 10_000 });
+  assert(await page.isEnabled("#submit-button"), "después de guardar no debía quedar trabado el botón");
+  await page.unroute("**/api/submissions/*/edit");
+
   step("estudiante: lo restaurado al cancelar una entrega queda como borrador");
-  page.on("dialog", (dialog) => dialog.accept());
-  await page.click('.tab.student-only[data-view="submissions"]');
-  await page.click('.submission-item:has-text("Filtros")');
+  const warnings = [];
+  let accept = true;
+  page.on("dialog", (dialog) => {
+    warnings.push(dialog.message());
+    return accept ? dialog.accept() : dialog.dismiss();
+  });
+  await openFiltros();
   await page.click("#submission-detail-body .cancel-submission-btn");
   await page.waitForSelector(".series-table");
   await loaded();
+  assert(warnings.length === 1 && !warnings[0].includes("borrador"), `sin borrador el aviso no debía mencionarlo: ${warnings}`);
   const restored = await table();
   assert(restored[0][0] === "4000" && restored[1][0] === "500", `la cancelación debía restaurar los puntos, vi ${JSON.stringify(restored)}`);
   await reopen();
@@ -315,9 +352,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     await page.reload();
     await page.waitForSelector("#app-shell:not(.hidden)");
     await loaded();
-    await page.click('.tab.student-only[data-view="submissions"]');
-    await page.click('.submission-item:has-text("Filtros")');
-    await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+    await openFiltros();
   };
   const same = async (when) => assert(JSON.stringify(await table()) === JSON.stringify(restored), `${when}: debían verse los puntos restaurados, vi ${JSON.stringify(await table())}`);
 
@@ -329,6 +364,61 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   fail = false;
   await openApp("Filtros", ".series-table");
   await same("después del error");
+
+  step("estudiante: si ya hay un borrador, el aviso lo dice y al no aceptar quedan los dos");
+  const filtrosDraft = () => page.evaluate((key) => localStorage.getItem(key), filtrosKey);
+  const cancelClick = async (when) => {
+    const count = warnings.length;
+    await page.click("#submission-detail-body .cancel-submission-btn");
+    for (let i = 0; warnings.length === count && i < 50; i++) await page.waitForTimeout(100);
+    assert(warnings.at(-1).includes("Ya tenés un borrador guardado de esta práctica"), `${when}: el aviso debía mencionar el borrador, vi ${warnings.at(-1)}`);
+  };
+  await cancelAgain();
+  accept = false;
+  const mine = JSON.stringify({ measurements: [], finalResults: [], comment: "mi borrador" });
+  await page.evaluate(([key, raw]) => localStorage.setItem(key, raw), [filtrosKey, mine]);
+  await cancelClick("con borrador guardado");
+  assert((await filtrosDraft()) === mine, "al no aceptar, el borrador debía quedar igual");
+  await page.waitForTimeout(500);
+  const kept = await page.evaluate(() => fetch("/api/submissions").then((r) => r.json()));
+  assert(kept.some((s) => s.practice_id === "filtros"), "al no aceptar, la entrega debía seguir");
+  await page.evaluate(async ([key, raw]) => {
+    localStorage.removeItem(key);
+    const { storeDraft } = await import("/forms-draft.js");
+    const real = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new Error("sin espacio");
+    };
+    storeDraft(key, JSON.parse(raw));
+    Storage.prototype.setItem = real;
+  }, [filtrosKey, mine]);
+  await cancelClick("con borrador en memoria");
+  await page.route(existing, (route) => route.fulfill({ json: { submission_id: null, late: null } }));
+  await nav("Filtros");
+  await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "filtros");
+  await page.unroute(existing);
+  await openFiltros();
+  await page.evaluate(async (key) => {
+    (await import("/forms-draft.js")).clearDraft(key);
+    const files = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await files(...args);
+      if (String(args[0]).includes("/academic/context")) {
+        const comment = document.querySelector("#student-comment");
+        comment.value = "recién escrito";
+        comment.dispatchEvent(new Event("input", { bubbles: true }));
+        window.fetch = files;
+      }
+      return response;
+    };
+  }, filtrosKey);
+  await cancelClick("con texto sin guardar");
+  assert((await filtrosDraft())?.includes("recién escrito"), "lo recién escrito debía quedar guardado");
+  accept = true;
+  await cancelClick("al aceptar");
+  await page.waitForSelector(".series-table");
+  await loaded();
+  await same("al reemplazar el borrador");
 
   step("estudiante: si no hay almacenamiento local, los valores restaurados igual aparecen");
   await cancelAgain();
@@ -378,6 +468,19 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await page.waitForSelector('.toast:has-text("Falla de prueba")');
   assert((await onScreen()) === ",true", `la otra práctica no debía mostrar el error, vi ${await onScreen()}`);
 
+  step("estudiante: un subgrupo cambiado en otro lado se ve, salvo que haya elegido otro");
+  const elsewhere = async (number) => {
+    await page.unroute("**/practice-subgroup");
+    await apiPost(page, `/api/academic/groups/${first}/practice-subgroup`, { practice_id: "filtros", subgroup_number: number });
+    await page.evaluate(() => import("/forms.js").then((m) => m.refreshOwnSubgroups()));
+    return page.inputValue("#subgroup-select");
+  };
+  await openApp("Filtros", ".series-table");
+  assert((await elsewhere(1)) === "1", "debía verse el subgrupo asignado");
+  assert((await elsewhere(2)) === "2", "debía verse el subgrupo cambiado en otro lado");
+  await page.selectOption("#subgroup-select", "3");
+  assert((await elsewhere(1)) === "3", "el subgrupo elegido por el alumno debía seguir");
+
   step("estudiante: al entrar carga una sola vez y con el grupo por defecto");
   assert(secondGroup === second, "el segundo grupo debía ser el recién creado");
   await page.evaluate(() => fetch("/api/auth/me").then((r) => r.json())).then(({ user }) =>
@@ -396,4 +499,26 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await loaded();
   await page.waitForLoadState("networkidle");
   assert(checks.join() === second, `debía consultar una vez el grupo ${second}, vi ${checks}`);
+
+  step("estudiante: si ya no está en el grupo de la entrega, los valores van al grupo que le queda");
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.unroute("**/api/submissions/form");
+  await apiPost(page, "/api/submissions/form", sent);
+  const { page: admin, context: adminContext } = await login(ADMIN, "admin");
+  const studentId = await page.evaluate(() => fetch("/api/auth/me").then((r) => r.json()).then(({ user }) => user.id));
+  await apiPost(admin, `/api/academic/groups/${first}/members/remove`, { user_id: studentId });
+  await adminContext.close();
+  await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(":filtros")).forEach((k) => localStorage.removeItem(k)));
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await openFiltros();
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForSelector(".series-table");
+  await loaded();
+  assert((await page.inputValue("#group-select")) === second, "el formulario debía abrirse en el grupo que le queda");
+  await same("en el grupo que le queda");
+  await reopen();
+  assert((await page.inputValue("#group-select")) === second, "al recargar debía seguir en el grupo que le queda");
+  await same("en el grupo que le queda, al recargar");
 });

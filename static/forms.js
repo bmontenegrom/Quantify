@@ -1019,7 +1019,7 @@ export async function submitFormSubmission() {
   const editingId = state.editingSubmissionId;
   const practiceId = practiceSelect.value;
   const groupId = groupSelect.value;
-  const sameForm = () => practiceSelect.value === practiceId && groupSelect.value === groupId;
+  const sameForm = () => practiceSelect.value === practiceId && (editingId || groupSelect.value === groupId);
   const onScreen = () => sameForm() && state.editingSubmissionId === editingId;
   submitStatus.textContent = editingId ? "Guardando cambios..." : "Entregando...";
   try {
@@ -1100,7 +1100,7 @@ export async function refreshOwnSubgroups() {
       if (current) current.member_subgroups = group.member_subgroups;
     }
   }
-  const picked = subgroupSelect.disabled ? "" : subgroupSelect.value;
+  const picked = subgroupSelect.disabled || !changedFromRender(subgroupSelect) ? "" : subgroupSelect.value;
   updateSubgroupSelector();
   if (!subgroupSelect.disabled && [...subgroupSelect.options].some((o) => o.value && o.value === picked)) subgroupSelect.value = picked;
 }
@@ -1261,6 +1261,19 @@ export function exitEditMode() {
   state.editPrefillStudentResults = null;
 }
 
+function cancelledDraftTarget(submission) {
+  const course_id = submission.course_id ?? courseSelect.value;
+  const course = state.academic?.courses.find((c) => c.id === course_id);
+  const groups = course?.groups ?? [];
+  const wanted = [submission.group_id, state.user?.default_group_id, ...groups.map((g) => g.id)];
+  const isMember = (id) => groups.some((g) => g.id === id && g.members.some((m) => m.id === state.user?.id));
+  const group_id =
+    wanted.find(isMember) ??
+    wanted.find((id) => groups.some((g) => g.id === id)) ??
+    (course ? "" : submission.group_id ?? "");
+  return { course_id, group_id, practice_id: submission.practice_id };
+}
+
 export async function cancelSubmission(submission, banner) {
   const fail = (error) => {
     const status = banner?.querySelector(".edit-banner-status");
@@ -1274,6 +1287,12 @@ export async function cancelSubmission(submission, banner) {
     fail(error);
     return;
   }
+  state.academic = await fetchJson("/api/academic/context").catch(() => state.academic);
+  const target = cancelledDraftTarget(submission);
+  flushDraftSave();
+  const draftWarning = loadDraft(draftKey(target))
+    ? " Ya tenés un borrador guardado de esta práctica: se va a reemplazar por los valores de esta entrega."
+    : "";
   const attachments = shown.length;
   const filesWarning = attachments
     ? ` Se borran también ${attachments === 1 ? "el adjunto" : `los ${attachments} adjuntos`} de la entrega ` +
@@ -1281,7 +1300,7 @@ export async function cancelSubmission(submission, banner) {
     : "";
   const confirmed = window.confirm(
     "¿Cancelar esta entrega? Se va a borrar del servidor; tus valores quedan cargados en el " +
-      `formulario para que sigas editando.${filesWarning} Esta acción no se puede deshacer.`,
+      `formulario para que sigas editando.${filesWarning}${draftWarning} Esta acción no se puede deshacer.`,
   );
   if (!confirmed) return;
 
@@ -1294,21 +1313,14 @@ export async function cancelSubmission(submission, banner) {
 
   const { selectView } = await import("./navigation.js");
   selectView("practica");
-  courseSelect.value = submission.course_id ?? courseSelect.value;
+  courseSelect.value = target.course_id;
   updateStudentSelectors({ autoLoad: false });
-  groupSelect.value = submission.group_id ?? groupSelect.value;
-  storeDraft(
-    draftKey({
-      course_id: submission.course_id ?? courseSelect.value,
-      group_id: submission.group_id ?? groupSelect.value,
-      practice_id: submission.practice_id,
-    }),
-    submissionDraft(submission),
-  );
-  practiceSelect.value = submission.practice_id;
+  groupSelect.value = target.group_id;
+  storeDraft(draftKey(target), submissionDraft(submission));
+  practiceSelect.value = target.practice_id;
   syncDueState();
   updateSubgroupSelector();
-  if (submission.subgroup_number != null) subgroupSelect.value = String(submission.subgroup_number);
+  if (submission.subgroup_number != null && target.group_id === submission.group_id) subgroupSelect.value = String(submission.subgroup_number);
   await loadSubmissionForm();
   await loadSubmissions();
 }

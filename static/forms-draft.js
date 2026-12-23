@@ -83,9 +83,8 @@ export function restoreChronoDraft(chrono) {
   }
 }
 
-export function loadDraft() {
+export function loadDraft(key = draftKey()) {
   try {
-    const key = draftKey();
     const raw = memoryDrafts.get(key) ?? localStorage.getItem(key);
     return raw ? JSON.parse(raw) : null;
   } catch {
