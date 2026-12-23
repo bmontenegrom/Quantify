@@ -9753,10 +9753,10 @@ async fn appreciations_are_checked_only_where_they_apply() {
             ..Default::default()
         }]
     };
-    submission::check_appreciations(&pool, &def, &measurement(vec![vec![], vec![]], 0.0))
+    submission::check_appreciations(&pool, None, &def, &measurement(vec![vec![], vec![]], 0.0))
         .await
         .unwrap();
-    submission::check_appreciations(&pool, &def, &measurement(vec![vec![1.0]], 0.5))
+    submission::check_appreciations(&pool, None, &def, &measurement(vec![vec![1.0]], 0.5))
         .await
         .unwrap();
     def.quantities
@@ -9764,9 +9764,10 @@ async fn appreciations_are_checked_only_where_they_apply() {
         .find(|q| q.id == t.id)
         .unwrap()
         .is_given = true;
-    let err = submission::check_appreciations(&pool, &def, &measurement(vec![vec![1.0]], 0.5))
-        .await
-        .unwrap_err();
+    let err =
+        submission::check_appreciations(&pool, None, &def, &measurement(vec![vec![1.0]], 0.5))
+            .await
+            .unwrap_err();
     assert_eq!(
         err.to_string(),
         format!("\"{}\" (T): una magnitud dato no usa apreciación.", t.name)
@@ -9802,7 +9803,7 @@ async fn a_determination_copying_the_common_scale_uses_the_entered_appreciation(
         .await
         .unwrap()
         .unwrap();
-    submission::check_appreciations(&pool, &def, &measurements)
+    submission::check_appreciations(&pool, None, &def, &measurements)
         .await
         .unwrap();
     let analysis = analyze(&pool, "p1-estadistica", &measurements)
@@ -9819,4 +9820,53 @@ async fn a_determination_copying_the_common_scale_uses_the_entered_appreciation(
     assert_eq!(t_of(0).appreciation.as_ref().map(|a| a.value), Some(0.5));
     assert!(close(t_of(1).result.u_b, 2.0 / 6f64.sqrt(), 1e-12));
     assert_eq!(t_of(1).appreciation, None);
+}
+
+#[tokio::test]
+async fn a_per_point_quantity_exposes_the_entered_appreciation() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::definition(&pool, "viscosidad")
+        .await
+        .unwrap()
+        .unwrap();
+    let q = |sym: &str| def.quantities.iter().find(|q| q.symbol == sym).unwrap();
+    let t = q("t");
+    assert!(t.measured_per_point());
+    let (instrument, scale) = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let mk = |sym: &str, values: Vec<f64>, given_u: Option<f64>| MeasurementInput {
+        quantity_id: q(sym).id.clone(),
+        values,
+        given_u,
+        ..Default::default()
+    };
+    let analyze_with = |appreciation: Option<f64>| {
+        let measurements = vec![
+            mk("R", vec![1e-3, 2e-3], None),
+            MeasurementInput {
+                quantity_id: t.id.clone(),
+                instrument_id: Some(instrument.clone()),
+                scale_id: Some(scale.clone()),
+                point_replicas: Some(vec![vec![20.0, 20.0, 20.0], vec![5.0, 5.0, 5.0]]),
+                appreciation,
+                ..Default::default()
+            },
+            mk("dx", vec![0.20], Some(1e-3)),
+            mk("rho_e", vec![7800.0], None),
+            mk("rho_f", vec![1260.0], None),
+            mk("g", vec![9.8], Some(0.01)),
+            mk("Temp", vec![20.0], None),
+        ];
+        let pool = pool.clone();
+        async move { analyze(&pool, "viscosidad", &measurements).await.unwrap() }
+    };
+    let entered = analyze_with(Some(0.2)).await;
+    assert_eq!(
+        entered.point_appreciations.get("t"),
+        Some(&Appreciation {
+            value: 0.2,
+            unit: t.unit.clone()
+        })
+    );
+    let default = analyze_with(None).await;
+    assert!(default.point_appreciations.is_empty());
 }

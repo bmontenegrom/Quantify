@@ -319,6 +319,7 @@ pub(super) async fn check_instruments(
 
 pub(super) async fn check_appreciations(
     pool: &sqlx::SqlitePool,
+    course_id: Option<&str>,
     definition: &crate::practices::PracticeDefinition,
     measurements: &[MeasurementInput],
 ) -> anyhow::Result<()> {
@@ -351,11 +352,15 @@ pub(super) async fn check_appreciations(
         } else if !readings.iter().any(|&op| m.on_common_scale(op)) {
             "la apreciación solo se aplica a la escala común de la magnitud"
         } else if let Some(id) = &m.scale_id {
-            let b_model: Option<String> =
-                sqlx::query_scalar("SELECT b_model FROM instrument_scales WHERE id = ?1")
-                    .bind(id)
-                    .fetch_optional(pool)
-                    .await?;
+            let b_model: Option<String> = sqlx::query_scalar(
+                "SELECT s.b_model FROM instrument_scales s \
+                 JOIN instruments i ON i.id = s.instrument_id \
+                 WHERE s.id = ?1 AND (?2 IS NULL OR i.course_id = ?2)",
+            )
+            .bind(id)
+            .bind(course_id)
+            .fetch_optional(pool)
+            .await?;
             match b_model.as_deref() {
                 Some("apreciacion") => continue,
                 Some(_) => "la escala elegida no usa apreciación",
@@ -380,7 +385,7 @@ async fn prepare(
     meta: Option<&serde_json::Value>,
 ) -> anyhow::Result<Prepared> {
     let measurements = super::with_fixed_values(&definition.quantities, measurements);
-    check_appreciations(pool, definition, &measurements).await?;
+    check_appreciations(pool, course_id, definition, &measurements).await?;
     let analysis = analyze_definition(pool, definition, &measurements).await?;
     check_instruments(pool, course_id, definition, &measurements).await?;
     check_determination_groups(definition, &measurements)?;

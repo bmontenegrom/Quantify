@@ -11876,6 +11876,33 @@ async fn a_form_submission_rejects_bad_appreciations() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(body["error"], format!("{prefix}{problem}"));
     }
+    let teacher = app.login(TEACHER).await;
+    let other_course = app.new_course(TEACHER.0).await;
+    let (status, foreign) = app
+        .post(
+            "/instruments",
+            &teacher,
+            json!({ "course_id": other_course, "name": "Cronómetro", "kind": "analogico", "quantity": "tiempo", "unit": "s" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{foreign}");
+    let (status, foreign_scale) = app
+        .post(
+            &format!("/instruments/{}/scales", foreign["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "label": "1", "step": 1.0, "appreciation": 1.0, "b_model": "resolucion", "unit": "s" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{foreign_scale}");
+    let mut form = case.form(0, json!(0.5));
+    form["measurements"][0]["instrument_id"] = foreign["id"].clone();
+    form["measurements"][0]["scale_id"] = foreign_scale["id"].clone();
+    let (status, body) = app.post("/submissions/form", &student, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        format!("{prefix}la escala elegida no existe.")
+    );
     let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
         .fetch_one(&app.pool)
         .await

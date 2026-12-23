@@ -295,6 +295,8 @@ pub struct FormAnalysis {
     pub parts: Vec<PartAnalysis>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub compatibility: std::collections::BTreeMap<String, crate::uncertainty::Compatibility>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub point_appreciations: std::collections::BTreeMap<String, Appreciation>,
 }
 
 #[derive(Debug, Serialize)]

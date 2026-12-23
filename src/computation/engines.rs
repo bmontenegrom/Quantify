@@ -836,6 +836,7 @@ pub fn compute(
         warnings,
         parts: Vec::new(),
         compatibility: std::collections::BTreeMap::new(),
+        point_appreciations: std::collections::BTreeMap::new(),
     })
 }
 
@@ -1007,6 +1008,7 @@ fn compute_determinations(
         warnings,
         parts: Vec::new(),
         compatibility: std::collections::BTreeMap::new(),
+        point_appreciations: std::collections::BTreeMap::new(),
     })
 }
 
@@ -2847,6 +2849,7 @@ pub fn compute_regresion_weighted(
         warnings,
         parts: Vec::new(),
         compatibility: std::collections::BTreeMap::new(),
+        point_appreciations: std::collections::BTreeMap::new(),
     })
 }
 
@@ -2930,6 +2933,7 @@ pub fn compute_curva(
         warnings,
         parts: Vec::new(),
         compatibility: std::collections::BTreeMap::new(),
+        point_appreciations: std::collections::BTreeMap::new(),
     };
     Ok((analysis, contexts))
 }
@@ -3611,9 +3615,36 @@ fn run_kind(
     measurements: &[MeasurementInput],
 ) -> anyhow::Result<FormAnalysis> {
     let mut analysis = run_kind_raw(definition, scales, measurements)?;
+    analysis.point_appreciations = point_appreciations(definition, scales, measurements);
     let mut seen = std::collections::HashSet::new();
     analysis.warnings.retain(|w| seen.insert(w.clone()));
     Ok(analysis)
+}
+
+fn point_appreciations(
+    definition: &crate::practices::PracticeDefinition,
+    scales: &HashMap<String, InstrumentScale>,
+    measurements: &[MeasurementInput],
+) -> std::collections::BTreeMap<String, super::Appreciation> {
+    definition
+        .quantities
+        .iter()
+        .filter(|q| q.measured_per_point())
+        .filter_map(|q| {
+            let m = measurements.iter().find(|m| m.quantity_id == q.id)?;
+            let value = m.appreciation_for(None)?;
+            let scale = scales.get(m.scale_id.as_deref()?)?;
+            (scale.b_model == "apreciacion").then(|| {
+                (
+                    q.symbol.clone(),
+                    super::Appreciation {
+                        value,
+                        unit: scale.unit.clone(),
+                    },
+                )
+            })
+        })
+        .collect()
 }
 
 fn measurements_of(
