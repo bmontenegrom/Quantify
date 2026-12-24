@@ -60,6 +60,40 @@ await withE2E({ port: PORT, dbName: "quantify-carga-lenta.db" }, async ({ login,
     await context.done();
   }
 
+  step("filtrar la asistencia antes de que carguen los cursos no dice que no hay");
+  const filtering = await reloadHeld();
+  await click("attendance");
+  for (const filter of ["#attendance-missed-any", "#attendance-closed-only", "#attendance-closed-only"]) {
+    await page.click(filter);
+    const claimed = await page.locator("#attendance-grid").innerText();
+    assert(claimed === "", `${filter} no debía dibujar nada sin datos, vi "${claimed}"`);
+  }
+  filtering.release();
+  await page.waitForSelector("#attendance-grid .attendance-grid");
+  await page.waitForLoadState("networkidle");
+  const filtered = await page.evaluate(async () => {
+    const [{ state }, { filterAttendanceRows }] = await Promise.all([import("/state.js"), import("/attendance.js")]);
+    const { students } = state.gradebooks.find((book) => book.course.id === document.querySelector("#attendance-course").value);
+    const names = (rows) => rows.map((row) => row.student.email);
+    return {
+      all: names(students),
+      expected: names(filterAttendanceRows(students, { missedAny: true, closedOnly: true })),
+      seen: [...document.querySelectorAll("#attendance-grid tbody th small")].map((email) => email.textContent),
+    };
+  });
+  assert(filtered.expected.length < filtered.all.length, "algún estudiante debía quedar afuera del filtro");
+  assert(JSON.stringify(filtered.seen) === JSON.stringify(filtered.expected), `la grilla debía respetar los filtros elegidos, vi ${JSON.stringify(filtered)}`);
+  await noErrors("al filtrar la asistencia");
+  await filtering.done();
+
+  step("a un docente sin cursos, filtrar la asistencia le sigue diciendo que no hay");
+  await page.route("**/api/grades", (route) => route.fulfill({ json: [] }));
+  await click("attendance");
+  await page.waitForSelector('#attendance-grid:has-text("No hay cursos cargados.")');
+  await page.click("#attendance-missed-any");
+  assert((await page.locator("#attendance-grid").innerText()) === "No hay cursos cargados.", "el mensaje debía seguir al filtrar");
+  await page.unroute("**/api/grades");
+
   step("si el docente se va a otra vista, no lo trae de vuelta");
   const context = await reloadHeld();
   await click("groups");
