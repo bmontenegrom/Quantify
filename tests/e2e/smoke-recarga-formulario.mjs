@@ -1149,6 +1149,8 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   const cancelOscilador = async (when) => {
     await page.click('.tab.student-only[data-view="submissions"]');
     await page.click('.submission-item:has-text("Oscilador")');
+    await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+    await page.evaluate(() => delete document.querySelector("#measurement-fields").dataset.practiceId);
     await page.click("#submission-detail-body .cancel-submission-btn");
     await page.waitForSelector("#measurement-fields .measure-value", { timeout: 10_000 });
     await loaded();
@@ -1177,4 +1179,90 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await chrono.locator(".chrono-mark").click();
   await apiPost(page, "/api/submissions/form", timed);
   await cancelOscilador("con el cronómetro iniciado después de entregar");
+
+  const { page: assigner, context: assignerContext } = await login(ADMIN, "admin");
+  const setUsual = (subgroup_number) =>
+    apiPost(assigner, `/api/academic/groups/${second}/subgroups`, { assignments: [{ user_id: studentId, subgroup_number }] });
+  const subgroupShows = async (expected, when) => {
+    const seen = `${await page.inputValue("#subgroup-select")},${(await page.isEnabled("#subgroup-select")) ? "habilitado" : "bloqueado"}`;
+    assert(seen === expected, `${when}: el subgrupo debía ser "${expected}", vi "${seen}"`);
+  };
+  const submitOscilador = async (subgroup, when) => {
+    await page.waitForLoadState("networkidle");
+    const answered = page.waitForResponse(formUrl);
+    await page.click("#submit-button");
+    const response = await answered;
+    const saved = await response.json();
+    assert(response.ok() && saved.subgroup_number === subgroup, `${when}: debía guardarse en el subgrupo ${subgroup}, vi ${response.status()} ${saved.error ?? saved.subgroup_number}`);
+    await page.waitForLoadState("networkidle");
+  };
+
+  step("estudiante: si el docente le cambió el subgrupo, al cancelar ve el nuevo y entrega ahí");
+  assert(timed.group_id === second, "la entrega debía ser del segundo grupo");
+  await submitOscilador(1, "antes del cambio de subgrupo");
+  await setUsual(2);
+  await cancelOscilador("con el subgrupo cambiado");
+  await subgroupShows("2,bloqueado", "con el subgrupo cambiado");
+  await submitOscilador(2, "con el subgrupo cambiado");
+
+  step("estudiante: si el docente le quitó el subgrupo, al cancelar puede elegir uno y entregar");
+  await setUsual(null);
+  await cancelOscilador("sin subgrupo habitual");
+  await subgroupShows("2,habilitado", "sin subgrupo habitual");
+  await page.selectOption("#subgroup-select", "3");
+  await submitOscilador(3, "sin subgrupo habitual");
+
+  step("estudiante: al cancelar sigue el subgrupo que había elegido");
+  await cancelOscilador("con el subgrupo elegido");
+  await subgroupShows("3,habilitado", "con el subgrupo elegido");
+  await submitOscilador(3, "con el subgrupo elegido");
+
+  step("estudiante: si no se pueden actualizar los subgrupos después de cancelar, el formulario sirve igual");
+  const ownSubgroupsUrl = /\/api\/(academic\/context|auth\/me)$/;
+  let earlier = deletes.length;
+  let failed = 0;
+  await page.route(ownSubgroupsUrl, (route) => {
+    if (deletes.length === earlier) return route.continue();
+    failed++;
+    return route.fulfill({ status: 500, json: { error: "Sin subgrupos" } });
+  });
+  await cancelOscilador("sin poder actualizar los subgrupos");
+  assert(failed === 2, `después de cancelar debían pedirse los subgrupos una vez, vi ${failed} pedidos`);
+  await subgroupShows("3,habilitado", "sin poder actualizar los subgrupos");
+  await page.unroute(ownSubgroupsUrl);
+  await submitOscilador(3, "sin poder actualizar los subgrupos");
+
+  step("estudiante: lo que hace mientras se actualizan los subgrupos después de cancelar no se pisa");
+  const heldSubgroups = Promise.withResolvers();
+  earlier = deletes.length;
+  await page.route(ownSubgroupsUrl, async (route) => {
+    if (deletes.length > earlier) await heldSubgroups.promise;
+    await route.continue();
+  });
+  const refreshing = page.waitForRequest((r) => ownSubgroupsUrl.test(r.url()) && deletes.length > earlier);
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.click('.submission-item:has-text("Oscilador")');
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await refreshing;
+  assert((await inert()).every(Boolean), "mientras se actualizan los subgrupos el formulario debía estar bloqueado");
+  await openApp("Tratamiento estad", L_VALUE);
+  await page.selectOption("#group-select", first);
+  await loaded();
+  await page.selectOption("#subgroup-select", "4");
+  await page.waitForFunction(() => !document.querySelector("#measurement-fields").inert);
+  await page.fill(COMMENT, "mientras tanto");
+  const listed = page.waitForResponse(/\/api\/submissions$/);
+  heldSubgroups.resolve();
+  await listed;
+  await page.waitForLoadState("networkidle");
+  const meanwhile = await page.evaluate(() => ["#group-select", "#practice-select", "#subgroup-select", "#student-comment"].map((s) => document.querySelector(s).value).join());
+  assert(meanwhile === `${first},p1-estadistica,4,mientras tanto`, `debía seguir donde estaba, vi ${meanwhile}`);
+  assert(!(await inert()).some(Boolean), "el formulario debía seguir habilitado");
+  await page.unroute(ownSubgroupsUrl);
+  await page.selectOption("#group-select", second);
+  await loaded();
+  await openOscilador();
+  const later = await field("Vaivén").evaluateAll((inputs) => inputs.map((i) => Number(i.value)));
+  assert(JSON.stringify(later) === JSON.stringify(timed.measurements[0].values), `al volver debían verse las lecturas de la entrega cancelada, vi ${later}`);
+  await assignerContext.close();
 });

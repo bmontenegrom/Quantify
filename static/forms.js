@@ -160,7 +160,7 @@ export function selectedSubgroupAssignment() {
 const DEFAULT_SUBTITLE = practicaSubtitle?.textContent ?? "";
 let latestFormRequest = 0;
 
-export async function loadSubmissionForm() {
+export async function loadSubmissionForm(prepare) {
   if (!measurementFields) return;
   flushDraftSave();
   const request = ++latestFormRequest;
@@ -168,7 +168,8 @@ export async function loadSubmissionForm() {
   delete measurementFields.dataset.groupId;
   setFormLoading(true);
   try {
-    await buildSubmissionForm(request);
+    if (prepare) await prepare();
+    if (request === latestFormRequest) await buildSubmissionForm(request);
   } finally {
     if (request === latestFormRequest) setFormLoading(false);
   }
@@ -1400,8 +1401,13 @@ export async function cancelSubmission(submission, banner) {
   highlightPracticeNav();
   syncDueState();
   updateSubgroupSelector();
-  if (submission.subgroup_number != null && target.group_id === submission.group_id) subgroupSelect.value = String(submission.subgroup_number);
-  await loadSubmissionForm();
+  await loadSubmissionForm(async () => {
+    await refreshOwnSubgroups();
+    const sameForm = groupSelect.value === submission.group_id && practiceSelect.value === submission.practice_id;
+    if (sameForm && submission.subgroup_number != null && !subgroupSelect.disabled && !subgroupSelect.value) {
+      subgroupSelect.value = String(submission.subgroup_number);
+    }
+  });
   await loadSubmissions();
 }
 
