@@ -3,6 +3,7 @@ import { courseSelect, groupSelect, measurementFields, practiceSelect, studentCo
 import { collectDraftMeasurements, collectFinalResults } from "./forms.js";
 import { Chronometer, CHRONO_MODES } from "./chronometer.js";
 import { chronoKeyFor, chronoHelperKey } from "./forms-chrono.js";
+import { histogramBins } from "./lib.js";
 import { definitionUnits, unitChoices, writtenUnits } from "./forms-shared.js";
 
 export function draftKey({
@@ -93,7 +94,7 @@ export function restoreChronoDraft(chrono, key = null) {
     if (restored.count) state.chronometers.set(key, restored);
     if (CHRONO_MODES.includes(saved.mode)) state.chronoModes.set(key, saved.mode);
     const discarded = Array.isArray(saved.discarded) ? saved.discarded.filter(Number.isInteger) : [];
-    const bins = Number.isInteger(saved.bins) && saved.bins > 0 ? saved.bins : 0;
+    const bins = histogramBins(saved.bins);
     if (restored.count && (discarded.length || bins)) {
       state.seriesDebug.set(key, { discarded: new Set(discarded), bins });
     }
