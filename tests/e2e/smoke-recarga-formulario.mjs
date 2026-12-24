@@ -941,7 +941,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await page.waitForTimeout(500);
   await correct({ p: 5.7, s: 6.6, g: 9.8, h: 4.3 });
   await reloadCorregida();
-  await correctedShows(["5.6", `6.6 | ${changed("6,5 m")} / 7`, "9.81", "7.2", "2,5 N", "1.5", "3", "1", "4.2"], "con campos cambiados");
+  await correctedShows(["5.6", `6.6 | ${changed("6 m")} / 7`, "9.81", `7.2 | ${changed("7300,1 kg/m³")}`, `2,5 N | ${changed("2 N")}`, "1.5", "3", "1", "4.2"], "con campos cambiados");
 
   step("estudiante: varias réplicas se conservan aunque una sea el valor por defecto anterior");
   await field("Hilo").fill("4.3");
@@ -1292,4 +1292,754 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   const later = await field("Vaivén").evaluateAll((inputs) => inputs.map((i) => Number(i.value)));
   assert(JSON.stringify(later) === JSON.stringify(timed.measurements[0].values), `al volver debían verse las lecturas de la entrega cancelada, vi ${later}`);
   await assignerContext.close();
+
+  step("docente: publica prácticas para cambiarles la unidad");
+  const { page: editor } = await login(TEACHER, "docente");
+  const publish = async (id, name, kind, quantities, setup) => {
+    await apiPost(editor, "/api/practices", { name, analysis_kind: kind });
+    await setup?.();
+    for (const [symbol, body] of Object.entries(quantities)) {
+      quantities[symbol] = { symbol, unit: "m", repeated: false, input_widget: "teclado", optional: true, ...body };
+      quantities[symbol].id = (await apiPost(editor, `/api/practices/${id}/quantities`, quantities[symbol])).id;
+    }
+  };
+  const enable = async (id) => {
+    await apiPost(editor, `/api/practices/${id}/status`, { status: "publicada" });
+    await apiPost(editor, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: id });
+  };
+  const change = async (id, quantities, changes) => {
+    for (const [symbol, extra] of Object.entries(changes)) {
+      const { id: quantityId, ...body } = quantities[symbol];
+      await apiPost(editor, `/api/practices/${id}/quantities/${quantityId}`, { ...body, ...extra });
+    }
+  };
+  const newVersion = (id) => apiPost(editor, `/api/practices/${id}/versions`, {});
+  const units = {
+    a: { name: "Largo" },
+    b: { name: "Ancho" },
+    h: { name: "Hilo", repeated: true },
+    s: { name: "Soga", per_determination: true },
+    g: { name: "Dato", is_given: true, has_uncertainty: true },
+    t: { name: "Temple", unit: "°C", is_given: true, has_uncertainty: true },
+    w: { name: "Lapso", unit: "h" },
+    d: { name: "Intacta", default_value: 5 },
+    q: { name: "Borrada", default_value: 5 },
+    c: { name: "Cambiada", default_value: 5 },
+    f: { name: "Fija", default_value: 5, is_given: true, fixed: true, has_uncertainty: false },
+  };
+  await publish("unidades", "Unidades", "estadistico", units, () =>
+    apiPost(editor, "/api/practices/unidades/determinations", { determinations: { count: 2, label: "Medida", average: true, display: "bloques" } }),
+  );
+  const outcome = { symbol: "y", name: "Salida", unit: "m", formula: "a + b", is_final: true };
+  const outcomeId = (await apiPost(editor, "/api/practices/unidades/results", outcome)).id;
+  await enable("unidades");
+  const columns = {
+    x: { name: "Avance", per_point: true },
+    z: { name: "Altura", per_point: true, repeated: true, replicas_per_point: 2 },
+  };
+  await publish("puntos", "Puntos", "curva", columns);
+  await apiPost(editor, "/api/practices/puntos/curves", { x_formula: "x", y_formula: "z" });
+  await enable("puntos");
+
+  const written = (target = page) =>
+    target.evaluate(() => {
+      const unitOf = (wrap) => wrap.querySelector(".unit-select")?.selectedOptions[0].textContent ?? wrap.querySelector(".replica-unit")?.textContent ?? "";
+      const wraps = [...document.querySelectorAll("#measurement-fields :is(.replica-input-wrap, .replica, .series-cell)")];
+      const out = {};
+      for (const wrap of wraps) {
+        const inputs = [...wrap.querySelectorAll('input[type="number"]')];
+        const legend = wrap.closest(".measurement-row")?.querySelector("legend").cloneNode(true) ?? null;
+        legend?.querySelector(".submission-meta")?.remove();
+        const name = legend?.textContent.trim() ?? inputs[0].dataset.quantityId;
+        (out[name] ??= []).push(`${inputs.map((i) => i.value).join("+")} ${unitOf(wrap)}`);
+      }
+      for (const note of document.querySelectorAll("#measurement-fields .measurement-row .warnings")) {
+        (out[note.closest(".measurement-row").querySelector("legend").textContent.trim()] ??= []).push(note.textContent);
+      }
+      return out;
+    });
+  const writtenShows = async (expected, when, target = page) => {
+    const seen = await written(target);
+    for (const [name, value] of Object.entries(expected)) {
+      assert(JSON.stringify(seen[name]) === JSON.stringify(value), `${when}: en ${name} debía ver ${JSON.stringify(value)}, vi ${JSON.stringify(seen[name])}`);
+    }
+  };
+  const openUnidades = () => openApp("Unidades", '.measurement-row:has-text("Largo")');
+  const openPuntos = () => openApp("Puntos", ".series-table");
+  const reloadIn = async (open) => {
+    await page.waitForTimeout(500);
+    await page.reload();
+    await open();
+  };
+  const unitOf = (name, index = 0) => page.locator(`.measurement-row:has-text("${name}") .unit-select`).nth(index);
+
+  step("estudiante: escribe en metros, con distintas unidades elegidas");
+  await page.reload();
+  await openUnidades();
+  await field("Largo").fill("0.12");
+  await unitOf("Ancho").selectOption({ label: "cm" });
+  await field("Ancho").fill("30");
+  await field("Hilo").fill("0.7");
+  await page.click('.measurement-row:has-text("Hilo") .add-replica');
+  await field("Hilo").nth(1).fill("8");
+  await unitOf("Hilo", 1).selectOption({ label: "mm" });
+  await field("Soga").nth(0).fill("0.07");
+  await field("Soga").nth(1).fill("9");
+  await unitOf("Soga", 1).selectOption({ label: "cm" });
+  await field("Dato", ".measure-given-value").fill("2");
+  await field("Dato", ".measure-given-u").fill("0.1");
+  await field("Temple", ".measure-given-value").fill("20.1");
+  await field("Temple", ".measure-given-u").fill("0.5");
+  await field("Lapso").fill("7");
+  await unitOf("Lapso").selectOption({ label: "min" });
+  await field("Borrada").fill("");
+  await field("Salida", ".final-result-value").fill("0.42");
+  await field("Salida", ".final-result-u").fill("0.01");
+  const own1 = {
+    Largo: ["0.12 m"],
+    Ancho: ["30 cm"],
+    Hilo: ["0.7 m", "8 mm"],
+    Soga: ["0.07 m", "9 cm"],
+    Dato: ["2 m", "0.1 m"],
+    Temple: ["20.1 °C", "0.5 °C"],
+    Lapso: ["7 min"],
+    y: ["0.42 m", "0.01 m"],
+  };
+  await writtenShows({ ...own1, Intacta: ["5 m"], Borrada: [" m"], Cambiada: ["5 m"] }, "antes de cambiar la unidad");
+  await page.waitForTimeout(500);
+
+  step("estudiante: si el docente cambia la unidad, ve el número y la unidad que escribió");
+  const inCm = {
+    ...Object.fromEntries(["a", "b", "h", "s", "g"].map((symbol) => [symbol, { unit: "cm" }])),
+    t: { unit: "K" },
+    w: { unit: "s" },
+    d: { unit: "cm", default_value: 500 },
+    q: { unit: "cm", default_value: 500 },
+    c: { unit: "cm", default_value: 600 },
+    f: { unit: "cm", default_value: 500 },
+  };
+  const toCm = async () => {
+    await change("unidades", units, inCm);
+    await apiPost(editor, `/api/practices/unidades/results/${outcomeId}`, { ...outcome, unit: "cm" });
+    await newVersion("unidades");
+  };
+  const toMeters = async () => {
+    await change("unidades", units, Object.fromEntries(Object.keys(units).map((symbol) => [symbol, {}])));
+    await apiPost(editor, `/api/practices/unidades/results/${outcomeId}`, outcome);
+    await newVersion("unidades");
+  };
+  await toCm();
+  await reloadIn(openUnidades);
+  await writtenShows(
+    { ...own1, Intacta: ["500 cm"], Borrada: [" cm"], Cambiada: ["600 cm", changed("5 m")] },
+    "con la unidad cambiada",
+  );
+  assert((await page.locator('.measurement-row:has-text("Fija") .warnings').count()) === 0, "un dato fijo que vale lo mismo no debía llevar aviso");
+  await reloadIn(openUnidades);
+  await writtenShows({ ...own1, Intacta: ["500 cm"], Borrada: [" cm"] }, "al recargar sin tocar nada");
+  await page.fill(COMMENT, "guardar de nuevo");
+  await reloadIn(openUnidades);
+  await writtenShows({ ...own1, Intacta: ["500 cm"], Borrada: [" cm"], Cambiada: ["600 cm", changed("5 m")] }, "al recargar después de guardar");
+
+  step("estudiante: al entregar se manda el valor físico que escribió");
+  if (!(await page.inputValue("#subgroup-select"))) await page.selectOption("#subgroup-select", "3");
+  await page.waitForLoadState("networkidle");
+  const submitUnidades = async () => {
+    const request = page.waitForRequest(formUrl);
+    await page.click("#submit-button");
+    const body = (await request).postDataJSON();
+    await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+    return body;
+  };
+  const physical = (body) =>
+    JSON.stringify(
+      Object.fromEntries(
+        ["a", "b", "h", "s", "g", "t", "w", "d", "q"].map((symbol) => {
+          const m = body.measurements.find((item) => item.quantity_id === units[symbol].id);
+          return [symbol, [m.operator_replicas ?? m.values, m.given_u]];
+        }).concat([["y", body.student_results.map((r) => [r.value, r.u_expanded])]]),
+      ),
+    );
+  const sentCm = physical(await submitUnidades());
+  const expectedCm = JSON.stringify({
+    a: [[12], null],
+    b: [[30], null],
+    h: [[70, 0.8], null],
+    s: [[[7], [9]], null],
+    g: [[200], 10],
+    t: [[293.25], 0.5],
+    w: [[420], null],
+    d: [[500], null],
+    q: [[], null],
+    y: [[42, 1]],
+  });
+  assert(sentCm === expectedCm, `debía entregarse ${expectedCm}, vi ${sentCm}`);
+
+  step("estudiante: al cancelar, los valores vuelven en la unidad en la que entregó");
+  await toMeters();
+  const cancelUnidades = () => page.click("#latest-result .cancel-submission-btn");
+  const unidadesLoaded = () =>
+    page.waitForFunction(
+      () => document.querySelector("#latest-result").classList.contains("hidden") && document.querySelector("#measurement-fields").dataset.practiceId === "unidades",
+      null,
+      { timeout: 10_000 },
+    );
+  const definitionUrl = /\/api\/submissions\/[^/]+\/definition/;
+  await page.route(definitionUrl, (route) => route.fulfill({ status: 500, json: { error: "Falla al leer la entrega" } }));
+  const deleted = deletes.length;
+  const askedBefore = warnings.length;
+  await cancelUnidades();
+  await page.waitForSelector('#latest-result .edit-banner-status:has-text("Falla al leer la entrega")', { timeout: 10_000 });
+  assert(deletes.length === deleted && warnings.length === askedBefore, "si no se pueden leer las unidades no debía pedir confirmación ni borrar");
+  assert((await page.evaluate(() => fetch("/api/submissions").then((r) => r.json()))).some((s) => s.practice_id === "unidades"), "la entrega debía seguir");
+  await page.unroute(definitionUrl);
+  await cancelUnidades();
+  await unidadesLoaded();
+  const back = {
+    Largo: ["12 cm"],
+    Ancho: ["30 cm"],
+    Hilo: ["70 cm", "0.8 cm"],
+    Soga: ["7 cm", "9 cm"],
+    Dato: ["200 cm", "10 cm"],
+    Temple: ["293.25 K", "0.5 K"],
+    Lapso: ["420 s"],
+    Intacta: ["500 cm"],
+    Borrada: [" m"],
+    y: ["42 cm", "1 cm"],
+  };
+  await writtenShows(back, "al cancelar");
+  await reloadIn(openUnidades);
+  await writtenShows(back, "al recargar después de cancelar");
+
+  step("estudiante: un borrador del formato anterior sigue abriendo");
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.endsWith(":unidades"));
+    const { inputUnits, ...draft } = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...draft, units: { "x|v|0": 1 } }));
+  });
+  await page.reload();
+  await openUnidades();
+  await writtenShows({ Dato: ["200 m", "10 m"], Largo: ["12 m"] }, "con un borrador del formato anterior");
+
+  step("estudiante: en la tabla de puntos cada celda conserva su unidad");
+  await openPuntos();
+  const cell = (row, column) => page.locator(".series-row").nth(row).locator(".series-cell").nth(column);
+  const fillCell = async (row, column, values, unit) => {
+    for (const [i, value] of values.entries()) await cell(row, column).locator("input").nth(i).fill(value);
+    if (unit) await cell(row, column).locator(".unit-select").selectOption({ label: unit });
+  };
+  await fillCell(0, 0, ["0.1"]);
+  await fillCell(0, 1, ["0.7", "0.8"]);
+  await fillCell(1, 0, ["20"], "cm");
+  await fillCell(1, 1, ["900", ""], "mm");
+  await fillCell(2, 0, ["0.3"]);
+  await page.waitForTimeout(500);
+  await change("puntos", columns, { x: { unit: "cm" }, z: { unit: "cm" } });
+  await newVersion("puntos");
+  const cells = { [columns.x.id]: ["0.1 m", "20 cm", "0.3 m"], [columns.z.id]: ["0.7+0.8 m", "900+ mm", "+ cm"] };
+  for (const when of ["con la unidad cambiada", "al recargar otra vez"]) {
+    await reloadIn(openPuntos);
+    await writtenShows(cells, `en la tabla, ${when}`);
+    await page.fill(COMMENT, when);
+  }
+  const series = await page.evaluate(() => import("/forms.js").then((m) => m.collectMeasurements()));
+  const seriesSent = JSON.stringify([series[0].values, series[1].point_replicas]);
+  assert(seriesSent === "[[10,20],[[70,80],[90]]]", `la tabla debía entregarse en cm, vi ${seriesSent}`);
+
+  step("docente: publica prácticas para cambiarles la unidad por otra que no se puede elegir");
+  const lost = {
+    a: { name: "Largo" },
+    h: { name: "Hilo", repeated: true },
+    g: { name: "Dato", is_given: true, has_uncertainty: true },
+    s: { name: "Soga", per_determination: true },
+    v: { name: "Vacia" },
+    n: { name: "Pura", unit: "" },
+    o: { name: "Quita" },
+    p: { name: "Pesa", default_value: 5 },
+    q: { name: "Sacada", default_value: 4 },
+    l: { name: "Tapa", default_value: 6, per_determination: true },
+    f: { name: "Fija", default_value: 2, is_given: true, fixed: true, has_uncertainty: false },
+    b: { name: "Barra", default_value: 5 },
+    i: { name: "Varilla", default_value: 7, quantity: "longitud" },
+    j: { name: "Ojo", default_value: 7, quantity: "longitud" },
+    r: { name: "Rapidez", unit: "cm/s" },
+    k: { name: "Lenta", unit: "mm/s" },
+    d: { name: "Decimo", unit: "dm" },
+    c: { name: "Centimo", unit: "dm" },
+    m: { name: "Intacta", unit: "dm", default_value: 5 },
+    u: { name: "Solo", is_given: true, has_uncertainty: true },
+    w: { name: "Margen", is_given: true, has_uncertainty: true },
+    x: { name: "Nada", default_value: 5 },
+    aa: { name: "Nulo", default_value: 5, is_given: true, has_uncertainty: true },
+    bb: { name: "Hueco", default_value: 5, per_determination: true },
+    cc: { name: "Corto", default_value: 5 },
+    dd: { name: "Ranura", unit: "cm", is_given: true, has_uncertainty: false },
+    ee: { name: "Casilla", unit: "dm", is_given: true, has_uncertainty: false },
+  };
+  await publish("avisos", "Avisos", "estadistico", lost, () =>
+    apiPost(editor, "/api/practices/avisos/determinations", { determinations: { count: 2, label: "Medida", average: false, display: "pestanas" } }),
+  );
+  const finals = [
+    { symbol: "y", name: "Salida", unit: "m", formula: "a + v", is_final: true },
+    { symbol: "z", name: "Temple", unit: "°C", formula: "a + v", is_final: true },
+  ];
+  for (const final of finals) final.id = (await apiPost(editor, "/api/practices/avisos/results", final)).id;
+  const changeFinals = async (units) => {
+    for (const [i, { id, ...body }] of finals.entries()) await apiPost(editor, `/api/practices/avisos/results/${id}`, { ...body, unit: units[i] });
+  };
+  await enable("avisos");
+
+  const notes = (target = page) =>
+    target.evaluate(() =>
+      [...document.querySelectorAll("#measurement-fields .warnings")]
+        .map((p) => {
+          const name = p.closest(".measurement-row")?.querySelector("legend").textContent.trim().split(" ")[0];
+          return name ? `${name} | ${p.textContent}` : p.textContent;
+        })
+        .sort(),
+    );
+  const notesShow = async (expected, when, target = page) => {
+    const seen = await notes(target);
+    assert(JSON.stringify(seen) === JSON.stringify([...expected].sort()), `${when}: debían verse los avisos ${JSON.stringify([...expected].sort())}, vi ${JSON.stringify(seen)}`);
+  };
+  const openAvisos = () => openApp("Avisos", '.measurement-row:has-text("Largo")');
+  const toKg = (text) => `Tu docente cambió la unidad de m a kg. Habías escrito ${text}.`;
+
+  step("estudiante: si la unidad anterior no se puede elegir, el campo queda vacío y un aviso dice lo que había escrito");
+  await page.reload();
+  await openAvisos();
+  await field("Largo").fill("0.7");
+  await field("Hilo").fill("70");
+  await unitOf("Hilo").selectOption({ label: "cm" });
+  for (const value of ["80", "90"]) {
+    await page.click('.measurement-row:has-text("Hilo") .add-replica');
+    await field("Hilo").last().fill(value);
+  }
+  await field("Dato", ".measure-given-value").fill("0.7");
+  await field("Dato", ".measure-given-u").fill("0.1");
+  await field("Soga").first().fill("0.3");
+  await page.click('[data-det-tabs] [data-determination="1"]');
+  await field("Soga").nth(1).fill("40");
+  await unitOf("Soga", 1).selectOption({ label: "cm" });
+  await page.click('[data-det-tabs] [data-determination="0"]');
+  await field("Pura").fill("0.7");
+  await field("Quita").fill("0.7");
+  const instrument = page.locator('.measurement-row:has-text("Varilla") .measure-instrument');
+  await instrument.selectOption({ index: 1 });
+  await field("Rapidez").fill("12");
+  await field("Lenta").fill("8");
+  await unitOf("Lenta").selectOption({ label: "µm/s" });
+  await field("Decimo").fill("7");
+  await field("Centimo").fill("9");
+  await unitOf("Centimo").selectOption({ label: "mm" });
+  await field("Solo", ".measure-given-value").fill("0.12");
+  await field("Margen", ".measure-given-u").fill("20");
+  await unitOf("Margen", 1).selectOption({ label: "mm" });
+  await field("Salida", ".final-result-value").fill("0.42");
+  await field("Salida", ".final-result-u").fill("0.01");
+  await field("Temple", ".final-result-value").fill("20");
+  await field("Nada").fill("");
+  await field("Nulo", ".measure-given-value").fill("");
+  await field("Hueco").first().fill("");
+  await field("Corto").fill("");
+  await field("Ranura", ".measure-given-value").fill("30");
+  await unitOf("Ranura").selectOption({ label: "mm" });
+  await field("Casilla", ".measure-given-value").fill("0.3");
+  await page.fill(COMMENT, "sigue acá");
+  await page.waitForTimeout(500);
+  const kg = Object.fromEntries(["a", "h", "g", "s", "v", "n", "x", "aa", "bb"].map((symbol) => [symbol, { unit: "kg" }]));
+  await change("avisos", lost, {
+    ...kg,
+    o: { unit: "" },
+    p: { default_value: 5.5 },
+    q: { default_value: null },
+    l: { default_value: 6.5 },
+    f: { default_value: 2.5 },
+    b: { unit: "kg", default_value: 8 },
+    i: { default_value: 7.5 },
+    j: { default_value: 7.5 },
+    r: { unit: "m/s" },
+    k: { unit: "m/s" },
+    d: { unit: "cm" },
+    c: { unit: "cm" },
+    m: { unit: "cm", default_value: 50 },
+    u: { unit: "cm" },
+    w: { unit: "cm" },
+    cc: { unit: "cm" },
+    dd: { slot_count: 10 },
+    ee: { unit: "cm", slot_count: 10 },
+  });
+  await changeFinals(["kg", "K"]);
+  await newVersion("avisos");
+  const lostNotes = {
+    a: `Largo | ${toKg("0,7 m")}`,
+    h: `Hilo | ${toKg("70; 80 y 90 cm")}`,
+    g: `Dato | ${toKg("0,7 ± 0,1 m")}`,
+    s1: `Soga | ${toKg("0,3 m")}`,
+    s2: `Soga | ${toKg("40 cm")}`,
+    n: "Pura | Tu docente cambió la unidad: antes no tenía y ahora es kg. Habías escrito 0,7.",
+    o: "Quita | Tu docente quitó la unidad. Habías escrito 0,7 m.",
+    p: `Pesa | ${changed("5 m")}`,
+    q: "Sacada | Tu docente quitó este valor: antes era 4 m.",
+    l1: `Tapa | ${changed("6 m")}`,
+    l2: `Tapa | ${changed("6 m")}`,
+    f: `Fija | ${changed("2 m")}`,
+    b: `Barra | ${changed("5 m")}`,
+    j: `Ojo | ${changed("7 m")}`,
+    bb: `Hueco | ${changed("5 m")}`,
+    y: `y | ${toKg("0,42 ± 0,01 m")}`,
+    z: "z | Tu docente cambió la unidad de °C a K. Habías escrito 20 °C.",
+  };
+  const keptUnits = {
+    Vacia: [" kg"],
+    Varilla: ["7 m"],
+    Ojo: ["7.5 m", changed("7 m")],
+    Barra: ["8 kg", changed("5 m")],
+    Rapidez: ["12 cm/s"],
+    Lenta: ["8 µm/s"],
+    Decimo: ["7 dm"],
+    Centimo: ["9 mm"],
+    Intacta: ["50 cm"],
+    Solo: ["0.12 m", " m"],
+    Margen: [" mm", "20 mm"],
+    Nada: [" kg"],
+    Nulo: [" kg", " kg"],
+    Hueco: [" kg", "5 kg", changed("5 m")],
+    Corto: [" cm"],
+    Ranura: ["3 cm"],
+    Casilla: ["3 cm"],
+  };
+  const blank = { Largo: [" kg", toKg("0,7 m")], Dato: [" kg", " kg", toKg("0,7 ± 0,1 m")], Quita: [" ", "Tu docente quitó la unidad. Habías escrito 0,7 m."], y: [" kg", " kg"], z: [" K", " K"] };
+  const avisosShow = async (when) => {
+    await notesShow(Object.values(lostNotes), when);
+    await writtenShows({ ...blank, ...keptUnits }, when);
+    for (const name of ["Ranura", "Casilla"]) {
+      assert((await unitOf(name).count()) === 0, `${when}: ${name} no debía tener selector de unidad`);
+      assert(await field(name, ".measure-given-value").evaluate((i) => i.checkValidity()), `${when}: la ranura de ${name} debía ser válida`);
+    }
+    assert((await page.inputValue(COMMENT)) !== "", `${when}: el comentario debía seguir`);
+  };
+  await reloadIn(openAvisos);
+  await avisosShow("con la unidad cambiada");
+  assert((await field("Hilo").evaluateAll((inputs) => inputs.map((i) => i.value).join())) === "", "las réplicas debían quedar vacías");
+  assert((await instrument.inputValue()) !== "", "el instrumento elegido debía seguir");
+
+  step("estudiante: los avisos siguen después de escribir en otro campo, también en pestañas que no abrió");
+  for (const text of ["uno", "dos"]) {
+    await page.fill(COMMENT, text);
+    await reloadIn(openAvisos);
+    await avisosShow(`al guardar "${text}" y recargar`);
+  }
+  await page.click('[data-det-tabs] [data-determination="1"]');
+  assert(await field("Soga").nth(1).isVisible(), "la segunda medida debía verse");
+  await page.click('[data-det-tabs] [data-determination="0"]');
+  const collected = await page.evaluate(() => import("/forms.js").then((m) => m.collectMeasurements()));
+  const valuesOf = (symbol) => {
+    const m = collected.find((item) => item.quantity_id === lost[symbol].id);
+    return [m.values[0] ?? null, m.given_u];
+  };
+  const collectedSeen = JSON.stringify(["r", "k", "d", "c", "m", "u", "w", "i", "a", "dd", "ee"].map(valuesOf));
+  assert(
+    collectedSeen === "[[0.12,null],[0.000008,null],[70,null],[0.9,null],[50,null],[12,null],[null,2],[7,null],[null,null],[3,null],[3,null]]",
+    `debían entregarse los mismos valores físicos, vi ${collectedSeen}`,
+  );
+
+  step("estudiante: el aviso se va al editar su campo y no vuelve");
+  const editNoted = async (locator, value, ...gone) => {
+    await locator.fill(value);
+    await locator.blur();
+    for (const key of gone) delete lostNotes[key];
+  };
+  await editNoted(field("Largo"), "3", "a");
+  await editNoted(field("Dato", ".measure-given-u"), "0.2");
+  await editNoted(field("Hilo").first(), "5");
+  await editNoted(field("Soga").first(), "4", "s1");
+  await editNoted(field("Pesa"), "5.6", "p");
+  await editNoted(field("Sacada"), "4.1", "q");
+  await editNoted(field("Tapa").first(), "6.1", "l1");
+  await editNoted(field("Salida", ".final-result-value"), "9");
+  await notesShow(Object.values(lostNotes), "al editar los campos");
+  for (const text of ["tres", "cuatro"]) {
+    await reloadIn(openAvisos);
+    await notesShow(Object.values(lostNotes), `después de editar, al recargar antes de "${text}"`);
+    await page.fill(COMMENT, text);
+  }
+
+  step("estudiante: con otro cambio el aviso conserva el valor más viejo, y se va si vuelve el primero");
+  await page.waitForTimeout(500);
+  const toSeconds = Object.fromEntries(["h", "s", "v", "n"].map((symbol) => [symbol, { unit: "s" }]));
+  await change("avisos", lost, { ...toSeconds, l: { default_value: 600, unit: "cm" }, f: { default_value: 2.7 }, b: { unit: "kg", default_value: 9 }, j: { default_value: 7 } });
+  await newVersion("avisos");
+  await reloadIn(openAvisos);
+  for (const key of ["h", "s2"]) lostNotes[key] = lostNotes[key].replace("a kg", "a s");
+  lostNotes.n = lostNotes.n.replace("es kg", "es s");
+  lostNotes.s1 = "Soga | Tu docente cambió la unidad de kg a s. Habías escrito 4 kg.";
+  lostNotes.h2 = "Hilo | Tu docente cambió la unidad de kg a s. Habías escrito 5 kg.";
+  for (const key of ["l2", "j"]) delete lostNotes[key];
+  await notesShow(Object.values(lostNotes), "después de otro cambio");
+  await writtenShows({ Tapa: ["6.1 m", "600 cm"], Ojo: ["7 m"], Barra: ["9 kg", changed("5 m")] }, "después de otro cambio");
+
+  step("estudiante: el aviso de lo que había escrito se va recién cuando volvió a escribir todo");
+  await editNoted(field("Hilo").first(), "6", "h2");
+  await notesShow(Object.values(lostNotes), "con una de tres réplicas");
+  for (const value of ["7", "8"]) {
+    await page.click('.measurement-row:has-text("Hilo") .add-replica');
+    await editNoted(field("Hilo").last(), value);
+    if (value === "7") {
+      await reloadIn(openAvisos);
+      await notesShow(Object.values(lostNotes), "al recargar con dos de tres réplicas");
+    }
+  }
+  delete lostNotes.h;
+  await editNoted(field("Dato", ".measure-given-value"), "2", "g");
+  await editNoted(field("Salida", ".final-result-u"), "0.3", "y");
+  await notesShow(Object.values(lostNotes), "al volver a escribir todo");
+  await reloadIn(openAvisos);
+  await notesShow(Object.values(lostNotes), "al recargar con todo escrito");
+
+  step("estudiante: después de entregar no queda ningún aviso, y al cancelar vuelve lo que entregó");
+  const fillEmpty = async () => {
+    for (const [name, input] of [["Hilo"], ["Soga"], ["Hueco"], ["Pura"], ["Vacia"], ["Quita"], ["Dato", ".measure-given-value"], ["Margen", ".measure-given-value"]]) {
+      for (const [i, value] of (await field(name, input).evaluateAll((inputs) => inputs.map((el) => el.value))).entries()) {
+        if (value) continue;
+        const target = field(name, input).nth(i);
+        if (!(await target.isVisible())) await page.click(`[data-det-tabs] [data-determination="${i}"]`);
+        await target.fill("2");
+      }
+    }
+    await page.click('[data-det-tabs] [data-determination="0"]');
+  };
+  await fillEmpty();
+  assert((await notes()).length > 0, "antes de entregar debía quedar algún aviso");
+  await page.waitForLoadState("networkidle");
+  if (!(await page.inputValue("#subgroup-select"))) await page.selectOption("#subgroup-select", "3");
+  await page.click("#submit-button");
+  await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+  await notesShow([], "después de entregar");
+  await openUnidades();
+  assert(!(await notes()).some((n) => n.includes("unidad de")), "otra práctica no debía mostrar esos avisos");
+  await change("avisos", lost, { a: {}, g: {}, x: {}, aa: {} });
+  await newVersion("avisos");
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.click('.submission-item:has-text("Avisos")');
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId === "avisos", null, { timeout: 10_000 });
+  const fromKg = (text) => `Tu docente cambió la unidad de kg a m. Habías escrito ${text}.`;
+  const cancelledNotes = [`Largo | ${fromKg("3 kg")}`, `Dato | ${fromKg("2 ± 0,2 kg")}`];
+  await notesShow(cancelledNotes, "al cancelar");
+  await writtenShows({ Largo: [" m", fromKg("3 kg")], Pesa: ["5.6 m"], Nada: [" m"], Nulo: [" m", " m"], y: ["9 kg", "0.3 kg"] }, "al cancelar");
+  await page.fill(COMMENT, "después de cancelar");
+  await reloadIn(openAvisos);
+  await notesShow(cancelledNotes, "al recargar después de cancelar");
+  await writtenShows({ Nada: [" m"], Nulo: [" m", " m"] }, "al recargar después de cancelar");
+
+  step("estudiante: en la tabla, la columna cuya unidad no se puede elegir queda vacía con un aviso abajo");
+  const lostColumns = { x: { name: "Avance", per_point: true }, z: { name: "Altura", per_point: true, repeated: true, replicas_per_point: 2 }, t: { name: "Lapso", unit: "s", per_point: true } };
+  await publish("columnas", "Columnas", "curva", lostColumns);
+  await apiPost(editor, "/api/practices/columnas/curves", { x_formula: "x", y_formula: "z" });
+  const pointG = { symbol: "G", name: "Cociente", unit: "m", formula: "x + z" };
+  pointG.id = (await apiPost(editor, "/api/practices/columnas/point-results", pointG)).id;
+  await enable("columnas");
+  await page.reload();
+  const openColumnas = () => openApp("Columnas", ".series-table");
+  await openColumnas();
+  await fillCell(0, 0, ["0.7"]);
+  await fillCell(0, 1, ["1", "2"]);
+  await fillCell(0, 2, ["5"]);
+  await fillCell(2, 0, ["0.8"]);
+  await fillCell(2, 1, ["3", ""]);
+  const pointInputs = page.locator(".series-point-result");
+  await pointInputs.nth(0).fill("1.5");
+  await pointInputs.nth(2).fill("2.5");
+  await page.waitForTimeout(500);
+  await change("columnas", lostColumns, { x: { unit: "kg" }, z: { unit: "kg" } });
+  const { id: pointId, ...pointBody } = pointG;
+  await apiPost(editor, `/api/practices/columnas/point-results/${pointId}`, { ...pointBody, unit: "cm" });
+  await newVersion("columnas");
+  const tableShows = async (expectedNotes, expectedCells, when) => {
+    const seen = await page.evaluate(() => ({
+      notes: [...document.querySelectorAll(".data-table-wrap ~ .warnings")].map((p) => p.textContent),
+      cells: [...document.querySelectorAll(".series-row")].map((row) => [...row.querySelectorAll('input[type="number"]')].map((i) => i.value).join()).join(" / "),
+    }));
+    assert(JSON.stringify(seen) === JSON.stringify({ notes: expectedNotes, cells: expectedCells }), `${when}: debía ver ${JSON.stringify([expectedNotes, expectedCells])}, vi ${JSON.stringify(seen)}`);
+  };
+  const columnNotes = [
+    "Avance: tu docente cambió la unidad de m a kg. Habías escrito 0,7 y 0,8 m.",
+    "Altura: tu docente cambió la unidad de m a kg. Habías escrito 1; 2 y 3 m.",
+    "Cociente: tu docente cambió la unidad de m a cm. Habías escrito 1,5 y 2,5 m.",
+  ];
+  for (const text of ["uno", "dos"]) {
+    await reloadIn(openColumnas);
+    await tableShows(columnNotes, ",,,5, / ,,,, / ,,,,", "con la unidad de las columnas cambiada");
+    await page.fill(COMMENT, text);
+  }
+  await fillCell(1, 0, ["4"]);
+  await pointInputs.nth(1).fill("6");
+  await pointInputs.nth(1).blur();
+  await reloadIn(openColumnas);
+  await tableShows(columnNotes, ",,,5, / 4,,,,6 / ,,,,", "con parte de dos columnas escrita");
+  await fillCell(0, 0, ["3"]);
+  await pointInputs.nth(0).fill("7");
+  await pointInputs.nth(0).blur();
+  await tableShows([columnNotes[1]], "3,,,5,7 / 4,,,,6 / ,,,,", "con dos columnas escritas");
+  await reloadIn(openColumnas);
+  await tableShows([columnNotes[1]], "3,,,5,7 / 4,,,,6 / ,,,,", "al recargar con dos columnas escritas");
+
+  step("estudiante: lo que mide el cronómetro se entrega en la unidad de la magnitud");
+  const timer = { quantity: "tiempo", repeated: true, input_widget: "cronometro" };
+  const timers = {
+    a: { name: "Mili", unit: "ms", ...timer },
+    b: { name: "Minutero", unit: "min", ...timer },
+    c: { name: "Segundero", unit: "s", ...timer },
+    d: { name: "Corregido", unit: "s", ...timer },
+    f: { name: "Tandas", unit: "ms", ...timer, per_determination: true },
+  };
+  await publish("cronos", "Cronos", "estadistico", timers, () =>
+    apiPost(editor, "/api/practices/cronos/determinations", { determinations: { count: 2, label: "Medida", average: true, display: "bloques" } }),
+  );
+  await apiPost(editor, "/api/practices/cronos/results", { symbol: "y", name: "Salida", unit: "s", formula: "c", is_final: true });
+  await enable("cronos");
+  const openCronos = () => openApp("Cronos", '.measurement-row:has-text("Mili")');
+  await page.reload();
+  await openCronos();
+  await page.fill(COMMENT, "con marcas");
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await page.evaluate((keys) => {
+    const key = Object.keys(localStorage).find((k) => k.endsWith(":cronos"));
+    const draft = JSON.parse(localStorage.getItem(key));
+    const saved = { marks: [1000, 2500, 3000, 5500, 6000, 9250], startedAt: 1000, stoppedAt: 9500, mode: "periodo", discarded: [2], bins: 0 };
+    draft.chrono = Object.fromEntries(keys.map((k) => [k, saved]));
+    localStorage.setItem(key, JSON.stringify(draft));
+  }, Object.values(timers).flatMap(({ id, per_determination }) => (per_determination ? [`${id}#0`, `${id}#1`] : [id])));
+  const timedNow = () =>
+    page.evaluate(async () => (await import("/forms.js")).collectMeasurements().map((m) => m.operator_replicas ?? m.values));
+  const timesShow = async (seen, expected, when) => {
+    const rounded = JSON.stringify(seen, (_, v) => (typeof v === "number" ? Number(v.toPrecision(9)) : v));
+    assert(rounded === JSON.stringify(expected), `${when}: las lecturas debían ser ${JSON.stringify(expected)}, vi ${rounded}`);
+  };
+  const ms = [1500, 2500];
+  const inMinutes = [0.025, 0.0416666667];
+  const tandas = [ms, ms];
+  await openCronos();
+  await timesShow(await timedNow(), [tandas, ms, inMinutes, [1.5, 2.5], [1.5, 2.5]], "con marcas en el borrador");
+  await page.fill(COMMENT, "otra vez");
+  await reloadIn(openCronos);
+  await timesShow(await timedNow(), [tandas, ms, inMinutes, [1.5, 2.5], [1.5, 2.5]], "al recargar");
+  assert((await page.locator('.measurement-row:has-text("Mili") .chrono-readings-preview').textContent()) === "1.500, 2.500, 3.250 s", "la lista del cronómetro debía decir que está en segundos");
+
+  step("estudiante: si el docente cambia la unidad del cronómetro, se entregan las lecturas en la nueva");
+  await change("cronos", timers, { d: { unit: "ms" } });
+  await newVersion("cronos");
+  for (const when of ["con la unidad cambiada", "al recargar otra vez"]) {
+    await page.fill(COMMENT, when);
+    await reloadIn(openCronos);
+    await timesShow(await timedNow(), [tandas, ms, inMinutes, [1.5, 2.5], ms], when);
+  }
+  if (!(await page.inputValue("#subgroup-select"))) await page.selectOption("#subgroup-select", "3");
+  await page.waitForLoadState("networkidle");
+  const timesRequest = page.waitForRequest(formUrl);
+  const timesPost = await holdPost(formUrl);
+  await page.click("#submit-button");
+  const times = (await timesRequest).postDataJSON();
+  const takenUrl = /\/api\/submissions\/existing.*subgroup_number=4/;
+  await page.route(takenUrl, (route) => route.fulfill({ json: { submission_id: "otra", is_member: false, can_accept: false } }));
+  await page.selectOption("#subgroup-select", "4");
+  await page.waitForSelector('#measurement-fields:has-text("Este subgrupo ya tiene un informe")');
+  timesPost.finish();
+  await page.waitForFunction(() => /^(?!Entregando)./.test(document.querySelector("#submit-status").textContent));
+  const afterSwitch = await page.textContent("#submit-status");
+  assert(afterSwitch === "Entrega guardada", `al pasar durante la entrega a un subgrupo con informe debía ver "Entrega guardada", vi "${afterSwitch}"`);
+  await page.unroute(takenUrl);
+  await page.unroute(formUrl);
+  await timesShow(times.measurements.map((m) => m.operator_replicas ?? m.values), [tandas, ms, inMinutes, [1.5, 2.5], ms], "al entregar");
+  const discardedOf = (symbol, suffix = "") => times.meta[`${timers[symbol].id}${suffix}`].discarded;
+  await timesShow(
+    [discardedOf("a"), discardedOf("b"), discardedOf("c"), discardedOf("d"), discardedOf("f", "#1")],
+    [[3250], [0.0541666667], [3.25], [3250], [3250]],
+    "las descartadas",
+  );
+  await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+  const discardedShow = async (panel, when) => {
+    const seen = await page.locator(`${panel} .meta-panel .meta-block div`).allTextContents();
+    const expected = ["3250 ms", "0,0541666667 min", "3,25 s", "3250 ms", "3250 ms", "3250 ms"].map((text) => `Puntos descartados (1): ${text}`);
+    assert(JSON.stringify(seen.sort()) === JSON.stringify(expected.sort()), `${when}: debían verse las descartadas ${JSON.stringify(expected)}, vi ${JSON.stringify(seen)}`);
+  };
+  await discardedShow("#latest-result", "al entregar");
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.click('.submission-item:has-text("Cronos")');
+  await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+  await discardedShow("#submission-detail-body", "en el informe");
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await page.waitForSelector('#measurement-fields .measurement-row:has-text("Mili") .measure-value', { timeout: 10_000 });
+  await loaded();
+  await writtenShows(
+    { Mili: ["1500 ms", "2500 ms"], Segundero: ["1.5 s", "2.5 s"], Corregido: ["1500 ms", "2500 ms"], Tandas: ["1500 ms", "2500 ms", "1500 ms", "2500 ms"] },
+    "al cancelar",
+  );
+  const minutes = (await written()).Minutero;
+  assert(minutes.length === 2 && minutes.every((text, i) => text.endsWith(" min") && Math.abs(parseFloat(text) - inMinutes[i]) < 1e-9), `al cancelar, los minutos debían verse en min, vi ${minutes}`);
+
+  step("docente: al probar el borrador, la unidad que no se puede elegir deja el campo vacío sin aviso");
+  const openPreview = async () => {
+    await editor.evaluate(() => import("/forms.js").then((m) => m.openDraftPreview("avisos")));
+    await editor.waitForSelector("#draft-preview-fill:not([disabled])");
+  };
+  await openPreview();
+  await editor.locator('.measurement-row:has-text("Largo") .measure-value').fill("0.7");
+  await change("avisos", lost, { a: { unit: "kg" }, p: { default_value: 5.9 } });
+  await editor.evaluate(() => import("/forms.js").then((m) => m.loadSubmissionForm()));
+  await editor.waitForSelector("#draft-preview-fill:not([disabled])");
+  await writtenShows({ Largo: [" kg"], Pesa: ["5.9 m"] }, "en la prueba del borrador", editor);
+  await notesShow([], "en la prueba del borrador", editor);
+
+  step("docente: al probar el borrador, lo escrito conserva su valor si cambia la unidad");
+  await editor.evaluate(() => import("/forms.js").then((m) => m.openDraftPreview("unidades")));
+  const previewReady = () => editor.waitForSelector("#draft-preview-fill:not([disabled])");
+  await previewReady();
+  await editor.locator('.measurement-row:has-text("Largo") .measure-value').fill("0.12");
+  await editor.locator('.measurement-row:has-text("Ancho") .measure-value').fill("30");
+  await editor.locator('.measurement-row:has-text("Ancho") .unit-select').selectOption({ label: "cm" });
+  await toCm();
+  await editor.evaluate(() => import("/forms.js").then((m) => m.loadSubmissionForm()));
+  await previewReady();
+  await writtenShows({ Largo: ["0.12 m"], Ancho: ["30 cm"], Intacta: ["500 cm"], Cambiada: ["600 cm"] }, "en la prueba del borrador", editor);
+  editor.on("dialog", (dialog) => dialog.accept());
+  await editor.click("#draft-preview-fill");
+  assert(/^\d.* cm$/.test((await written(editor)).Largo[0]), `los datos de ejemplo debían cargarse en cm, vi ${(await written(editor)).Largo}`);
+
+  step("docente: volver al editor apenas escribe en la tabla de la prueba no muestra ningún error");
+  const fall = {
+    x: { name: "Avance" },
+    z: { name: "Altura" },
+    c: { name: "Lapso", unit: "ms", ...timer },
+  };
+  await publish("caida", "Caida", "estadistico", fall);
+  const fallUrl = "/api/practices/caida";
+  const fallParts = {};
+  for (const [title, symbols] of [["Directa", ["c"]], ["Ajuste", ["x", "z"]]]) {
+    const part = fallParts[title] = await apiPost(editor, `${fallUrl}/parts`, { title });
+    const section = await apiPost(editor, `${fallUrl}/sections`, { title, part_id: part.id });
+    for (const symbol of symbols) await apiPost(editor, `${fallUrl}/quantities/${fall[symbol].id}/section`, { section_id: section.id });
+  }
+  await apiPost(editor, `${fallUrl}/parts/${fallParts.Directa.id}/determinations`, { determinations: { count: 2, label: "Medida", average: true, display: "bloques" } });
+  await change("caida", fall, { c: { per_determination: true } });
+  await apiPost(editor, `${fallUrl}/parts/${fallParts.Ajuste.id}/analysis-kind`, { analysis_kind: "regresion_lineal" });
+  for (const id of ["puntos", "caida"]) {
+    await editor.evaluate((practice) => import("/forms.js").then((m) => m.openDraftPreview(practice)), id);
+    await previewReady();
+    assert((await editor.locator(".measurement-row--chrono").count()) === (id === "caida" ? 2 : 0), `en ${id} no se ven los cronómetros esperados`);
+    await editor.waitForFunction(() => !document.querySelector(".toast"));
+    await editor.evaluate(() => {
+      const input = document.querySelector(".series-table input");
+      input.value = "1";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector("#draft-preview-back").click();
+    });
+    await editor.waitForTimeout(800);
+    const errors = await editor.locator(".toast").allTextContents();
+    assert(errors.length === 0, `al volver al editor desde ${id} no debía verse ningún error, vi ${errors}`);
+  }
 });

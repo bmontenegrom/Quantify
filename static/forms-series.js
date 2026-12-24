@@ -165,7 +165,7 @@ let regressionPreviewRequest = 0;
 async function updateRegressionPreview() {
   const request = ++regressionPreviewRequest;
   const container = measurementFields.querySelector(".series-preview");
-  if (!container) return;
+  if (!container || !state.practiceForm) return;
   const measurements = collectMeasurements();
   if (pointCount(measurements) < 2) {
     container.innerHTML = `<p class="submission-meta">Cargá al menos 2 puntos completos para ver la vista previa.</p>`;

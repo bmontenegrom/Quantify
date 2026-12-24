@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { escapeHtml, unitHtml, unitText, compatibleInstruments, POINT_KINDS, seriesPart, hasUncertainty, exactNumber, kOf } from "./lib.js";
+import { escapeHtml, unitHtml, unitText, compatibleInstruments, POINT_KINDS, seriesPart, hasUncertainty, exactNumber, kOf, expandDeterminationResults, toDeclared, unitNow, withPreviousUnits } from "./lib.js";
 
 export function formPracticeVersion(practiceId) {
   const definition = state.practiceForm?.definition;
@@ -78,13 +78,36 @@ export function groupBySections(items, sections) {
   return { grouped, rest };
 }
 
-export function inputUnits(symbol, unit) {
-  const units = state.practiceForm?.definition?.resolved?.input_units?.[symbol];
+export function inputUnits(symbol, unit, definition = state.practiceForm?.definition) {
+  const units = definition?.resolved?.input_units?.[symbol];
   return units?.length ? units : [{ label: unit ?? "", factor: 1, offset: 0 }];
 }
 
 export function quantityUnits(q) {
   return inputUnits(q.symbol, q.unit);
+}
+
+function unitFields(definition) {
+  const finals = expandDeterminationResults(definition, (definition.results ?? []).filter((r) => r.is_final));
+  return [
+    ...finals.map((r) => ({ id: r.symbol, symbol: r.base ?? r.symbol, unit: r.unit })),
+    ...definition.quantities.map((q) => ({ id: q.id, symbol: q.symbol, unit: q.unit, slots: q.slot_count })),
+  ];
+}
+
+export function definitionUnits(definition) {
+  return Object.fromEntries([
+    ...(definition.point_results ?? []).map((p) => [p.symbol, [{ label: p.unit ?? "", factor: 1, offset: 0 }]]),
+    ...unitFields(definition).map(({ id, symbol, unit }) => [id, inputUnits(symbol, unit, definition)]),
+  ]);
+}
+
+export function offerPreviousUnits(definition, draft) {
+  if (!draft?.inputUnits) return;
+  const offered = ((definition.resolved ??= {}).input_units ??= {});
+  for (const { id, symbol, unit, slots } of unitFields(definition)) {
+    if (!slots) offered[symbol] = withPreviousUnits(draft, id, inputUnits(symbol, unit, definition));
+  }
 }
 
 export function unitSelectHtml(units, { text = true } = {}) {
@@ -105,13 +128,20 @@ export function unitConversion(wrap) {
     : { factor: 1, offset: 0 };
 }
 
-export function toDeclaredUnit(raw, wrap, { uncertainty = false } = {}) {
-  const { factor, offset } = unitConversion(wrap);
-  return Number((Number(raw) * factor + (uncertainty ? 0 : offset)).toPrecision(15));
+export function toDeclaredUnit(raw, wrap, options) {
+  return toDeclared(raw, unitConversion(wrap), options);
 }
 
 export function fromDeclaredUnit(value, { factor, offset }, { uncertainty = false } = {}) {
-  return Number(((Number(value) - (uncertainty ? 0 : offset)) / factor).toPrecision(15));
+  const shift = uncertainty ? 0 : offset;
+  const exact = (Number(value) - shift) / factor;
+  const noise = (2e-14 * (Math.abs(value) + Math.abs(shift))) / Math.abs(factor);
+  if (Math.abs(exact) <= noise) return 0;
+  for (let digits = 1; digits < 15; digits++) {
+    const rounded = Number(exact.toPrecision(digits));
+    if (Math.abs(rounded - exact) <= noise) return rounded;
+  }
+  return Number(exact.toPrecision(15));
 }
 
 const UNIT_WRAPS = ".replica-input-wrap, .replica, .series-cell";
@@ -121,30 +151,53 @@ function keyedUnitSelects(container) {
   return [...container.querySelectorAll(".unit-select")].map((select) => {
     const wrap = select.closest(UNIT_WRAPS);
     const holder = select.closest("[data-quantity-id], [data-symbol]") ?? wrap?.querySelector("[data-quantity-id]");
-    const id = `${holder?.dataset.quantityId ?? holder?.dataset.symbol ?? ""}|${wrap?.querySelector('[class$="-u"]') ? "u" : "v"}`;
-    const n = seen.get(id) ?? 0;
-    seen.set(id, n + 1);
-    return { key: `${id}|${n}`, select, wrap };
+    const id = holder?.dataset.quantityId ?? holder?.dataset.symbol ?? "";
+    const kind = `${id}|${wrap?.querySelector('[class$="-u"]') ? "u" : "v"}`;
+    const n = seen.get(kind) ?? 0;
+    seen.set(kind, n + 1);
+    const inputs = [...(wrap?.querySelectorAll('input[type="number"]') ?? [])].filter((input) => input.value.trim() !== "");
+    return { id, kind, key: `${kind}|${n}`, select, wrap, inputs };
   });
+}
+
+export function writtenUnits(container) {
+  const out = {};
+  for (const { id, select, inputs } of keyedUnitSelects(container)) {
+    if (!inputs.length) continue;
+    const operator = select.closest("[data-operator-index]")?.dataset.operatorIndex;
+    const place = operator == null ? id : `${id}#${operator}`;
+    const unit = select.selectedOptions[0].textContent;
+    out[place] = place in out && out[place] !== unit ? null : unit;
+  }
+  return out;
 }
 
 export function unitChoices(container) {
   return Object.fromEntries(
     keyedUnitSelects(container)
       .filter(({ select }) => select.selectedIndex > 0)
-      .map(({ key, select }) => [key, select.selectedIndex]),
+      .map(({ key, select }) => [key, select.selectedOptions[0].textContent]),
   );
 }
 
-export function restoreUnitChoices(container, choices) {
-  if (!choices || typeof choices !== "object") return;
-  for (const { key, select, wrap } of keyedUnitSelects(container)) {
-    const index = choices[key];
-    if (!(Number.isInteger(index) && index > 0 && index < select.options.length) || !wrap) continue;
+export function restoreUnitChoices(container, draft, now) {
+  if (!draft?.inputUnits) return;
+  const fields = keyedUnitSelects(container);
+  const written = ({ inputs }) => inputs.some((input) => input.dataset.keptDefault == null);
+  for (const field of fields) {
+    const { id, kind, select, wrap, inputs } = field;
+    const before = draft.inputUnits[id];
+    const declared = unitNow(before, now[id]);
+    if (!declared || !wrap) continue;
+    const beside = () => (inputs.length ? null : fields.find((other) => other.id === id && other.kind !== kind && written(other)));
+    const source = declared.index === 0 || written(field) ? field : beside();
+    if (!source) continue;
+    const picked = draft.units?.[source.key];
+    const { index } = (picked && unitNow(before, now[id], picked)) || declared;
+    if (declared.index === 0 && index === 0) continue;
     select.selectedIndex = index;
     const conversion = unitConversion(wrap);
-    wrap.querySelectorAll('input[type="number"]').forEach((input) => {
-      if (input.value.trim() === "") return;
+    inputs.forEach((input) => {
       input.value = fromDeclaredUnit(input.value, conversion, { uncertainty: [...input.classList].some((c) => c.endsWith("-u")) });
     });
     select.dispatchEvent(new Event("input", { bubbles: true }));

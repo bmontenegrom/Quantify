@@ -13,11 +13,11 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate, nearly, draftInUnits, sameValue, unitChangeNote, unitKey, toDeclared,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
-  givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, inputUnits, unitSelectHtml, toDeclaredUnit, restoreUnitChoices, populateScaleOptions,
+  givenValueInputHtml, fixedGivenHtml, isFixedGiven, groupBySections, renderReplicaInput, quantityUnits, inputUnits, unitSelectHtml, toDeclaredUnit, restoreUnitChoices, definitionUnits, offerPreviousUnits, fromDeclaredUnit, populateScaleOptions,
   replicaInputHtml, cellReplicaValues, definitionSections, definitionParts, formPracticeVersion,
   formHelpHtml, partHelpHtml, columnSections, instrumentSelectorsHtml, wireInstrumentSelectors, appreciationPayload, selectedScale, syncAppreciationField, savedAppreciation, lostAppreciationNote, appreciationValidity,
   retiredInstrumentNote,
@@ -30,7 +30,7 @@ import {
   renderSeriesTable, collectSeriesPointResults, seriesRowHtml, wireSeriesRemove,
   refreshSeries, SERIES_INITIAL_ROWS,
 } from "./forms-series.js";
-import { draftKey, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, forgetOtherChronos, restoreChronoDraft } from "./forms-draft.js";
+import { draftKey, draftUnits, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, forgetOtherChronos, restoreChronoDraft } from "./forms-draft.js";
 
 export function quantityNameHtml(q) {
   const base = inlineMathHtml(q.name);
@@ -242,7 +242,7 @@ async function buildSubmissionForm(request) {
 
   const carried =
     previewing && state.practiceForm?.definition.practice_id === practiceId
-      ? { measurements: collectDraftMeasurements(), finalResults: collectFinalResults() }
+      ? { measurements: collectDraftMeasurements(), finalResults: collectFinalResults(), ...draftUnits() }
       : null;
   try {
     const [definition, instruments] = await Promise.all([
@@ -265,13 +265,15 @@ async function buildSubmissionForm(request) {
     };
     if (practicaSubtitle) practicaSubtitle.textContent = definition.description || DEFAULT_SUBTITLE;
     const draft = applicableDraft();
+    offerPreviousUnits(definition, draft ?? carried);
     restoreChronoDraft(draft?.chrono, chronoKey);
     renderPartTabs(practiceId);
     renderMeasurementFields(draft);
     applyPrefill();
-    applyDraftPrefill(draft);
-    restoreUnitChoices(measurementFields, draft?.units);
-    if (carried) applyMeasurementPrefill(draftMeasurementsByQuantity(carried.measurements), carried.finalResults, "");
+    const units = definitionUnits(definition);
+    const saved = draftInUnits(draft ?? carried, units);
+    applyDraftPrefill(saved);
+    restoreUnitChoices(measurementFields, saved, units);
     applyPartVisibility();
     measurementFields.dataset.practiceId = practiceId;
     measurementFields.dataset.groupId = groupSelect.value;
@@ -977,13 +979,18 @@ function checkAppreciations() {
   }
 }
 
+function chronoValues(row) {
+  const mode = row.querySelector(".chrono-mode")?.value ?? "consecutivo";
+  const readings = state.chronometers.get(chronoKeyFor(row))?.readings(mode) ?? [];
+  const q = state.practiceForm.definition.quantities.find((quantity) => quantity.id === row.dataset.quantityId);
+  const seconds = quantityUnits(q).find((u) => unitKey(u.label) === "s");
+  return seconds ? readings.map((v) => toDeclared(v, seconds)) : readings;
+}
+
 function rowSeriesValues(row) {
   if (row.dataset.isChrono === "1") {
-    const mode = row.querySelector(".chrono-mode")?.value ?? "consecutivo";
-    const key = chronoKeyFor(row);
-    const chrono = state.chronometers.get(key);
-    const all = chrono ? chrono.readings(mode) : [];
-    const dbg = state.seriesDebug.get(key);
+    const all = chronoValues(row);
+    const dbg = state.seriesDebug.get(chronoKeyFor(row));
     return dbg ? all.filter((_, i) => !dbg.discarded.has(i)) : all;
   }
   return [...row.querySelectorAll(".replica")].reduce((acc, replica) => {
@@ -1001,9 +1008,7 @@ function collectMeta() {
     const key = chronoKeyFor(row);
     const dbg = state.seriesDebug.get(key);
     if (!dbg) return;
-    const mode = row.querySelector(".chrono-mode")?.value ?? "consecutivo";
-    const chrono = state.chronometers.get(key);
-    const all = chrono ? chrono.readings(mode) : [];
+    const all = chronoValues(row);
     const discarded = [...dbg.discarded].filter((i) => i < all.length).map((i) => all[i]);
     if (discarded.length > 0 || (dbg.bins && dbg.bins > 0)) {
       meta[key] = { bins: dbg.bins || null, discarded };
@@ -1042,7 +1047,8 @@ export async function submitFormSubmission() {
   if (state.draftPreviewPracticeId) latestResult.classList.add("hidden");
 
   const measurements = collectMeasurements();
-  const analysisKind = state.practiceForm?.definition?.analysis_kind ?? "";
+  const definition = state.practiceForm?.definition;
+  const analysisKind = definition?.analysis_kind ?? "";
   const metaMap = buildMetaMap(measurements);
   const validationError = validateMeasurements(measurements, analysisKind, metaMap);
   if (validationError) {
@@ -1111,9 +1117,10 @@ export async function submitFormSubmission() {
     if (onScreen()) submitStatus.textContent = "Entrega guardada";
     showToast("Entrega guardada", "success");
     clearDraft(submittedDraftKey);
+    if (onScreen()) measurementFields.querySelectorAll("[data-note]").forEach((note) => note.remove());
     const { renderAnalysis } = await import("./analysis.js");
     if (onScreen()) {
-      renderAnalysis(latestResult, submission);
+      renderAnalysis(latestResult, submission, false, null, definition);
       latestResult.classList.remove("hidden");
     }
     await loadSubmissions();
@@ -1353,9 +1360,13 @@ function cancelledDraftTarget(submission) {
 
 export async function cancelSubmission(submission, banner) {
   const fail = (error) => showBannerError(banner, error);
+  const url = `/api/submissions/${encodeURIComponent(submission.id)}`;
   let shown;
+  let definition;
   try {
-    shown = (await fetchJson(`/api/submissions/${encodeURIComponent(submission.id)}/files`)).map((f) => f.id);
+    const [files, own] = await Promise.all([fetchJson(`${url}/files`), fetchJson(`${url}/definition`)]);
+    shown = files.map((f) => f.id);
+    definition = own;
   } catch (error) {
     fail(error);
     return;
@@ -1396,7 +1407,7 @@ export async function cancelSubmission(submission, banner) {
   selectCourse(target.course_id);
   groupSelect.value = target.group_id;
   clearDraft(draftKey(target));
-  storeDraft(draftKey(target), submissionDraft(submission));
+  storeDraft(draftKey(target), submissionDraft(submission, definition));
   practiceSelect.value = target.practice_id;
   highlightPracticeNav();
   latestResult.classList.add("hidden");
@@ -1415,7 +1426,7 @@ export async function cancelSubmission(submission, banner) {
   await loadSubmissions();
 }
 
-function submissionDraft(submission) {
+function submissionDraft(submission, definition) {
   const choice = ({ instrument_id, scale_id }) => ({ instrument_id, scale_id, retired: { instrument_id, scale_id } });
   return {
     measurements: [...prefillByQuantity(submission.measurements)].map(([quantity_id, e]) => ({
@@ -1432,6 +1443,7 @@ function submissionDraft(submission) {
     finalResults: submission.student_results ?? [],
     comment: submission.student_comment ?? "",
     fromSubmission: true,
+    inputUnits: definitionUnits(definition),
   };
 }
 
@@ -1476,9 +1488,13 @@ function prefillByQuantity(measurements) {
 
 function applyFinalResultsPrefillFrom(results) {
   const saved = new Map((results ?? []).map((s) => [s.symbol, s]));
+  const units = definitionUnits(state.practiceForm.definition);
   measurementFields.querySelectorAll('[data-final-result="1"]').forEach((row) => {
-    const s = saved.get(row.dataset.symbol);
-    if (!s) return;
+    const { symbol } = row.dataset;
+    const s = saved.get(symbol);
+    const written = { values: s?.value == null ? [] : [s.value], u: s?.u_expanded ?? null, lost: s?.lost };
+    showUnitNote(row.querySelector(".form-grid"), symbol, written, units[symbol], ".final-result-value, .final-result-u");
+    if (!s || s.lost) return;
     row.querySelector(".final-result-value").value = s.value;
     const uInput = row.querySelector(".final-result-u");
     if (uInput && s.u_expanded != null) uInput.value = s.u_expanded;
@@ -1486,9 +1502,32 @@ function applyFinalResultsPrefillFrom(results) {
   measurementFields.querySelectorAll(".series-row").forEach((row, k) => {
     row.querySelectorAll(".series-point-result").forEach((input) => {
       const s = saved.get(`${input.dataset.symbol}#${k}`);
-      if (s) input.value = s.value;
+      if (s && !s.lost) input.value = s.value;
     });
   });
+  showColumnNotes(saved, units);
+}
+
+function showColumnNotes(saved, units) {
+  const table = measurementFields.querySelector(".series-table");
+  if (!table) return;
+  const { quantities, point_results = [] } = state.practiceForm.definition;
+  const columns = [...table.querySelectorAll("th[data-quantity-id]")].map((th) => {
+    const q = quantities.find((quantity) => quantity.id === th.dataset.quantityId);
+    const e = restored.byQ.get(q.id);
+    const written = { values: e?.pointGroups.flat().filter((v) => v != null) ?? [], u: null, lost: e?.lost };
+    return { id: q.id, name: q.name, written, input: `input[data-quantity-id="${cssEscape(q.id)}"]` };
+  });
+  for (const { symbol, name } of point_results) {
+    const own = [...saved.values()].filter((s) => s.symbol.startsWith(`${symbol}#`));
+    const written = { values: own.map((s) => s.value), u: null, lost: own[0]?.lost };
+    columns.push({ id: symbol, name: name || symbol, written, input: `[data-symbol="${cssEscape(symbol)}"]` });
+  }
+  const text = document.createElement("span");
+  for (const { id, name, written, input } of columns.reverse()) {
+    text.innerHTML = inlineMathHtml(name);
+    showUnitNote(table.closest(".data-table-wrap"), id, written, units[id], input, text.textContent);
+  }
 }
 
 export function applyPrefill() {
@@ -1513,15 +1552,19 @@ function applyDraftPrefill(draft) {
     draft.finalResults,
     draft.comment,
     draft.fromSubmission,
+    draft,
   );
 }
 
-function applyMeasurementPrefill(byQ, finalResults, comment, fromSubmission = false) {
+let restored = {};
+
+function applyMeasurementPrefill(byQ, finalResults, comment, fromSubmission = false, draft = null) {
+  restored = { byQ, notes: draft?.notes ?? [], writtenUnits: draft?.writtenUnits ?? {} };
   if (studentComment) studentComment.value = comment ?? "";
-  const defaults = defaultValues();
+  const quantities = new Map(state.practiceForm.definition.quantities.map((q) => [q.id, q]));
   measurementFields.querySelectorAll(".measure-value, .measure-given-value").forEach((input) => {
     const id = input.closest("[data-quantity-id]").dataset.quantityId;
-    if (fromSubmission || byQ.get(id)?.default_value === defaults.get(id)) input.value = "";
+    if (fromSubmission || sameDefault(byQ.get(id), quantities.get(id))) input.value = "";
   });
 
   const seriesTable = measurementFields.querySelector(".series-table");
@@ -1534,8 +1577,9 @@ function applyMeasurementPrefill(byQ, finalResults, comment, fromSubmission = fa
     wireSeriesRemove();
     [...tbody.querySelectorAll(".series-row")].forEach((row, i) => {
       row.querySelectorAll(".series-value").forEach((input) => {
-        const v = byQ.get(input.dataset.quantityId)?.pointGroups[i]?.[0];
-        if (v != null) input.value = v;
+        const e = byQ.get(input.dataset.quantityId);
+        const v = e?.pointGroups[i]?.[0];
+        if (v != null && !e.lost) input.value = v;
       });
       row.querySelectorAll(".series-cell--replicas").forEach((cell) => {
         const id = cell.querySelector(".series-replica")?.dataset.quantityId;
@@ -1547,7 +1591,7 @@ function applyMeasurementPrefill(byQ, finalResults, comment, fromSubmission = fa
           inputs = [...cell.querySelectorAll(".series-replica")];
         }
         inputs.forEach((input, k) => {
-          if (reps[k] != null) input.value = reps[k];
+          if (reps[k] != null && !byQ.get(id).lost) input.value = reps[k];
         });
       });
     });
@@ -1577,15 +1621,18 @@ function prefillGroups(byQ) {
     const e = byQ.get(groupEl.dataset.quantityId);
     if (!e) return;
     const u = groupEl.querySelector(".measure-given-u");
-    if (u) u.value = e.value_u ?? "";
+    if (u) {
+      u.value = e.lost ? "" : e.value_u ?? "";
+      const written = { values: [], u: e.value_u, lost: e.lost };
+      showUnitNote(u.closest("label"), groupEl.dataset.quantityId, written, rowUnits(u), ".measure-given-u");
+    }
     const blocks = [...groupEl.querySelectorAll(".measurement-row")].sort(
       (a, b) => Number(a.dataset.operatorIndex) - Number(b.dataset.operatorIndex)
     );
     blocks.forEach((row, i) => {
-      const readings = e.operatorGroups[i] ?? [];
-      if (!keepsCorrectedDefault(row, e, readings)) fillReplicaRow(row, readings);
       const own = row.querySelector(".measure-selectors");
       const choice = e.operatorInstruments?.length ? e.operatorInstruments[i] : e;
+      prefillReadings(row, e, e.operatorGroups[i] ?? [], choice);
       if (own && choice) fillInstrument(own, choice);
     });
   });
@@ -1595,30 +1642,92 @@ function prefillStandaloneRow(row, byQ) {
   const e = byQ.get(row.dataset.quantityId);
   if (!e) return;
   if (row.dataset.isGiven === "1") {
-    const v = row.querySelector(".measure-given-value");
     const u = row.querySelector(".measure-given-u");
-    if (!keepsCorrectedDefault(row, e, e.values) && v && e.values[0] != null) v.value = e.values[0];
-    if (u) u.value = e.value_u ?? "";
+    prefillReadings(row, e, e.values, null, e.value_u);
+    if (u) u.value = e.lost ? "" : e.value_u ?? "";
     return;
   }
   fillInstrument(row, e);
-  if (!keepsCorrectedDefault(row, e, e.values)) fillReplicaRow(row, e.values);
+  prefillReadings(row, e, e.values, e);
 }
 
-function keepsCorrectedDefault(row, e, readings) {
-  const id = row.dataset.quantityId;
-  const q = state.practiceForm.definition.quantities.find((quantity) => quantity.id === id);
-  const old = e.default_value;
+function sameDefault(e, q) {
+  if (!e) return false;
+  const { default_value: old, units } = e.before ?? { default_value: e.default_value, units: quantityUnits(q) };
   const current = q.default_value ?? null;
-  if (old == null || old === current || readings.length !== 1) return false;
-  if (Math.abs(readings[0] - old) > 1e-9 * Math.abs(old)) return false;
-  const field = row.querySelector(".measure-values, .form-grid, .fixed-given");
-  if (field && !state.draftPreviewPracticeId) {
-    const before = `${exactNumber(old)}${q.unit ? ` ${unitText(q.unit)}` : ""}`;
-    const note = `Tu docente ${current == null ? "quitó" : "cambió"} este valor: antes era ${before}.`;
-    showPrefillNote(field, note, ".measure-value, .measure-given-value");
+  return old === current || sameValue(old, units, current, quantityUnits(q));
+}
+
+const pendingNotes = (place, kind) => restored.notes.filter((note) => note.place === place && note.kind === kind);
+
+const VALUE_INPUTS = ".measure-value, .measure-given-value";
+const U_INPUTS = ".measure-given-u, .final-result-u";
+
+function prefillReadings(row, e, readings, choice, u = null) {
+  const { quantityId, operatorIndex, isChrono, fixedValue } = row.dataset;
+  const q = state.practiceForm.definition.quantities.find((quantity) => quantity.id === quantityId);
+  const place = operatorIndex == null ? quantityId : `${quantityId}#${operatorIndex}`;
+  const units = quantityUnits(q);
+  const current = q.default_value ?? null;
+  const old = e.default_value ?? null;
+  const [pending] = pendingNotes(place, "default");
+  const ownInstrument = !q.is_given && (choice?.instrument_id || choice?.retired?.instrument_id);
+  const untouched =
+    old == null
+      ? pending != null && readings.length === 0
+      : !ownInstrument && readings.length === 1 && nearly(readings[0], old);
+  const input = row.querySelector(VALUE_INPUTS);
+  if (untouched && input) {
+    input.value = input.defaultValue;
+    input.dataset.keptDefault = "";
+  } else if (e.lost) {
+    if (input && readings.length) input.value = "";
+  } else if (row.dataset.isGiven === "1") {
+    if (input && readings[0] != null) input.value = readings[0];
+  } else {
+    fillReplicaRow(row, readings);
   }
-  return true;
+  if (input?.value && !readings.length) input.dataset.keptDefault = "";
+  const field = row.querySelector(".measure-values, .form-grid, .fixed-given, .chrono-widget");
+  const first = pending ?? { value: e.before?.default_value ?? old, units: e.before?.units ?? units };
+  if (untouched && field && !sameValue(first.value, first.units, current, units)) {
+    const unit = unitText(first.units[0].label);
+    const before = `${exactNumber(first.value)}${unit ? ` ${unit}` : ""}`;
+    const note = `Tu docente ${current == null ? "quitó" : "cambió"} este valor: antes era ${before}.`;
+    showStudentNote(field, note, VALUE_INPUTS, { place, kind: "default", value: first.value, units: first.units });
+  }
+  if (fixedValue != null) return;
+  const written = { values: untouched ? [] : readings, u, lost: isChrono === "1" ? null : e.lost };
+  showUnitNote(field, place, written, units, `${VALUE_INPUTS}, .measure-given-u`);
+}
+
+function showUnitNote(field, place, { values, u, lost }, units, clearedBy, column) {
+  const rewritten = (note, count, hasU) =>
+    count >= note.values.length && (note.u == null || hasU || !field.querySelector(U_INPUTS));
+  const notes = pendingNotes(place, "unit").filter((note) => !rewritten(note, values.length, u != null));
+  if (lost && (values.length || u != null)) {
+    const unit = lost.find(({ label }) => unitKey(label) === unitKey(restored.writtenUnits[place])) ?? lost[0];
+    notes.push({
+      place,
+      kind: "unit",
+      from: lost[0].label,
+      unit: unit.label,
+      values: values.map((v) => fromDeclaredUnit(v, unit)),
+      u: u == null ? null : fromDeclaredUnit(u, unit, { uncertainty: true }),
+    });
+  }
+  for (const note of notes) {
+    const done = () => {
+      const inputs = [...field.querySelectorAll(clearedBy)].filter((i) => i.value.trim() !== "" && i.dataset.keptDefault == null);
+      const uncertainties = inputs.filter((i) => i.matches(U_INPUTS));
+      return rewritten(note, inputs.length - uncertainties.length, uncertainties.length > 0);
+    };
+    showStudentNote(field, unitChangeNote(note, units[0].label, column), clearedBy, note, done);
+  }
+}
+
+function showStudentNote(field, text, clearedBy, note, done) {
+  if (!state.draftPreviewPracticeId) showPrefillNote(field, text, clearedBy, { note }, done);
 }
 
 function fillInstrument(el, e) {
@@ -1643,18 +1752,20 @@ function fillInstrument(el, e) {
   const picks = ".measure-instrument, .measure-scale";
   if (saved == null) showPrefillNote(selectors, lostAppreciationNote(e), `${picks}, .measure-appreciation`);
   const original = state.editingSubmissionId ? e : e.retired;
-  if (original) showPrefillNote(selectors, retiredInstrumentNote(instruments, original), picks, original);
+  if (original) showPrefillNote(selectors, retiredInstrumentNote(instruments, original), picks, { retired: selectedIds(original) });
 }
 
-function showPrefillNote(selectors, note, clearedBy, retired = null) {
+const selectedIds = ({ instrument_id, scale_id }) => ({ instrument_id, scale_id });
+
+function showPrefillNote(selectors, note, clearedBy, data = {}, done = () => true) {
   if (!note) return;
   const p = document.createElement("p");
   p.className = "warnings";
   p.textContent = note;
-  if (retired) p.dataset.retired = JSON.stringify({ instrument_id: retired.instrument_id, scale_id: retired.scale_id });
+  for (const [key, value] of Object.entries(data)) p.dataset[key] = JSON.stringify(value);
   (selectors.closest(".measure-body") ?? selectors).after(p);
   const clear = (event) => {
-    if (!event.target.matches(clearedBy)) return;
+    if (!event.target.matches(clearedBy) || !done()) return;
     p.remove();
     selectors.removeEventListener("change", clear);
   };
@@ -1683,6 +1794,7 @@ submissionForm.addEventListener("submit", (event) => {
   event.preventDefault();
   submitFormSubmission().catch(showError);
 });
+measurementFields.addEventListener("input", (event) => delete event.target.dataset.keptDefault);
 measurementFields.addEventListener("input", checkAppreciations);
 measurementFields.addEventListener("change", checkAppreciations);
 submitButton?.addEventListener("click", checkAppreciations);

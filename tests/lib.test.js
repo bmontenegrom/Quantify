@@ -51,6 +51,12 @@ import {
   comparisonPairs,
   compareOptionGroups,
   draftMeasurementsByQuantity,
+  draftInUnits,
+  toDeclared,
+  unitNow,
+  withPreviousUnits,
+  sameValue,
+  unitChangeNote,
   draftedQuantityIds,
   seriesStats,
   histogram,
@@ -538,6 +544,138 @@ test("compareMeasuredVsTheoretical toma la prueba por símbolo teórico y sufijo
   assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: c }, "#2").at(0).compatibility, null);
   assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: { ...c, with: "Y" } }).at(0).compatibility, null);
   assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: { ...c, with: undefined } }).at(0).compatibility, null);
+});
+
+const M = [{ label: "m", factor: 1, offset: 0 }, { label: "cm", factor: 0.01, offset: 0 }];
+const CM = [{ label: "cm", factor: 1, offset: 0 }, { label: "m", factor: 100, offset: 0 }];
+const CELSIUS = [{ label: "°C", factor: 1, offset: 0 }, { label: "K", factor: 1, offset: -273.15 }];
+const KELVIN = [{ label: "K", factor: 1, offset: 0 }, { label: "°C", factor: 1, offset: 273.15 }];
+
+test("unitNow: la unidad anterior dentro de la lista actual, con su conversión", () => {
+  assert.deepEqual(unitNow(M, CM), { label: "m", factor: 100, offset: 0, index: 1 });
+  assert.equal(unitNow(M, CM, "cm").index, 0);
+  assert.equal(unitNow(CELSIUS, KELVIN).offset, 273.15);
+  assert.equal(unitNow(CELSIUS, KELVIN, "K").index, 0);
+});
+
+test("unitNow: la misma unidad con otro nombre no cambia nada", () => {
+  assert.equal(unitNow([{ label: "m^2", factor: 1, offset: 0 }], [{ label: "m²", factor: 1, offset: 0 }]).index, 0);
+  const dm3 = [{ label: "dm³", factor: 1, offset: 0 }, { label: "mL", factor: 0.001, offset: 0 }];
+  const liter = [{ label: "L", factor: 1, offset: 0 }, { label: "mL", factor: 0.001 * (1 + 1e-12), offset: 0 }];
+  assert.equal(unitNow(dm3, liter).index, 0);
+  const ml = [{ label: "mL", factor: 1, offset: 0 }, { label: "L", factor: 1000, offset: 0 }];
+  assert.equal(unitNow(dm3, ml).index, 1);
+});
+
+test("unitNow: la misma unidad con otro separador no cambia nada", () => {
+  const list = (...labels) => labels.map((label, i) => ({ label, factor: i ? 0.001 : 1, offset: 0 }));
+  for (const other of ["Pa·s", "Pa*s", "Pa s", "Pa . s", "Pa⋅s", "Pa∙s", "Pa•s", "Pa×s"]) {
+    assert.equal(unitNow(list("Pa.s"), list(other))?.index, 0, other);
+    assert.equal(unitNow(list(other), list("Pa.s"))?.index, 0, other);
+  }
+  assert.equal(unitNow(list("kg.m/s2"), list("kg·m / s²"))?.index, 0);
+  assert.equal(unitNow(list("Pa.s", "mPa.s"), list("Pa·s", "mPa·s"), "mPa.s")?.index, 1);
+  assert.equal(unitNow(list("Pa.s"), list("Pa/s")), null);
+  assert.equal(unitNow(list("m.s"), list("ms")), null);
+  const now = list("Pa·s", "mPa·s");
+  assert.deepEqual(withPreviousUnits({ inputUnits: { a: list("Pa.s", "mPa.s") }, units: { "a|v|0": "mPa.s" } }, "a", now), now);
+});
+
+test("unitNow: la misma unidad con caracteres parecidos no cambia nada", () => {
+  const list = (label) => [{ label, factor: 1, offset: 0 }];
+  const same = [
+    ["\u00baC", "\u00b0C"], ["\u00b0 C", "\u00b0C"], ["\u00ba  C", "\u00b0C"],
+    ["\u03bcPa.s", "\u00b5Pa.s"], ["\u2126", "\u03a9"], ["%m/v", "% m/v"],
+    ["m\u22122", "m-2"], ["m\u207b2", "m^-2"], ["m\u207b\u00b2", "m\u22122"], ["Pa\u00a0s", "Pa.s"],
+  ];
+  for (const [a, b] of same) {
+    assert.equal(unitNow(list(a), list(b))?.index, 0, `${a} → ${b}`);
+    assert.equal(unitNow(list(b), list(a))?.index, 0, `${b} → ${a}`);
+  }
+  for (const [a, b] of [["% m/v", "% m/m"], ["\u00b0", "\u00b0C"], ["m2", "m-2"], ["\u00b5m", "mm"]]) {
+    assert.equal(unitNow(list(a), list(b)), null, `${a} → ${b}`);
+  }
+});
+
+test("unitNow: null si la unidad anterior no se ofrece", () => {
+  assert.equal(unitNow(M, [{ label: "kg", factor: 1, offset: 0 }, { label: "g", factor: 0.001, offset: 0 }]), null);
+  assert.equal(unitNow(M, CM, "kg"), null);
+  assert.equal(unitNow(undefined, CM), null);
+  assert.equal(unitNow(M, undefined), null);
+});
+
+test("toDeclared: el desplazamiento va en el valor y no en la incertidumbre", () => {
+  assert.equal(toDeclared(0.07, { factor: 100, offset: 0 }), 7);
+  assert.equal(toDeclared(20, { factor: 1, offset: 273.15 }), 293.15);
+  assert.equal(toDeclared(0.5, { factor: 1, offset: 273.15 }, { uncertainty: true }), 0.5);
+});
+
+test("draftInUnits: pasa lo escrito y el valor por defecto a la unidad declarada actual", () => {
+  const draft = {
+    inputUnits: { a: M, t: CELSIUS, w: M, y: M },
+    measurements: [
+      { quantity_id: "a", values: [0.12, null], point_replicas: [[0.1, null]], operator_replicas: [[0.2], []], given_u: 0.01, default_value: 5 },
+      { quantity_id: "t", values: [20], given_u: 0.5, default_value: null },
+      { quantity_id: "w", values: [3], given_u: null, default_value: 3 },
+    ],
+    finalResults: [{ symbol: "y", value: null, u_expanded: 0.01 }],
+  };
+  const kg = [{ label: "kg", factor: 1, offset: 0 }];
+  const { measurements: [a, t, w], finalResults } = draftInUnits(draft, { a: CM, t: KELVIN, w: kg, y: CM });
+  assert.deepEqual([a.values, a.point_replicas, a.operator_replicas, a.given_u, a.default_value], [[12, null], [[10, null]], [[20], []], 1, 500]);
+  assert.deepEqual(a.before, { default_value: 5, units: M });
+  assert.deepEqual([a.lost, t.lost, w.lost], [undefined, undefined, M]);
+  assert.deepEqual([t.values, t.given_u, t.default_value], [[293.15], 0.5, null]);
+  assert.deepEqual([w.values, w.default_value], [[3], 3]);
+  assert.deepEqual(finalResults, [{ symbol: "y", value: null, u_expanded: 1 }]);
+  const old = { measurements: [], units: { "a|v|0": 1 } };
+  assert.equal(draftInUnits(old, { a: CM }), old);
+  assert.equal(draftInUnits(null, {}), null);
+});
+
+test("draftInUnits: marca los resultados cuya unidad anterior no tiene conversión, también por punto", () => {
+  const inputUnits = { G: [M[0]], t: [CELSIUS[0]], "y#1": M };
+  const finalResults = ["G#0", "t", "y#1"].map((symbol) => ({ symbol, value: 2, u_expanded: null }));
+  const now = { G: [CM[0]], t: [KELVIN[0]], "y#1": CM };
+  const lost = draftInUnits({ inputUnits, measurements: [], finalResults }, now).finalResults;
+  assert.deepEqual(lost.map((r) => [r.value, r.lost]), [[2, inputUnits.G], [2, inputUnits.t], [200, undefined]]);
+  const same = draftInUnits({ inputUnits, measurements: [], finalResults }, inputUnits).finalResults;
+  assert.ok(same.every((r) => !r.lost && r.value === 2));
+});
+
+test("withPreviousUnits: suma la unidad anterior que se puede convertir y no se ofrece", () => {
+  const DM = [{ label: "dm", factor: 1, offset: 0 }, { label: "m", factor: 10, offset: 0 }, { label: "µm", factor: 1e-5, offset: 0 }];
+  const withDm = withPreviousUnits({ inputUnits: { a: DM } }, "a", CM);
+  assert.deepEqual(withDm, [...CM, { label: "dm", factor: 10, offset: 0 }]);
+  assert.deepEqual(withPreviousUnits({ inputUnits: { a: withDm }, units: { "a|v|0": "dm", "ab|v|0": "µm" } }, "a", CM), withDm);
+  assert.deepEqual(withPreviousUnits({ inputUnits: { a: withDm } }, "a", CM), CM);
+  const picked = withPreviousUnits({ inputUnits: { a: DM }, units: { "a|v|0": "µm" } }, "a", CM);
+  assert.deepEqual(picked.map((u) => u.label), ["cm", "m", "dm", "µm"]);
+  const kg = [{ label: "kg", factor: 1, offset: 0 }];
+  assert.deepEqual(withPreviousUnits({ inputUnits: { a: DM } }, "a", kg), kg);
+  assert.equal(withPreviousUnits(null, "a", CM), CM);
+});
+
+test("sameValue compara por valor físico", () => {
+  assert.equal(sameValue(5, M, 500, CM), true);
+  assert.equal(sameValue(5, M, 5, CM), false);
+  assert.equal(sameValue(5, M, 5, [{ label: "kg", factor: 1, offset: 0 }]), false);
+  assert.equal(sameValue(20, CELSIUS, 293.15, KELVIN), true);
+  assert.equal(sameValue(null, M, null, CM), true);
+  assert.equal(sameValue(5, M, null, CM), false);
+});
+
+test("unitChangeNote dice qué cambió y lo que había escrito el alumno", () => {
+  const note = { from: "m", unit: "m", values: [0.7], u: null };
+  assert.equal(unitChangeNote(note, "kg"), "Tu docente cambió la unidad de m a kg. Habías escrito 0,7 m.");
+  assert.equal(unitChangeNote({ ...note, from: "", unit: "" }, "kg"), "Tu docente cambió la unidad: antes no tenía y ahora es kg. Habías escrito 0,7.");
+  assert.equal(unitChangeNote(note, ""), "Tu docente quitó la unidad. Habías escrito 0,7 m.");
+  assert.equal(unitChangeNote({ ...note, values: [0.7, 0.8, 0.9] }, ""), "Tu docente quitó la unidad. Habías escrito 0,7; 0,8 y 0,9 m.");
+  assert.equal(unitChangeNote({ ...note, u: 0.1 }, ""), "Tu docente quitó la unidad. Habías escrito 0,7 ± 0,1 m.");
+  assert.equal(unitChangeNote({ ...note, values: [], u: 0.1 }, ""), "Tu docente quitó la unidad. Habías escrito ± 0,1 m.");
+  assert.equal(unitChangeNote({ ...note, from: "m^2", unit: "cm2" }, "kg", "Largo"), "Largo: tu docente cambió la unidad de m² a kg. Habías escrito 0,7 cm².");
+  assert.equal(unitChangeNote(note, "m"), "Habías escrito 0,7 m.");
+  assert.equal(unitChangeNote({ ...note, from: "Pa.s", unit: "Pa.s" }, "Pa·s"), "Habías escrito 0,7 Pa.s.");
 });
 
 test("draftMeasurementsByQuantity: columna de un valor por punto", () => {

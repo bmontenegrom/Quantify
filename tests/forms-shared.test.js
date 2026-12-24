@@ -110,12 +110,16 @@ test("fromDeclaredUnit deshace toDeclaredUnit, con la U sin desplazamiento", () 
   assert.equal(fromDeclaredUnit(1, { factor: 0.01, offset: 0 }), 100);
   assert.equal(fromDeclaredUnit(293.15, { factor: 1, offset: 273.15 }), 20);
   assert.equal(fromDeclaredUnit(0.5, { factor: 1, offset: 273.15 }, { uncertainty: true }), 0.5);
+  assert.equal(fromDeclaredUnit(0.116666666666667, { factor: 1 / 60, offset: 0 }), 7);
+  assert.equal(fromDeclaredUnit(273.25, { factor: 1, offset: 273.15 }), 0.1);
+  assert.equal(fromDeclaredUnit(255.372222222222, { factor: 5 / 9, offset: 459.67 * (5 / 9) }), 0);
+  assert.equal(fromDeclaredUnit(0.3333333333333, { factor: 1, offset: 0 }), 0.3333333333333);
 });
 
 test("restoreUnitChoices: una U de temperatura en °C vuelve sin el desplazamiento", () => {
   const holder = { dataset: { quantityId: "T" } };
   const field = (cls, value) => {
-    const input = { value, classList: [cls] };
+    const input = { value, classList: [cls], dataset: {} };
     const select = {
       selectedIndex: 0,
       options: [{ dataset: { factor: "1", offset: "0" } }, { dataset: { factor: "1", offset: "273.15" } }],
@@ -132,7 +136,8 @@ test("restoreUnitChoices: una U de temperatura en °C vuelve sin el desplazamien
   const value = field("measure-given-value", "293.15");
   const u = field("measure-given-u", "0.5");
   const container = { querySelectorAll: () => [value.select, u.select] };
-  restoreUnitChoices(container, { "T|v|0": 1, "T|u|0": 1 });
+  const units = { T: [{ label: "K", factor: 1, offset: 0 }, { label: "°C", factor: 1, offset: 273.15 }] };
+  restoreUnitChoices(container, { units: { "T|v|0": "°C", "T|u|0": "°C" }, inputUnits: units }, units);
   assert.equal(value.input.value, 20);
   assert.equal(u.input.value, 0.5);
   assert.equal(u.select.selectedIndex, 1);
