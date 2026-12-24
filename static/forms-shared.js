@@ -91,7 +91,7 @@ function unitFields(definition) {
   const finals = expandDeterminationResults(definition, (definition.results ?? []).filter((r) => r.is_final));
   return [
     ...finals.map((r) => ({ id: r.symbol, symbol: r.base ?? r.symbol, unit: r.unit })),
-    ...definition.quantities.map((q) => ({ id: q.id, symbol: q.symbol, unit: q.unit })),
+    ...definition.quantities.map((q) => ({ id: q.id, symbol: q.symbol, unit: q.unit, slots: q.slot_count })),
   ];
 }
 
@@ -105,8 +105,8 @@ export function definitionUnits(definition) {
 export function offerPreviousUnits(definition, draft) {
   if (!draft?.inputUnits) return;
   const offered = ((definition.resolved ??= {}).input_units ??= {});
-  for (const { id, symbol, unit } of unitFields(definition)) {
-    offered[symbol] = withPreviousUnits(draft, id, inputUnits(symbol, unit, definition));
+  for (const { id, symbol, unit, slots } of unitFields(definition)) {
+    if (!slots) offered[symbol] = withPreviousUnits(draft, id, inputUnits(symbol, unit, definition));
   }
 }
 

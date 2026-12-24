@@ -1573,6 +1573,8 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     aa: { name: "Nulo", default_value: 5, is_given: true, has_uncertainty: true },
     bb: { name: "Hueco", default_value: 5, per_determination: true },
     cc: { name: "Corto", default_value: 5 },
+    dd: { name: "Ranura", unit: "cm", is_given: true, has_uncertainty: false },
+    ee: { name: "Casilla", unit: "dm", is_given: true, has_uncertainty: false },
   };
   await publish("avisos", "Avisos", "estadistico", lost, () =>
     apiPost(editor, "/api/practices/avisos/determinations", { determinations: { count: 2, label: "Medida", average: false, display: "pestanas" } }),
@@ -1640,6 +1642,9 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await field("Nulo", ".measure-given-value").fill("");
   await field("Hueco").first().fill("");
   await field("Corto").fill("");
+  await field("Ranura", ".measure-given-value").fill("30");
+  await unitOf("Ranura").selectOption({ label: "mm" });
+  await field("Casilla", ".measure-given-value").fill("0.3");
   await page.fill(COMMENT, "sigue acá");
   await page.waitForTimeout(500);
   const kg = Object.fromEntries(["a", "h", "g", "s", "v", "n", "x", "aa", "bb"].map((symbol) => [symbol, { unit: "kg" }]));
@@ -1661,6 +1666,8 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     u: { unit: "cm" },
     w: { unit: "cm" },
     cc: { unit: "cm" },
+    dd: { slot_count: 10 },
+    ee: { unit: "cm", slot_count: 10 },
   });
   await changeFinals(["kg", "K"]);
   await newVersion("avisos");
@@ -1699,11 +1706,17 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     Nulo: [" kg", " kg"],
     Hueco: [" kg", "5 kg", changed("5 m")],
     Corto: [" cm"],
+    Ranura: ["3 cm"],
+    Casilla: ["3 cm"],
   };
   const blank = { Largo: [" kg", toKg("0,7 m")], Dato: [" kg", " kg", toKg("0,7 ± 0,1 m")], Quita: [" ", "Tu docente quitó la unidad. Habías escrito 0,7 m."], y: [" kg", " kg"], z: [" K", " K"] };
   const avisosShow = async (when) => {
     await notesShow(Object.values(lostNotes), when);
     await writtenShows({ ...blank, ...keptUnits }, when);
+    for (const name of ["Ranura", "Casilla"]) {
+      assert((await unitOf(name).count()) === 0, `${when}: ${name} no debía tener selector de unidad`);
+      assert(await field(name, ".measure-given-value").evaluate((i) => i.checkValidity()), `${when}: la ranura de ${name} debía ser válida`);
+    }
     assert((await page.inputValue(COMMENT)) !== "", `${when}: el comentario debía seguir`);
   };
   await reloadIn(openAvisos);
@@ -1725,9 +1738,9 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     const m = collected.find((item) => item.quantity_id === lost[symbol].id);
     return [m.values[0] ?? null, m.given_u];
   };
-  const collectedSeen = JSON.stringify(["r", "k", "d", "c", "m", "u", "w", "i", "a"].map(valuesOf));
+  const collectedSeen = JSON.stringify(["r", "k", "d", "c", "m", "u", "w", "i", "a", "dd", "ee"].map(valuesOf));
   assert(
-    collectedSeen === "[[0.12,null],[0.000008,null],[70,null],[0.9,null],[50,null],[12,null],[null,2],[7,null],[null,null]]",
+    collectedSeen === "[[0.12,null],[0.000008,null],[70,null],[0.9,null],[50,null],[12,null],[null,2],[7,null],[null,null],[3,null],[3,null]]",
     `debían entregarse los mismos valores físicos, vi ${collectedSeen}`,
   );
 
