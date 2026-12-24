@@ -29,6 +29,16 @@ export async function loadAcademic() {
   if (canReview(state.user)) renderInstrumentCourseOptions();
 }
 
+let pendingLoad = null;
+
+export async function academicReady() {
+  if (state.academic) return;
+  pendingLoad ??= loadAcademic().finally(() => {
+    pendingLoad = null;
+  });
+  await pendingLoad;
+}
+
 export async function refreshAcademic(message) {
   await loadAcademic();
   adminStatus.textContent = message;

@@ -5,7 +5,7 @@ import { fetchJson, setCsrfToken } from "./api.js";
 import { canReview } from "./lib.js";
 import { renderSessionUser, renderAccount, setupAuth, showFirstLogin } from "./auth.js";
 import { selectView } from "./navigation.js";
-import { loadAcademic } from "./academic.js";
+import { academicReady } from "./academic.js";
 import { loadSubmissions } from "./submissions.js";
 import { loadInvitations } from "./invitations.js";
 
@@ -53,7 +53,7 @@ async function startApp() {
   });
 
   selectView("submissions");
-  await loadAcademic();
+  await academicReady();
   renderAccount();
   await loadSubmissions();
   await loadInvitations();
