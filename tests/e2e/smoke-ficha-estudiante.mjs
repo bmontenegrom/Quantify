@@ -142,6 +142,15 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   await page.evaluate(async (id) => (await import("/students.js")).openStudentWorkspace(id), student.id);
   await expectForm(saved, "al volver de otra persona");
 
+  step("admin: volver a abrir la ficha desde Grupos descarta lo no guardado");
+  await field("display_name").fill("Descartado");
+  await field("role").selectOption("admin");
+  await page.click('.tab[data-view="groups"]:visible');
+  await page.locator(`#group-directory [data-group-open][data-group-id="${removed}"]`).first().click();
+  await page.locator(`#group-workspace [data-student-open][data-student-id="${student.id}"]`).first().click();
+  await field("role").waitFor();
+  await expectForm({ ...saved, role: "estudiante" }, "al volver a abrir desde Grupos");
+
   step("admin: si sale y vuelve a abrir la ficha mientras se guarda, ve lo guardado");
   const titleIs = (text) => page.waitForFunction((t) => document.querySelector("#student-workspace h3")?.textContent === t, text);
   const formStatus = () => page.locator("#student-profile-form .submission-meta").textContent();

@@ -371,7 +371,7 @@ let pageVisit = 0;
 
 export function openStudentWorkspace(studentId, section = "overview") {
   if (!canLeaveBoard(null)) return;
-  if (state.activeStudentId !== studentId) pageVisit += 1;
+  closeStudentWorkspace();
   state.activeStudentId = studentId;
   state.studentDetailSection = section;
   renderStudentsPage();
