@@ -1650,7 +1650,8 @@ function prefillStandaloneRow(row, byQ) {
 function sameDefault(e, q) {
   if (!e) return false;
   const { default_value: old, units } = e.before ?? { default_value: e.default_value, units: quantityUnits(q) };
-  return sameValue(old, units, q.default_value ?? null, quantityUnits(q));
+  const current = q.default_value ?? null;
+  return old === current || sameValue(old, units, current, quantityUnits(q));
 }
 
 const pendingNote = (place, kind) => restored.notes.find((note) => note.place === place && note.kind === kind);

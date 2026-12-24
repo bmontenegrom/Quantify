@@ -1569,6 +1569,10 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     m: { name: "Intacta", unit: "dm", default_value: 5 },
     u: { name: "Solo", is_given: true, has_uncertainty: true },
     w: { name: "Margen", is_given: true, has_uncertainty: true },
+    x: { name: "Nada", default_value: 5 },
+    aa: { name: "Nulo", default_value: 5, is_given: true, has_uncertainty: true },
+    bb: { name: "Hueco", default_value: 5, per_determination: true },
+    cc: { name: "Corto", default_value: 5 },
   };
   await publish("avisos", "Avisos", "estadistico", lost, () =>
     apiPost(editor, "/api/practices/avisos/determinations", { determinations: { count: 2, label: "Medida", average: false, display: "pestanas" } }),
@@ -1632,9 +1636,13 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await field("Salida", ".final-result-value").fill("0.42");
   await field("Salida", ".final-result-u").fill("0.01");
   await field("Temple", ".final-result-value").fill("20");
+  await field("Nada").fill("");
+  await field("Nulo", ".measure-given-value").fill("");
+  await field("Hueco").first().fill("");
+  await field("Corto").fill("");
   await page.fill(COMMENT, "sigue acá");
   await page.waitForTimeout(500);
-  const kg = Object.fromEntries(["a", "h", "g", "s", "v", "n"].map((symbol) => [symbol, { unit: "kg" }]));
+  const kg = Object.fromEntries(["a", "h", "g", "s", "v", "n", "x", "aa", "bb"].map((symbol) => [symbol, { unit: "kg" }]));
   await change("avisos", lost, {
     ...kg,
     o: { unit: "" },
@@ -1652,6 +1660,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     m: { unit: "cm", default_value: 50 },
     u: { unit: "cm" },
     w: { unit: "cm" },
+    cc: { unit: "cm" },
   });
   await changeFinals(["kg", "K"]);
   await newVersion("avisos");
@@ -1670,6 +1679,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     f: `Fija | ${changed("2 m")}`,
     b: `Barra | ${changed("5 m")}`,
     j: `Ojo | ${changed("7 m")}`,
+    bb: `Hueco | ${changed("5 m")}`,
     y: `y | ${toKg("0,42 ± 0,01 m")}`,
     z: "z | Tu docente cambió la unidad de °C a K. Habías escrito 20 °C.",
   };
@@ -1685,6 +1695,10 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     Intacta: ["50 cm"],
     Solo: ["0.12 m", " m"],
     Margen: [" mm", "20 mm"],
+    Nada: [" kg"],
+    Nulo: [" kg", " kg"],
+    Hueco: [" kg", "5 kg", changed("5 m")],
+    Corto: [" cm"],
   };
   const blank = { Largo: [" kg", toKg("0,7 m")], Dato: [" kg", " kg", toKg("0,7 ± 0,1 m")], Quita: [" ", "Tu docente quitó la unidad. Habías escrito 0,7 m."], y: [" kg", " kg"], z: [" K", " K"] };
   const avisosShow = async (when) => {
@@ -1752,7 +1766,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
 
   step("estudiante: después de entregar no queda ningún aviso, y al cancelar vuelve lo que entregó");
   const fillEmpty = async () => {
-    for (const [name, input] of [["Hilo"], ["Soga"], ["Pura"], ["Vacia"], ["Quita"], ["Dato", ".measure-given-value"], ["Margen", ".measure-given-value"]]) {
+    for (const [name, input] of [["Hilo"], ["Soga"], ["Hueco"], ["Pura"], ["Vacia"], ["Quita"], ["Dato", ".measure-given-value"], ["Margen", ".measure-given-value"]]) {
       for (const [i, value] of (await field(name, input).evaluateAll((inputs) => inputs.map((el) => el.value))).entries()) {
         if (value) continue;
         const target = field(name, input).nth(i);
@@ -1771,7 +1785,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await notesShow([], "después de entregar");
   await openUnidades();
   assert(!(await notes()).some((n) => n.includes("unidad de")), "otra práctica no debía mostrar esos avisos");
-  await change("avisos", lost, { a: {}, g: {} });
+  await change("avisos", lost, { a: {}, g: {}, x: {}, aa: {} });
   await newVersion("avisos");
   await page.click('.tab.student-only[data-view="submissions"]');
   await page.click('.submission-item:has-text("Avisos")');
@@ -1780,10 +1794,11 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   const fromKg = (text) => `Tu docente cambió la unidad de kg a m. Habías escrito ${text}.`;
   const cancelledNotes = [`Largo | ${fromKg("3 kg")}`, `Dato | ${fromKg("2 ± 0,2 kg")}`];
   await notesShow(cancelledNotes, "al cancelar");
-  await writtenShows({ Largo: [" m", fromKg("3 kg")], Pesa: ["5.6 m"], y: ["9 kg", " kg"] }, "al cancelar");
+  await writtenShows({ Largo: [" m", fromKg("3 kg")], Pesa: ["5.6 m"], Nada: [" m"], Nulo: [" m", " m"], y: ["9 kg", " kg"] }, "al cancelar");
   await page.fill(COMMENT, "después de cancelar");
   await reloadIn(openAvisos);
   await notesShow(cancelledNotes, "al recargar después de cancelar");
+  await writtenShows({ Nada: [" m"], Nulo: [" m", " m"] }, "al recargar después de cancelar");
 
   step("estudiante: en la tabla, la columna cuya unidad no se puede elegir queda vacía con un aviso abajo");
   const lostColumns = { x: { name: "Avance", per_point: true }, z: { name: "Altura", per_point: true, repeated: true, replicas_per_point: 2 }, t: { name: "Lapso", unit: "s", per_point: true } };
