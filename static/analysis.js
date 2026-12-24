@@ -201,14 +201,21 @@ function renderWarnings(warnings) {
 function measurementMetaMarkup(submission, definition) {
   const meta = submission.measurement_meta;
   if (!meta || typeof meta !== "object") return "";
+  const sections = analysisSections(submission.analysis).map(({ analysis }) => analysis);
   const labelFor = (key) => {
     const [qid, index] = key.split("#");
+    const measured = (group) => (group?.quantities ?? []).find((a) => a.quantity_id === qid);
+    const determinations = sections.map((analysis) => analysis?.determinations ?? []).find((list) => list.some(measured));
     const q =
-      (submission.analysis?.quantities ?? []).find((a) => a.quantity_id === qid) ??
-      (definition?.quantities ?? []).find((d) => d.id === qid);
-    if (!q) return `Magnitud sin nombre${index == null ? "" : ` — ${Number(index) + 1}`}`;
-    const d = index == null ? null : determinationsFor(definition, q.symbol);
-    return `${inlineMathHtml(q.name)} (${symbolHtml(q.symbol)})${d ? ` — ${escapeHtml(d.label.trim())} ${Number(index) + 1}` : ""}`;
+      measured(submission.analysis) ??
+      (definition?.quantities ?? []).find((d) => d.id === qid) ??
+      [...sections, ...(determinations ?? [])].map(measured).find(Boolean);
+    const name = q ? `${inlineMathHtml(q.name)} (${symbolHtml(q.symbol)})` : "Magnitud sin nombre";
+    if (index == null) return name;
+    const number = Number(index) + 1;
+    const d = q && determinationsFor(definition, q.symbol);
+    const label = d ? `${d.label.trim()} ${number}` : (determinations?.[index]?.label.trim() ?? number);
+    return `${name} — ${escapeHtml(String(label))}`;
   };
   const unitFor = (qid) => unitHtml(definition?.quantities.find((q) => q.id === qid.split("#")[0])?.unit ?? "");
   const blocks = Object.entries(meta)
