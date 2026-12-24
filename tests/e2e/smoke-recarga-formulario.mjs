@@ -1966,6 +1966,9 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     const seen = await page.locator(`${panel} .meta-panel .meta-block div`).allTextContents();
     const expected = ["3250 ms", "0,0541666667 min", "3,25 s", "3250 ms", "3250 ms", "3250 ms"].map((text) => `Puntos descartados (1): ${text}`);
     assert(JSON.stringify(seen.sort()) === JSON.stringify(expected.sort()), `${when}: debían verse las descartadas ${JSON.stringify(expected)}, vi ${JSON.stringify(seen)}`);
+    const titles = await page.locator(`${panel} .meta-panel .meta-block strong`).allTextContents();
+    const named = ["Corregido (d)", "Mili (a)", "Minutero (b)", "Segundero (c)", "Tandas (f) — Medida 1", "Tandas (f) — Medida 2"];
+    assert(JSON.stringify(titles.sort()) === JSON.stringify(named), `${when}: los títulos de las descartadas debían ser ${JSON.stringify(named)}, vi ${JSON.stringify(titles)}`);
   };
   await discardedShow("#latest-result", "al entregar");
   await page.click('.tab.student-only[data-view="submissions"]');

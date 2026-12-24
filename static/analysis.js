@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock, exactNumber } from "./lib.js";
+import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, determinationsFor, expandDeterminationResults, studentResultsLock, exactNumber } from "./lib.js";
 import { postJson } from "./api.js";
 import { showError } from "./toast.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
@@ -201,12 +201,14 @@ function renderWarnings(warnings) {
 function measurementMetaMarkup(submission, definition) {
   const meta = submission.measurement_meta;
   if (!meta || typeof meta !== "object") return "";
-  const labelFor = (qid) => {
-    const fromAnalysis = (submission.analysis?.quantities ?? []).find((q) => q.quantity_id === qid);
-    if (fromAnalysis) return `${inlineMathHtml(fromAnalysis.name)} (${symbolHtml(fromAnalysis.symbol)})`;
-    const fromDef = (definition?.quantities ?? []).find((q) => q.id === qid);
-    if (fromDef) return `${inlineMathHtml(fromDef.name)} (${symbolHtml(fromDef.symbol)})`;
-    return escapeHtml(qid);
+  const labelFor = (key) => {
+    const [qid, index] = key.split("#");
+    const q =
+      (submission.analysis?.quantities ?? []).find((a) => a.quantity_id === qid) ??
+      (definition?.quantities ?? []).find((d) => d.id === qid);
+    if (!q) return escapeHtml(key);
+    const d = index == null ? null : determinationsFor(definition, q.symbol);
+    return `${inlineMathHtml(q.name)} (${symbolHtml(q.symbol)})${d ? ` — ${escapeHtml(d.label.trim())} ${Number(index) + 1}` : ""}`;
   };
   const unitFor = (qid) => unitHtml(definition?.quantities.find((q) => q.id === qid.split("#")[0])?.unit ?? "");
   const blocks = Object.entries(meta)
