@@ -3,7 +3,7 @@ import { courseSelect, groupSelect, measurementFields, practiceSelect, studentCo
 import { collectDraftMeasurements, collectFinalResults } from "./forms.js";
 import { Chronometer, CHRONO_MODES } from "./chronometer.js";
 import { chronoKeyFor, chronoHelperKey } from "./forms-chrono.js";
-import { definitionUnits, unitChoices } from "./forms-shared.js";
+import { definitionUnits, unitChoices, writtenUnits } from "./forms-shared.js";
 
 export function draftKey({
   course_id = courseSelect.value,
@@ -46,7 +46,12 @@ function writeDraft(key) {
 }
 
 export function draftUnits() {
-  return { units: unitChoices(measurementFields), inputUnits: definitionUnits(state.practiceForm.definition) };
+  return {
+    units: unitChoices(measurementFields),
+    writtenUnits: writtenUnits(measurementFields),
+    inputUnits: definitionUnits(state.practiceForm.definition),
+    notes: [...measurementFields.querySelectorAll("[data-note]")].map((p) => JSON.parse(p.dataset.note)),
+  };
 }
 
 function renderedChronoKeys() {

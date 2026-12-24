@@ -123,36 +123,69 @@ export function unitNow(before, now, label = before?.[0]?.label) {
   const factor = unit.factor * scale;
   const offset = twin.offset + (unit.offset - shared.offset) * scale;
   const index = now.findIndex((u) => nearly(u.factor, factor) && nearly(u.offset, offset, twin.offset));
-  return index < 0 ? null : { ...now[index], index };
+  return { ...(index < 0 ? { label: unit.label, factor, offset } : now[index]), index };
+}
+
+export function withPreviousUnits(draft, id, now) {
+  const before = draft?.inputUnits?.[id];
+  if (!before) return now;
+  const picked = Object.entries(draft.units ?? {}).filter(([key]) => key.startsWith(`${id}|`));
+  const units = [...now];
+  for (const label of [before[0].label, ...picked.map(([, unit]) => unit)]) {
+    const unit = unitNow(before, units, label);
+    if (unit?.index === -1) units.push({ label: unit.label, factor: unit.factor, offset: unit.offset });
+  }
+  return units;
+}
+
+export function sameValue(value, units, current, now) {
+  if (value == null || current == null) return value === current;
+  const unit = unitNow(units, now);
+  return unit != null && nearly(toDeclared(value, unit), current, unit.offset);
+}
+
+export function unitChangeNote({ from, unit, values, u }, to, column = "") {
+  const numbers = values.map((v) => exactNumber(v));
+  const last = numbers.pop();
+  const list = numbers.length ? `${numbers.join("; ")} y ${last}` : last;
+  const written = [list, u == null ? "" : `± ${exactNumber(u)}`, unitText(unit)].filter(Boolean).join(" ");
+  const [before, now] = [unitText(from), unitText(to)];
+  let change = `Tu docente cambió la unidad de ${before} a ${now}. `;
+  if (before === now) change = "";
+  else if (!before) change = `Tu docente cambió la unidad: antes no tenía y ahora es ${now}. `;
+  else if (!now) change = "Tu docente quitó la unidad. ";
+  const text = `${change}Habías escrito ${written}.`;
+  return column ? `${column}: ${text[0].toLowerCase()}${text.slice(1)}` : text;
 }
 
 export function draftInUnits(draft, now) {
   if (!draft?.inputUnits) return draft;
   const converter = (id) => {
-    const unit = unitNow(draft.inputUnits[id], now[id]);
+    const before = draft.inputUnits[id];
+    const unit = unitNow(before, now[id]);
     const convert = (options) => (v) => (v == null || !unit?.index ? v : toDeclared(v, unit, options));
-    return { unit, value: convert(), u: convert({ uncertainty: true }) };
+    return { before, unit, lost: before && !unit && { lost: before }, value: convert(), u: convert({ uncertainty: true }) };
   };
   return {
     ...draft,
     measurements: (draft.measurements ?? []).map((m) => {
-      const { unit, value, u } = converter(m.quantity_id);
-      const declared = draft.inputUnits[m.quantity_id]?.[0].label;
+      const { before, unit, lost, value, u } = converter(m.quantity_id);
       return {
         ...m,
+        ...lost,
         values: m.values?.map(value),
         point_replicas: m.point_replicas?.map((reps) => reps.map(value)),
         operator_replicas: m.operator_replicas?.map((reps) => reps.map(value)),
         given_u: u(m.given_u),
         ...("default_value" in m && {
           default_value: value(m.default_value),
-          ...(declared != null && { before: { default_value: m.default_value, unit: declared, changed: unit?.index > 0, offset: unit?.offset ?? 0 } }),
+          ...(before && { before: { default_value: m.default_value, units: before } }),
         }),
       };
     }),
     finalResults: (draft.finalResults ?? []).map((r) => {
-      const { value, u } = converter(r.symbol);
-      return { ...r, value: value(r.value), u_expanded: u(r.u_expanded) };
+      const { lost, value, u } = converter(draft.inputUnits[r.symbol] ? r.symbol : r.symbol.split("#")[0]);
+      return { ...r, ...lost, value: value(r.value), u_expanded: u(r.u_expanded) };
     }),
   };
 }
@@ -945,6 +978,7 @@ export function draftMeasurementsByQuantity(measurements) {
       ...(m.retired && { retired: m.retired }),
       ...("default_value" in m && { default_value: m.default_value }),
       ...(m.before && { before: m.before }),
+      ...(m.lost && { lost: m.lost }),
     });
   }
   return map;
