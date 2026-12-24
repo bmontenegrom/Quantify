@@ -2,6 +2,7 @@ import { state } from "./state.js";
 import { adminStatus, userStatus } from "./dom.js";
 import { fetchJson } from "./api.js";
 import { canReview } from "./lib.js";
+import { showError } from "./toast.js";
 import { renderGradeCourseOptions } from "./gradebook.js";
 import { renderStudentsPage } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
@@ -32,11 +33,16 @@ export async function loadAcademic() {
 let pendingLoad = null;
 
 export async function academicReady() {
-  if (state.academic) return;
-  pendingLoad ??= loadAcademic().finally(() => {
-    pendingLoad = null;
-  });
-  await pendingLoad;
+  if (state.academic) return true;
+  pendingLoad ??= loadAcademic()
+    .then(() => true, (error) => {
+      showError(error);
+      return false;
+    })
+    .finally(() => {
+      pendingLoad = null;
+    });
+  return pendingLoad;
 }
 
 export async function refreshAcademic(message) {

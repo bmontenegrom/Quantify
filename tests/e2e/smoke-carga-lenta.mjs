@@ -3,6 +3,7 @@ import { TEACHER, assert, step, withE2E } from "./lib.mjs";
 const PORT = process.env.E2E_PORT ?? "8238";
 const CONTEXT = "**/api/academic/context";
 const FAILURE = "No se pudieron cargar los cursos";
+const failed = { status: 500, contentType: "application/json", body: JSON.stringify({ error: FAILURE }) };
 const VIEWS = {
   gradebook: ["#gradebook-course-filter option:checked", "#teacher-gradebook > section"],
   attendance: ["#attendance-course option:checked", "#attendance-group option:nth-child(2)", "#attendance-grid .attendance-cell"],
@@ -30,8 +31,9 @@ await withE2E({ port: PORT, dbName: "quantify-carga-lenta.db" }, async ({ login,
     let requests = 0;
     await page.route(CONTEXT, async (route) => {
       requests += 1;
-      await promise;
-      await route.continue();
+      const response = await promise;
+      if (response) await route.fulfill(response);
+      else await route.continue();
     });
     await page.reload();
     await page.waitForSelector("#app-shell:not(.hidden)");
@@ -69,8 +71,24 @@ await withE2E({ port: PORT, dbName: "quantify-carga-lenta.db" }, async ({ login,
   await noErrors("al pasar de Grupos a Entregas");
   await context.done();
 
+  step("un pedido que falla muestra un solo aviso, aunque lo esperen varias vistas");
+  let lists = 0;
+  const countLists = (request) => (lists += request.url().endsWith("/api/submissions") ? 1 : 0);
+  page.on("request", countLists);
+  const failing = await reloadHeld();
+  for (const view of ["groups", "courses", "students", "submissions"]) await click(view);
+  failing.release(failed);
+  await page.waitForSelector(".toast");
+  await page.waitForLoadState("networkidle");
+  const notices = await toasts();
+  assert(notices.length === 1 && notices[0] === FAILURE, `debía verse un solo aviso, vi ${notices.join(" | ")}`);
+  assert(failing.requests() === 1, `los clics debían compartir el pedido, hubo ${failing.requests()}`);
+  assert(lists === 2, `el inicio debía detenerse si los cursos no cargan: esperaba 2 pedidos de entregas (inicio y clic), hubo ${lists}`);
+  page.off("request", countLists);
+  await failing.done();
+
   step("si los cursos no cargan, cada clic vuelve a pedirlos");
-  await page.route(CONTEXT, (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: FAILURE }) }));
+  await page.route(CONTEXT, (route) => route.fulfill(failed));
   await page.reload();
   await page.waitForSelector(`.toast:has-text("${FAILURE}")`);
   await page.evaluate(() => document.querySelectorAll(".toast").forEach((toast) => toast.remove()));

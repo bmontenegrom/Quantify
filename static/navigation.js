@@ -22,7 +22,7 @@ export function selectView(view) {
   const section = document.querySelector(`#${view}-view`);
   section.classList.add("active");
   if (ACADEMIC_VIEWS.has(view) && !state.academic) {
-    academicReady().then(() => section.classList.contains("active") && drawView(view)).catch(showError);
+    academicReady().then((ready) => ready && section.classList.contains("active") && drawView(view)).catch(showError);
     return;
   }
   drawView(view);

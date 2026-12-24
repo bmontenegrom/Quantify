@@ -53,7 +53,7 @@ async function startApp() {
   });
 
   selectView("submissions");
-  await academicReady();
+  if (!(await academicReady())) return;
   renderAccount();
   await loadSubmissions();
   await loadInvitations();
