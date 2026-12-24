@@ -1962,18 +1962,61 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     "las descartadas",
   );
   await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+  const discardedIn = (panel) => page.locator(`${panel} .meta-panel .meta-block div`).allTextContents();
+  const discardedTitles = async (panel, p = page) => (await p.locator(`${panel} .meta-panel .meta-block strong`).allTextContents()).sort();
+  const named = ["Corregido (d)", "Mili (a)", "Minutero (b)", "Segundero (c)", "Tandas (f) — Medida 1", "Tandas (f) — Medida 2"];
   const discardedShow = async (panel, when) => {
-    const seen = await page.locator(`${panel} .meta-panel .meta-block div`).allTextContents();
+    const seen = await discardedIn(panel);
     const expected = ["3250 ms", "0,0541666667 min", "3,25 s", "3250 ms", "3250 ms", "3250 ms"].map((text) => `Puntos descartados (1): ${text}`);
     assert(JSON.stringify(seen.sort()) === JSON.stringify(expected.sort()), `${when}: debían verse las descartadas ${JSON.stringify(expected)}, vi ${JSON.stringify(seen)}`);
-    const titles = await page.locator(`${panel} .meta-panel .meta-block strong`).allTextContents();
-    const named = ["Corregido (d)", "Mili (a)", "Minutero (b)", "Segundero (c)", "Tandas (f) — Medida 1", "Tandas (f) — Medida 2"];
-    assert(JSON.stringify(titles.sort()) === JSON.stringify(named), `${when}: los títulos de las descartadas debían ser ${JSON.stringify(named)}, vi ${JSON.stringify(titles)}`);
+    const titles = await discardedTitles(panel);
+    assert(JSON.stringify(titles) === JSON.stringify(named), `${when}: los títulos de las descartadas debían ser ${JSON.stringify(named)}, vi ${JSON.stringify(titles)}`);
   };
   await discardedShow("#latest-result", "al entregar");
-  await page.click('.tab.student-only[data-view="submissions"]');
-  await page.click('.submission-item:has-text("Cronos")');
-  await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+  const openCronosReport = async () => {
+    await page.click('.tab.student-only[data-view="submissions"]');
+    await page.click('.submission-item:has-text("Cronos")');
+    await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+  };
+  await page.route(definitionUrl, (route) => route.fulfill({ status: 500, json: { error: "No se pudo cargar" } }));
+  await openCronosReport();
+  const unnamed = await discardedTitles("#submission-detail-body");
+  const expectedUnnamed = [...Array(4).fill("Magnitud sin nombre"), "Magnitud sin nombre — 1", "Magnitud sin nombre — 2"];
+  assert(JSON.stringify(unnamed) === JSON.stringify(expectedUnnamed), `sin la definición, los títulos de las descartadas debían ser ${JSON.stringify(expectedUnnamed)}, vi ${JSON.stringify(unnamed)}`);
+  const values = (await discardedIn("#submission-detail-body")).map((text) => text.trim()).sort();
+  const expectedValues = ["0,0541666667", "3,25", "3250", "3250", "3250", "3250"].map((text) => `Puntos descartados (1): ${text}`);
+  assert(JSON.stringify(values) === JSON.stringify(expectedValues), `sin la definición debían verse las descartadas ${JSON.stringify(expectedValues)}, vi ${JSON.stringify(values)}`);
+  await page.unroute(definitionUrl);
+
+  const cronosId = await page.evaluate(async () => (await (await fetch("/api/submissions")).json()).find((s) => s.practice_id === "cronos").id);
+  const cronosUrl = `**/api/submissions/${cronosId}`;
+  const inParts = async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const shared = { ...body.analysis, quantities: [], derived: [], determinations: [] };
+    await route.fulfill({ response, json: { ...body, analysis: { ...shared, parts: [{ id: "p", title: "Parte", analysis: body.analysis }] } } });
+  };
+  const badIndex = async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const meta = { ...body.measurement_meta, [`${timers.f.id}#length`]: { discarded: [1] } };
+    await route.fulfill({ response, json: { ...body, measurement_meta: meta } });
+  };
+  await editor.route(definitionUrl, (route) => route.fulfill({ status: 500, json: { error: "No se pudo cargar" } }));
+  for (const [when, handler, expected] of [
+    ["con los resultados visibles", (route) => route.continue(), named],
+    ["con los resultados en una parte", inParts, named],
+    ["con una clave sin número", badIndex, [...named, "Tandas (f)"].sort()],
+  ]) {
+    await editor.route(cronosUrl, handler);
+    await editor.evaluate((id) => import("/submissions.js").then((m) => m.openSubmissionWorkspace(id)), cronosId);
+    await editor.waitForSelector("#submission-detail-body .meta-panel", { timeout: 10_000 });
+    const titles = await discardedTitles("#submission-detail-body", editor);
+    assert(JSON.stringify(titles) === JSON.stringify(expected), `sin la definición y ${when}, los títulos debían ser ${JSON.stringify(expected)}, vi ${JSON.stringify(titles)}`);
+    await editor.unroute(cronosUrl);
+  }
+  await editor.unroute(definitionUrl);
+  await openCronosReport();
   await discardedShow("#submission-detail-body", "en el informe");
   await page.click("#submission-detail-body .edit-submission-btn");
   await page.waitForSelector('#practica-title:has-text("Editar")');

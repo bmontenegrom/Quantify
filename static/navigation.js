@@ -11,12 +11,24 @@ import { closeStudentWorkspace } from "./students.js";
 import { closeGroupWorkspace } from "./groups.js";
 import { canLeaveBoard } from "./group-board.js";
 import { closeCourseWorkspace } from "./courses.js";
+import { academicReady } from "./academic.js";
+
+const ACADEMIC_VIEWS = new Set(["gradebook", "attendance", "students", "groups", "courses"]);
 
 export function selectView(view) {
   if (view !== "groups" && !canLeaveBoard(null)) return;
   document.querySelectorAll(".tab").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
   document.querySelectorAll(".view").forEach((item) => item.classList.remove("active"));
-  document.querySelector(`#${view}-view`).classList.add("active");
+  const section = document.querySelector(`#${view}-view`);
+  section.classList.add("active");
+  if (ACADEMIC_VIEWS.has(view) && !state.academic) {
+    academicReady().then((ready) => ready && section.classList.contains("active") && drawView(view)).catch(showError);
+    return;
+  }
+  drawView(view);
+}
+
+function drawView(view) {
   if (view === "submissions") import("./submissions.js").then(({ loadSubmissions }) => loadSubmissions()).catch(showError);
   if (view === "gradebook") loadGrades().then(() => renderGradebookAdmin()).catch(showError);
   if (view === "attendance") Promise.all([loadGrades(), import("./attendance.js")]).then(([, { renderAttendance }]) => renderAttendance()).catch(showError);
