@@ -1047,7 +1047,8 @@ export async function submitFormSubmission() {
   if (state.draftPreviewPracticeId) latestResult.classList.add("hidden");
 
   const measurements = collectMeasurements();
-  const analysisKind = state.practiceForm?.definition?.analysis_kind ?? "";
+  const definition = state.practiceForm?.definition;
+  const analysisKind = definition?.analysis_kind ?? "";
   const metaMap = buildMetaMap(measurements);
   const validationError = validateMeasurements(measurements, analysisKind, metaMap);
   if (validationError) {
@@ -1119,7 +1120,7 @@ export async function submitFormSubmission() {
     if (onScreen()) measurementFields.querySelectorAll("[data-note]").forEach((note) => note.remove());
     const { renderAnalysis } = await import("./analysis.js");
     if (onScreen()) {
-      renderAnalysis(latestResult, submission, false, null, state.practiceForm.definition);
+      renderAnalysis(latestResult, submission, false, null, definition);
       latestResult.classList.remove("hidden");
     }
     await loadSubmissions();

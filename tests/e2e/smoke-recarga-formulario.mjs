@@ -1941,8 +1941,19 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   if (!(await page.inputValue("#subgroup-select"))) await page.selectOption("#subgroup-select", "3");
   await page.waitForLoadState("networkidle");
   const timesRequest = page.waitForRequest(formUrl);
+  const timesPost = await holdPost(formUrl);
   await page.click("#submit-button");
   const times = (await timesRequest).postDataJSON();
+  const takenUrl = /\/api\/submissions\/existing.*subgroup_number=4/;
+  await page.route(takenUrl, (route) => route.fulfill({ json: { submission_id: "otra", is_member: false, can_accept: false } }));
+  await page.selectOption("#subgroup-select", "4");
+  await page.waitForSelector('#measurement-fields:has-text("Este subgrupo ya tiene un informe")');
+  timesPost.finish();
+  await page.waitForFunction(() => /^(?!Entregando)./.test(document.querySelector("#submit-status").textContent));
+  const afterSwitch = await page.textContent("#submit-status");
+  assert(afterSwitch === "Entrega guardada", `al pasar durante la entrega a un subgrupo con informe debía ver "Entrega guardada", vi "${afterSwitch}"`);
+  await page.unroute(takenUrl);
+  await page.unroute(formUrl);
   await timesShow(times.measurements.map((m) => m.operator_replicas ?? m.values), [tandas, ms, inMinutes, [1.5, 2.5], ms], "al entregar");
   const discardedOf = (symbol, suffix = "") => times.meta[`${timers[symbol].id}${suffix}`].discarded;
   await timesShow(
@@ -1998,4 +2009,37 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   editor.on("dialog", (dialog) => dialog.accept());
   await editor.click("#draft-preview-fill");
   assert(/^\d.* cm$/.test((await written(editor)).Largo[0]), `los datos de ejemplo debían cargarse en cm, vi ${(await written(editor)).Largo}`);
+
+  step("docente: volver al editor apenas escribe en la tabla de la prueba no muestra ningún error");
+  const fall = {
+    x: { name: "Avance" },
+    z: { name: "Altura" },
+    c: { name: "Lapso", unit: "ms", ...timer },
+  };
+  await publish("caida", "Caida", "estadistico", fall);
+  const fallUrl = "/api/practices/caida";
+  const fallParts = {};
+  for (const [title, symbols] of [["Directa", ["c"]], ["Ajuste", ["x", "z"]]]) {
+    const part = fallParts[title] = await apiPost(editor, `${fallUrl}/parts`, { title });
+    const section = await apiPost(editor, `${fallUrl}/sections`, { title, part_id: part.id });
+    for (const symbol of symbols) await apiPost(editor, `${fallUrl}/quantities/${fall[symbol].id}/section`, { section_id: section.id });
+  }
+  await apiPost(editor, `${fallUrl}/parts/${fallParts.Directa.id}/determinations`, { determinations: { count: 2, label: "Medida", average: true, display: "bloques" } });
+  await change("caida", fall, { c: { per_determination: true } });
+  await apiPost(editor, `${fallUrl}/parts/${fallParts.Ajuste.id}/analysis-kind`, { analysis_kind: "regresion_lineal" });
+  for (const id of ["puntos", "caida"]) {
+    await editor.evaluate((practice) => import("/forms.js").then((m) => m.openDraftPreview(practice)), id);
+    await previewReady();
+    assert((await editor.locator(".measurement-row--chrono").count()) === (id === "caida" ? 2 : 0), `en ${id} no se ven los cronómetros esperados`);
+    await editor.waitForFunction(() => !document.querySelector(".toast"));
+    await editor.evaluate(() => {
+      const input = document.querySelector(".series-table input");
+      input.value = "1";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector("#draft-preview-back").click();
+    });
+    await editor.waitForTimeout(800);
+    const errors = await editor.locator(".toast").allTextContents();
+    assert(errors.length === 0, `al volver al editor desde ${id} no debía verse ningún error, vi ${errors}`);
+  }
 });
