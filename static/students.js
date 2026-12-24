@@ -1,6 +1,7 @@
 import { state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
+import { showError } from "./toast.js";
 import {
   escapeHtml, format, canReview,
   studentCourses, studentGroups, studentTotals,
@@ -366,8 +367,11 @@ export function renderStudentsPage() {
   focusStudentSection();
 }
 
+let pageVisit = 0;
+
 export function openStudentWorkspace(studentId, section = "overview") {
   if (!canLeaveBoard(null)) return;
+  if (state.activeStudentId !== studentId) pageVisit += 1;
   state.activeStudentId = studentId;
   state.studentDetailSection = section;
   renderStudentsPage();
@@ -375,6 +379,7 @@ export function openStudentWorkspace(studentId, section = "overview") {
 }
 
 export function closeStudentWorkspace() {
+  pageVisit += 1;
   state.activeStudentId = null;
   state.studentDetailSection = "overview";
   state.studentActionStatus = "";
@@ -394,6 +399,7 @@ function focusStudentSection() {
 async function saveStudentEdit(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const visit = pageVisit;
   try {
     state.studentActionStatus = "";
     await postJson(`/api/users/${payload.id}`, {
@@ -402,10 +408,16 @@ async function saveStudentEdit(event) {
       role: payload.role,
       document: payload.document,
     });
-    markSaved(profileForm(payload.id), payload);
-    state.studentActionStatus = "Cambios guardados";
+    if (visit === pageVisit) {
+      markSaved(profileForm(payload.id), payload);
+      state.studentActionStatus = "Cambios guardados";
+    }
     await refreshAcademic("Estudiante actualizado");
   } catch (error) {
+    if (visit !== pageVisit) {
+      showError(error);
+      return;
+    }
     const typed = formSnapshot(profileForm(payload.id));
     state.studentActionStatus = error.message;
     renderStudentsPage();

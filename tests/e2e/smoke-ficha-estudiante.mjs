@@ -142,6 +142,41 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   await page.evaluate(async (id) => (await import("/students.js")).openStudentWorkspace(id), student.id);
   await expectForm(saved, "al volver de otra persona");
 
+  step("admin: si sale y vuelve a abrir la ficha mientras se guarda, ve lo guardado");
+  const titleIs = (text) => page.waitForFunction((t) => document.querySelector("#student-workspace h3")?.textContent === t, text);
+  const formStatus = () => page.locator("#student-profile-form .submission-meta").textContent();
+  await field("display_name").fill("Guardado Al Salir");
+  await field("document").fill("2.222.222-2");
+  let held = await holdRoute(`**/api/users/${student.id}`);
+  await save();
+  await held.arrived;
+  await back();
+  await openStudent(student.id);
+  await expectForm(saved, "al volver a abrir antes de la respuesta");
+  await held.release();
+  await titleIs("Guardado Al Salir");
+  await expectForm({ display_name: "Guardado Al Salir", document: "22222222" }, "al terminar el guardado después de volver a abrir");
+
+  step("admin: si el guardado se rechaza después de salir, avisa sin tocar la ficha abierta");
+  const rejectAfterLeaving = async (id, expected, when) => {
+    await field("display_name").fill("Rechazado");
+    await field("email").fill("docente@quantify.local");
+    held = await holdRoute(`**/api/users/${student.id}`);
+    await save();
+    await held.arrived;
+    await back();
+    await openStudent(id);
+    await held.release();
+    await page.waitForSelector('.toast[data-kind="error"]');
+    await expectForm(expected, when);
+    assert((await formStatus()) === "", `${when}: la ficha no debía mostrar el error de la otra, vi "${await formStatus()}"`);
+    await page.evaluate(() => document.querySelectorAll(".toast").forEach((toast) => toast.remove()));
+  };
+  await rejectAfterLeaving(student.id, { display_name: "Guardado Al Salir", email: STUDENT.email }, "al volver a abrir la misma ficha");
+  await rejectAfterLeaving(other.id, { display_name: "Otra Persona", email: "otra@quantify.local" }, "al abrir a otra persona");
+  await back();
+  await openStudent(student.id);
+
   step("admin: la nota que escribe sigue ahí cuando llegan las notas y se guarda una sola vez");
   await page.waitForLoadState("networkidle");
   const category = { course_id: COURSE, name: "Preguntas", kind: "pregunta", equal_items: true, total_points: 20 };
