@@ -1075,7 +1075,6 @@ export async function submitFormSubmission() {
     if (editingId) {
       await postJson(`/api/submissions/${editingId}/edit`, {
         measurements,
-        meta: collectMeta(),
         student_results: collectFinalResults(),
         student_comment: studentComment?.value.trim() || null,
       });

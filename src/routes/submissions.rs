@@ -226,8 +226,6 @@ pub(super) async fn create_form_submission(
 pub(super) struct EditFormBody {
     measurements: Vec<computation::MeasurementInput>,
     #[serde(default)]
-    meta: Option<serde_json::Value>,
-    #[serde(default)]
     student_results: Option<Vec<db::StudentResultInput>>,
     #[serde(default)]
     student_comment: Option<String>,
@@ -274,7 +272,6 @@ pub(super) async fn edit_form_submission(
         &state.pool,
         &id,
         &input.measurements,
-        input.meta.as_ref(),
         input.student_results.as_deref(),
         student_comment,
         !user.role.is_staff(),

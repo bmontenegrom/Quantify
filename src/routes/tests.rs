@@ -2559,6 +2559,80 @@ async fn a_student_edits_and_cancels_a_submission() {
 }
 
 #[tokio::test]
+async fn editing_a_submission_keeps_its_discarded_readings() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    let t1 = definition["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "T1")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let (status, table) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{table}");
+    let meta = json!({ t1: { "bins": 7, "discarded": [3250] } });
+    let (status, created) = app
+        .post(
+            "/submissions/form",
+            &student,
+            json!({
+                "course_id": course_id,
+                "group_id": group_id,
+                "practice_id": "p1-partes",
+                "measurements": [{ "quantity_id": t1, "values": [5.0, 5.2, 4.9] }],
+                "meta": meta,
+                "subgroup_number": 1,
+                "student_results": [],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["measurement_meta"], meta);
+    let uri = format!("/submissions/{}", created["id"].as_str().unwrap());
+
+    let sent = [
+        None,
+        Some(Value::Null),
+        Some(json!({ t1: { "bins": 3, "discarded": [1] } })),
+    ];
+    let mut first = 6.0;
+    for (who, session) in [("estudiante", &student), ("docente", &teacher)] {
+        for other in &sent {
+            first += 1.0;
+            let comment = format!("{who} {first}");
+            let mut body = json!({
+                "measurements": [{ "quantity_id": t1, "values": [first, 5.2, 4.9] }],
+                "student_comment": comment,
+            });
+            if let Some(other) = other {
+                body["meta"] = other.clone();
+            }
+            let (status, edited) = app.post(&format!("{uri}/edit"), session, body).await;
+            assert_eq!(status, StatusCode::OK, "{edited}");
+            let (_, read) = app.get(&uri, Some(session)).await;
+            for seen in [&edited, &read] {
+                assert_eq!(seen["measurement_meta"], meta, "{comment}: {other:?}");
+                assert_eq!(seen["student_comment"], comment.as_str());
+                assert_eq!(seen["measurements"][0]["value"], first, "{seen}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_manager_sets_how_the_course_expresses_results() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
@@ -9449,10 +9523,9 @@ async fn a_submission_reviewed_before_the_edit_keeps_its_measurements() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let err =
-        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
-            .await
-            .unwrap_err();
+    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, false)
+        .await
+        .unwrap_err();
     assert_eq!(
         err.to_string(),
         "No podés modificar una entrega que ya fue corregida."
@@ -9529,10 +9602,9 @@ async fn editing_a_submission_that_vanished_is_not_found() {
     db::delete_submission(&app.pool, app._dir.path(), &id, None, None)
         .await
         .unwrap();
-    let err =
-        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
-            .await
-            .unwrap_err();
+    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, false)
+        .await
+        .unwrap_err();
     assert_eq!(
         submissions::submission_write_error(err).status(),
         StatusCode::NOT_FOUND
@@ -10769,17 +10841,10 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
     assert_eq!(error["error"], late_message);
     let measurements: Vec<crate::computation::MeasurementInput> =
         serde_json::from_value(edit["measurements"].clone()).unwrap();
-    let late = crate::computation::update_form_submission(
-        &app.pool,
-        &id,
-        &measurements,
-        None,
-        None,
-        None,
-        true,
-    )
-    .await
-    .unwrap_err();
+    let late =
+        crate::computation::update_form_submission(&app.pool, &id, &measurements, None, None, true)
+            .await
+            .unwrap_err();
     assert_eq!(late.to_string(), late_message.as_str().unwrap());
     let results_uri = format!("/submissions/{id}/student-results");
     let (status, error) = app

@@ -1189,7 +1189,7 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
     let edit = |m: Vec<MeasurementInput>| {
         let pool = &pool;
         let id = detail.id.clone();
-        async move { update_form_submission(pool, &id, &m, None, None, None, false).await }
+        async move { update_form_submission(pool, &id, &m, None, None, false).await }
     };
     let name = def.quantities[t].name.clone();
     let foreign_clock = instrument(&other.id, true).await;
@@ -1708,7 +1708,6 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
         &mk(vec![10.0, 12.0, 11.0]).measurements,
         None,
         None,
-        None,
         false,
     )
     .await
@@ -1902,7 +1901,6 @@ async fn update_form_submission_replaces_student_comment() {
         &created.id,
         &measurements,
         None,
-        None,
         Some("faltó una réplica por corte de luz"),
         false,
     )
@@ -1913,10 +1911,9 @@ async fn update_form_submission_replaces_student_comment() {
         Some("faltó una réplica por corte de luz")
     );
 
-    let cleared =
-        update_form_submission(&pool, &created.id, &measurements, None, None, None, false)
-            .await
-            .unwrap();
+    let cleared = update_form_submission(&pool, &created.id, &measurements, None, None, false)
+        .await
+        .unwrap();
     assert_eq!(cleared.student_comment, None);
 }
 
@@ -4089,7 +4086,7 @@ async fn editing_a_published_practice_does_not_change_old_submissions() {
     .execute(&pool)
     .await
     .unwrap();
-    let edited = update_form_submission(&pool, &old.id, &measurements, None, None, None, false)
+    let edited = update_form_submission(&pool, &old.id, &measurements, None, None, false)
         .await
         .unwrap();
     assert!((derived_value(&edited.analysis, "g1").unwrap() - old_g1).abs() < 1e-12);
@@ -4348,7 +4345,7 @@ async fn a_retired_quantity_stays_in_the_submissions_that_used_it() {
     crate::practices::publish_version(&pool, practice, None)
         .await
         .unwrap();
-    let edited = update_form_submission(&pool, &old.id, &measurements, None, None, None, false)
+    let edited = update_form_submission(&pool, &old.id, &measurements, None, None, false)
         .await
         .unwrap();
     assert!((derived_value(&edited.analysis, "g2").unwrap() - old_g2).abs() < 1e-12);
@@ -7307,7 +7304,7 @@ async fn a_published_k_change_leaves_old_submissions_with_the_k_of_their_version
         .unwrap()
         .unwrap();
 
-    let edited = update_form_submission(&pool, &old.id, &measurements, None, None, None, false)
+    let edited = update_form_submission(&pool, &old.id, &measurements, None, None, false)
         .await
         .unwrap();
     assert_eq!(ks(&edited.analysis), (2.0, 2.0, 2.0, 1.0));
