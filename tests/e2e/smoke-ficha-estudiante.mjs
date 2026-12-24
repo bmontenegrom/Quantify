@@ -1,0 +1,191 @@
+import { ADMIN, STUDENT, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
+
+const COURSE = "fisica-experimental-i-2026";
+
+await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-estudiante.db" }, async ({ login }) => {
+  await addStudentToSecondGroup(login);
+  const { page } = await login(ADMIN, "admin");
+  await page.waitForLoadState("networkidle");
+  const other = await apiPost(page, "/api/users", { display_name: "Otra Persona", email: "otra@quantify.local", password: "otra-clave-123", role: "estudiante" });
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+
+  const field = (name) => page.locator(`#student-profile-form [name="${name}"]`);
+  const shown = async () => Object.fromEntries(await Promise.all(["display_name", "email", "document", "role"].map(async (name) => [name, await field(name).inputValue()])));
+  const expectForm = async (expected, when) => {
+    const seen = await shown();
+    for (const [name, value] of Object.entries(expected)) assert(seen[name] === value, `${when}: ${name} debía ser "${value}", vi ${JSON.stringify(seen)}`);
+  };
+  const statusIs = (text) =>
+    page.waitForFunction((t) => document.querySelector("#student-profile-form .submission-meta")?.textContent.includes(t), text);
+  const save = () => page.click('#student-profile-form button[type="submit"]');
+  const holdRoute = async (url) => {
+    const gate = Promise.withResolvers();
+    const arrived = Promise.withResolvers();
+    const handler = async (route) => {
+      arrived.resolve();
+      await gate.promise;
+      await route.continue();
+    };
+    await page.route(url, handler);
+    return {
+      arrived: arrived.promise,
+      release: async () => {
+        const answered = page.waitForResponse(url);
+        gate.resolve();
+        await (await answered).finished();
+        await page.unroute(url, handler);
+      },
+    };
+  };
+  const openStudent = (id) => page.click(`#student-directory [data-student-open][data-student-id="${id}"]`);
+  const back = () => page.click("#student-workspace-back");
+  const points = () => page.locator("#student-workspace [data-student-points]").textContent();
+  const pointsAre = (text) => page.waitForFunction((t) => document.querySelector("#student-workspace [data-student-points]")?.textContent === t, text);
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+
+  const student = await page.evaluate(async (email) => {
+    const academic = await (await fetch("/api/academic/context")).json();
+    return academic.students.find((s) => s.email === email);
+  }, STUDENT.email);
+
+  step("admin: la cédula que escribe sigue ahí, con el foco, cuando llegan las notas");
+  let grades = await holdRoute("**/api/grades");
+  await page.click('.tab[data-view="students"]:visible');
+  await openStudent(student.id);
+  await grades.arrived;
+  assert((await points()) === "-", `sin notas no debía haber puntos, vi ${await points()}`);
+  await field("document").click();
+  await page.keyboard.type("6.789.012-3");
+  await grades.release();
+  await pointsAre("0 / 0");
+  await expectForm({ document: "6.789.012-3", display_name: student.display_name }, "al llegar las notas");
+  assert(await focused(field("document")), "la cédula debía conservar el foco");
+  assert((await page.locator("#student-grades-panel").textContent()).includes("no tiene ítems evaluables"), "el panel de notas debía actualizarse");
+
+  step("admin: si el servidor rechaza el guardado, queda todo lo escrito");
+  const typed = { display_name: "Nombre Nuevo", email: "docente@quantify.local", document: "6.789.012-3", role: "docente" };
+  await field("display_name").fill(typed.display_name);
+  await field("email").fill(typed.email);
+  await field("role").selectOption(typed.role);
+  const rejected = page.waitForResponse((r) => r.url().includes("/api/users/"));
+  await save();
+  assert(!(await rejected).ok(), "el email repetido debía rechazarse");
+  await page.waitForFunction(() => document.querySelector("#student-profile-form .submission-meta")?.textContent.trim());
+  await expectForm(typed, "después del rechazo");
+  await field("email").fill(STUDENT.email);
+  await field("role").selectOption("estudiante");
+  await save();
+  await statusIs("Cambios guardados");
+  await expectForm({ display_name: "Nombre Nuevo", email: STUDENT.email, document: "67890123", role: "estudiante" }, "después de guardar");
+
+  step("admin: quitar y asignar un grupo no borra el nombre sin guardar");
+  const groups = page.locator("#student-groups-panel [data-remove-group-member]");
+  const before = await groups.count();
+  assert(before > 0, "el estudiante debía tener un grupo para quitar");
+  const removed = await groups.first().getAttribute("data-group-id");
+  const groupsAre = (count) => page.waitForFunction((n) => document.querySelectorAll("#student-groups-panel [data-remove-group-member]").length === n, count);
+  await field("display_name").fill("Nombre Sin Guardar");
+  await groups.first().click();
+  await groupsAre(before - 1);
+  await expectForm({ display_name: "Nombre Sin Guardar", document: "67890123" }, "al quitar el grupo");
+  await page.selectOption('#student-group-form select[name="group_id"]', removed);
+  await page.click('#student-group-form button[type="submit"]');
+  await groupsAre(before);
+  await expectForm({ display_name: "Nombre Sin Guardar", document: "67890123" }, "al asignar el grupo");
+
+  step("admin: lo que cambia mientras se guarda queda, y lo demás muestra lo guardado");
+  const saveHeldAndType = async (name) => {
+    const held = await holdRoute(`**/api/users/${student.id}`);
+    await save();
+    await held.arrived;
+    await field("display_name").fill(name);
+    await held.release();
+    await statusIs("Cambios guardados");
+  };
+  await page.evaluate(() => (document.querySelector("#student-profile-form .submission-meta").textContent = ""));
+  await field("document").fill("1.111.111-1");
+  await saveHeldAndType("Nombre Posterior");
+  await expectForm({ display_name: "Nombre Posterior", document: "11111111" }, "al terminar de guardar");
+  assert((await page.locator("#student-workspace h3").first().textContent()) === "Nombre Sin Guardar", "el título debía mostrar el nombre guardado");
+
+  step("admin: volver a escribir el nombre anterior mientras se guarda también queda");
+  await page.evaluate(() => (document.querySelector("#student-profile-form .submission-meta").textContent = ""));
+  await saveHeldAndType("Nombre Sin Guardar");
+  await expectForm({ display_name: "Nombre Sin Guardar" }, "al volver al nombre anterior");
+  assert((await page.locator("#student-workspace h3").first().textContent()) === "Nombre Posterior", "el título debía mostrar el último nombre guardado");
+
+  step("admin: si se guarda pero no se pueden recargar los datos, queda lo escrito");
+  await field("display_name").fill("Nombre Final");
+  const noContext = (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"No se pudo recargar"}' });
+  await page.route("**/api/academic/context", noContext);
+  await save();
+  await statusIs("No se pudo recargar");
+  await expectForm({ display_name: "Nombre Final" }, "sin poder recargar");
+  await page.unroute("**/api/academic/context", noContext);
+  await save();
+  await statusIs("Cambios guardados");
+
+  step("admin: volver al listado, la pestaña y abrir a otra persona descartan lo no guardado");
+  const saved = { display_name: "Nombre Final", document: "11111111" };
+  await field("display_name").fill("Descartado");
+  await back();
+  await openStudent(student.id);
+  await expectForm(saved, "al volver a abrir desde el listado");
+  await field("display_name").fill("Descartado");
+  await page.click('.tab[data-view="students"]:visible');
+  await openStudent(student.id);
+  await expectForm(saved, "al volver a abrir desde la pestaña");
+  await field("display_name").fill("Descartado");
+  await page.evaluate(async (id) => (await import("/students.js")).openStudentWorkspace(id), other.id);
+  await expectForm({ display_name: "Otra Persona", email: "otra@quantify.local" }, "al abrir a otra persona");
+  await page.evaluate(async (id) => (await import("/students.js")).openStudentWorkspace(id), student.id);
+  await expectForm(saved, "al volver de otra persona");
+
+  step("admin: la nota que escribe sigue ahí cuando llegan las notas y se guarda una sola vez");
+  await page.waitForLoadState("networkidle");
+  const category = { course_id: COURSE, name: "Preguntas", kind: "pregunta", equal_items: true, total_points: 20 };
+  await apiPost(page, "/api/grades/categories", category);
+  const itemIds = await page.evaluate(async (course) => {
+    const { postJson } = await import("/api.js");
+    const read = async () => (await (await fetch("/api/grades")).json()).find((b) => b.course.id === course).categories.find((c) => c.name === "Preguntas");
+    const { id } = await read();
+    for (const name of ["Pregunta 1", "Pregunta 2"]) await postJson("/api/grades/components", { category_id: id, name, max_points: 10 });
+    return (await read()).items.map((item) => item.id);
+  }, COURSE);
+  await back();
+  await page.click('.tab[data-view="students"]:visible');
+  await page.waitForLoadState("networkidle");
+  grades = await holdRoute("**/api/grades");
+  await openStudent(student.id);
+  await grades.arrived;
+  const posted = [];
+  page.on("request", (r) => r.method() === "POST" && r.url().endsWith("/api/grades/scores") && posted.push(r.postDataJSON()));
+  await page.evaluate(
+    async ([component_id, student_id]) => (await import("/api.js")).postJson("/api/grades/scores", { component_id, student_id, raw_points: 4 }),
+    [itemIds[1], student.id],
+  );
+  posted.length = 0;
+  const first = page.locator(`#student-grades-panel [data-component-id="${itemIds[0]}"]`);
+  const second = page.locator(`#student-grades-panel [data-component-id="${itemIds[1]}"]`);
+  await first.click();
+  await page.keyboard.type("7");
+  await grades.release();
+  await pointsAre("4 / 20");
+  assert((await first.inputValue()) === "7" && (await focused(first)), `la nota debía conservar el valor y el foco, vi "${await first.inputValue()}"`);
+  assert((await second.inputValue()) === "4", `la otra nota debía actualizarse, vi "${await second.inputValue()}"`);
+  await page.keyboard.press("Tab");
+  await pointsAre("11 / 20");
+  await page.waitForLoadState("networkidle");
+  assert(posted.length === 1 && posted[0].raw_points === 7, `la nota debía guardarse una sola vez, vi ${JSON.stringify(posted)}`);
+
+  step("admin: después de actualizar el panel de notas, sus celdas se guardan una sola vez");
+  await back();
+  await openStudent(student.id);
+  await page.waitForLoadState("networkidle");
+  posted.length = 0;
+  await first.fill("8");
+  await first.blur();
+  await pointsAre("12 / 20");
+  assert(posted.length === 1, `la nota debía guardarse una sola vez, vi ${JSON.stringify(posted)}`);
+});

@@ -5,9 +5,10 @@ import {
   escapeHtml, format, canReview,
   studentCourses, studentGroups, studentTotals,
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
+  edited, formSnapshot, restoreSnapshot,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
-import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
+import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, refreshGradeTotals, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
 import { removeGroupMember, unenrollStudent } from "./groups.js";
@@ -231,6 +232,57 @@ export function renderStudentGradeEditor(student) {
     .join("");
 }
 
+function studentGradesHtml(student) {
+  return `
+      <h3>Notas del estudiante</h3>
+      ${renderStudentGradeEditor(student)}
+  `;
+}
+
+function wireGradeInputs(panel) {
+  panel.querySelectorAll(".grade-input").forEach((input) => {
+    input.addEventListener("change", () => saveGradeInput(input));
+  });
+}
+
+export function refreshStudentGrades() {
+  const student = allStudents(state.academic).find((item) => item.id === state.activeStudentId);
+  const panel = studentWorkspace?.querySelector("#student-grades-panel");
+  if (!student || !panel) {
+    renderStudentsPage();
+    return;
+  }
+  renderStudentDirectory();
+  studentWorkspace.querySelector("[data-student-points]").textContent = studentPointsText(studentTotals(state.gradebooks, student.id));
+  const typing =
+    panel.contains(document.activeElement) ||
+    [...panel.querySelectorAll(".grade-input")].some((input) => input.validity.badInput || edited(input));
+  if (typing) {
+    studentCourses(state.academic, student.id).forEach((course) => refreshGradeTotals(course.id, student.id));
+    return;
+  }
+  panel.innerHTML = studentGradesHtml(student);
+  wireGradeInputs(panel);
+}
+
+function profileForm(studentId) {
+  const form = studentWorkspace?.querySelector("#student-profile-form");
+  return form?.elements.id.value === studentId ? form : null;
+}
+
+function markSaved(form, submitted) {
+  for (const field of form?.elements ?? []) {
+    if (!(field.name in submitted)) continue;
+    const typed = field.value;
+    if (field.tagName === "SELECT") {
+      for (const option of field.options) option.defaultSelected = option.value === submitted[field.name];
+    } else {
+      field.defaultValue = submitted[field.name];
+    }
+    field.value = typed;
+  }
+}
+
 export function renderStudentsPage() {
   renderStudentDirectory();
   if (!studentWorkspace) return;
@@ -243,6 +295,8 @@ export function renderStudentsPage() {
     return;
   }
 
+  const form = profileForm(student.id);
+  const unsaved = formSnapshot(form).filter(([name]) => edited(form.elements[name]));
   const totals = studentTotals(state.gradebooks, student.id);
   const courses = studentCourses(state.academic, student.id);
   const groups = studentGroups(state.academic, student.id);
@@ -281,11 +335,9 @@ export function renderStudentsPage() {
       </section>
     </div>
 
-    <section class="panel workspace-panel" id="student-grades-panel">
-      <h3>Notas del estudiante</h3>
-      ${renderStudentGradeEditor(student)}
-    </section>
+    <section class="panel workspace-panel" id="student-grades-panel">${studentGradesHtml(student)}</section>
   `;
+  restoreSnapshot(profileForm(student.id), unsaved);
   studentWorkspace.classList.remove("hidden");
   studentDirectory.closest(".panel")?.classList.add("hidden");
 
@@ -309,9 +361,7 @@ export function renderStudentsPage() {
       await refreshAcademic("Estudiante dado de baja del curso");
     });
   });
-  studentWorkspace.querySelectorAll(".grade-input").forEach((input) => {
-    input.addEventListener("change", () => saveGradeInput(input));
-  });
+  wireGradeInputs(studentWorkspace);
 
   focusStudentSection();
 }
@@ -352,11 +402,14 @@ async function saveStudentEdit(event) {
       role: payload.role,
       document: payload.document,
     });
+    markSaved(profileForm(payload.id), payload);
     state.studentActionStatus = "Cambios guardados";
     await refreshAcademic("Estudiante actualizado");
   } catch (error) {
+    const typed = formSnapshot(profileForm(payload.id));
     state.studentActionStatus = error.message;
     renderStudentsPage();
+    restoreSnapshot(profileForm(payload.id), typed);
   }
 }
 

@@ -260,6 +260,12 @@ export function restoreSnapshot(form, snapshot) {
   }
 }
 
+export function edited(field) {
+  if (field.type === "checkbox") return field.checked !== field.defaultChecked;
+  if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
+  return field.value !== field.defaultValue;
+}
+
 export function changedCheckbox(field) {
   return field.checked === field.defaultChecked ? undefined : field.checked;
 }

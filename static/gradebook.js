@@ -3,7 +3,7 @@ import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
 import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
-import { escapeHtml, format, canReview, studentTotals, courseExportUrl, whileDisabled } from "./lib.js";
+import { escapeHtml, format, canReview, edited, studentTotals, courseExportUrl, whileDisabled } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections, attendanceSavesSettled } from "./attendance.js";
 import { downloadGradebookPdf } from "./pdf-gradebook.js";
@@ -335,12 +335,6 @@ const minimumValue = (value) => (value === "" ? null : Number(value));
 export function changedMinimum(field) {
   const value = minimumValue(field.value);
   return value === minimumValue(field.defaultValue) ? {} : { min_pct: value };
-}
-
-function edited(field) {
-  if (field.type === "checkbox") return field.checked !== field.defaultChecked;
-  if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
-  return field.value !== field.defaultValue;
 }
 
 export function schemaNumber(field) {
@@ -718,7 +712,7 @@ export function studentPointsText(totals) {
   return totals ? `${format(totals.points)} / ${format(totals.possible)}` : "-";
 }
 
-function refreshGradeTotals(courseId, studentId, saved, submitted) {
+export function refreshGradeTotals(courseId, studentId, saved, submitted) {
   const book = state.gradebooks.find((item) => item.course.id === courseId);
   const summary = book?.students.find((item) => item.student.id === studentId);
   if (!summary) return;
