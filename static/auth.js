@@ -35,7 +35,7 @@ export function renderAccount() {
   }
 }
 
-function renderDefaultGroupSelect() {
+export function renderDefaultGroupSelect() {
   const groupEl = accountDefaultGroup();
   const subgroupEl = accountDefaultSubgroup();
   if (!groupEl || !subgroupEl) return;

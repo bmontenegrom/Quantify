@@ -1,4 +1,4 @@
-import { STUDENT, addStudentToSecondGroup, assert, step, withE2E } from "./lib.mjs";
+import { STUDENT, TEACHER, addStudentToSecondGroup, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8195";
 const GROUP = "#account-default-group";
@@ -61,4 +61,43 @@ await withE2E({ port: PORT, dbName: "quantify-mi-cuenta.db" }, async ({ login })
   assert(await page.isDisabled("#account-subgroup-name"), "sin guardar el subgrupo, el nombre no se debía poder editar");
   await page.selectOption(GROUP, group);
   assert((await page.inputValue("#account-subgroup-name")) === "Los Ohmios", "al volver al grupo debía verse el nombre de su subgrupo");
+
+  const typeWhileLoading = async (p, who) => {
+    const context = "**/api/academic/context";
+    const submissions = (r) => new URL(r.url()).pathname === "/api/submissions";
+    const held = Promise.withResolvers();
+    await p.route(context, async (route) => {
+      await held.promise;
+      await route.continue();
+    });
+    const listed = p.waitForResponse(submissions);
+    await p.reload();
+    await listed;
+    await p.click('.tab[data-view="account"]:visible');
+    const typed = [`${who} escrito`, `${who}.escrito@quantify.local`];
+    await p.fill("#account-display-name", typed[0]);
+    await p.fill("#account-email", typed[1]);
+    assert((await p.locator(`${GROUP} option:not([value=""])`).count()) === 0, "los cursos todavía no debían haber llegado");
+    const started = p.waitForRequest(submissions);
+    held.resolve();
+    await started;
+    const seen = [await p.inputValue("#account-display-name"), await p.inputValue("#account-email")];
+    assert(seen.join() === typed.join(), `${who}: al llegar los cursos debía seguir lo escrito, vi ${seen}`);
+    await p.unroute(context);
+    return typed;
+  };
+
+  step("estudiante: lo escrito en «Datos» sigue al llegar los cursos y aparecen sus grupos");
+  const [typedName, typedEmail] = await typeWhileLoading(page, "estudiante");
+  assert((await page.locator(`${GROUP} option:not([value=""])`).count()) === 2, "debían aparecer los dos grupos sin otro clic");
+  const chosen = [await page.inputValue(GROUP), await page.inputValue(SUBGROUP)];
+  assert(chosen.join() === `${group},2`, `debían verse el grupo y el subgrupo guardados, vi ${chosen}`);
+  await save();
+  user = await me();
+  assert(user.display_name === typedName && user.email === typedEmail, `debía guardar lo escrito: ${JSON.stringify(user)}`);
+  assert(user.default_group_id === group && user.default_subgroup_number === 2, `no debía tocar grupo ni subgrupo: ${JSON.stringify(user)}`);
+
+  step("docente: lo escrito en «Datos» sigue al llegar los cursos");
+  const { page: teacher } = await login(TEACHER, "docente");
+  await typeWhileLoading(teacher, "docente");
 });
