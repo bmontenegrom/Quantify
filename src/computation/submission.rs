@@ -788,7 +788,6 @@ pub async fn update_form_submission(
     pool: &sqlx::SqlitePool,
     submission_id: &str,
     measurements: &[MeasurementInput],
-    meta: Option<&serde_json::Value>,
     student_results: Option<&[db::StudentResultInput]>,
     student_comment: Option<&str>,
     by_student: bool,
@@ -808,7 +807,7 @@ pub async fn update_form_submission(
         course_id.as_deref(),
         &definition,
         measurements,
-        meta,
+        None,
         true,
     )
     .await?;
@@ -844,16 +843,12 @@ async fn rewrite_submission(
     if by_student {
         db::ensure_submission_on_time_in(&mut tx, None, submission_id, Utc::now()).await?;
     }
-    sqlx::query(
-        "UPDATE submissions SET analysis_json = ?2, measurement_meta_json = ?3, \
-         student_comment = ?4 WHERE id = ?1",
-    )
-    .bind(submission_id)
-    .bind(&prepared.analysis_json)
-    .bind(&prepared.meta_json)
-    .bind(student_comment)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE submissions SET analysis_json = ?2, student_comment = ?3 WHERE id = ?1")
+        .bind(submission_id)
+        .bind(&prepared.analysis_json)
+        .bind(student_comment)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(submission_id)
         .execute(&mut *tx)

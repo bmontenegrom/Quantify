@@ -1972,6 +1972,14 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await page.click('.submission-item:has-text("Cronos")');
   await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
   await discardedShow("#submission-detail-body", "en el informe");
+  await page.click("#submission-detail-body .edit-submission-btn");
+  await page.waitForSelector('#practica-title:has-text("Editar")');
+  await page.waitForSelector('#measurement-fields .measurement-row:has-text("Mili") .measure-value');
+  await loaded();
+  await page.fill(COMMENT, "solo cambia el comentario");
+  await page.click("#submit-button");
+  await page.waitForSelector('#submission-detail-body:has-text("solo cambia el comentario")', { timeout: 10_000 });
+  await discardedShow("#submission-detail-body", "al editar solo el comentario");
   await page.click("#submission-detail-body .cancel-submission-btn");
   await page.waitForSelector('#measurement-fields .measurement-row:has-text("Mili") .measure-value', { timeout: 10_000 });
   await loaded();
