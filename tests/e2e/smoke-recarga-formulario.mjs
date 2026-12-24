@@ -1232,18 +1232,43 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await page.unroute(ownSubgroupsUrl);
   await submitOscilador(3, "sin poder actualizar los subgrupos");
 
+  const cancelHeld = async (button) => {
+    const gate = Promise.withResolvers();
+    earlier = deletes.length;
+    await page.route(ownSubgroupsUrl, async (route) => {
+      if (deletes.length > earlier) await gate.promise;
+      await route.continue();
+    });
+    const refreshing = page.waitForRequest((r) => ownSubgroupsUrl.test(r.url()) && deletes.length > earlier);
+    await page.click(button);
+    await refreshing;
+    return gate.resolve;
+  };
+  const cleared = async (when) => {
+    const seen = await page.evaluate(() => {
+      const text = (selector) => document.querySelector(selector).textContent;
+      return [document.querySelector("#latest-result").classList.contains("hidden") ? "oculta" : "visible", text("#submit-status"), text("#practica-title"), text("#submit-button")].join();
+    });
+    assert(seen === "oculta,,Oscilador,Entregar", `${when}: no debía quedar nada de la entrega cancelada, vi "${seen}"`);
+  };
+
+  step("estudiante: apenas cancela desaparece el resultado de la entrega borrada");
+  await page.waitForSelector('#submit-status:has-text("Entrega guardada")');
+  const showForm = await cancelHeld("#latest-result .cancel-submission-btn");
+  await cleared("al cancelar desde el resultado");
+  showForm();
+  await loaded();
+  await page.unroute(ownSubgroupsUrl);
+  await submitOscilador(3, "después de cancelar desde el resultado");
+
   step("estudiante: lo que hace mientras se actualizan los subgrupos después de cancelar no se pisa");
-  const heldSubgroups = Promise.withResolvers();
-  earlier = deletes.length;
-  await page.route(ownSubgroupsUrl, async (route) => {
-    if (deletes.length > earlier) await heldSubgroups.promise;
-    await route.continue();
-  });
-  const refreshing = page.waitForRequest((r) => ownSubgroupsUrl.test(r.url()) && deletes.length > earlier);
+  await page.click("#latest-result .edit-submission-btn");
+  await page.waitForSelector('#practica-title:has-text("Editar")');
+  await loaded();
   await page.click('.tab.student-only[data-view="submissions"]');
   await page.click('.submission-item:has-text("Oscilador")');
-  await page.click("#submission-detail-body .cancel-submission-btn");
-  await refreshing;
+  const releaseSubgroups = await cancelHeld("#submission-detail-body .cancel-submission-btn");
+  await cleared("al cancelar después de abrir la edición");
   assert((await inert()).every(Boolean), "mientras se actualizan los subgrupos el formulario debía estar bloqueado");
   await openApp("Tratamiento estad", L_VALUE);
   await page.selectOption("#group-select", first);
@@ -1252,7 +1277,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await page.waitForFunction(() => !document.querySelector("#measurement-fields").inert);
   await page.fill(COMMENT, "mientras tanto");
   const listed = page.waitForResponse(/\/api\/submissions$/);
-  heldSubgroups.resolve();
+  releaseSubgroups();
   await listed;
   await page.waitForLoadState("networkidle");
   const meanwhile = await page.evaluate(() => ["#group-select", "#practice-select", "#subgroup-select", "#student-comment"].map((s) => document.querySelector(s).value).join());

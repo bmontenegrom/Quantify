@@ -1399,6 +1399,10 @@ export async function cancelSubmission(submission, banner) {
   storeDraft(draftKey(target), submissionDraft(submission));
   practiceSelect.value = target.practice_id;
   highlightPracticeNav();
+  latestResult.classList.add("hidden");
+  submitStatus.textContent = "";
+  practicaTitle.textContent = selectedCourse()?.practices.find((p) => p.id === target.practice_id)?.name ?? "Nueva entrega";
+  submitButton.textContent = "Entregar";
   syncDueState();
   updateSubgroupSelector();
   await loadSubmissionForm(async () => {
