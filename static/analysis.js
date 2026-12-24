@@ -211,10 +211,10 @@ function measurementMetaMarkup(submission, definition) {
       (definition?.quantities ?? []).find((d) => d.id === qid) ??
       [...sections, ...(determinations ?? [])].map(measured).find(Boolean);
     const name = q ? `${inlineMathHtml(q.name)} (${symbolHtml(q.symbol)})` : "Magnitud sin nombre";
-    if (index == null) return name;
+    if (!/^\d+$/.test(index)) return name;
     const number = Number(index) + 1;
     const d = q && determinationsFor(definition, q.symbol);
-    const label = d ? `${d.label.trim()} ${number}` : (determinations?.[index]?.label.trim() ?? number);
+    const label = d ? `${d.label.trim()} ${number}` : (determinations?.[number - 1]?.label.trim() ?? number);
     return `${name} — ${escapeHtml(String(label))}`;
   };
   const unitFor = (qid) => unitHtml(definition?.quantities.find((q) => q.id === qid.split("#")[0])?.unit ?? "");

@@ -1996,13 +1996,23 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     const shared = { ...body.analysis, quantities: [], derived: [], determinations: [] };
     await route.fulfill({ response, json: { ...body, analysis: { ...shared, parts: [{ id: "p", title: "Parte", analysis: body.analysis }] } } });
   };
+  const badIndex = async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const meta = { ...body.measurement_meta, [`${timers.f.id}#length`]: { discarded: [1] } };
+    await route.fulfill({ response, json: { ...body, measurement_meta: meta } });
+  };
   await editor.route(definitionUrl, (route) => route.fulfill({ status: 500, json: { error: "No se pudo cargar" } }));
-  for (const [when, handler] of [["con los resultados visibles", (route) => route.continue()], ["con los resultados en una parte", inParts]]) {
+  for (const [when, handler, expected] of [
+    ["con los resultados visibles", (route) => route.continue(), named],
+    ["con los resultados en una parte", inParts, named],
+    ["con una clave sin número", badIndex, [...named, "Tandas (f)"].sort()],
+  ]) {
     await editor.route(cronosUrl, handler);
     await editor.evaluate((id) => import("/submissions.js").then((m) => m.openSubmissionWorkspace(id)), cronosId);
-    await editor.waitForSelector("#submission-detail-body .meta-panel");
+    await editor.waitForSelector("#submission-detail-body .meta-panel", { timeout: 10_000 });
     const titles = await discardedTitles("#submission-detail-body", editor);
-    assert(JSON.stringify(titles) === JSON.stringify(named), `sin la definición y ${when}, los títulos debían ser ${JSON.stringify(named)}, vi ${JSON.stringify(titles)}`);
+    assert(JSON.stringify(titles) === JSON.stringify(expected), `sin la definición y ${when}, los títulos debían ser ${JSON.stringify(expected)}, vi ${JSON.stringify(titles)}`);
     await editor.unroute(cronosUrl);
   }
   await editor.unroute(definitionUrl);
