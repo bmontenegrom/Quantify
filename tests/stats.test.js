@@ -46,7 +46,7 @@ test("histogram: valores iguales → un solo bin; sin datos → null", () => {
 test("histogramBins: entre 1 y 40; lo que no es un número desde 1 → 0 (automático)", () => {
   const cases = [
     [1, 1], [40, 40], [41, 40], [200000, 40], [1e21, 40], [2.6, 3],
-    [0.4, 0], [0, 0], [-3, 0], [NaN, 0], [Infinity, 0], ["7", 0], [null, 0], [undefined, 0],
+    [0.4, 0], [0.6, 0], [0.99, 0], [0, 0], [-3, 0], [NaN, 0], [Infinity, 0], ["7", 0], [null, 0], [undefined, 0],
   ];
   for (const [value, expected] of cases) assert.equal(histogramBins(value), expected, String(value));
 });

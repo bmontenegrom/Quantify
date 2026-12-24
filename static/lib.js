@@ -774,8 +774,8 @@ export function seriesStats(values) {
 export const MAX_BINS = 40;
 
 export function histogramBins(value) {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(MAX_BINS, Math.round(value)));
+  if (!Number.isFinite(value) || value < 1) return 0;
+  return Math.min(MAX_BINS, Math.round(value));
 }
 
 export function histogram(values, bins) {
