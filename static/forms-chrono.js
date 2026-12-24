@@ -1,6 +1,6 @@
 import { state } from "./state.js";
 import { measurementFields } from "./dom.js";
-import { seriesStats, histogram, normalCurve } from "./lib.js";
+import { seriesStats, histogram, histogramBins, MAX_BINS, normalCurve } from "./lib.js";
 import { Chronometer } from "./chronometer.js";
 import { saveDraft } from "./forms-draft.js";
 
@@ -237,7 +237,7 @@ function renderSeriesDebug(row, quantityId, readings) {
     <div class="series-debug-grid">
       <div class="series-hist">
         <label class="hist-bins-label">Intervalos (bins):
-          <input type="number" class="hist-bins" min="1" max="40" value="${bins}" />
+          <input type="number" class="hist-bins" min="1" max="${MAX_BINS}" value="${bins}" />
         </label>
         ${hist ? histogramSvg(hist, stats.mean, stats.std, kept.length) : `<p class="submission-meta">Sin datos conservados.</p>`}
       </div>
@@ -246,8 +246,7 @@ function renderSeriesDebug(row, quantityId, readings) {
   `;
 
   container.querySelector(".hist-bins")?.addEventListener("change", (e) => {
-    const n = Math.round(Number(e.target.value));
-    dbg.bins = Number.isFinite(n) && n >= 1 ? n : 0;
+    dbg.bins = histogramBins(Number(e.target.value));
     saveDraft();
     renderSeriesDebug(row, quantityId, readings);
   });

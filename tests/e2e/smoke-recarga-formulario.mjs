@@ -175,6 +175,47 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await page.waitForTimeout(200);
   assert((await seconds()) === stoppedAt, "detenido, el tiempo no debía avanzar");
 
+  step("estudiante: los intervalos del histograma no pasan de 40, ni al escribirlos ni en un borrador guardado");
+  await chrono.locator(".chrono-reset").click();
+  await chrono.locator(".chrono-start").click();
+  for (let i = 0; i < 4; i++) {
+    await page.waitForTimeout(60 + 40 * i);
+    await chrono.locator(".chrono-mark").click();
+  }
+  await chrono.locator(".chrono-stop").click();
+  const bins = page.locator(".hist-bins").first();
+  const readingsShown = () => page.locator(".series-point-value").allTextContents();
+  const timesTaken = await readingsShown();
+  assert(timesTaken.length === 2, `debía haber 2 lecturas, vi ${timesTaken}`);
+  const binsShow = async (when) => {
+    const seen = [await bins.inputValue(), await page.locator(".hist-bar").count(), (await readingsShown()).join()];
+    assert(seen.join("|") === `40|40|${timesTaken}`, `${when}: debía haber 40 intervalos y las mismas lecturas, vi ${seen.join("|")}`);
+  };
+  await bins.fill("200000");
+  await bins.dispatchEvent("change");
+  await binsShow("al escribir 200000");
+  await page.waitForTimeout(500);
+  await page.reload();
+  await openApp("Tratamiento estad", L_VALUE);
+  await binsShow("al recargar");
+  const enlarged = await page.evaluate(() => {
+    let count = 0;
+    for (const key of Object.keys(localStorage).filter((k) => k.startsWith("quantify-draft:"))) {
+      const draft = JSON.parse(localStorage.getItem(key));
+      for (const saved of Object.values(draft.chrono ?? {})) {
+        if (saved.bins !== 40) continue;
+        saved.bins = 200000;
+        count += 1;
+      }
+      localStorage.setItem(key, JSON.stringify(draft));
+    }
+    return count;
+  });
+  assert(enlarged === 1, `debía haber un solo borrador con 40 intervalos, vi ${enlarged}`);
+  await page.reload();
+  await openApp("Tratamiento estad", L_VALUE);
+  await binsShow("con 200000 en el borrador");
+
   step("estudiante: al pasar a otra práctica o a otro grupo y volver, el cronómetro aparece detenido con sus marcas");
   const startWithMark = async () => {
     await chrono.locator(".chrono-reset").click();

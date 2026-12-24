@@ -771,6 +771,13 @@ export function seriesStats(values) {
   return { n, mean, std, stdMean: std / Math.sqrt(n) };
 }
 
+export const MAX_BINS = 40;
+
+export function histogramBins(value) {
+  if (!Number.isFinite(value) || value < 1) return 0;
+  return Math.min(MAX_BINS, Math.round(value));
+}
+
 export function histogram(values, bins) {
   const xs = (values ?? []).filter((v) => Number.isFinite(v));
   if (xs.length === 0 || bins < 1) return null;

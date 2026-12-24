@@ -3,7 +3,7 @@ import { state } from "./state.js";
 import { loginScreen, appShell } from "./dom.js";
 import { fetchJson, setCsrfToken } from "./api.js";
 import { canReview } from "./lib.js";
-import { renderSessionUser, renderAccount, setupAuth, showFirstLogin } from "./auth.js";
+import { renderSessionUser, renderAccount, renderDefaultGroupSelect, setupAuth, showFirstLogin } from "./auth.js";
 import { selectView } from "./navigation.js";
 import { academicReady } from "./academic.js";
 import { loadSubmissions } from "./submissions.js";
@@ -54,7 +54,7 @@ async function startApp() {
 
   selectView("submissions");
   if (!(await academicReady())) return;
-  renderAccount();
+  if (!canReview(state.user)) renderDefaultGroupSelect();
   await loadSubmissions();
   await loadInvitations();
 }
