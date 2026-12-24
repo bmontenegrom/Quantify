@@ -1119,7 +1119,7 @@ export async function submitFormSubmission() {
     if (onScreen()) measurementFields.querySelectorAll("[data-note]").forEach((note) => note.remove());
     const { renderAnalysis } = await import("./analysis.js");
     if (onScreen()) {
-      renderAnalysis(latestResult, submission);
+      renderAnalysis(latestResult, submission, false, null, state.practiceForm.definition);
       latestResult.classList.remove("hidden");
     }
     await loadSubmissions();

@@ -1951,7 +1951,17 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     "las descartadas",
   );
   await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
-  await page.click("#latest-result .cancel-submission-btn");
+  const discardedShow = async (panel, when) => {
+    const seen = await page.locator(`${panel} .meta-panel .meta-block div`).allTextContents();
+    const expected = ["3250 ms", "0,0541666667 min", "3,25 s", "3250 ms", "3250 ms", "3250 ms"].map((text) => `Puntos descartados (1): ${text}`);
+    assert(JSON.stringify(seen.sort()) === JSON.stringify(expected.sort()), `${when}: debían verse las descartadas ${JSON.stringify(expected)}, vi ${JSON.stringify(seen)}`);
+  };
+  await discardedShow("#latest-result", "al entregar");
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.click('.submission-item:has-text("Cronos")');
+  await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+  await discardedShow("#submission-detail-body", "en el informe");
+  await page.click("#submission-detail-body .cancel-submission-btn");
   await page.waitForSelector('#measurement-fields .measurement-row:has-text("Mili") .measure-value', { timeout: 10_000 });
   await loaded();
   await writtenShows(

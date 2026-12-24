@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock } from "./lib.js";
+import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock, exactNumber } from "./lib.js";
 import { postJson } from "./api.js";
 import { showError } from "./toast.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
@@ -30,7 +30,7 @@ async function runBannerAction(event, action) {
   }
 }
 
-export function renderAnalysis(target, submission, includeReview = false, definition = null) {
+export function renderAnalysis(target, submission, includeReview = false, definition = null, ownDefinition = definition) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
   setDisplaySymbols(submission.display_symbols);
   setResultFormat({ u_sig_figs: submission.u_sig_figs, notation: submission.notation });
@@ -82,7 +82,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       body += `<p class="submission-meta">El docente todavía no habilitó los resultados de esta entrega.</p>`;
     }
     body += referenceMarkup(submission.references);
-    body += measurementMetaMarkup(submission, definition);
+    body += measurementMetaMarkup(submission, ownDefinition);
     body += studentResultsFormMarkup(submission, definition, isTeacher);
     target.innerHTML = `
       ${submissionHeader(submission)}
@@ -208,6 +208,7 @@ function measurementMetaMarkup(submission, definition) {
     if (fromDef) return `${inlineMathHtml(fromDef.name)} (${symbolHtml(fromDef.symbol)})`;
     return escapeHtml(qid);
   };
+  const unitFor = (qid) => unitHtml(definition?.quantities.find((q) => q.id === qid.split("#")[0])?.unit ?? "");
   const blocks = Object.entries(meta)
     .map(([qid, m]) => {
       const discarded = m?.discarded ?? [];
@@ -217,7 +218,7 @@ function measurementMetaMarkup(submission, definition) {
         <strong>${labelFor(qid)}</strong>${bins ? ` <span class="submission-meta">· ${escapeHtml(String(bins))} intervalos</span>` : ""}
         ${
           discarded.length
-            ? `<div class="submission-meta">Puntos descartados (${discarded.length}): ${discarded.map((v) => (Number(Number(v).toFixed(3)) === Number(v) ? Number(v).toFixed(3) : Number(v).toPrecision(4))).join(", ")}</div>`
+            ? `<div class="submission-meta">Puntos descartados (${discarded.length}): ${discarded.map((v) => exactNumber(Number(v).toPrecision(9))).join("; ")} ${unitFor(qid)}</div>`
             : `<div class="submission-meta">Sin puntos descartados.</div>`
         }
       </div>`;
