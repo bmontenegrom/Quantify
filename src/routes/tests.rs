@@ -9643,6 +9643,10 @@ async fn course_staff_can_delete_a_submission_of_a_disabled_practice() {
 const OTHER_GROUP_REPORTED: &str = "No podés cancelar esta entrega: ahora estás en otro grupo y tu subgrupo ya tiene un informe de esta práctica, así que no podrías volver a entregar. Consultá con tu docente.";
 const OTHER_GROUP_LATE: &str = "No podés cancelar esta entrega: ahora estás en otro grupo y el plazo para entregar esta práctica ya venció, así que no podrías volver a entregar. Consultá con tu docente.";
 const NEW_SUBGROUP_REPORTED: &str = "No podés cancelar esta entrega: tu subgrupo cambió y el nuevo ya tiene un informe de esta práctica, así que no podrías volver a entregar. Consultá con tu docente.";
+const MATE: &str = "socio@quantify.local";
+const MATE_OTHER_GROUP_REPORTED: &str = "No podés cancelar esta entrega: socio@quantify.local está ahora en otro grupo y su subgrupo ya tiene un informe de esta práctica, así que no podría volver a entregar. Consultá con tu docente.";
+const MATE_OTHER_GROUP_LATE: &str = "No podés cancelar esta entrega: socio@quantify.local está ahora en otro grupo y el plazo para entregar esta práctica ya venció, así que no podría volver a entregar. Consultá con tu docente.";
+const MATE_NEW_SUBGROUP_REPORTED: &str = "No podés cancelar esta entrega: socio@quantify.local cambió de subgrupo y el nuevo ya tiene un informe de esta práctica, así que no podría volver a entregar. Consultá con tu docente.";
 
 struct Moved {
     app: TestApp,
@@ -9682,6 +9686,31 @@ impl Moved {
         let (status, answer) = self.app.post(uri, session, body).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {answer}");
         answer
+    }
+
+    async fn new_mate(&self) -> String {
+        let id = self.app.new_student(&self.teacher, MATE).await;
+        self.app
+            .enroll(&self.teacher, &self.course_id, &self.old_group, &id)
+            .await;
+        id
+    }
+
+    async fn add_member(&self, user_id: &str, force_accept: bool) {
+        self.post(
+            &format!("{}/members", self.uri),
+            &self.teacher,
+            json!({ "user_id": user_id, "force_accept": force_accept }),
+        )
+        .await;
+    }
+
+    async fn with_moving_mate() -> Self {
+        let mut moved = Self::new().await;
+        let mate = moved.new_mate().await;
+        moved.add_member(&mate, true).await;
+        moved.student_id = mate;
+        moved
     }
 
     async fn join(&self, name: &str) -> String {
@@ -9967,6 +9996,70 @@ async fn a_student_whose_usual_subgroup_was_cleared_can_cancel() {
     moved.usual_subgroup(json!(1)).await;
     moved.report_in_subgroup(&moved.old_group, 2).await;
     moved.usual_subgroup(Value::Null).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_cannot_cancel_if_a_teammates_new_subgroup_has_a_report() {
+    let moved = Moved::with_moving_mate().await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.refused(MATE_NEW_SUBGROUP_REPORTED).await;
+    moved.cancelled_by(&moved.teacher).await;
+}
+
+#[tokio::test]
+async fn a_student_cannot_cancel_if_a_teammates_subgroup_in_another_group_has_a_report() {
+    let moved = Moved::with_moving_mate().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved.assign_first_subgroup(&group, Value::Null).await;
+    moved.refused(MATE_OTHER_GROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_student_cannot_cancel_if_a_teammates_new_group_is_past_due() {
+    let moved = Moved::with_moving_mate().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.due(&group, -1).await;
+    moved.refused(MATE_OTHER_GROUP_LATE).await;
+}
+
+#[tokio::test]
+async fn the_reason_of_who_cancels_goes_before_the_teammates() {
+    let mut moved = Moved::with_moving_mate().await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.refused(MATE_NEW_SUBGROUP_REPORTED).await;
+    moved.student_id = moved.app.user_id(&moved.teacher, STUDENT.0).await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.refused(NEW_SUBGROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_student_can_cancel_if_a_teammates_new_subgroup_has_no_report() {
+    let moved = Moved::with_moving_mate().await;
+    moved.report_in_subgroup(&moved.old_group, 3).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_pending_invitee_does_not_stop_the_cancel() {
+    let mut moved = Moved::new().await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.student_id = moved.new_mate().await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.add_member(&moved.student_id, false).await;
+    let (_, detail) = moved.app.get(&moved.uri, Some(&moved.teacher)).await;
+    assert!(detail["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["user_id"] == json!(moved.student_id) && m["status"] == "pending"));
     moved.cancelled_by(&moved.student).await;
 }
 
