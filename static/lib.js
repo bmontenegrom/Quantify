@@ -105,6 +105,10 @@ export function unitText(value) {
     .replace(/([A-Za-zµΩ]+)(-?\d+)/g, (_, base, d) => base + sup(d));
 }
 
+export function unitKey(value) {
+  return unitText(value).trim().replace(/[ .·⋅∙•*×]+/g, "·").replace(/·?[/]·?/g, "/");
+}
+
 export function nearly(a, b, scale = 0) {
   return Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), Math.abs(scale));
 }
@@ -114,7 +118,7 @@ export function toDeclared(value, { factor, offset }, { uncertainty = false } = 
 }
 
 export function unitNow(before, now, label = before?.[0]?.label) {
-  const named = (units, text) => units?.find((u) => unitText(u.label) === unitText(text));
+  const named = (units, text) => units?.find((u) => unitKey(u.label) === unitKey(text));
   const unit = named(before, label);
   const shared = unit && [unit, ...before].find((u) => named(now, u.label));
   if (!shared) return null;
@@ -151,7 +155,7 @@ export function unitChangeNote({ from, unit, values, u }, to, column = "") {
   const written = [list, u == null ? "" : `± ${exactNumber(u)}`, unitText(unit)].filter(Boolean).join(" ");
   const [before, now] = [unitText(from), unitText(to)];
   let change = `Tu docente cambió la unidad de ${before} a ${now}. `;
-  if (before === now) change = "";
+  if (unitKey(from) === unitKey(to)) change = "";
   else if (!before) change = `Tu docente cambió la unidad: antes no tenía y ahora es ${now}. `;
   else if (!now) change = "Tu docente quitó la unidad. ";
   const text = `${change}Habías escrito ${written}.`;

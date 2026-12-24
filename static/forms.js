@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate, nearly, draftInUnits, sameValue, unitChangeNote,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate, nearly, draftInUnits, sameValue, unitChangeNote, unitKey,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -1512,7 +1512,7 @@ function showColumnNotes(saved, units) {
     const q = quantities.find((quantity) => quantity.id === th.dataset.quantityId);
     const e = restored.byQ.get(q.id);
     const written = { values: e?.pointGroups.flat().filter((v) => v != null) ?? [], u: null, lost: e?.lost };
-    return { id: q.id, name: q.name, written, input: `[data-quantity-id="${cssEscape(q.id)}"]` };
+    return { id: q.id, name: q.name, written, input: `input[data-quantity-id="${cssEscape(q.id)}"]` };
   });
   for (const { symbol, name } of point_results) {
     const own = [...saved.values()].filter((s) => s.symbol.startsWith(`${symbol}#`));
@@ -1654,9 +1654,10 @@ function sameDefault(e, q) {
   return old === current || sameValue(old, units, current, quantityUnits(q));
 }
 
-const pendingNote = (place, kind) => restored.notes.find((note) => note.place === place && note.kind === kind);
+const pendingNotes = (place, kind) => restored.notes.filter((note) => note.place === place && note.kind === kind);
 
 const VALUE_INPUTS = ".measure-value, .measure-given-value";
+const U_INPUTS = ".measure-given-u, .final-result-u";
 
 function prefillReadings(row, e, readings, choice, u = null) {
   const { quantityId, operatorIndex, isChrono, fixedValue } = row.dataset;
@@ -1665,7 +1666,7 @@ function prefillReadings(row, e, readings, choice, u = null) {
   const units = quantityUnits(q);
   const current = q.default_value ?? null;
   const old = e.default_value ?? null;
-  const pending = pendingNote(place, "default");
+  const [pending] = pendingNotes(place, "default");
   const ownInstrument = !q.is_given && (choice?.instrument_id || choice?.retired?.instrument_id);
   const untouched =
     old == null
@@ -1682,6 +1683,7 @@ function prefillReadings(row, e, readings, choice, u = null) {
   } else {
     fillReplicaRow(row, readings);
   }
+  if (input?.value && !readings.length) input.dataset.keptDefault = "";
   const field = row.querySelector(".measure-values, .form-grid, .fixed-given, .chrono-widget");
   const first = pending ?? { value: e.before?.default_value ?? old, units: e.before?.units ?? units };
   if (untouched && field && !sameValue(first.value, first.units, current, units)) {
@@ -1696,24 +1698,32 @@ function prefillReadings(row, e, readings, choice, u = null) {
 }
 
 function showUnitNote(field, place, { values, u, lost }, units, clearedBy, column) {
-  let note = pendingNote(place, "unit");
-  if (values.length || u != null) {
-    if (!lost) return;
-    const unit = lost.find(({ label }) => unitText(label) === restored.writtenUnits[place]) ?? lost[0];
-    note = {
+  const rewritten = (note, count, hasU) =>
+    count >= note.values.length && (note.u == null || hasU || !field.querySelector(U_INPUTS));
+  const notes = pendingNotes(place, "unit").filter((note) => !rewritten(note, values.length, u != null));
+  if (lost && (values.length || u != null)) {
+    const unit = lost.find(({ label }) => unitKey(label) === unitKey(restored.writtenUnits[place])) ?? lost[0];
+    notes.push({
       place,
       kind: "unit",
       from: lost[0].label,
       unit: unit.label,
       values: values.map((v) => fromDeclaredUnit(v, unit)),
       u: u == null ? null : fromDeclaredUnit(u, unit, { uncertainty: true }),
-    };
+    });
   }
-  if (note) showStudentNote(field, unitChangeNote(note, units[0].label, column), clearedBy, note);
+  for (const note of notes) {
+    const done = () => {
+      const inputs = [...field.querySelectorAll(clearedBy)].filter((i) => i.value.trim() !== "" && i.dataset.keptDefault == null);
+      const uncertainties = inputs.filter((i) => i.matches(U_INPUTS));
+      return rewritten(note, inputs.length - uncertainties.length, uncertainties.length > 0);
+    };
+    showStudentNote(field, unitChangeNote(note, units[0].label, column), clearedBy, note, done);
+  }
 }
 
-function showStudentNote(field, text, clearedBy, note) {
-  if (!state.draftPreviewPracticeId) showPrefillNote(field, text, clearedBy, { note });
+function showStudentNote(field, text, clearedBy, note, done) {
+  if (!state.draftPreviewPracticeId) showPrefillNote(field, text, clearedBy, { note }, done);
 }
 
 function fillInstrument(el, e) {
@@ -1743,7 +1753,7 @@ function fillInstrument(el, e) {
 
 const selectedIds = ({ instrument_id, scale_id }) => ({ instrument_id, scale_id });
 
-function showPrefillNote(selectors, note, clearedBy, data = {}) {
+function showPrefillNote(selectors, note, clearedBy, data = {}, done = () => true) {
   if (!note) return;
   const p = document.createElement("p");
   p.className = "warnings";
@@ -1751,7 +1761,7 @@ function showPrefillNote(selectors, note, clearedBy, data = {}) {
   for (const [key, value] of Object.entries(data)) p.dataset[key] = JSON.stringify(value);
   (selectors.closest(".measure-body") ?? selectors).after(p);
   const clear = (event) => {
-    if (!event.target.matches(clearedBy)) return;
+    if (!event.target.matches(clearedBy) || !done()) return;
     p.remove();
     selectors.removeEventListener("change", clear);
   };
@@ -1780,6 +1790,7 @@ submissionForm.addEventListener("submit", (event) => {
   event.preventDefault();
   submitFormSubmission().catch(showError);
 });
+measurementFields.addEventListener("input", (event) => delete event.target.dataset.keptDefault);
 measurementFields.addEventListener("input", checkAppreciations);
 measurementFields.addEventListener("change", checkAppreciations);
 submitButton?.addEventListener("click", checkAppreciations);

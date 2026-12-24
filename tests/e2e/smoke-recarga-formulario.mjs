@@ -1738,12 +1738,13 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     for (const key of gone) delete lostNotes[key];
   };
   await editNoted(field("Largo"), "3", "a");
-  await editNoted(field("Dato", ".measure-given-u"), "0.2", "g");
+  await editNoted(field("Dato", ".measure-given-u"), "0.2");
+  await editNoted(field("Hilo").first(), "5");
   await editNoted(field("Soga").first(), "4", "s1");
   await editNoted(field("Pesa"), "5.6", "p");
   await editNoted(field("Sacada"), "4.1", "q");
   await editNoted(field("Tapa").first(), "6.1", "l1");
-  await editNoted(field("Salida", ".final-result-value"), "9", "y");
+  await editNoted(field("Salida", ".final-result-value"), "9");
   await notesShow(Object.values(lostNotes), "al editar los campos");
   for (const text of ["tres", "cuatro"]) {
     await reloadIn(openAvisos);
@@ -1760,9 +1761,28 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   for (const key of ["h", "s2"]) lostNotes[key] = lostNotes[key].replace("a kg", "a s");
   lostNotes.n = lostNotes.n.replace("es kg", "es s");
   lostNotes.s1 = "Soga | Tu docente cambió la unidad de kg a s. Habías escrito 4 kg.";
+  lostNotes.h2 = "Hilo | Tu docente cambió la unidad de kg a s. Habías escrito 5 kg.";
   for (const key of ["l2", "j"]) delete lostNotes[key];
   await notesShow(Object.values(lostNotes), "después de otro cambio");
   await writtenShows({ Tapa: ["6.1 m", "600 cm"], Ojo: ["7 m"], Barra: ["9 kg", changed("5 m")] }, "después de otro cambio");
+
+  step("estudiante: el aviso de lo que había escrito se va recién cuando volvió a escribir todo");
+  await editNoted(field("Hilo").first(), "6", "h2");
+  await notesShow(Object.values(lostNotes), "con una de tres réplicas");
+  for (const value of ["7", "8"]) {
+    await page.click('.measurement-row:has-text("Hilo") .add-replica');
+    await editNoted(field("Hilo").last(), value);
+    if (value === "7") {
+      await reloadIn(openAvisos);
+      await notesShow(Object.values(lostNotes), "al recargar con dos de tres réplicas");
+    }
+  }
+  delete lostNotes.h;
+  await editNoted(field("Dato", ".measure-given-value"), "2", "g");
+  await editNoted(field("Salida", ".final-result-u"), "0.3", "y");
+  await notesShow(Object.values(lostNotes), "al volver a escribir todo");
+  await reloadIn(openAvisos);
+  await notesShow(Object.values(lostNotes), "al recargar con todo escrito");
 
   step("estudiante: después de entregar no queda ningún aviso, y al cancelar vuelve lo que entregó");
   const fillEmpty = async () => {
@@ -1794,7 +1814,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   const fromKg = (text) => `Tu docente cambió la unidad de kg a m. Habías escrito ${text}.`;
   const cancelledNotes = [`Largo | ${fromKg("3 kg")}`, `Dato | ${fromKg("2 ± 0,2 kg")}`];
   await notesShow(cancelledNotes, "al cancelar");
-  await writtenShows({ Largo: [" m", fromKg("3 kg")], Pesa: ["5.6 m"], Nada: [" m"], Nulo: [" m", " m"], y: ["9 kg", " kg"] }, "al cancelar");
+  await writtenShows({ Largo: [" m", fromKg("3 kg")], Pesa: ["5.6 m"], Nada: [" m"], Nulo: [" m", " m"], y: ["9 kg", "0.3 kg"] }, "al cancelar");
   await page.fill(COMMENT, "después de cancelar");
   await reloadIn(openAvisos);
   await notesShow(cancelledNotes, "al recargar después de cancelar");
@@ -1844,7 +1864,13 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await pointInputs.nth(1).fill("6");
   await pointInputs.nth(1).blur();
   await reloadIn(openColumnas);
-  await tableShows([columnNotes[1]], ",,,5, / 4,,,,6 / ,,,,", "al escribir en dos columnas");
+  await tableShows(columnNotes, ",,,5, / 4,,,,6 / ,,,,", "con parte de dos columnas escrita");
+  await fillCell(0, 0, ["3"]);
+  await pointInputs.nth(0).fill("7");
+  await pointInputs.nth(0).blur();
+  await tableShows([columnNotes[1]], "3,,,5,7 / 4,,,,6 / ,,,,", "con dos columnas escritas");
+  await reloadIn(openColumnas);
+  await tableShows([columnNotes[1]], "3,,,5,7 / 4,,,,6 / ,,,,", "al recargar con dos columnas escritas");
 
   step("docente: al probar el borrador, la unidad que no se puede elegir deja el campo vacío sin aviso");
   const openPreview = async () => {

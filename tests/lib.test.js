@@ -567,6 +567,20 @@ test("unitNow: la misma unidad con otro nombre no cambia nada", () => {
   assert.equal(unitNow(dm3, ml).index, 1);
 });
 
+test("unitNow: la misma unidad con otro separador no cambia nada", () => {
+  const list = (...labels) => labels.map((label, i) => ({ label, factor: i ? 0.001 : 1, offset: 0 }));
+  for (const other of ["Pa·s", "Pa*s", "Pa s", "Pa . s", "Pa⋅s", "Pa∙s", "Pa•s", "Pa×s"]) {
+    assert.equal(unitNow(list("Pa.s"), list(other))?.index, 0, other);
+    assert.equal(unitNow(list(other), list("Pa.s"))?.index, 0, other);
+  }
+  assert.equal(unitNow(list("kg.m/s2"), list("kg·m / s²"))?.index, 0);
+  assert.equal(unitNow(list("Pa.s", "mPa.s"), list("Pa·s", "mPa·s"), "mPa.s")?.index, 1);
+  assert.equal(unitNow(list("Pa.s"), list("Pa/s")), null);
+  assert.equal(unitNow(list("m.s"), list("ms")), null);
+  const now = list("Pa·s", "mPa·s");
+  assert.deepEqual(withPreviousUnits({ inputUnits: { a: list("Pa.s", "mPa.s") }, units: { "a|v|0": "mPa.s" } }, "a", now), now);
+});
+
 test("unitNow: null si la unidad anterior no se ofrece", () => {
   assert.equal(unitNow(M, [{ label: "kg", factor: 1, offset: 0 }, { label: "g", factor: 0.001, offset: 0 }]), null);
   assert.equal(unitNow(M, CM, "kg"), null);
@@ -645,6 +659,7 @@ test("unitChangeNote dice qué cambió y lo que había escrito el alumno", () =>
   assert.equal(unitChangeNote({ ...note, values: [], u: 0.1 }, ""), "Tu docente quitó la unidad. Habías escrito ± 0,1 m.");
   assert.equal(unitChangeNote({ ...note, from: "m^2", unit: "cm2" }, "kg", "Largo"), "Largo: tu docente cambió la unidad de m² a kg. Habías escrito 0,7 cm².");
   assert.equal(unitChangeNote(note, "m"), "Habías escrito 0,7 m.");
+  assert.equal(unitChangeNote({ ...note, from: "Pa.s", unit: "Pa.s" }, "Pa·s"), "Habías escrito 0,7 Pa.s.");
 });
 
 test("draftMeasurementsByQuantity: columna de un valor por punto", () => {
