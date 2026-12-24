@@ -105,8 +105,16 @@ export function unitText(value) {
     .replace(/([A-Za-zµΩ]+)(-?\d+)/g, (_, base, d) => base + sup(d));
 }
 
+const LOOKALIKES = new Map([
+  ...Object.entries(SUPERSCRIPTS).map(([plain, raised]) => [raised, plain]),
+  ["\u2212", "-"], ["\u00ba", "\u00b0"], ["\u03bc", "\u00b5"], ["\u2126", "\u03a9"],
+]);
+
 export function unitKey(value) {
-  return unitText(value).trim().replace(/[ .·⋅∙•*×]+/g, "·").replace(/·?[/]·?/g, "/");
+  const plain = [...String(value ?? "").trim()].map((c) => LOOKALIKES.get(c) ?? c).join("");
+  return unitText(plain.replace(/°\s+C/g, "°C").replace(/%\s+m[/]v/g, "%m/v"))
+    .replace(/[\s.·⋅∙•*×]+/g, "·")
+    .replace(/·?[/]·?/g, "/");
 }
 
 export function nearly(a, b, scale = 0) {

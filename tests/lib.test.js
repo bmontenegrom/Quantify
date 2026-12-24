@@ -581,6 +581,22 @@ test("unitNow: la misma unidad con otro separador no cambia nada", () => {
   assert.deepEqual(withPreviousUnits({ inputUnits: { a: list("Pa.s", "mPa.s") }, units: { "a|v|0": "mPa.s" } }, "a", now), now);
 });
 
+test("unitNow: la misma unidad con caracteres parecidos no cambia nada", () => {
+  const list = (label) => [{ label, factor: 1, offset: 0 }];
+  const same = [
+    ["\u00baC", "\u00b0C"], ["\u00b0 C", "\u00b0C"], ["\u00ba  C", "\u00b0C"],
+    ["\u03bcPa.s", "\u00b5Pa.s"], ["\u2126", "\u03a9"], ["%m/v", "% m/v"],
+    ["m\u22122", "m-2"], ["m\u207b2", "m^-2"], ["m\u207b\u00b2", "m\u22122"], ["Pa\u00a0s", "Pa.s"],
+  ];
+  for (const [a, b] of same) {
+    assert.equal(unitNow(list(a), list(b))?.index, 0, `${a} → ${b}`);
+    assert.equal(unitNow(list(b), list(a))?.index, 0, `${b} → ${a}`);
+  }
+  for (const [a, b] of [["% m/v", "% m/m"], ["\u00b0", "\u00b0C"], ["m2", "m-2"], ["\u00b5m", "mm"]]) {
+    assert.equal(unitNow(list(a), list(b)), null, `${a} → ${b}`);
+  }
+});
+
 test("unitNow: null si la unidad anterior no se ofrece", () => {
   assert.equal(unitNow(M, [{ label: "kg", factor: 1, offset: 0 }, { label: "g", factor: 0.001, offset: 0 }]), null);
   assert.equal(unitNow(M, CM, "kg"), null);
