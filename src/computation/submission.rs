@@ -3,6 +3,8 @@ use super::MeasurementInput;
 use crate::db::{self, AuthUser};
 use chrono::Utc;
 use serde::Deserialize;
+use std::collections::HashMap;
+use std::num::NonZeroU64;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -421,6 +423,28 @@ fn settle_appreciation_units(
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[allow(dead_code)]
+struct SeriesRecord {
+    #[serde(default)]
+    bins: Option<NonZeroU64>,
+    #[serde(default)]
+    discarded: Vec<f64>,
+}
+
+fn check_meta(meta: &serde_json::Value) -> anyhow::Result<()> {
+    let objects = meta
+        .as_object()
+        .is_some_and(|records| records.values().all(|record| record.is_object()));
+    if !objects || HashMap::<String, SeriesRecord>::deserialize(meta).is_err() {
+        anyhow::bail!(
+            "El registro de lecturas descartadas no tiene el formato esperado. \
+             Recargá la página y volvé a entregar."
+        );
+    }
+    Ok(())
+}
+
 async fn prepare(
     pool: &sqlx::SqlitePool,
     course_id: Option<&str>,
@@ -429,6 +453,9 @@ async fn prepare(
     meta: Option<&serde_json::Value>,
     editing: bool,
 ) -> anyhow::Result<Prepared> {
+    if let Some(meta) = meta {
+        check_meta(meta)?;
+    }
     let mut measurements = super::with_fixed_values(&definition.quantities, measurements);
     check_appreciations(pool, course_id, definition, &measurements).await?;
     let (analysis, scales) = analyze_with_scales(pool, definition, &measurements).await?;

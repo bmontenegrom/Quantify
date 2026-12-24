@@ -206,7 +206,7 @@ function measurementMetaMarkup(submission, definition) {
     const q =
       (submission.analysis?.quantities ?? []).find((a) => a.quantity_id === qid) ??
       (definition?.quantities ?? []).find((d) => d.id === qid);
-    if (!q) return escapeHtml(key);
+    if (!q) return `Magnitud sin nombre${index == null ? "" : ` — ${Number(index) + 1}`}`;
     const d = index == null ? null : determinationsFor(definition, q.symbol);
     return `${inlineMathHtml(q.name)} (${symbolHtml(q.symbol)})${d ? ` — ${escapeHtml(d.label.trim())} ${Number(index) + 1}` : ""}`;
   };

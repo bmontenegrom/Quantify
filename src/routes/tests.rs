@@ -2633,6 +2633,79 @@ async fn editing_a_submission_keeps_its_discarded_readings() {
 }
 
 #[tokio::test]
+async fn a_malformed_record_of_discarded_readings_is_rejected() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    let t1 = definition["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "T1")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let (status, table) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{table}");
+    let body = |meta: &Value| {
+        json!({
+            "course_id": course_id,
+            "group_id": group_id,
+            "practice_id": "p1-partes",
+            "measurements": [{ "quantity_id": t1, "values": [5.0, 5.2, 4.9] }],
+            "meta": meta,
+            "subgroup_number": 1,
+            "student_results": [],
+        })
+    };
+
+    for meta in [
+        json!({ t1: { "discarded": "abc" } }),
+        json!({ t1: { "discarded": ["x"] } }),
+        json!({ t1: { "bins": { "a": 1 } } }),
+        json!({ t1: { "bins": -1 } }),
+        json!({ t1: { "bins": 0 } }),
+        json!({ t1: null }),
+        json!({ t1: [7, [3250]] }),
+        json!("hola"),
+        json!([1]),
+    ] {
+        let (status, refused) = app.post("/submissions/form", &student, body(&meta)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{meta}: {refused}");
+        assert_eq!(
+            refused["error"],
+            "El registro de lecturas descartadas no tiene el formato esperado. \
+             Recargá la página y volvé a entregar.",
+            "{meta}"
+        );
+        let (_, list) = app.get("/submissions", Some(&student)).await;
+        assert_eq!(list, json!([]), "{meta}");
+    }
+
+    for meta in [
+        Value::Null,
+        json!({ t1: { "bins": null, "discarded": [3250] } }),
+    ] {
+        let (status, created) = app.post("/submissions/form", &student, body(&meta)).await;
+        assert_eq!(status, StatusCode::OK, "{meta}: {created}");
+        assert_eq!(created["measurement_meta"], meta);
+        let uri = format!("/submissions/{}", created["id"].as_str().unwrap());
+        let (status, deleted) = app.delete(&uri, &student).await;
+        assert!(status.is_success(), "{deleted}");
+    }
+}
+
+#[tokio::test]
 async fn a_manager_sets_how_the_course_expresses_results() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
