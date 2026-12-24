@@ -1058,19 +1058,6 @@ pub(super) async fn import_course_members(
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn valid_subgroup_count_range() {
-        assert!(valid_subgroup_count(1));
-        assert!(valid_subgroup_count(24));
-        assert!(!valid_subgroup_count(0));
-        assert!(!valid_subgroup_count(25));
-    }
-}
-
 fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -1230,4 +1217,17 @@ pub(super) async fn export_submissions(
     let name = db::export_file_name("entregas", &course.name, &course.term);
     let bytes = db::submissions_csv(&state.pool, &course.id, include_documents).await?;
     Ok(csv_download(name, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_subgroup_count_range() {
+        assert!(valid_subgroup_count(1));
+        assert!(valid_subgroup_count(24));
+        assert!(!valid_subgroup_count(0));
+        assert!(!valid_subgroup_count(25));
+    }
 }
