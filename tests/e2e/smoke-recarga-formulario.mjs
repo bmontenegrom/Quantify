@@ -216,6 +216,42 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await openApp("Tratamiento estad", L_VALUE);
   await binsShow("con 200000 en el borrador");
 
+  step("estudiante: después de cambiar los intervalos, el primer clic en «descartar» o «restaurar» funciona y las flechas se pueden repetir");
+  await chrono.locator(".chrono-reset").click();
+  await chrono.locator(".chrono-start").click();
+  for (let i = 0; i < 8; i++) {
+    await page.waitForTimeout(60 + 25 * i);
+    await chrono.locator(".chrono-mark").click();
+  }
+  await chrono.locator(".chrono-stop").click();
+  const automatic = await bins.inputValue();
+  const toggle = page.locator(".series-point-toggle").first();
+  const typeBins = async (text) => {
+    await bins.click();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Delete");
+    await page.keyboard.type(text);
+  };
+  const debugShows = async (value, bars, discarded, when) => {
+    const seen = [await bins.inputValue(), await page.locator(".hist-bar").count(), await page.locator(".series-point.discarded").count()];
+    assert(seen.join() === [value, bars, discarded].join(), `${when}: debía haber ${value} en el campo, ${bars} intervalos y ${discarded} descartadas, vi ${seen}`);
+  };
+  await typeBins("7");
+  await toggle.click();
+  await debugShows(7, 7, 1, "al escribir 7 y descartar");
+  await typeBins("9");
+  await toggle.click();
+  await debugShows(9, 9, 0, "al escribir 9 y restaurar");
+  await bins.click();
+  for (const value of [10, 11]) {
+    await page.keyboard.press("ArrowUp");
+    await debugShows(value, value, 0, "con la flecha arriba");
+    assert(await bins.evaluate((el) => el === document.activeElement), "la flecha no debía sacar el foco del campo");
+  }
+  await typeBins("");
+  await page.keyboard.press("Tab");
+  await debugShows(automatic, Number(automatic), 0, "al vaciar el campo");
+
   step("estudiante: al pasar a otra práctica o a otro grupo y volver, el cronómetro aparece detenido con sus marcas");
   const startWithMark = async () => {
     await chrono.locator(".chrono-reset").click();
