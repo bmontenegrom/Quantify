@@ -414,10 +414,9 @@ async function saveStudentEdit(event) {
     }
     await refreshAcademic("Estudiante actualizado");
   } catch (error) {
-    if (visit !== pageVisit) {
-      showError(error);
-      return;
-    }
+    const left = visit !== pageVisit;
+    if (left || !document.querySelector("#students-view").classList.contains("active")) showError(error);
+    if (left) return;
     const typed = formSnapshot(profileForm(payload.id));
     state.studentActionStatus = error.message;
     renderStudentsPage();

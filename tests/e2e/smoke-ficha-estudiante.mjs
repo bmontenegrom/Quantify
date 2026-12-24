@@ -73,6 +73,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   assert(!(await rejected).ok(), "el email repetido debía rechazarse");
   await page.waitForFunction(() => document.querySelector("#student-profile-form .submission-meta")?.textContent.trim());
   await expectForm(typed, "después del rechazo");
+  assert((await page.locator(".toast").count()) === 0, "con la ficha a la vista, el error solo debía verse en la ficha");
   await field("email").fill(STUDENT.email);
   await field("role").selectOption("estudiante");
   await save();
@@ -184,6 +185,20 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   await rejectAfterLeaving(student.id, { display_name: "Guardado Al Salir", email: STUDENT.email }, "al volver a abrir la misma ficha");
   await rejectAfterLeaving(other.id, { display_name: "Otra Persona", email: "otra@quantify.local" }, "al abrir a otra persona");
   await back();
+  await openStudent(student.id);
+
+  step("admin: si el guardado se rechaza mientras está en otra vista, avisa y la ficha conserva lo escrito");
+  await field("display_name").fill("Rechazado");
+  await field("email").fill("docente@quantify.local");
+  held = await holdRoute(`**/api/users/${student.id}`);
+  await save();
+  await held.arrived;
+  await page.click('.tab[data-view="groups"]:visible');
+  await held.release();
+  await statusIs("ya existe un usuario con ese email");
+  assert((await page.locator('.toast[data-kind="error"]:has-text("ya existe un usuario con ese email")').count()) === 1, "en otra vista, el error debía avisarse una vez");
+  await expectForm({ display_name: "Rechazado", email: "docente@quantify.local" }, "después del rechazo en otra vista");
+  await page.click('.tab[data-view="students"]:visible');
   await openStudent(student.id);
 
   step("admin: la nota que escribe sigue ahí cuando llegan las notas y se guarda una sola vez");
