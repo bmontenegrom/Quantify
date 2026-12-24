@@ -173,6 +173,7 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   const retired = notices.filter({ hasText: "ya no está en el instrumento" });
   assert((await notices.count()) === 2 && (await retired.count()) === 1, "debían verse los dos avisos");
   await field.fill("0.004");
+  assert((await notices.count()) === 2, "mientras escribe la apreciación, el aviso con la anterior debía seguir");
   await field.blur();
   assert((await lost.count()) === 0, "al cambiar la apreciación debía irse su aviso");
   assert((await retired.count()) === 1, "el aviso de la escala retirada debía quedar");

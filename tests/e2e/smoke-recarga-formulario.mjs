@@ -928,9 +928,11 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
 
   step("estudiante: el aviso se va al editar el campo y no aparece en lo que cambió");
   await field("Pesa").fill("5.6");
+  assert((await correctedRows(page))[0] === `5.6 | ${changed("5 m")}`, `mientras escribe, el aviso debía seguir, vi ${(await correctedRows(page))[0]}`);
   await field("Soga").nth(1).fill("7");
   await field("Gravedad", ".measure-given-value").fill("9.81");
   await field("Hilo").fill("4.2");
+  await field("Hilo").blur();
   const edited = await correctedRows(page);
   assert(
     JSON.stringify([0, 1, 2, 8].map((i) => edited[i])) === JSON.stringify(["5.6", `6.5 | ${changed("6 m")} / 7`, "9.81", "4.2"]),

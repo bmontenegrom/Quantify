@@ -1656,9 +1656,9 @@ function showPrefillNote(selectors, note, clearedBy, retired = null) {
   const clear = (event) => {
     if (!event.target.matches(clearedBy)) return;
     p.remove();
-    selectors.removeEventListener("input", clear);
+    selectors.removeEventListener("change", clear);
   };
-  selectors.addEventListener("input", clear);
+  selectors.addEventListener("change", clear);
 }
 
 function rowUnits(row) {
