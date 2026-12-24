@@ -22,19 +22,17 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   const holdRoute = async (url) => {
     const gate = Promise.withResolvers();
     const arrived = Promise.withResolvers();
-    const handler = async (route) => {
+    await page.route(url, async (route) => {
       arrived.resolve();
       await gate.promise;
       await route.continue();
-    };
-    await page.route(url, handler);
+    });
     return {
       arrived: arrived.promise,
       release: async () => {
         const answered = page.waitForResponse(url);
         gate.resolve();
         await (await answered).finished();
-        await page.unroute(url, handler);
       },
     };
   };
