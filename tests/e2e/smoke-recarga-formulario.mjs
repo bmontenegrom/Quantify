@@ -837,7 +837,6 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     await apiPost(teacher, `/api/practices/tardia/quantities/${id}`, { ...body, default_value: value });
   }
   await apiPost(teacher, "/api/practices/tardia/versions", {});
-  await teacherContext.close();
   await reloadTardia();
   await lateShows("5,6/6,9.8,1.5", "con los valores por defecto nuevos");
   await field("Pesa").fill("");
@@ -845,6 +844,162 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await field("Gravedad", ".measure-given-value").fill("");
   await reloadTardia();
   await lateShows(",6/,,1.5", "después de borrar los valores por defecto nuevos");
+
+  step("estudiante: el valor por defecto que el docente corrige reemplaza al que no tocó, con un aviso");
+  await apiPost(teacher, "/api/practices", { name: "Corregida", analysis_kind: "estadistico" });
+  await apiPost(teacher, "/api/practices/corregida/determinations", { determinations: { count: 2, label: "Medida", average: true, display: "bloques" } });
+  const fixable = {
+    p: { name: "Pesa", default_value: 5 },
+    s: { name: "Soga", default_value: 6, per_determination: true },
+    g: { name: "Gravedad", unit: "m/s^2", default_value: 9.8, is_given: true, has_uncertainty: true },
+    d: { name: "Densidad", unit: "kg/m3", default_value: 7300.1 },
+    f: { name: "Fuerza", unit: "N", default_value: 2, is_given: true, fixed: true, has_uncertainty: false },
+    t: { name: "Tirante", default_value: 8 },
+    k: { name: "Kilate", default_value: 3 },
+    n: { name: "Nuevo" },
+    h: { name: "Hilo", default_value: 4, repeated: true },
+  };
+  const rowNames = Object.values(fixable).map((q) => q.name);
+  for (const [symbol, body] of Object.entries(fixable)) {
+    fixable[symbol] = { symbol, unit: "m", repeated: false, input_widget: "teclado", optional: true, ...body };
+    fixable[symbol].id = (await apiPost(teacher, "/api/practices/corregida/quantities", fixable[symbol])).id;
+  }
+  await apiPost(teacher, "/api/practices/corregida/results", { symbol: "y", name: "Salida", unit: "m", formula: "p + s", is_final: true });
+  await apiPost(teacher, "/api/practices/corregida/status", { status: "publicada" });
+  await apiPost(teacher, `/api/academic/courses/${sent.course_id}/practices`, { practice_id: "corregida" });
+  const correct = async (values) => {
+    for (const [symbol, default_value] of Object.entries(values)) {
+      const { id, ...body } = fixable[symbol];
+      await apiPost(teacher, `/api/practices/corregida/quantities/${id}`, { ...body, default_value });
+    }
+    await apiPost(teacher, "/api/practices/corregida/versions", {});
+  };
+  const correctedRows = (target) =>
+    target.evaluate((names) => {
+      const rows = [...document.querySelectorAll("#measurement-fields .measurement-row:not([data-final-result])")];
+      return names.map((name) =>
+        rows
+          .filter((row) => row.querySelector("legend").textContent.includes(name))
+          .map((row) => {
+            const inputs = [...row.querySelectorAll(".measure-value, .measure-given-value")].map((i) => i.value);
+            return [inputs.join("+") || (row.querySelector(".fixed-given")?.textContent ?? ""), ...[...row.querySelectorAll(".warnings")].map((p) => p.textContent)].join(" | ");
+          })
+          .join(" / "),
+      );
+    }, rowNames);
+  const correctedShows = async (expected, when, target = page) => {
+    const seen = await correctedRows(target);
+    assert(JSON.stringify(seen) === JSON.stringify(expected), `${when}: debía ver ${JSON.stringify(expected)}, vi ${JSON.stringify(seen)}`);
+  };
+  const openCorregida = () => openApp("Corregida", '.measurement-row:has-text("Pesa")');
+  const reloadCorregida = async () => {
+    await page.waitForTimeout(500);
+    await page.reload();
+    await openCorregida();
+  };
+  const changed = (before) => `Tu docente cambió este valor: antes era ${before}.`;
+  const densityUnit = page.locator('.measurement-row:has-text("Densidad") .unit-select');
+  await page.reload();
+  await openCorregida();
+  await correctedShows(["5", "6 / 6", "9.8", "7300.1", "2 N", "8", "3", "", "4"], "antes de corregir");
+  await densityUnit.selectOption({ label: "g/cm³" });
+  await field("Densidad").fill("7.3001");
+  await field("Gravedad", ".measure-given-u").fill("0.02");
+  await field("Tirante").fill("1.5");
+  await page.waitForTimeout(500);
+  await correct({ p: 5.5, s: 6.5, g: 9.79, d: 7200, f: 2.5, t: 8.5, n: 1, h: null });
+  await reloadCorregida();
+  await correctedShows(
+    [
+      `5.5 | ${changed("5 m")}`,
+      `6.5 | ${changed("6 m")} / 6.5 | ${changed("6 m")}`,
+      `9.79 | ${changed("9,8 m/s²")}`,
+      `7.2 | ${changed("7300,1 kg/m³")}`,
+      `2,5 N | ${changed("2 N")}`,
+      "1.5",
+      "3",
+      "1",
+      " | Tu docente quitó este valor: antes era 4 m.",
+    ],
+    "con los valores corregidos",
+  );
+  assert((await field("Gravedad", ".measure-given-u").inputValue()) === "0.02", "la incertidumbre escrita debía seguir");
+  assert((await densityUnit.evaluate((s) => s.selectedOptions[0].textContent)) === "g/cm³", "la unidad elegida debía seguir");
+
+  step("estudiante: el aviso se va al editar el campo y no aparece en lo que cambió");
+  await field("Pesa").fill("5.6");
+  assert((await correctedRows(page))[0] === `5.6 | ${changed("5 m")}`, `mientras escribe, el aviso debía seguir, vi ${(await correctedRows(page))[0]}`);
+  await field("Soga").nth(1).fill("7");
+  await field("Gravedad", ".measure-given-value").fill("9.81");
+  await field("Hilo").fill("4.2");
+  await field("Hilo").blur();
+  const edited = await correctedRows(page);
+  assert(
+    JSON.stringify([0, 1, 2, 8].map((i) => edited[i])) === JSON.stringify(["5.6", `6.5 | ${changed("6 m")} / 7`, "9.81", "4.2"]),
+    `al editar un campo debía irse solo su aviso, vi ${JSON.stringify(edited)}`,
+  );
+  await page.waitForTimeout(500);
+  await correct({ p: 5.7, s: 6.6, g: 9.8, h: 4.3 });
+  await reloadCorregida();
+  await correctedShows(["5.6", `6.6 | ${changed("6,5 m")} / 7`, "9.81", "7.2", "2,5 N", "1.5", "3", "1", "4.2"], "con campos cambiados");
+
+  step("estudiante: varias réplicas se conservan aunque una sea el valor por defecto anterior");
+  await field("Hilo").fill("4.3");
+  await page.click('.measurement-row:has-text("Hilo") .add-replica');
+  await field("Hilo").nth(1).fill("4.4");
+  await page.waitForTimeout(500);
+  await correct({ h: 4.5 });
+  await reloadCorregida();
+  assert((await correctedRows(page))[8] === "4.3+4.4", `las réplicas debían seguir, vi ${(await correctedRows(page))[8]}`);
+
+  step("estudiante: entrega el valor corregido y al editar o cancelar sigue viendo lo que entregó");
+  await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(":corregida")).forEach((k) => localStorage.removeItem(k)));
+  await page.reload();
+  await openCorregida();
+  await page.fill(COMMENT, "sin tocar los valores");
+  await page.waitForTimeout(500);
+  await correct({ p: 5.8, s: 6.7, g: 9.82 });
+  await reloadCorregida();
+  await page.waitForLoadState("networkidle");
+  const correctedPost = page.waitForRequest("**/api/submissions/form");
+  await page.click("#submit-button");
+  const correctedSent = (await correctedPost).postDataJSON().measurements;
+  const sentFor = (symbol) => correctedSent.find((m) => m.quantity_id === fixable[symbol].id);
+  const sentValues = JSON.stringify([sentFor("p").values, sentFor("s").operator_replicas, sentFor("g").values]);
+  assert(sentValues === "[[5.8],[[6.7],[6.7]],[9.82]]", `debían entregarse los valores corregidos, vi ${sentValues}`);
+  await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+  await correct({ p: 5.9, s: 6.8, g: 9.83, h: null });
+  const own = ["5.8", "6.7 / 6.7", "9.82", "7200", "2,5 N", "8.5", "3", "1", "4.5"];
+  const openCorregidaDetail = async () => {
+    await page.click('.tab.student-only[data-view="submissions"]');
+    await page.click('.submission-item:has-text("Corregida")');
+    await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+  };
+  const corregidaLoaded = (isEditing) =>
+    page.waitForFunction(
+      (e) => document.querySelector("#measurement-fields").dataset.practiceId === "corregida" && document.querySelector("#practica-title").textContent.startsWith("Editar") === e,
+      isEditing,
+      { timeout: 10_000 },
+    );
+  await openCorregidaDetail();
+  await page.click("#submission-detail-body .edit-submission-btn");
+  await corregidaLoaded(true);
+  await correctedShows(own, "al editar la entrega");
+  await openCorregidaDetail();
+  await page.click("#submission-detail-body .cancel-submission-btn");
+  await corregidaLoaded(false);
+  await correctedShows(own, "al cancelar la entrega");
+
+  step("docente: al probar el borrador ve el valor nuevo sin el aviso para el alumno");
+  const previewLoaded = () => teacher.waitForSelector("#draft-preview-fill:not([disabled])");
+  await teacher.evaluate(() => import("/forms.js").then((m) => m.openDraftPreview("corregida")));
+  await previewLoaded();
+  await teacher.locator('.measurement-row:has-text("Tirante") .measure-value').fill("1.5");
+  await correct({ p: 6, s: 7, g: 9.84, k: null, t: 8.6 });
+  await teacher.evaluate(() => import("/forms.js").then((m) => m.loadSubmissionForm()));
+  await previewLoaded();
+  await correctedShows(["6", "7 / 7", "9.84", "7200", "2,5 N", "1.5", "", "1", ""], "en la prueba del borrador", teacher);
+  await teacherContext.close();
   await openDefecto();
 
   step("estudiante: lo que entregó vacío sigue vacío al editar y al cancelar");
@@ -996,6 +1151,8 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   const cancelOscilador = async (when) => {
     await page.click('.tab.student-only[data-view="submissions"]');
     await page.click('.submission-item:has-text("Oscilador")');
+    await page.waitForSelector("#submission-detail-body .cancel-submission-btn");
+    await page.evaluate(() => delete document.querySelector("#measurement-fields").dataset.practiceId);
     await page.click("#submission-detail-body .cancel-submission-btn");
     await page.waitForSelector("#measurement-fields .measure-value", { timeout: 10_000 });
     await loaded();
@@ -1024,4 +1181,115 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await chrono.locator(".chrono-mark").click();
   await apiPost(page, "/api/submissions/form", timed);
   await cancelOscilador("con el cronómetro iniciado después de entregar");
+
+  const { page: assigner, context: assignerContext } = await login(ADMIN, "admin");
+  const setUsual = (subgroup_number) =>
+    apiPost(assigner, `/api/academic/groups/${second}/subgroups`, { assignments: [{ user_id: studentId, subgroup_number }] });
+  const subgroupShows = async (expected, when) => {
+    const seen = `${await page.inputValue("#subgroup-select")},${(await page.isEnabled("#subgroup-select")) ? "habilitado" : "bloqueado"}`;
+    assert(seen === expected, `${when}: el subgrupo debía ser "${expected}", vi "${seen}"`);
+  };
+  const submitOscilador = async (subgroup, when) => {
+    await page.waitForLoadState("networkidle");
+    const answered = page.waitForResponse(formUrl);
+    await page.click("#submit-button");
+    const response = await answered;
+    const saved = await response.json();
+    assert(response.ok() && saved.subgroup_number === subgroup, `${when}: debía guardarse en el subgrupo ${subgroup}, vi ${response.status()} ${saved.error ?? saved.subgroup_number}`);
+    await page.waitForLoadState("networkidle");
+  };
+
+  step("estudiante: si el docente le cambió el subgrupo, al cancelar ve el nuevo y entrega ahí");
+  assert(timed.group_id === second, "la entrega debía ser del segundo grupo");
+  await submitOscilador(1, "antes del cambio de subgrupo");
+  await setUsual(2);
+  await cancelOscilador("con el subgrupo cambiado");
+  await subgroupShows("2,bloqueado", "con el subgrupo cambiado");
+  await submitOscilador(2, "con el subgrupo cambiado");
+
+  step("estudiante: si el docente le quitó el subgrupo, al cancelar puede elegir uno y entregar");
+  await setUsual(null);
+  await cancelOscilador("sin subgrupo habitual");
+  await subgroupShows("2,habilitado", "sin subgrupo habitual");
+  await page.selectOption("#subgroup-select", "3");
+  await submitOscilador(3, "sin subgrupo habitual");
+
+  step("estudiante: al cancelar sigue el subgrupo que había elegido");
+  await cancelOscilador("con el subgrupo elegido");
+  await subgroupShows("3,habilitado", "con el subgrupo elegido");
+  await submitOscilador(3, "con el subgrupo elegido");
+
+  step("estudiante: si no se pueden actualizar los subgrupos después de cancelar, el formulario sirve igual");
+  const ownSubgroupsUrl = /\/api\/(academic\/context|auth\/me)$/;
+  let earlier = deletes.length;
+  let failed = 0;
+  await page.route(ownSubgroupsUrl, (route) => {
+    if (deletes.length === earlier) return route.continue();
+    failed++;
+    return route.fulfill({ status: 500, json: { error: "Sin subgrupos" } });
+  });
+  await cancelOscilador("sin poder actualizar los subgrupos");
+  assert(failed === 2, `después de cancelar debían pedirse los subgrupos una vez, vi ${failed} pedidos`);
+  await subgroupShows("3,habilitado", "sin poder actualizar los subgrupos");
+  await page.unroute(ownSubgroupsUrl);
+  await submitOscilador(3, "sin poder actualizar los subgrupos");
+
+  const cancelHeld = async (button) => {
+    const gate = Promise.withResolvers();
+    earlier = deletes.length;
+    await page.route(ownSubgroupsUrl, async (route) => {
+      if (deletes.length > earlier) await gate.promise;
+      await route.continue();
+    });
+    const refreshing = page.waitForRequest((r) => ownSubgroupsUrl.test(r.url()) && deletes.length > earlier);
+    await page.click(button);
+    await refreshing;
+    return gate.resolve;
+  };
+  const cleared = async (when) => {
+    const seen = await page.evaluate(() => {
+      const text = (selector) => document.querySelector(selector).textContent;
+      return [document.querySelector("#latest-result").classList.contains("hidden") ? "oculta" : "visible", text("#submit-status"), text("#practica-title"), text("#submit-button")].join();
+    });
+    assert(seen === "oculta,,Oscilador,Entregar", `${when}: no debía quedar nada de la entrega cancelada, vi "${seen}"`);
+  };
+
+  step("estudiante: apenas cancela desaparece el resultado de la entrega borrada");
+  await page.waitForSelector('#submit-status:has-text("Entrega guardada")');
+  const showForm = await cancelHeld("#latest-result .cancel-submission-btn");
+  await cleared("al cancelar desde el resultado");
+  showForm();
+  await loaded();
+  await page.unroute(ownSubgroupsUrl);
+  await submitOscilador(3, "después de cancelar desde el resultado");
+
+  step("estudiante: lo que hace mientras se actualizan los subgrupos después de cancelar no se pisa");
+  await page.click("#latest-result .edit-submission-btn");
+  await page.waitForSelector('#practica-title:has-text("Editar")');
+  await loaded();
+  await page.click('.tab.student-only[data-view="submissions"]');
+  await page.click('.submission-item:has-text("Oscilador")');
+  const releaseSubgroups = await cancelHeld("#submission-detail-body .cancel-submission-btn");
+  await cleared("al cancelar después de abrir la edición");
+  assert((await inert()).every(Boolean), "mientras se actualizan los subgrupos el formulario debía estar bloqueado");
+  await openApp("Tratamiento estad", L_VALUE);
+  await page.selectOption("#group-select", first);
+  await loaded();
+  await page.selectOption("#subgroup-select", "4");
+  await page.waitForFunction(() => !document.querySelector("#measurement-fields").inert);
+  await page.fill(COMMENT, "mientras tanto");
+  const listed = page.waitForResponse(/\/api\/submissions$/);
+  releaseSubgroups();
+  await listed;
+  await page.waitForLoadState("networkidle");
+  const meanwhile = await page.evaluate(() => ["#group-select", "#practice-select", "#subgroup-select", "#student-comment"].map((s) => document.querySelector(s).value).join());
+  assert(meanwhile === `${first},p1-estadistica,4,mientras tanto`, `debía seguir donde estaba, vi ${meanwhile}`);
+  assert(!(await inert()).some(Boolean), "el formulario debía seguir habilitado");
+  await page.unroute(ownSubgroupsUrl);
+  await page.selectOption("#group-select", second);
+  await loaded();
+  await openOscilador();
+  const later = await field("Vaivén").evaluateAll((inputs) => inputs.map((i) => Number(i.value)));
+  assert(JSON.stringify(later) === JSON.stringify(timed.measurements[0].values), `al volver debían verse las lecturas de la entrega cancelada, vi ${later}`);
+  await assignerContext.close();
 });

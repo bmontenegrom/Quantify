@@ -8,7 +8,7 @@ import {
 import { fetchJson, postJson, deleteJson, send, readJson, wireFileDownloads } from "./api.js";
 import { showToast, showError } from "./toast.js";
 import {
-  uLabel, definitionExpansion,
+  uLabel, definitionExpansion, exactNumber, unitText,
   escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, canReview,
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
@@ -160,7 +160,7 @@ export function selectedSubgroupAssignment() {
 const DEFAULT_SUBTITLE = practicaSubtitle?.textContent ?? "";
 let latestFormRequest = 0;
 
-export async function loadSubmissionForm() {
+export async function loadSubmissionForm(prepare) {
   if (!measurementFields) return;
   flushDraftSave();
   const request = ++latestFormRequest;
@@ -168,7 +168,8 @@ export async function loadSubmissionForm() {
   delete measurementFields.dataset.groupId;
   setFormLoading(true);
   try {
-    await buildSubmissionForm(request);
+    if (prepare) await prepare();
+    if (request === latestFormRequest) await buildSubmissionForm(request);
   } finally {
     if (request === latestFormRequest) setFormLoading(false);
   }
@@ -1398,10 +1399,19 @@ export async function cancelSubmission(submission, banner) {
   storeDraft(draftKey(target), submissionDraft(submission));
   practiceSelect.value = target.practice_id;
   highlightPracticeNav();
+  latestResult.classList.add("hidden");
+  submitStatus.textContent = "";
+  practicaTitle.textContent = selectedCourse()?.practices.find((p) => p.id === target.practice_id)?.name ?? "Nueva entrega";
+  submitButton.textContent = "Entregar";
   syncDueState();
   updateSubgroupSelector();
-  if (submission.subgroup_number != null && target.group_id === submission.group_id) subgroupSelect.value = String(submission.subgroup_number);
-  await loadSubmissionForm();
+  await loadSubmissionForm(async () => {
+    await refreshOwnSubgroups();
+    const sameForm = groupSelect.value === submission.group_id && practiceSelect.value === submission.practice_id;
+    if (sameForm && submission.subgroup_number != null && !subgroupSelect.disabled && !subgroupSelect.value) {
+      subgroupSelect.value = String(submission.subgroup_number);
+    }
+  });
   await loadSubmissions();
 }
 
@@ -1572,7 +1582,8 @@ function prefillGroups(byQ) {
       (a, b) => Number(a.dataset.operatorIndex) - Number(b.dataset.operatorIndex)
     );
     blocks.forEach((row, i) => {
-      fillReplicaRow(row, e.operatorGroups[i] ?? []);
+      const readings = e.operatorGroups[i] ?? [];
+      if (!keepsCorrectedDefault(row, e, readings)) fillReplicaRow(row, readings);
       const own = row.querySelector(".measure-selectors");
       const choice = e.operatorInstruments?.length ? e.operatorInstruments[i] : e;
       if (own && choice) fillInstrument(own, choice);
@@ -1586,12 +1597,28 @@ function prefillStandaloneRow(row, byQ) {
   if (row.dataset.isGiven === "1") {
     const v = row.querySelector(".measure-given-value");
     const u = row.querySelector(".measure-given-u");
-    if (v && e.values[0] != null) v.value = e.values[0];
+    if (!keepsCorrectedDefault(row, e, e.values) && v && e.values[0] != null) v.value = e.values[0];
     if (u) u.value = e.value_u ?? "";
     return;
   }
   fillInstrument(row, e);
-  fillReplicaRow(row, e.values);
+  if (!keepsCorrectedDefault(row, e, e.values)) fillReplicaRow(row, e.values);
+}
+
+function keepsCorrectedDefault(row, e, readings) {
+  const id = row.dataset.quantityId;
+  const q = state.practiceForm.definition.quantities.find((quantity) => quantity.id === id);
+  const old = e.default_value;
+  const current = q.default_value ?? null;
+  if (old == null || old === current || readings.length !== 1) return false;
+  if (Math.abs(readings[0] - old) > 1e-9 * Math.abs(old)) return false;
+  const field = row.querySelector(".measure-values, .form-grid, .fixed-given");
+  if (field && !state.draftPreviewPracticeId) {
+    const before = `${exactNumber(old)}${q.unit ? ` ${unitText(q.unit)}` : ""}`;
+    const note = `Tu docente ${current == null ? "quitó" : "cambió"} este valor: antes era ${before}.`;
+    showPrefillNote(field, note, ".measure-value, .measure-given-value");
+  }
+  return true;
 }
 
 function fillInstrument(el, e) {
