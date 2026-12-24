@@ -13,7 +13,7 @@ import {
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
-  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate, nearly, draftInUnits, sameValue, unitChangeNote, unitKey,
+  openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate, nearly, draftInUnits, sameValue, unitChangeNote, unitKey, toDeclared,
 } from "./lib.js";
 import { loadSubmissions, openSubmissionWorkspace } from "./submissions.js";
 import {
@@ -979,13 +979,18 @@ function checkAppreciations() {
   }
 }
 
+function chronoValues(row) {
+  const mode = row.querySelector(".chrono-mode")?.value ?? "consecutivo";
+  const readings = state.chronometers.get(chronoKeyFor(row))?.readings(mode) ?? [];
+  const q = state.practiceForm.definition.quantities.find((quantity) => quantity.id === row.dataset.quantityId);
+  const seconds = quantityUnits(q).find((u) => unitKey(u.label) === "s");
+  return seconds ? readings.map((v) => toDeclared(v, seconds)) : readings;
+}
+
 function rowSeriesValues(row) {
   if (row.dataset.isChrono === "1") {
-    const mode = row.querySelector(".chrono-mode")?.value ?? "consecutivo";
-    const key = chronoKeyFor(row);
-    const chrono = state.chronometers.get(key);
-    const all = chrono ? chrono.readings(mode) : [];
-    const dbg = state.seriesDebug.get(key);
+    const all = chronoValues(row);
+    const dbg = state.seriesDebug.get(chronoKeyFor(row));
     return dbg ? all.filter((_, i) => !dbg.discarded.has(i)) : all;
   }
   return [...row.querySelectorAll(".replica")].reduce((acc, replica) => {
@@ -1003,9 +1008,7 @@ function collectMeta() {
     const key = chronoKeyFor(row);
     const dbg = state.seriesDebug.get(key);
     if (!dbg) return;
-    const mode = row.querySelector(".chrono-mode")?.value ?? "consecutivo";
-    const chrono = state.chronometers.get(key);
-    const all = chrono ? chrono.readings(mode) : [];
+    const all = chronoValues(row);
     const discarded = [...dbg.discarded].filter((i) => i < all.length).map((i) => all[i]);
     if (discarded.length > 0 || (dbg.bins && dbg.bins > 0)) {
       meta[key] = { bins: dbg.bins || null, discarded };

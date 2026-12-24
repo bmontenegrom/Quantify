@@ -1885,6 +1885,82 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await reloadIn(openColumnas);
   await tableShows([columnNotes[1]], "3,,,5,7 / 4,,,,6 / ,,,,", "al recargar con dos columnas escritas");
 
+  step("estudiante: lo que mide el cronómetro se entrega en la unidad de la magnitud");
+  const timer = { quantity: "tiempo", repeated: true, input_widget: "cronometro" };
+  const timers = {
+    a: { name: "Mili", unit: "ms", ...timer },
+    b: { name: "Minutero", unit: "min", ...timer },
+    c: { name: "Segundero", unit: "s", ...timer },
+    d: { name: "Corregido", unit: "s", ...timer },
+    f: { name: "Tandas", unit: "ms", ...timer, per_determination: true },
+  };
+  await publish("cronos", "Cronos", "estadistico", timers, () =>
+    apiPost(editor, "/api/practices/cronos/determinations", { determinations: { count: 2, label: "Medida", average: true, display: "bloques" } }),
+  );
+  await apiPost(editor, "/api/practices/cronos/results", { symbol: "y", name: "Salida", unit: "s", formula: "c", is_final: true });
+  await enable("cronos");
+  const openCronos = () => openApp("Cronos", '.measurement-row:has-text("Mili")');
+  await page.reload();
+  await openCronos();
+  await page.fill(COMMENT, "con marcas");
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await page.evaluate((keys) => {
+    const key = Object.keys(localStorage).find((k) => k.endsWith(":cronos"));
+    const draft = JSON.parse(localStorage.getItem(key));
+    const saved = { marks: [1000, 2500, 3000, 5500, 6000, 9250], startedAt: 1000, stoppedAt: 9500, mode: "periodo", discarded: [2], bins: 0 };
+    draft.chrono = Object.fromEntries(keys.map((k) => [k, saved]));
+    localStorage.setItem(key, JSON.stringify(draft));
+  }, Object.values(timers).flatMap(({ id, per_determination }) => (per_determination ? [`${id}#0`, `${id}#1`] : [id])));
+  const timedNow = () =>
+    page.evaluate(async () => (await import("/forms.js")).collectMeasurements().map((m) => m.operator_replicas ?? m.values));
+  const timesShow = async (seen, expected, when) => {
+    const rounded = JSON.stringify(seen, (_, v) => (typeof v === "number" ? Number(v.toPrecision(9)) : v));
+    assert(rounded === JSON.stringify(expected), `${when}: las lecturas debían ser ${JSON.stringify(expected)}, vi ${rounded}`);
+  };
+  const ms = [1500, 2500];
+  const inMinutes = [0.025, 0.0416666667];
+  const tandas = [ms, ms];
+  await openCronos();
+  await timesShow(await timedNow(), [tandas, ms, inMinutes, [1.5, 2.5], [1.5, 2.5]], "con marcas en el borrador");
+  await page.fill(COMMENT, "otra vez");
+  await reloadIn(openCronos);
+  await timesShow(await timedNow(), [tandas, ms, inMinutes, [1.5, 2.5], [1.5, 2.5]], "al recargar");
+  assert((await page.locator('.measurement-row:has-text("Mili") .chrono-readings-preview').textContent()) === "1.500, 2.500, 3.250 s", "la lista del cronómetro debía decir que está en segundos");
+
+  step("estudiante: si el docente cambia la unidad del cronómetro, se entregan las lecturas en la nueva");
+  await change("cronos", timers, { d: { unit: "ms" } });
+  await newVersion("cronos");
+  for (const when of ["con la unidad cambiada", "al recargar otra vez"]) {
+    await page.fill(COMMENT, when);
+    await reloadIn(openCronos);
+    await timesShow(await timedNow(), [tandas, ms, inMinutes, [1.5, 2.5], ms], when);
+  }
+  if (!(await page.inputValue("#subgroup-select"))) await page.selectOption("#subgroup-select", "3");
+  await page.waitForLoadState("networkidle");
+  const timesRequest = page.waitForRequest(formUrl);
+  await page.click("#submit-button");
+  const times = (await timesRequest).postDataJSON();
+  await timesShow(times.measurements.map((m) => m.operator_replicas ?? m.values), [tandas, ms, inMinutes, [1.5, 2.5], ms], "al entregar");
+  const discardedOf = (symbol, suffix = "") => times.meta[`${timers[symbol].id}${suffix}`].discarded;
+  await timesShow(
+    [discardedOf("a"), discardedOf("b"), discardedOf("c"), discardedOf("d"), discardedOf("f", "#1")],
+    [[3250], [0.0541666667], [3.25], [3250], [3250]],
+    "las descartadas",
+  );
+  await page.waitForSelector("#latest-result .cancel-submission-btn", { timeout: 10_000 });
+  await page.click("#latest-result .cancel-submission-btn");
+  await page.waitForSelector('#measurement-fields .measurement-row:has-text("Mili") .measure-value', { timeout: 10_000 });
+  await loaded();
+  await writtenShows(
+    { Mili: ["1500 ms", "2500 ms"], Segundero: ["1.5 s", "2.5 s"], Corregido: ["1500 ms", "2500 ms"], Tandas: ["1500 ms", "2500 ms", "1500 ms", "2500 ms"] },
+    "al cancelar",
+  );
+  const minutes = (await written()).Minutero;
+  assert(minutes.length === 2 && minutes.every((text, i) => text.endsWith(" min") && Math.abs(parseFloat(text) - inMinutes[i]) < 1e-9), `al cancelar, los minutos debían verse en min, vi ${minutes}`);
+
   step("docente: al probar el borrador, la unidad que no se puede elegir deja el campo vacío sin aviso");
   const openPreview = async () => {
     await editor.evaluate(() => import("/forms.js").then((m) => m.openDraftPreview("avisos")));

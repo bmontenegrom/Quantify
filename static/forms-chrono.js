@@ -107,7 +107,7 @@ export function wireChronometerWidget(row, quantityId) {
       return;
     }
     const shown = r.slice(0, 8).map((v) => v.toFixed(3)).join(", ");
-    preview.textContent = r.length > 8 ? `${shown} … (+${r.length - 8} más)` : shown;
+    preview.textContent = r.length > 8 ? `${shown} s … (+${r.length - 8} más)` : `${shown} s`;
   }
 
   function tick() {

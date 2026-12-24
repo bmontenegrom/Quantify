@@ -217,7 +217,7 @@ function measurementMetaMarkup(submission, definition) {
         <strong>${labelFor(qid)}</strong>${bins ? ` <span class="submission-meta">· ${escapeHtml(String(bins))} intervalos</span>` : ""}
         ${
           discarded.length
-            ? `<div class="submission-meta">Puntos descartados (${discarded.length}): ${discarded.map((v) => Number(v).toFixed(3)).join(", ")}</div>`
+            ? `<div class="submission-meta">Puntos descartados (${discarded.length}): ${discarded.map((v) => (Number(Number(v).toFixed(3)) === Number(v) ? Number(v).toFixed(3) : Number(v).toPrecision(4))).join(", ")}</div>`
             : `<div class="submission-meta">Sin puntos descartados.</div>`
         }
       </div>`;

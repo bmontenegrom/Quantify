@@ -2835,6 +2835,12 @@ fn validate_display_symbol(display: &Option<String>) -> Result<(), AppError> {
     Ok(())
 }
 
+fn is_time_unit(unit: &str) -> bool {
+    crate::units::parse(unit)
+        .zip(crate::units::parse("s"))
+        .is_some_and(|(unit, second)| unit.compatible(&second))
+}
+
 fn validate_quantity(input: &QuantityInput) -> Result<(), AppError> {
     validate_display_symbol(&input.display_symbol)?;
     if input.symbol.trim().is_empty() || input.name.trim().is_empty() {
@@ -2893,6 +2899,11 @@ fn validate_quantity(input: &QuantityInput) -> Result<(), AppError> {
     {
         return Err(AppError::bad_request(
             "El cronómetro solo aplica a una magnitud física \"tiempo\" que no sea un dato dado.",
+        ));
+    }
+    if input.input_widget.as_deref() == Some("cronometro") && !is_time_unit(&input.unit) {
+        return Err(AppError::bad_request(
+            "El cronómetro necesita una unidad de tiempo, por ejemplo s, ms o min.",
         ));
     }
     if let Some(problem) = input.fixed_problem().or_else(|| input.given_k_problem()) {
@@ -3681,6 +3692,7 @@ mod tests {
         let timed = |is_given: bool, quantity: &str, widget: &str| QuantityInput {
             symbol: "t".into(),
             name: "Tiempo".into(),
+            unit: "s".into(),
             quantity: Some(quantity.into()),
             is_given,
             input_widget: Some(widget.into()),
@@ -3688,6 +3700,23 @@ mod tests {
         };
         assert!(validate_quantity(&timed(false, "tiempo", "cronometro")).is_ok());
         assert!(validate_quantity(&timed(false, " Tiempo ", "cronometro")).is_ok());
+        let in_unit = |unit: &str, widget: &str| {
+            validate_quantity(&QuantityInput {
+                unit: unit.into(),
+                ..timed(false, "tiempo", widget)
+            })
+        };
+        for unit in ["s", "ms", "min"] {
+            assert!(in_unit(unit, "cronometro").is_ok(), "{unit}");
+        }
+        for unit in ["m", "kg", "", " ", "div"] {
+            assert_eq!(
+                in_unit(unit, "cronometro").unwrap_err().message(),
+                "El cronómetro necesita una unidad de tiempo, por ejemplo s, ms o min.",
+                "{unit:?}"
+            );
+            assert!(in_unit(unit, "teclado").is_ok(), "{unit:?}");
+        }
         let fixed = |has_uncertainty: bool, default_u: Option<f64>| QuantityInput {
             symbol: "g".into(),
             name: "Gravedad".into(),
@@ -6191,6 +6220,15 @@ mod tests {
                     {"symbol": "t", "name": "t", "unit": "s", "repeated": false}
                 ]}),
                 "réplicas",
+            ),
+            (
+                serde_json::json!({"quantities": [
+                    {"symbol": "m", "name": "m", "unit": "g", "repeated": true, "per_point": false},
+                    {"symbol": "h", "name": "h", "unit": "cm", "repeated": false},
+                    {"symbol": "t", "name": "t", "unit": "kg", "repeated": false,
+                     "quantity": "tiempo", "input_widget": "cronometro"}
+                ]}),
+                "unidad de tiempo",
             ),
             (
                 serde_json::json!({"results": [
