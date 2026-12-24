@@ -105,6 +105,58 @@ export function unitText(value) {
     .replace(/([A-Za-zµΩ]+)(-?\d+)/g, (_, base, d) => base + sup(d));
 }
 
+export function nearly(a, b, scale = 0) {
+  return Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), Math.abs(scale));
+}
+
+export function toDeclared(value, { factor, offset }, { uncertainty = false } = {}) {
+  return Number((Number(value) * factor + (uncertainty ? 0 : offset)).toPrecision(15));
+}
+
+export function unitNow(before, now, label = before?.[0]?.label) {
+  const named = (units, text) => units?.find((u) => unitText(u.label) === unitText(text));
+  const unit = named(before, label);
+  const shared = unit && [unit, ...before].find((u) => named(now, u.label));
+  if (!shared) return null;
+  const twin = named(now, shared.label);
+  const scale = twin.factor / shared.factor;
+  const factor = unit.factor * scale;
+  const offset = twin.offset + (unit.offset - shared.offset) * scale;
+  const index = now.findIndex((u) => nearly(u.factor, factor) && nearly(u.offset, offset, twin.offset));
+  return index < 0 ? null : { ...now[index], index };
+}
+
+export function draftInUnits(draft, now) {
+  if (!draft?.inputUnits) return draft;
+  const converter = (id) => {
+    const unit = unitNow(draft.inputUnits[id], now[id]);
+    const convert = (options) => (v) => (v == null || !unit?.index ? v : toDeclared(v, unit, options));
+    return { unit, value: convert(), u: convert({ uncertainty: true }) };
+  };
+  return {
+    ...draft,
+    measurements: (draft.measurements ?? []).map((m) => {
+      const { unit, value, u } = converter(m.quantity_id);
+      const declared = draft.inputUnits[m.quantity_id]?.[0].label;
+      return {
+        ...m,
+        values: m.values?.map(value),
+        point_replicas: m.point_replicas?.map((reps) => reps.map(value)),
+        operator_replicas: m.operator_replicas?.map((reps) => reps.map(value)),
+        given_u: u(m.given_u),
+        ...("default_value" in m && {
+          default_value: value(m.default_value),
+          ...(declared != null && { before: { default_value: m.default_value, unit: declared, changed: unit?.index > 0, offset: unit?.offset ?? 0 } }),
+        }),
+      };
+    }),
+    finalResults: (draft.finalResults ?? []).map((r) => {
+      const { value, u } = converter(r.symbol);
+      return { ...r, value: value(r.value), u_expanded: u(r.u_expanded) };
+    }),
+  };
+}
+
 export function cssEscape(value) {
   if (typeof window !== "undefined" && window.CSS?.escape) {
     return window.CSS.escape(String(value));
@@ -892,6 +944,7 @@ export function draftMeasurementsByQuantity(measurements) {
       appreciation_unit: m.appreciation_unit ?? null,
       ...(m.retired && { retired: m.retired }),
       ...("default_value" in m && { default_value: m.default_value }),
+      ...(m.before && { before: m.before }),
     });
   }
   return map;

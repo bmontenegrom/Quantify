@@ -51,6 +51,9 @@ import {
   comparisonPairs,
   compareOptionGroups,
   draftMeasurementsByQuantity,
+  draftInUnits,
+  toDeclared,
+  unitNow,
   draftedQuantityIds,
   seriesStats,
   histogram,
@@ -538,6 +541,62 @@ test("compareMeasuredVsTheoretical toma la prueba por símbolo teórico y sufijo
   assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: c }, "#2").at(0).compatibility, null);
   assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: { ...c, with: "Y" } }).at(0).compatibility, null);
   assert.equal(compareMeasuredVsTheoretical(quantities, derived, pairs, { X_t: { ...c, with: undefined } }).at(0).compatibility, null);
+});
+
+const M = [{ label: "m", factor: 1, offset: 0 }, { label: "cm", factor: 0.01, offset: 0 }];
+const CM = [{ label: "cm", factor: 1, offset: 0 }, { label: "m", factor: 100, offset: 0 }];
+const CELSIUS = [{ label: "°C", factor: 1, offset: 0 }, { label: "K", factor: 1, offset: -273.15 }];
+const KELVIN = [{ label: "K", factor: 1, offset: 0 }, { label: "°C", factor: 1, offset: 273.15 }];
+
+test("unitNow: la unidad anterior dentro de la lista actual, con su conversión", () => {
+  assert.deepEqual(unitNow(M, CM), { label: "m", factor: 100, offset: 0, index: 1 });
+  assert.equal(unitNow(M, CM, "cm").index, 0);
+  assert.equal(unitNow(CELSIUS, KELVIN).offset, 273.15);
+  assert.equal(unitNow(CELSIUS, KELVIN, "K").index, 0);
+});
+
+test("unitNow: la misma unidad con otro nombre no cambia nada", () => {
+  assert.equal(unitNow([{ label: "m^2", factor: 1, offset: 0 }], [{ label: "m²", factor: 1, offset: 0 }]).index, 0);
+  const dm3 = [{ label: "dm³", factor: 1, offset: 0 }, { label: "mL", factor: 0.001, offset: 0 }];
+  const liter = [{ label: "L", factor: 1, offset: 0 }, { label: "mL", factor: 0.001 * (1 + 1e-12), offset: 0 }];
+  assert.equal(unitNow(dm3, liter).index, 0);
+  const ml = [{ label: "mL", factor: 1, offset: 0 }, { label: "L", factor: 1000, offset: 0 }];
+  assert.equal(unitNow(dm3, ml).index, 1);
+});
+
+test("unitNow: null si la unidad anterior no se ofrece", () => {
+  assert.equal(unitNow(M, [{ label: "kg", factor: 1, offset: 0 }, { label: "g", factor: 0.001, offset: 0 }]), null);
+  assert.equal(unitNow(M, CM, "kg"), null);
+  assert.equal(unitNow(undefined, CM), null);
+  assert.equal(unitNow(M, undefined), null);
+});
+
+test("toDeclared: el desplazamiento va en el valor y no en la incertidumbre", () => {
+  assert.equal(toDeclared(0.07, { factor: 100, offset: 0 }), 7);
+  assert.equal(toDeclared(20, { factor: 1, offset: 273.15 }), 293.15);
+  assert.equal(toDeclared(0.5, { factor: 1, offset: 273.15 }, { uncertainty: true }), 0.5);
+});
+
+test("draftInUnits: pasa lo escrito y el valor por defecto a la unidad declarada actual", () => {
+  const draft = {
+    inputUnits: { a: M, t: CELSIUS, w: M, y: M },
+    measurements: [
+      { quantity_id: "a", values: [0.12, null], point_replicas: [[0.1, null]], operator_replicas: [[0.2], []], given_u: 0.01, default_value: 5 },
+      { quantity_id: "t", values: [20], given_u: 0.5, default_value: null },
+      { quantity_id: "w", values: [3], given_u: null, default_value: 3 },
+    ],
+    finalResults: [{ symbol: "y", value: null, u_expanded: 0.01 }],
+  };
+  const kg = [{ label: "kg", factor: 1, offset: 0 }];
+  const { measurements: [a, t, w], finalResults } = draftInUnits(draft, { a: CM, t: KELVIN, w: kg, y: CM });
+  assert.deepEqual([a.values, a.point_replicas, a.operator_replicas, a.given_u, a.default_value], [[12, null], [[10, null]], [[20], []], 1, 500]);
+  assert.deepEqual([a.before.default_value, a.before.unit], [5, "m"]);
+  assert.deepEqual([t.values, t.given_u, t.default_value], [[293.15], 0.5, null]);
+  assert.deepEqual([w.values, w.default_value], [[3], 3]);
+  assert.deepEqual(finalResults, [{ symbol: "y", value: null, u_expanded: 1 }]);
+  const old = { measurements: [], units: { "a|v|0": 1 } };
+  assert.equal(draftInUnits(old, { a: CM }), old);
+  assert.equal(draftInUnits(null, {}), null);
 });
 
 test("draftMeasurementsByQuantity: columna de un valor por punto", () => {
