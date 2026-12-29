@@ -88,6 +88,7 @@ async function openSubmission(page, id) {
   await page.reload();
   await page.waitForSelector("#app-shell:not(.hidden)");
   await page.click('.tab[data-view="submissions"]:visible');
+  await page.waitForSelector("#practice-nav-children .nav-child, #course-catalog [data-course-open]", { state: "attached" });
   await page.click(`.submission-item[data-id="${id}"]`);
   await page.waitForSelector("#submission-pdf");
 }

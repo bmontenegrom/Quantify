@@ -7,6 +7,7 @@ await withE2E({ port: PORT, dbName: "quantify-p3.db" }, async ({ login }) => {
   step("estudiante: P3 es una sola práctica en el menú");
   const { page: sPage } = await login(STUDENT, "estudiante");
   await cancelDemoSubmission(sPage, "p3-relajacion");
+  await sPage.waitForSelector("#practice-nav-children .nav-child", { state: "attached" });
   const p3Items = await sPage.locator('#practice-nav-children .nav-child:has-text("Relajacion Exponencial")').count();
   assert(p3Items === 1, `P3 debía aparecer una sola vez en el menú (aparece ${p3Items})`);
   await sPage.click('#practice-nav-children .nav-child:has-text("Relajacion Exponencial")');

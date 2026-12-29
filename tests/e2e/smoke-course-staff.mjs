@@ -4,6 +4,7 @@ const PORT = process.env.E2E_PORT ?? "8193";
 const SEEDED = '[data-course-open][data-course-id="fisica-experimental-i-2026"]';
 const visible = (page, selector) => page.locator(selector).first().isVisible();
 const staffChip = (page) => page.locator("#course-workspace tr:has([data-remove-staff]) .status-chip").textContent();
+const coursesLoaded = (page) => page.waitForSelector("#course-catalog [data-course-open]", { state: "attached" });
 
 async function openCourse(page, selector) {
   await page.click('.tab[data-view="courses"]:visible');
@@ -70,6 +71,7 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
 
   step("docente: administra el curso sembrado y es común en el nuevo");
   const { page: teacherPage } = await login(TEACHER, "docente");
+  await coursesLoaded(teacherPage);
   assert(await visible(teacherPage, '.tab[data-view="users"]'), "quien administra un curso debía ver Usuarios");
   await teacherPage.click('.tab[data-view="users"]');
   await teacherPage.waitForSelector('[data-user-action="reset"]', { state: "attached" });
@@ -83,6 +85,7 @@ await withE2E({ port: PORT, dbName: "quantify-course-staff.db" }, async ({ login
 
   step("docente común: no ve la administración, sí el curso y sus grupos");
   const { page: helperPage } = await login(helper, "ayudante");
+  await coursesLoaded(helperPage);
   for (const view of ["users", "practices", "instruments"]) {
     assert(!(await visible(helperPage, `.tab[data-view="${view}"]`)), `el docente común no debía ver ${view}`);
   }
@@ -115,6 +118,7 @@ await withE2E({ port: String(Number(PORT) + 100), dbName: "quantify-institutes.d
 
   step("docente: crea un curso en el instituto que administra");
   const { page: teacherPage } = await login(TEACHER, "docente");
+  await coursesLoaded(teacherPage);
   await teacherPage.click('.tab[data-view="courses"]:visible');
   assert(await visible(teacherPage, "#institute-panel"), "quien administra un instituto debía ver su panel");
   assert(!(await visible(teacherPage, "#institute-create-form")), "solo el admin crea institutos");
