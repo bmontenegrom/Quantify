@@ -302,7 +302,6 @@ function groupMembersSection(group) {
 }
 
 function renderMembers() {
-  state.groupMemberStatus = "";
   const group = allGroups(state.academic).find((item) => item.id === state.activeGroupId);
   const container = groupWorkspace?.querySelector("#group-members");
   if (!group || !container) return renderGroupsPage();

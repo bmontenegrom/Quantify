@@ -320,13 +320,16 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
       b.status = `${added.length === 1 ? "Estudiante agregado" : "Estudiantes agregados"} al grupo`;
     } catch (error) {
       b.status = error.message;
+      if (b !== board) showToast(`No se pudo terminar de agregar estudiantes a ${group.name}: ${error.message}`, "error");
     }
     if (added.length) state.academicSaves += 1;
+    const { course, stored } = sourceGroup(group);
     for (const id of added) {
       const member = course?.members.find((m) => m.id === id);
       if (member && !stored.members.some((m) => m.id === id)) stored.members.push(member);
     }
     stored.members.sort((x, y) => x.display_name.localeCompare(y.display_name, "es"));
+    if (state.activeGroupId === group.id) state.groupMemberStatus = "";
     rerenderMembers();
   });
 }

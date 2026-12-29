@@ -272,6 +272,54 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   await namesMessageIs("Nombres guardados");
   await back();
 
+  step("admin: agregar en un grupo no borra el mensaje de otro y, si se rechaza, avisa");
+  const memberUrl = `**/api/academic/groups/${first}/members`;
+  const addMember = async (error = null) => {
+    held = await holdRoute(page, memberUrl, error);
+    await page.selectOption("#group-board [data-board-add-select]", studentId);
+    await page.click("#group-board [data-board-add]");
+    await held.arrived;
+  };
+  const countIs = (id, count) =>
+    page.waitForFunction(
+      ([group, expected]) => document.querySelector(`#group-directory tr:has([data-group-open][data-group-id="${group}"]) td:nth-child(3) strong`)?.textContent === expected,
+      [id, String(count)],
+      { timeout: 10_000 },
+    );
+  for (const error of ["No se pudo agregar", null]) {
+    const when = `agregar ${error ? "rechazado" : "aceptado"}`;
+    await clearNotices();
+    await open(first);
+    const name = await page.locator("#group-workspace h3").first().textContent();
+    await addMember(error);
+    await back();
+    await open(other);
+    await page.click(`#group-members [data-remove-group-member][data-student-id="${studentId}"]`);
+    await refreshed("Estudiante removido del grupo");
+    await held.release();
+    await countIs(first, error ? 0 : 1);
+    await page.waitForTimeout(300);
+    assert((await messages()) === "Estudiante removido del grupo", `${when}: el mensaje del grupo abierto debía seguir, vi "${await messages()}"`);
+    const expected = error ? `No se pudo terminar de agregar estudiantes a ${name}: ${error}` : "";
+    assert((await toasts()).join("|") === expected, `${when}: avisos inesperados: ${JSON.stringify(await toasts())}`);
+    await apiPost(page, `/api/academic/groups/${other}/members`, { user_id: studentId });
+    await load();
+    await back();
+  }
+  await apiPost(page, `/api/academic/groups/${first}/members/remove`, { user_id: studentId });
+  await load();
+
+  step("admin: el estudiante agregado se ve aunque los cursos se actualicen mientras se agrega");
+  await open(first);
+  await addMember();
+  await load();
+  await held.release();
+  await page.waitForSelector('#group-board:has-text("Estudiante agregado al grupo")');
+  assert((await page.locator("#group-members [data-remove-group-member]").count()) === 1, "el estudiante agregado debía verse en el grupo");
+  await apiPost(page, `/api/academic/groups/${first}/members/remove`, { user_id: studentId });
+  await load();
+  await back();
+
   step("admin: el final de un guardado de otro grupo conserva lo escrito");
   await clearNotices();
   await open(first);
