@@ -476,4 +476,58 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   await held.release();
   await oneToast(reloadFailed, "sin poder recargar después de salir");
   await noMessage("sin poder recargar después de salir");
+
+  step("admin: si el curso se archiva mientras se escribe una fecha, los campos quedan bloqueados");
+  await back();
+  await open(first);
+  await page.click("#group-dates summary");
+  await date.waitFor();
+  const course = await page.evaluate(async (id) => (await (await fetch("/api/academic/context")).json()).courses.find((c) => c.id === id), COURSE);
+  const setActive = async (active) => {
+    await apiPost(page, `/api/academic/courses/${COURSE}`, { name: course.name, term: course.term, active });
+    await page.evaluate(async () => (await import("/academic.js")).loadAcademic());
+  };
+  const allDisabled = (value) => page.locator("#group-dates [data-date-field]").evaluateAll((inputs, expected) => inputs.every((input) => input.disabled === expected), value);
+  const typings = {
+    "incompleta": async () => {
+      await due.evaluate((el) => (el.value = ""));
+      await due.focus();
+      await page.keyboard.type("10");
+      assert(await incomplete(), "la fecha debía estar incompleta");
+    },
+    "completa": () => due.fill("2027-06-02"),
+  };
+  for (const [kind, type] of Object.entries(typings)) {
+    for (const error of [null, "No se pudieron cargar las fechas"]) {
+      const when = `fecha ${kind}, ${error ? "sin poder recargar" : "recargada"}`;
+      await clearNotices();
+      await type();
+      datePosts.length = 0;
+      held = await holdRoute(page, "**/practice-dates", error);
+      await setActive(false);
+      await held.arrived;
+      assert(await allDisabled(true), `${when}: con el curso archivado las fechas debían bloquearse sin esperar la respuesta`);
+      await held.release();
+      await page.waitForTimeout(300);
+      assert(await allDisabled(true), `${when}: las fechas debían seguir bloqueadas después de la respuesta`);
+      assert(datePosts.length === 0, `${when}: no debía guardarse nada, vi ${JSON.stringify(datePosts)}`);
+      held = await holdRoute(page, "**/practice-dates");
+      await setActive(true);
+      await held.arrived;
+      assert(await allDisabled(false), `${when}: al reactivar el curso las fechas debían habilitarse`);
+      await held.release();
+      await page.waitForTimeout(300);
+      await due.waitFor();
+      assert(await allDisabled(false), `${when}: las fechas debían seguir habilitadas después de la respuesta`);
+    }
+  }
+
+  step("admin: una respuesta pedida antes de archivar no vuelve a habilitar las fechas");
+  held = await holdRoute(page, "**/practices/*/dates");
+  await due.fill("2027-06-09");
+  await due.press("Enter");
+  await held.arrived;
+  await setActive(false);
+  await datesRedrawn(() => held.release());
+  assert(await allDisabled(true), "las fechas debían seguir bloqueadas");
 });

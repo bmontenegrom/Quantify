@@ -160,6 +160,10 @@ export function renderGroupsPage(snapshot = unsavedFields) {
     if (!drawn.length) groupWorkspace.append(section);
     else if (section.id !== "group-dates") drawn[index].replaceWith(section);
   });
+  groupWorkspace.querySelectorAll("[data-date-field]").forEach((input) => {
+    if (!group.courseActive) input.value = input.defaultValue;
+    input.disabled = !group.courseActive;
+  });
   GROUP_FORMS.forEach((selector, index) => restoreSnapshot(groupWorkspace.querySelector(selector), typed[index]));
 
   groupWorkspace.classList.remove("hidden");
@@ -205,7 +209,7 @@ async function loadGroupDates(group) {
   const focusTarget = active?.dataset.dateField ? `[data-date-field="${active.dataset.dateField}"]` : "[data-reset-dates]";
   const typed = dirtyDates(box, dateKey);
   box.querySelectorAll("[data-date-field]").forEach((input) => (input.value = input.defaultValue));
-  box.innerHTML = groupDatesHtml(dates, group);
+  box.innerHTML = groupDatesHtml(dates);
   restoreDirtyDates(box, typed, dateKey);
   if (focusPractice) box.querySelector(`tr[data-practice-id="${CSS.escape(focusPractice)}"] ${focusTarget}`)?.focus();
   box.querySelectorAll("[data-date-field]").forEach((input) => {
@@ -228,9 +232,9 @@ const incompleteDate = (box) => box.querySelector("[data-date-field]:invalid");
 
 const dateKey = (input) => `${input.closest("tr")?.dataset.practiceId}:${input.dataset.dateField}`;
 
-function groupDatesHtml(dates, group) {
+function groupDatesHtml(dates) {
   if (!dates.length) return `<p class="submission-meta">No hay prácticas en el curso.</p>`;
-  const locked = group.courseActive ? "" : "disabled";
+  const locked = groupWorkspace.hasAttribute("data-archived") ? "disabled" : "";
   const changed = `<span class="chip">cambiada</span>`;
   const cell = (row, field, overridden) => `
     <td>
