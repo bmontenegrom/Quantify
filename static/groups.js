@@ -105,7 +105,8 @@ export function renderGroupsPage(snapshot = unsavedFields) {
   const typed = GROUP_FORMS.map((selector) => snapshot(groupWorkspace.querySelector(selector)));
   groupWorkspace.toggleAttribute("data-can-manage", Boolean(group.courseCanManage));
   groupWorkspace.toggleAttribute("data-archived", !group.courseActive);
-  groupWorkspace.innerHTML = `
+  const next = document.createElement("div");
+  next.innerHTML = `
     <div class="workspace-head">
       <div>
         <button type="button" class="back-link" id="group-workspace-back">Volver al listado</button>
@@ -154,6 +155,11 @@ export function renderGroupsPage(snapshot = unsavedFields) {
       ${groupMembersSection(group)}
     </section>
   `;
+  const drawn = [...groupWorkspace.children];
+  [...next.children].forEach((section, index) => {
+    if (!drawn.length) groupWorkspace.append(section);
+    else if (section.id !== "group-dates") drawn[index].replaceWith(section);
+  });
   GROUP_FORMS.forEach((selector, index) => restoreSnapshot(groupWorkspace.querySelector(selector), typed[index]));
 
   groupWorkspace.classList.remove("hidden");
@@ -171,8 +177,8 @@ export function renderGroupsPage(snapshot = unsavedFields) {
     datesLoaded = true;
     loadGroupDates(group);
   };
-  datesFold?.addEventListener("toggle", loadDatesOnce);
-  if (datesFold) loadDatesOnce();
+  datesFold.ontoggle = loadDatesOnce;
+  loadDatesOnce();
 }
 
 async function loadGroupDates(group) {
@@ -181,15 +187,24 @@ async function loadGroupDates(group) {
   try {
     dates = await fetchJson(`/api/academic/groups/${encodeURIComponent(group.id)}/practice-dates`);
   } catch (error) {
-    if (container()) container().innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    const box = container();
+    if (!box) return;
+    if (dirtyDates(box, dateKey).size || incompleteDate(box)) showError(error);
+    else box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
     return;
   }
   const box = container();
   if (!box) return;
+  const incomplete = incompleteDate(box);
+  if (incomplete) {
+    incomplete.onblur = () => loadGroupDates(group);
+    return;
+  }
   const active = box.contains(document.activeElement) ? document.activeElement : null;
   const focusPractice = active?.closest("tr")?.dataset.practiceId;
   const focusTarget = active?.dataset.dateField ? `[data-date-field="${active.dataset.dateField}"]` : "[data-reset-dates]";
   const typed = dirtyDates(box, dateKey);
+  box.querySelectorAll("[data-date-field]").forEach((input) => (input.value = input.defaultValue));
   box.innerHTML = groupDatesHtml(dates, group);
   restoreDirtyDates(box, typed, dateKey);
   if (focusPractice) box.querySelector(`tr[data-practice-id="${CSS.escape(focusPractice)}"] ${focusTarget}`)?.focus();
@@ -208,6 +223,8 @@ async function loadGroupDates(group) {
     });
   });
 }
+
+const incompleteDate = (box) => box.querySelector("[data-date-field]:invalid");
 
 const dateKey = (input) => `${input.closest("tr")?.dataset.practiceId}:${input.dataset.dateField}`;
 

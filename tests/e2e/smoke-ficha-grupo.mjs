@@ -327,6 +327,88 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   await valueIs(date, "2027-03-10", "la fecha");
   assert(await page.locator(`#group-board [data-board-column="2"] [data-board-user="${studentId}"]`).count(), "el movimiento sin guardar debía seguir en el tablero");
   await page.click("#group-board [data-board-discard]");
+
+  step("admin: la fecha que se está escribiendo sigue después de redibujar y se guarda recién al salir");
+  const datePosts = [];
+  page.on("request", (request) => request.method() === "POST" && request.url().endsWith("/dates") && datePosts.push(request.postDataJSON()));
+  const due = page.locator('#group-dates [data-date-field="due_date"]').first();
+  const isFocused = (locator) => locator.evaluate((el) => el === document.activeElement);
+  const datesRedrawn = async (action) => {
+    await page.evaluate(() => (document.querySelector("#group-dates tbody").dataset.before = "1"));
+    await action();
+    await page.waitForFunction(() => document.querySelector("#group-dates tbody:not([data-before])"), null, { timeout: 10_000 });
+  };
+  const leaveDate = async (locator, how) => {
+    datePosts.length = 0;
+    await datesRedrawn(() => (how === "Enter" ? locator.press("Enter") : locator.blur()));
+  };
+  const typeWhileSaving = async (type) => {
+    held = await holdRoute(page, editUrl);
+    await save();
+    await held.arrived;
+    await type();
+    datePosts.length = 0;
+  };
+  for (const [typedDate, how] of [["2027-04-14", "blur"], ["2027-04-21", "Enter"]]) {
+    await typeWhileSaving(() => date.fill(typedDate));
+    await datesRedrawn(() => held.release());
+    assert(datePosts.length === 0, `redibujar no debía guardar la fecha, vi ${JSON.stringify(datePosts)}`);
+    await valueIs(date, typedDate, "la fecha a medio escribir");
+    assert(await isFocused(date), "la fecha debía conservar el foco");
+    await leaveDate(date, how);
+    assert(datePosts.length === 1 && datePosts[0].session_date === typedDate, `la fecha debía guardarse una vez (${how}), vi ${JSON.stringify(datePosts)}`);
+    await valueIs(date, typedDate, "la fecha guardada");
+  }
+
+  step("admin: una fecha incompleta también sigue escrita");
+  const incomplete = () => due.evaluate((el) => el.validity.badInput);
+  await clearNotices();
+  await typeWhileSaving(async () => {
+    await due.evaluate((el) => (el.value = ""));
+    await due.focus();
+    await page.keyboard.type("10");
+    assert(await incomplete(), "la fecha debía estar incompleta");
+  });
+  const reloaded = page.waitForResponse((response) => response.url().endsWith("/practice-dates"));
+  await held.release();
+  await refreshed("Grupo actualizado");
+  await (await reloaded).finished();
+  await page.waitForTimeout(300);
+  assert(await incomplete(), "la fecha incompleta debía seguir escrita");
+  assert(await isFocused(due), "la fecha incompleta debía conservar el foco");
+  assert(datePosts.length === 0, `la fecha incompleta no debía guardarse, vi ${JSON.stringify(datePosts)}`);
+  await due.fill("2027-05-05");
+  await leaveDate(due, "Enter");
+
+  step("admin: actualizar la tabla no guarda la fecha que se está escribiendo");
+  held = await holdRoute(page, "**/practices/*/dates");
+  await date.fill("2027-04-28");
+  await due.focus();
+  await held.arrived;
+  await due.fill("2027-05-12");
+  datePosts.length = 0;
+  await datesRedrawn(() => held.release());
+  await valueIs(due, "2027-05-12", "al actualizar la tabla");
+  assert(await isFocused(due), "la fecha debía conservar el foco al actualizar la tabla");
+  assert(datePosts.length === 0, `actualizar la tabla no debía guardar la fecha, vi ${JSON.stringify(datePosts)}`);
+  await leaveDate(due, "blur");
+
+  step("admin: si no se pueden recargar las fechas, avisa y conserva la que se está escribiendo");
+  await page.waitForSelector(".toast");
+  await clearNotices();
+  await typeWhileSaving(() => due.fill("2027-05-19"));
+  (await holdRoute(page, "**/practice-dates", "No se pudieron cargar las fechas")).open();
+  await held.release();
+  await oneToast("No se pudieron cargar las fechas", "sin poder recargar las fechas");
+  await valueIs(due, "2027-05-19", "sin poder recargar las fechas");
+  await leaveDate(due, "blur");
+
+  step("admin: la fecha escrita no pasa a otro grupo");
+  await back();
+  await open(other);
+  if (!(await page.locator("#group-dates details").evaluate((el) => el.open))) await page.click("#group-dates summary");
+  await date.waitFor();
+  assert((await date.inputValue()) !== "2027-04-28" && (await due.inputValue()) !== "2027-05-19", "las fechas del primer grupo no debían verse en el otro");
   await back();
 
   step("admin: si un nombre se guarda y el siguiente se rechaza, las entregas muestran el guardado");
