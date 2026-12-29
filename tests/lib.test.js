@@ -1538,6 +1538,16 @@ test("changedCheckbox solo devuelve el valor si la casilla cambió", async () =>
   assert.equal(changedCheckbox({ checked: false, defaultChecked: true }), false);
 });
 
+test("edited dice si un texto, una casilla o una lista cambiaron", async () => {
+  const { edited } = await import("../static/lib.js");
+  assert.equal(edited({ type: "text", tagName: "INPUT", value: "Ana", defaultValue: "Ana" }), false);
+  assert.equal(edited({ type: "text", tagName: "INPUT", value: "", defaultValue: "Ana" }), true);
+  assert.equal(edited({ type: "checkbox", tagName: "INPUT", value: "on", defaultValue: "", checked: true, defaultChecked: true }), false);
+  assert.equal(edited({ type: "checkbox", tagName: "INPUT", checked: false, defaultChecked: true }), true);
+  assert.equal(edited({ type: "select-one", tagName: "SELECT", selectedOptions: [{ defaultSelected: true }] }), false);
+  assert.equal(edited({ type: "select-one", tagName: "SELECT", selectedOptions: [{ defaultSelected: false }] }), true);
+});
+
 test("formSnapshot y restoreSnapshot conservan casillas y textos", async () => {
   const { formSnapshot, restoreSnapshot } = await import("../static/lib.js");
   const name = { name: "name", type: "text", value: "Física" };

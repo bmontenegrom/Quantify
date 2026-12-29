@@ -4,7 +4,7 @@ import { sidebar, navToggle, practiceNavChildren, courseSelect, practiceSelect }
 import { escapeHtml, canReview } from "./lib.js";
 import { renderAccount } from "./auth.js";
 import { loadGrades, renderGradebookAdmin, renderStudentGrades } from "./gradebook.js";
-import { renderStudentsPage } from "./students.js";
+import { renderStudentsPage, refreshStudentGrades } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
 import { renderCoursesPage } from "./courses.js";
 import { closeStudentWorkspace } from "./students.js";
@@ -34,7 +34,7 @@ function drawView(view) {
   if (view === "attendance") Promise.all([loadGrades(), import("./attendance.js")]).then(([, { renderAttendance }]) => renderAttendance()).catch(showError);
   if (view === "grades") loadGrades().then(() => renderStudentGrades()).catch(showError);
   if (view === "students") {
-    loadGrades().then(() => renderStudentsPage()).catch(showError);
+    loadGrades().then(() => refreshStudentGrades()).catch(showError);
     renderStudentsPage();
   }
   if (view === "groups") renderGroupsPage();
