@@ -27,7 +27,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
     await page.waitForSelector(".toast", { timeout: 10_000 });
     assert((await toasts()).join("|") === text, `${when}: debía haber un solo aviso, vi ${JSON.stringify(await toasts())}`);
   };
-  const noMessage = async (when) => assert((await messages()) === "", `${when}: la ficha del otro grupo no debía mostrar mensajes, vi "${await messages()}"`);
+  const noMessage = async (when) => assert((await messages()) === "", `${when}: la ficha abierta no debía mostrar mensajes, vi "${await messages()}"`);
   const storedName = (id) =>
     page.evaluate(async (groupId) => {
       const { courses } = await (await fetch("/api/academic/context")).json();
@@ -110,6 +110,23 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   await back();
   await open(first);
   assert((await subgroup(2).inputValue()) === "Segundo", "el nombre guardado debía verse al volver a abrir el grupo");
+  await back();
+
+  step("admin: si vuelve a abrir el mismo grupo antes del rechazo, ve el nombre guardado y no el rechazado");
+  await clearNotices();
+  await open(first);
+  await subgroup(3).fill("Tercero");
+  await subgroup(4).fill("Cuarto");
+  held = await holdRoute(page, `**/api/academic/groups/${first}/subgroups/4/name`, "No se pudo nombrar");
+  await saveNames();
+  await held.arrived;
+  await back();
+  await open(first);
+  await held.release();
+  await oneToast("No se pudo nombrar", "mismo grupo reabierto");
+  assert((await subgroup(3).inputValue()) === "Tercero", `el nombre guardado debía verse, vi "${await subgroup(3).inputValue()}"`);
+  assert((await subgroup(4).inputValue()) === "", `el nombre rechazado no debía verse, vi "${await subgroup(4).inputValue()}"`);
+  await noMessage("mismo grupo reabierto");
   await back();
 
   step("admin: quitar a un integrante no deja mensajes en el otro grupo");

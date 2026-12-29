@@ -343,7 +343,10 @@ async function saveSubgroupNames(event) {
     }
   } catch (error) {
     rememberSubgroupNames(groupId, saved);
-    if (!action.failed(error)) return;
+    if (!action.failed(error)) {
+      if (saved.size && state.activeGroupId === groupId) renderGroupsPage();
+      return;
+    }
     const fresh = document.querySelector("#group-subgroup-names-form");
     for (const [number, name] of pending) {
       const input = fresh?.querySelector(`input[name="${number}"]`);
