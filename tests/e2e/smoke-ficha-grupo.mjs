@@ -393,6 +393,95 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   assert(datePosts.length === 0, `actualizar la tabla no debía guardar la fecha, vi ${JSON.stringify(datePosts)}`);
   await leaveDate(due, "blur");
 
+  step("admin: «Restablecer» muestra su resultado aunque la fila tenga una fecha incompleta");
+  const typeDay = async (locator, digits = "10") => {
+    await locator.evaluate((el) => (el.value = ""));
+    await locator.focus();
+    await page.keyboard.type(digits);
+    assert(await locator.evaluate((el) => el.validity.badInput), "el campo debía estar incompleto");
+  };
+  const row = page.locator("#group-dates tbody tr").first();
+  assert((await row.locator(".chip").count()) > 0, "la fila debía tener fechas cambiadas");
+  await typeDay(due);
+  await datesRedrawn(() => row.locator("[data-reset-dates]").click());
+  assert((await row.locator(".chip, [data-reset-dates]").count()) === 0, "al restablecer no debía quedar la marca ni el botón");
+  assert((await date.inputValue()) !== "2027-04-28" && (await due.inputValue()) !== "2027-05-12", "debían verse las fechas del curso");
+
+  step("admin: un rechazo en otra fecha vuelve a lo guardado aunque quede una incompleta");
+  const original = await date.inputValue();
+  await typeDay(due);
+  held = await holdRoute(page, "**/practices/*/dates", "Fecha rechazada");
+  await date.fill("2027-04-29");
+  await datesRedrawn(async () => {
+    await date.press("Enter");
+    await held.release();
+  });
+  await valueIs(date, original, "fecha rechazada");
+
+  step("admin: al completar la fecha y salir no vuelve la anterior mientras se guarda");
+  const datesAsked = [];
+  page.on("request", (request) => request.url().endsWith("/practice-dates") && datesAsked.push(request.url()));
+  await typeWhileSaving(() => typeDay(due));
+  const postponed = page.waitForResponse((response) => response.url().endsWith("/practice-dates"));
+  await held.release();
+  await (await postponed).finished();
+  await page.waitForTimeout(300);
+  assert(await incomplete(), "la fecha incompleta debía seguir escrita");
+  datesAsked.length = 0;
+  held = await holdRoute(page, "**/practices/*/dates");
+  await due.fill("2027-05-26");
+  await due.blur();
+  await held.arrived;
+  await page.waitForTimeout(300);
+  assert(datesAsked.length === 0, "las fechas no debían pedirse antes de terminar de guardar");
+  await valueIs(due, "2027-05-26", "mientras se guarda");
+  await datesRedrawn(() => held.release());
+  await valueIs(due, "2027-05-26", "al terminar de guardar");
+
+  step("admin: una hora incompleta no borra la guardada");
+  const start = field("start_time");
+  const storedStart = () =>
+    page.evaluate(async (id) => (await (await fetch("/api/academic/context")).json()).courses.flatMap((c) => c.groups).find((g) => g.id === id).start_time, first);
+  await clearNotices();
+  await start.fill("08:00");
+  await field("end_time").fill("10:00");
+  await save();
+  await refreshed("Grupo actualizado");
+  const typeHour = async () => {
+    await start.focus();
+    await page.keyboard.press("Backspace");
+    assert(await start.evaluate((el) => el.validity.badInput), "la hora debía estar incompleta");
+  };
+  await typeHour();
+  await saveNames();
+  await namesMessageIs("Sin cambios");
+  await valueIs(start, "08:00", "al redibujar");
+  for (const error of ["No se pudo guardar", null]) {
+    await clearNotices();
+    held = await holdRoute(page, editUrl, error);
+    await save();
+    await held.arrived;
+    await typeHour();
+    await held.release();
+    if (error) await messageIs(error);
+    else await refreshed("Grupo actualizado");
+    await valueIs(start, "08:00", error ? "al rechazarse" : "al guardarse");
+  }
+  await clearNotices();
+  await save();
+  await refreshed("Grupo actualizado");
+  assert((await storedStart()) === "08:00", `la hora guardada debía seguir, vi "${await storedStart()}"`);
+
+  step("admin: el aviso de quitar a un integrante se va al volver a agregarlo");
+  await page.click("#group-members [data-remove-group-member]");
+  await page.waitForSelector('#group-members [data-member-status]:has-text("Estudiante removido del grupo")');
+  await page.selectOption("#group-board [data-board-add-select]", studentId);
+  await page.click("#group-board [data-board-add]");
+  await page.waitForSelector("#group-members [data-remove-group-member]");
+  assert((await page.locator("#group-members [data-member-status]").count()) === 0, "el aviso de quitar no debía seguir");
+  await due.fill("2027-05-12");
+  await leaveDate(due, "Enter");
+
   step("admin: si no se pueden recargar las fechas, avisa y conserva la que se está escribiendo");
   await page.waitForSelector(".toast");
   await clearNotices();

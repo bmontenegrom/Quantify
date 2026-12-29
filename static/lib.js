@@ -248,7 +248,7 @@ export function definitionExpansion(definition, partId = null) {
 }
 
 export function formSnapshot(form) {
-  return form ? [...form.elements].filter((field) => field.name).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]) : [];
+  return form ? [...form.elements].filter((field) => field.name && !field.validity?.badInput).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]) : [];
 }
 
 export function restoreSnapshot(form, snapshot) {
@@ -276,13 +276,24 @@ export function markSaved(form, submitted) {
   for (const field of form?.elements ?? []) {
     if (!(field.name in submitted)) continue;
     const typed = field.value;
+    const incomplete = field.validity?.badInput;
     if (field.tagName === "SELECT") {
       for (const option of field.options) option.defaultSelected = option.value === submitted[field.name];
     } else {
       field.defaultValue = submitted[field.name];
     }
-    field.value = typed;
+    if (!incomplete) field.value = typed;
   }
+}
+
+export function redrawSections(workspace, html, keep) {
+  const next = document.createElement("div");
+  next.innerHTML = html;
+  const drawn = [...workspace.children];
+  [...next.children].forEach((section, index) => {
+    if (!drawn.length) workspace.append(section);
+    else if (drawn[index] !== keep) drawn[index].replaceWith(section);
+  });
 }
 
 export function changedCheckbox(field) {

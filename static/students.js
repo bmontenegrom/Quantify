@@ -6,7 +6,7 @@ import {
   escapeHtml, format, canReview,
   studentCourses, studentGroups, studentTotals,
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
-  edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved,
+  edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, redrawSections,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, refreshGradeTotals, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
@@ -246,6 +246,10 @@ function wireGradeInputs(panel) {
   });
 }
 
+function typingGrade(panel) {
+  return panel.contains(document.activeElement) || [...panel.querySelectorAll(".grade-input")].some((input) => input.validity.badInput || edited(input));
+}
+
 export function refreshStudentGrades() {
   const student = allStudents(state.academic).find((item) => item.id === state.activeStudentId);
   const panel = studentWorkspace?.querySelector("#student-grades-panel");
@@ -255,10 +259,7 @@ export function refreshStudentGrades() {
   }
   renderStudentDirectory();
   studentWorkspace.querySelector("[data-student-points]").textContent = studentPointsText(studentTotals(state.gradebooks, student.id));
-  const typing =
-    panel.contains(document.activeElement) ||
-    [...panel.querySelectorAll(".grade-input")].some((input) => input.validity.badInput || edited(input));
-  if (typing) {
+  if (typingGrade(panel)) {
     studentCourses(state.academic, student.id).forEach((course) => refreshGradeTotals(course.id, student.id));
     return;
   }
@@ -284,7 +285,9 @@ export function renderStudentsPage(snapshot = unsavedFields) {
   const totals = studentTotals(state.gradebooks, student.id);
   const courses = studentCourses(state.academic, student.id);
   const groups = studentGroups(state.academic, student.id);
-  studentWorkspace.innerHTML = `
+  const drawnGrades = studentWorkspace.querySelector("#student-grades-panel");
+  const keptGrades = drawnGrades && typingGrade(drawnGrades) ? drawnGrades : null;
+  const html = `
     <div class="workspace-head">
       <div>
         <button type="button" class="back-link" id="student-workspace-back">Volver al listado</button>
@@ -321,6 +324,7 @@ export function renderStudentsPage(snapshot = unsavedFields) {
 
     <section class="panel workspace-panel" id="student-grades-panel">${studentGradesHtml(student)}</section>
   `;
+  redrawSections(studentWorkspace, html, keptGrades);
   STUDENT_FORMS.forEach((selector, index) => restoreSnapshot(studentWorkspace.querySelector(selector), typed[index]));
   studentWorkspace.classList.remove("hidden");
   studentDirectory.closest(".panel")?.classList.add("hidden");
@@ -344,7 +348,7 @@ export function renderStudentsPage(snapshot = unsavedFields) {
       }
     });
   });
-  wireGradeInputs(studentWorkspace);
+  if (!keptGrades) wireGradeInputs(studentWorkspace);
 
   focusStudentSection();
 }

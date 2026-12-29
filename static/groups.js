@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { fetchJson, postJson } from "./api.js";
 import { RELOAD_FAILED, showError, showToast, trackPage } from "./toast.js";
-import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds, longDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates, formSnapshot, restoreSnapshot, unsavedFields, markSaved } from "./lib.js";
+import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds, longDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates, formSnapshot, restoreSnapshot, unsavedFields, markSaved, redrawSections } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
@@ -105,8 +105,7 @@ export function renderGroupsPage(snapshot = unsavedFields) {
   const typed = GROUP_FORMS.map((selector) => snapshot(groupWorkspace.querySelector(selector)));
   groupWorkspace.toggleAttribute("data-can-manage", Boolean(group.courseCanManage));
   groupWorkspace.toggleAttribute("data-archived", !group.courseActive);
-  const next = document.createElement("div");
-  next.innerHTML = `
+  const html = `
     <div class="workspace-head">
       <div>
         <button type="button" class="back-link" id="group-workspace-back">Volver al listado</button>
@@ -155,11 +154,7 @@ export function renderGroupsPage(snapshot = unsavedFields) {
       ${groupMembersSection(group)}
     </section>
   `;
-  const drawn = [...groupWorkspace.children];
-  [...next.children].forEach((section, index) => {
-    if (!drawn.length) groupWorkspace.append(section);
-    else if (section.id !== "group-dates") drawn[index].replaceWith(section);
-  });
+  redrawSections(groupWorkspace, html, groupWorkspace.querySelector("#group-dates"));
   groupWorkspace.querySelectorAll("[data-date-field]").forEach((input) => {
     if (!group.courseActive) input.value = input.defaultValue;
     input.disabled = !group.courseActive;
@@ -201,7 +196,7 @@ async function loadGroupDates(group) {
   if (!box) return;
   const incomplete = incompleteDate(box);
   if (incomplete) {
-    incomplete.onblur = () => loadGroupDates(group);
+    incomplete.onblur = () => datesSaving.then(() => loadGroupDates(group));
     return;
   }
   const active = box.contains(document.activeElement) ? document.activeElement : null;
@@ -222,13 +217,14 @@ async function loadGroupDates(group) {
   box.querySelectorAll("[data-reset-dates]").forEach((button) => {
     button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", () => {
+      button.closest("tr").querySelectorAll("[data-date-field]:invalid").forEach((input) => (input.value = input.defaultValue));
       commitPendingDates(box);
       saveGroupDates(group, button.closest("tr").dataset.practiceId, { session_date: null, due_date: null });
     });
   });
 }
 
-const incompleteDate = (box) => box.querySelector("[data-date-field]:invalid");
+const incompleteDate = (box) => (box.contains(document.activeElement) && document.activeElement.matches("[data-date-field]:invalid") ? document.activeElement : null);
 
 const dateKey = (input) => `${input.closest("tr")?.dataset.practiceId}:${input.dataset.dateField}`;
 
@@ -295,6 +291,7 @@ function groupMembersSection(group) {
 }
 
 function renderMembers() {
+  state.groupMemberStatus = "";
   const group = allGroups(state.academic).find((item) => item.id === state.activeGroupId);
   const container = groupWorkspace?.querySelector("#group-members");
   if (!group || !container) return renderGroupsPage();

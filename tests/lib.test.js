@@ -1575,13 +1575,16 @@ test("restoreSnapshot busca por nombre aunque sea un número y no elige una opci
 });
 
 test("markSaved deja como editado solo lo que cambió después de enviar", async () => {
-  const { markSaved, unsavedFields } = await import("../static/lib.js");
+  const { formSnapshot, markSaved, unsavedFields } = await import("../static/lib.js");
   const name = { name: "name", type: "text", tagName: "INPUT", value: "Nuevo", defaultValue: "Viejo" };
   const start = { name: "start_time", type: "time", tagName: "INPUT", value: "09:00", defaultValue: "08:00" };
   const form = { elements: [name, start] };
   markSaved(form, { name: "Nuevo", start_time: "08:30" });
   assert.deepEqual(unsavedFields(form), [["start_time", "09:00"]]);
   assert.deepEqual(unsavedFields(null), []);
+  const half = { name: "start_time", type: "time", tagName: "INPUT", value: "", defaultValue: "08:00", validity: { badInput: true } };
+  assert.deepEqual(unsavedFields({ elements: [half] }), []);
+  assert.deepEqual(formSnapshot({ elements: [half] }), []);
 });
 
 test("courseExportUrl arma la ruta de exportación del curso", () => {

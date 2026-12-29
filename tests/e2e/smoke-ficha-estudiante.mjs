@@ -360,4 +360,24 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   await page.waitForSelector(".toast", { timeout: 10_000 });
   assert((await toasts()).join("|") === reloadFailed, `debía haber un solo aviso, vi ${JSON.stringify(await toasts())}`);
   assert((await messages()) === "", `la otra ficha no debía mostrar mensajes, vi "${await messages()}"`);
+
+  step("admin: la nota que se está escribiendo sigue cuando termina otra acción y se guarda una sola vez");
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.click('.tab[data-view="students"]:visible');
+  await openStudent(student.id);
+  await first.waitFor();
+  await clearNotices();
+  held = await holdRoute(page, "**/api/academic/courses/*/members");
+  await page.click('#student-course-form button[type="submit"]');
+  await held.arrived;
+  await first.fill("5");
+  posted.length = 0;
+  await held.release();
+  await refreshed("Estudiante inscrito");
+  assert((await first.inputValue()) === "5" && (await focused(first)), `la nota debía conservar el valor y el foco, vi "${await first.inputValue()}"`);
+  assert(posted.length === 0, `redibujar no debía guardar la nota, vi ${JSON.stringify(posted)}`);
+  await first.blur();
+  await pointsAre("9 / 20");
+  assert(posted.length === 1 && posted[0].raw_points === 5, `la nota debía guardarse una sola vez, vi ${JSON.stringify(posted)}`);
 });
