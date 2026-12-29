@@ -1,5 +1,5 @@
 
-import { STUDENT, TEACHER, assert, assignSection, fillAndSubmit, openAddForm, step, waitForStatus, withE2E } from "./lib.mjs";
+import { STUDENT, TEACHER, assert, assignSection, coursesLoaded, fillAndSubmit, openAddForm, step, waitForStatus, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8163";
 const NAME = "Péndulo de prueba";
@@ -235,7 +235,7 @@ await withE2E({ port: PORT, dbName: "quantify-create-practice.db" }, async ({ lo
   await page.waitForSelector("#practice-workspace .practice-state--archivada");
   await sPage.reload();
   await sPage.waitForSelector("#app-shell:not(.hidden)");
-  await sPage.waitForSelector("#practice-nav-children .nav-child", { state: "attached" });
+  await coursesLoaded(sPage);
   const visible = await sPage.locator(`#practice-nav-children .nav-child:has-text("${NAME}")`).count();
   assert(visible === 0, "una práctica archivada no debía seguir en el menú del estudiante");
 

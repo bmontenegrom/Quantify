@@ -63,6 +63,10 @@ export async function assignSection(page, list, symbol, label) {
   if (shown !== label) throw new Error(`no se pudo asignar ${symbol} a ${label} (muestra ${shown})`);
 }
 
+export async function coursesLoaded(page) {
+  await page.waitForSelector("#practice-nav-children .nav-child, #course-catalog [data-course-open]", { state: "attached" });
+}
+
 export async function openPractice(page, id) {
   await page.reload();
   await page.waitForSelector("#app-shell:not(.hidden)");

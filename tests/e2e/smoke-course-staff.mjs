@@ -1,10 +1,9 @@
-import { ADMIN, TEACHER, apiPost, assert, revealFolds, step, withE2E } from "./lib.mjs";
+import { ADMIN, TEACHER, apiPost, assert, coursesLoaded, revealFolds, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8193";
 const SEEDED = '[data-course-open][data-course-id="fisica-experimental-i-2026"]';
 const visible = (page, selector) => page.locator(selector).first().isVisible();
 const staffChip = (page) => page.locator("#course-workspace tr:has([data-remove-staff]) .status-chip").textContent();
-const coursesLoaded = (page) => page.waitForSelector("#course-catalog [data-course-open]", { state: "attached" });
 
 async function openCourse(page, selector) {
   await page.click('.tab[data-view="courses"]:visible');
