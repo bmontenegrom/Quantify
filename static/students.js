@@ -286,9 +286,12 @@ export function renderStudentsPage(snapshot = unsavedFields) {
   const courses = studentCourses(state.academic, student.id);
   const groups = studentGroups(state.academic, student.id);
   const drawnGrades = studentWorkspace.querySelector("#student-grades-panel");
-  const sameCourses = [...studentWorkspace.querySelectorAll("[data-grade-course]")].every((card) => courses.some((course) => course.id === card.dataset.gradeCourse));
-  const keptGrades = drawnGrades && sameCourses && typingGrade(drawnGrades) ? drawnGrades : null;
-  if (!keptGrades) drawnGrades?.querySelectorAll(".grade-input").forEach((input) => (input.value = input.defaultValue));
+  drawnGrades?.querySelectorAll("[data-grade-course]").forEach((card) => {
+    if (courses.some((course) => course.id === card.dataset.gradeCourse)) return;
+    card.querySelectorAll(".grade-input").forEach((input) => (input.value = input.defaultValue));
+    card.remove();
+  });
+  const keptGrades = drawnGrades && typingGrade(drawnGrades) ? drawnGrades : null;
   const html = `
     <div class="workspace-head">
       <div>

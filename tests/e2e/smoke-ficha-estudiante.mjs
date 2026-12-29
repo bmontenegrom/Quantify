@@ -432,4 +432,27 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   assert((await page.locator(`#student-grades-panel [data-component-id="${itemIds[0]}"]`).count()) === 0, "las notas del curso no debían seguir en la ficha");
   await page.waitForTimeout(300);
   assert(posted.length === 0, `la nota a medio escribir no debía guardarse, vi ${JSON.stringify(posted)}`);
+
+  step("admin: al dar de baja de un curso queda la nota que se está escribiendo en otro");
+  for (const id of [COURSE, extra.id]) await apiPost(page, `/api/academic/courses/${id}/members`, { user_id: other.id });
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.click('.tab[data-view="students"]:visible');
+  await openStudent(other.id);
+  await first.waitFor();
+  const extraCard = page.locator(`#student-grades-panel [data-grade-course="${extra.id}"]`);
+  assert((await extraCard.count()) === 1, "debían verse los dos cursos");
+  held = await holdRoute(page, "**/api/academic/courses/*/members/remove");
+  await page.click(`#student-groups-panel [data-unenroll][data-course-id="${extra.id}"]`);
+  await held.arrived;
+  await first.fill("3");
+  posted.length = 0;
+  await held.release();
+  await refreshed("Estudiante dado de baja del curso");
+  assert((await extraCard.count()) === 0, "el curso del que salió no debía seguir en las notas");
+  assert((await first.inputValue()) === "3" && (await focused(first)), `la nota del otro curso debía conservar el valor y el foco, vi "${await first.inputValue()}"`);
+  assert(posted.length === 0, `dar de baja no debía guardar la nota, vi ${JSON.stringify(posted)}`);
+  await first.blur();
+  await pointsAre("3 / 20");
+  assert(posted.length === 1 && posted[0].raw_points === 3, `la nota debía guardarse una sola vez al salir, vi ${JSON.stringify(posted)}`);
 });
