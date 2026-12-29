@@ -25,11 +25,11 @@ await withE2E({ port: PORT, dbName: "quantify-auth-roles.db" }, async ({ browser
 
   step("estudiante: login y verifica que los tabs de docente están ocultos");
   const { context: studentContext, page: studentPage } = await login(STUDENT, "estudiante");
-  const teacherTabsHiddenForStudent = await studentPage.evaluate(() =>
-    Array.from(document.querySelectorAll(".tab.teacher-only")).every(
-      (el) => el.classList.contains("hidden") || getComputedStyle(el).display === "none",
-    ),
-  );
+  await coursesLoaded(studentPage);
+  const teacherTabsHiddenForStudent = await studentPage.evaluate(() => {
+    const tabs = Array.from(document.querySelectorAll(".tab.teacher-only"));
+    return tabs.length > 0 && tabs.every((el) => getComputedStyle(el).display === "none");
+  });
   assert(teacherTabsHiddenForStudent, "el estudiante no debía ver ningún tab .teacher-only");
 
   step("estudiante: cierra sesión y vuelve al login");
