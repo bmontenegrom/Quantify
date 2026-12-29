@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { fetchJson, postJson } from "./api.js";
-import { showError, showToast } from "./toast.js";
+import { showError, showToast, trackPage } from "./toast.js";
 import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds, longDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
@@ -255,7 +255,7 @@ function wireGroupMembers(container) {
     button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
   });
   container.querySelectorAll("[data-remove-group-member]").forEach((button) => {
-    button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, "group"));
+    button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, startAction()));
   });
 }
 
@@ -330,6 +330,7 @@ async function saveSubgroupNames(event) {
       .map((input) => [input.name, input.value]),
   );
   const changedCount = pending.size;
+  const action = page.startAction((text) => (state.subgroupNameStatus = text));
   const saved = new Map();
   form.querySelector('button[type="submit"]').disabled = true;
   try {
@@ -342,8 +343,7 @@ async function saveSubgroupNames(event) {
     }
   } catch (error) {
     rememberSubgroupNames(groupId, saved);
-    state.subgroupNameStatus = error.message;
-    renderGroupsPage();
+    if (!action.failed(error)) return;
     const fresh = document.querySelector("#group-subgroup-names-form");
     for (const [number, name] of pending) {
       const input = fresh?.querySelector(`input[name="${number}"]`);
@@ -352,8 +352,8 @@ async function saveSubgroupNames(event) {
     return;
   }
   rememberSubgroupNames(groupId, saved);
-  state.subgroupNameStatus = changedCount ? "Nombres guardados" : "Sin cambios";
-  renderGroupsPage();
+  action.succeeded(changedCount ? "Nombres guardados" : "Sin cambios");
+  if (state.activeGroupId === groupId) renderGroupsPage();
   if (!changedCount) return;
   try {
     const { refreshSubmissionLabels } = await import("./submissions.js");
@@ -437,8 +437,12 @@ function renderBoard() {
   wireGroupBoard(container, group, renderBoard, renderMembers);
 }
 
+const page = trackPage("groups", renderGroupsPage);
+const startAction = () => page.startAction((text) => (state.groupActionStatus = text));
+
 export function openGroupWorkspace(groupId) {
   if (!canLeaveBoard(groupId)) return;
+  page.changeVisit();
   state.activeGroupId = groupId;
   state.groupActionStatus = "";
   state.subgroupNameStatus = "";
@@ -448,6 +452,7 @@ export function openGroupWorkspace(groupId) {
 
 export function closeGroupWorkspace() {
   if (!canLeaveBoard(null)) return;
+  page.changeVisit();
   state.activeGroupId = null;
   state.groupActionStatus = "";
   state.subgroupNameStatus = "";
@@ -460,33 +465,23 @@ export async function unenrollStudent(courseId, studentId, studentName) {
   return true;
 }
 
-export async function removeGroupMember(groupId, studentId, origin) {
+export async function removeGroupMember(groupId, studentId, action) {
   try {
     state.studentActionStatus = "";
     state.groupActionStatus = "";
     state.subgroupNameStatus = "";
     await postJson(`/api/academic/groups/${groupId}/members/remove`, { user_id: studentId });
-    if (origin === "student") {
-      state.studentActionStatus = "Estudiante removido del grupo";
-    } else {
-      state.groupActionStatus = "Estudiante removido del grupo";
-    }
+    action.succeeded("Estudiante removido del grupo");
     await refreshAcademic("Estudiante removido del grupo");
   } catch (error) {
-    if (origin === "student") {
-      const { renderStudentsPage } = await import("./students.js");
-      state.studentActionStatus = error.message;
-      renderStudentsPage();
-    } else {
-      state.groupActionStatus = error.message;
-      renderGroupsPage();
-    }
+    action.failed(error);
   }
 }
 
 async function saveGroupEdit(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const action = startAction();
   try {
     state.groupActionStatus = "";
     state.subgroupNameStatus = "";
@@ -496,11 +491,10 @@ async function saveGroupEdit(event) {
       group_type: payload.group_type,
       ...groupSchedulePayload(payload),
     });
-    state.groupActionStatus = "Cambios guardados";
+    action.succeeded("Cambios guardados");
     await refreshAcademic("Grupo actualizado");
   } catch (error) {
-    state.groupActionStatus = error.message;
-    renderGroupsPage();
+    if (!action.failed(error)) return;
     const form = groupWorkspace?.querySelector("#group-profile-form");
     for (const [name, value] of Object.entries(payload)) if (form?.elements[name]) form.elements[name].value = value;
   }

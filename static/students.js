@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
-import { showError } from "./toast.js";
+import { trackPage } from "./toast.js";
 import {
   escapeHtml, format, canReview,
   studentCourses, studentGroups, studentTotals,
@@ -347,19 +347,18 @@ export function renderStudentsPage() {
   studentWorkspace.querySelector("#student-course-form")?.addEventListener("submit", saveStudentEnrollment);
   studentWorkspace.querySelector("#student-group-form")?.addEventListener("submit", saveStudentGroup);
   studentWorkspace.querySelectorAll("[data-remove-group-member]").forEach((button) => {
-    button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, "student"));
+    button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, startAction()));
   });
   studentWorkspace.querySelectorAll("[data-unenroll]").forEach((button) => {
     button.addEventListener("click", async () => {
+      const action = startAction();
       try {
         if (!(await unenrollStudent(button.dataset.courseId, student.id, student.display_name))) return;
+        action.succeeded("Estudiante dado de baja del curso");
+        await refreshAcademic("Estudiante dado de baja del curso");
       } catch (error) {
-        state.studentActionStatus = error.message;
-        renderStudentsPage();
-        return;
+        action.failed(error);
       }
-      state.studentActionStatus = "Estudiante dado de baja del curso";
-      await refreshAcademic("Estudiante dado de baja del curso");
     });
   });
   wireGradeInputs(studentWorkspace);
@@ -367,7 +366,8 @@ export function renderStudentsPage() {
   focusStudentSection();
 }
 
-let pageVisit = 0;
+const page = trackPage("students", renderStudentsPage);
+const startAction = () => page.startAction((text) => (state.studentActionStatus = text));
 
 export function openStudentWorkspace(studentId, section = "overview") {
   if (!canLeaveBoard(null)) return;
@@ -379,7 +379,7 @@ export function openStudentWorkspace(studentId, section = "overview") {
 }
 
 export function closeStudentWorkspace() {
-  pageVisit += 1;
+  page.changeVisit();
   state.activeStudentId = null;
   state.studentDetailSection = "overview";
   state.studentActionStatus = "";
@@ -399,7 +399,7 @@ function focusStudentSection() {
 async function saveStudentEdit(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
-  const visit = pageVisit;
+  const action = startAction();
   try {
     state.studentActionStatus = "";
     await postJson(`/api/users/${payload.id}`, {
@@ -408,19 +408,11 @@ async function saveStudentEdit(event) {
       role: payload.role,
       document: payload.document,
     });
-    if (visit === pageVisit) {
-      markSaved(profileForm(payload.id), payload);
-      state.studentActionStatus = "Cambios guardados";
-    }
+    if (action.succeeded("Cambios guardados")) markSaved(profileForm(payload.id), payload);
     await refreshAcademic("Estudiante actualizado");
   } catch (error) {
-    const left = visit !== pageVisit;
-    if (left || !document.querySelector("#students-view").classList.contains("active")) showError(error);
-    if (left) return;
     const typed = formSnapshot(profileForm(payload.id));
-    state.studentActionStatus = error.message;
-    renderStudentsPage();
-    restoreSnapshot(profileForm(payload.id), typed);
+    if (action.failed(error)) restoreSnapshot(profileForm(payload.id), typed);
   }
 }
 
@@ -428,16 +420,16 @@ async function saveStudentEnrollment(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   if (!payload.course_id) return;
+  const action = startAction();
   try {
     state.studentActionStatus = "";
     await postJson(`/api/academic/courses/${payload.course_id}/members`, {
       user_id: payload.student_id,
     });
-    state.studentActionStatus = "Estudiante inscrito";
+    action.succeeded("Estudiante inscrito");
     await refreshAcademic("Estudiante inscrito");
   } catch (error) {
-    state.studentActionStatus = error.message;
-    renderStudentsPage();
+    action.failed(error);
   }
 }
 
@@ -445,15 +437,15 @@ async function saveStudentGroup(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   if (!payload.group_id) return;
+  const action = startAction();
   try {
     state.studentActionStatus = "";
     await postJson(`/api/academic/groups/${payload.group_id}/members`, {
       user_id: payload.student_id,
     });
-    state.studentActionStatus = "Grupo asignado";
+    action.succeeded("Grupo asignado");
     await refreshAcademic("Estudiante asignado a grupo");
   } catch (error) {
-    state.studentActionStatus = error.message;
-    renderStudentsPage();
+    action.failed(error);
   }
 }

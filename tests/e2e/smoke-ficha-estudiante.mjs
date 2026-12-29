@@ -1,4 +1,4 @@
-import { ADMIN, STUDENT, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, STUDENT, addStudentToSecondGroup, apiPost, assert, holdRoute, step, withE2E } from "./lib.mjs";
 
 const COURSE = "fisica-experimental-i-2026";
 
@@ -19,23 +19,6 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   const statusIs = (text) =>
     page.waitForFunction((t) => document.querySelector("#student-profile-form .submission-meta")?.textContent.includes(t), text);
   const save = () => page.click('#student-profile-form button[type="submit"]');
-  const holdRoute = async (url) => {
-    const gate = Promise.withResolvers();
-    const arrived = Promise.withResolvers();
-    await page.route(url, async (route) => {
-      arrived.resolve();
-      await gate.promise;
-      await route.continue();
-    });
-    return {
-      arrived: arrived.promise,
-      release: async () => {
-        const answered = page.waitForResponse(url);
-        gate.resolve();
-        await (await answered).finished();
-      },
-    };
-  };
   const openStudent = (id) => page.click(`#student-directory [data-student-open][data-student-id="${id}"]`);
   const back = () => page.click("#student-workspace-back");
   const points = () => page.locator("#student-workspace [data-student-points]").textContent();
@@ -48,7 +31,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   }, STUDENT.email);
 
   step("admin: la cédula que escribe sigue ahí, con el foco, cuando llegan las notas");
-  let grades = await holdRoute("**/api/grades");
+  let grades = await holdRoute(page, "**/api/grades");
   await page.click('.tab[data-view="students"]:visible');
   await openStudent(student.id);
   await grades.arrived;
@@ -95,7 +78,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
 
   step("admin: lo que cambia mientras se guarda queda, y lo demás muestra lo guardado");
   const saveHeldAndType = async (name) => {
-    const held = await holdRoute(`**/api/users/${student.id}`);
+    const held = await holdRoute(page, `**/api/users/${student.id}`);
     await save();
     await held.arrived;
     await field("display_name").fill(name);
@@ -155,7 +138,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   const formStatus = () => page.locator("#student-profile-form .submission-meta").textContent();
   await field("display_name").fill("Guardado Al Salir");
   await field("document").fill("2.222.222-2");
-  let held = await holdRoute(`**/api/users/${student.id}`);
+  let held = await holdRoute(page, `**/api/users/${student.id}`);
   await save();
   await held.arrived;
   await back();
@@ -169,7 +152,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   const rejectAfterLeaving = async (id, expected, when) => {
     await field("display_name").fill("Rechazado");
     await field("email").fill("docente@quantify.local");
-    held = await holdRoute(`**/api/users/${student.id}`);
+    held = await holdRoute(page, `**/api/users/${student.id}`);
     await save();
     await held.arrived;
     await back();
@@ -188,7 +171,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   step("admin: si el guardado se rechaza mientras está en otra vista, avisa y la ficha conserva lo escrito");
   await field("display_name").fill("Rechazado");
   await field("email").fill("docente@quantify.local");
-  held = await holdRoute(`**/api/users/${student.id}`);
+  held = await holdRoute(page, `**/api/users/${student.id}`);
   await save();
   await held.arrived;
   await page.click('.tab[data-view="groups"]:visible');
@@ -213,7 +196,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   await back();
   await page.click('.tab[data-view="students"]:visible');
   await page.waitForLoadState("networkidle");
-  grades = await holdRoute("**/api/grades");
+  grades = await holdRoute(page, "**/api/grades");
   await openStudent(student.id);
   await grades.arrived;
   const posted = [];
@@ -245,4 +228,97 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   await first.blur();
   await pointsAre("12 / 20");
   assert(posted.length === 1, `la nota debía guardarse una sola vez, vi ${JSON.stringify(posted)}`);
+
+  step("admin: la respuesta de una acción no aparece en la ficha de otra persona");
+  page.on("dialog", (dialog) => dialog.accept());
+  const extra = await apiPost(page, "/api/academic/courses", { name: "Curso Extra", term: "2027" });
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.click('.tab[data-view="students"]:visible');
+  const messages = async () => (await page.locator("#student-workspace .detail-actions .submission-meta").allTextContents()).join("");
+  const toasts = () => page.locator(".toast span").allTextContents();
+  const clearNotices = () =>
+    page.evaluate(() => {
+      document.querySelectorAll(".toast").forEach((toast) => toast.remove());
+      document.querySelector("#admin-status").textContent = "";
+    });
+  const refreshed = (text) => page.waitForFunction((t) => document.querySelector("#admin-status").textContent === t, text, { timeout: 10_000 });
+  const title = () => page.locator("#student-workspace h3").first().textContent();
+  const removeGroup = `#student-groups-panel [data-remove-group-member][data-group-id="${removed}"]`;
+  const actions = [
+    {
+      name: "inscribir",
+      url: "**/api/academic/courses/*/members",
+      run: async () => {
+        await page.selectOption('#student-course-form select[name="course_id"]', extra.id);
+        await page.click('#student-course-form button[type="submit"]');
+      },
+      saved: "Estudiante inscrito",
+    },
+    {
+      name: "dar de baja",
+      url: "**/api/academic/courses/*/members/remove",
+      run: () => page.click(`#student-groups-panel [data-unenroll][data-course-id="${extra.id}"]`),
+      saved: "Estudiante dado de baja del curso",
+    },
+    {
+      name: "quitar del grupo",
+      url: "**/api/academic/groups/*/members/remove",
+      run: () => page.click(removeGroup),
+      saved: "Estudiante removido del grupo",
+    },
+    {
+      name: "asignar grupo",
+      url: "**/api/academic/groups/*/members",
+      run: async () => {
+        await page.selectOption('#student-group-form select[name="group_id"]', removed);
+        await page.click('#student-group-form button[type="submit"]');
+      },
+      saved: "Estudiante asignado a grupo",
+    },
+  ];
+  for (const { name, url, run, saved: message } of actions) {
+    for (const error of [`No se pudo ${name}`, null]) {
+      const when = `${name}, ${error ? "rechazado" : "aceptado"}`;
+      await openStudent(student.id);
+      await clearNotices();
+      held = await holdRoute(page, url, error);
+      await run();
+      await held.arrived;
+      await back();
+      await openStudent(other.id);
+      await held.release();
+      if (error) await page.waitForSelector(".toast", { timeout: 10_000 });
+      else await refreshed(message);
+      assert((await title()) === "Otra Persona", `${when}: debía seguir abierta la otra ficha`);
+      assert((await messages()) === "", `${when}: la otra ficha no debía mostrar mensajes, vi "${await messages()}"`);
+      assert((await toasts()).join("|") === (error ?? ""), `${when}: avisos inesperados: ${JSON.stringify(await toasts())}`);
+      await back();
+    }
+  }
+
+  step("admin: una acción rechazada mientras está en otra vista avisa una vez");
+  await openStudent(student.id);
+  await clearNotices();
+  held = await holdRoute(page, actions[2].url, "No se pudo quitar");
+  await actions[2].run();
+  await held.arrived;
+  await page.click('.tab[data-view="courses"]:visible');
+  await held.release();
+  await page.waitForSelector(".toast", { timeout: 10_000 });
+  assert((await toasts()).join("|") === "No se pudo quitar", `debía haber un solo aviso, vi ${JSON.stringify(await toasts())}`);
+
+  step("admin: en la misma ficha el resultado se ve en la ficha, sin avisos");
+  await page.click('.tab[data-view="students"]:visible');
+  await openStudent(student.id);
+  await clearNotices();
+  const messageIs = (text) =>
+    page.waitForFunction((t) => document.querySelector("#student-group-form .submission-meta")?.textContent === t, text, { timeout: 10_000 });
+  held = await holdRoute(page, actions[2].url, "No se pudo quitar");
+  await actions[2].run();
+  await held.release();
+  await messageIs("No se pudo quitar");
+  await actions[2].run();
+  await messageIs("Estudiante removido del grupo");
+  assert((await toasts()).length === 0, `no debía haber avisos, vi ${JSON.stringify(await toasts())}`);
 });
