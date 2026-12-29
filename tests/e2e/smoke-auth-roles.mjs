@@ -1,5 +1,5 @@
 
-import { STUDENT, TEACHER, assert, step, withE2E } from "./lib.mjs";
+import { STUDENT, TEACHER, assert, coursesLoaded, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8153";
 
@@ -43,9 +43,10 @@ await withE2E({ port: PORT, dbName: "quantify-auth-roles.db" }, async ({ browser
 
   step("docente: login y verifica que los tabs de docente están visibles");
   const { page: teacherPage } = await login(TEACHER, "docente");
+  await coursesLoaded(teacherPage);
   const teacherTabsVisibleForTeacher = await teacherPage.evaluate(() => {
     const tabs = Array.from(document.querySelectorAll(".tab.teacher-only"));
-    return tabs.length > 0 && tabs.every((el) => !el.classList.contains("hidden"));
+    return tabs.length > 0 && tabs.every((el) => getComputedStyle(el).display !== "none");
   });
   assert(teacherTabsVisibleForTeacher, "el docente debía ver los tabs .teacher-only");
 
