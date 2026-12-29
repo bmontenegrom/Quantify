@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
-import { canReview, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { canReview, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { RELOAD_FAILED, showError, showToast } from "./toast.js";
 import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -191,6 +191,8 @@ export function renderCoursesPage() {
     return;
   }
 
+  const drawnProfile = courseWorkspace.querySelector("#course-profile-form");
+  const typed = drawnProfile?.elements.id.value === course.id ? unsavedFields(drawnProfile) : [];
   courseWorkspace.toggleAttribute("data-can-manage", Boolean(course.can_manage));
   courseWorkspace.toggleAttribute("data-archived", course.active === false);
   wireFolds(courseWorkspace, state.folds);
@@ -271,6 +273,7 @@ export function renderCoursesPage() {
     </section>
   `;
 
+  restoreSnapshot(courseWorkspace.querySelector("#course-profile-form"), typed);
   courseWorkspace.classList.remove("hidden");
   courseCatalog.closest(".panel")?.classList.add("hidden");
   courseWorkspace.querySelector("#course-workspace-back")?.addEventListener("click", closeCourseWorkspace);
@@ -657,18 +660,15 @@ async function duplicateCourse(event, course) {
 async function toggleCourseArchived(course) {
   const archive = course.active !== false;
   if (archive && !window.confirm(`¿Archivar "${course.name}"? Queda congelado: nadie entrega ni cambia grupos, inscripciones, prácticas ni instrumentos; las entregas se pueden seguir corrigiendo.`)) return;
-  const unsaved = formSnapshot(courseWorkspace.querySelector("#course-profile-form"));
   try {
     state.courseActionStatus = "";
     await postJson(`/api/academic/courses/${course.id}`, { name: course.name, term: course.term, active: !archive });
     course.active = !archive;
     state.courseActionStatus = archive ? "Curso archivado" : "Curso reactivado";
     await refreshAcademic(state.courseActionStatus);
-    restoreSnapshot(courseWorkspace.querySelector("#course-profile-form"), unsaved);
   } catch (error) {
     state.courseActionStatus = error.message;
     renderCoursesPage();
-    restoreSnapshot(courseWorkspace.querySelector("#course-profile-form"), unsaved);
   }
 }
 
@@ -914,6 +914,7 @@ export function openCourseWorkspace(courseId) {
   if (state.courseDuplicate?.courseId !== courseId) state.courseDuplicate = null;
   state.courseStaffStatus = "";
   referenceDrafts.clear();
+  courseWorkspace.innerHTML = "";
   renderCoursesPage();
   selectView("courses");
 }
@@ -949,9 +950,10 @@ async function saveCourseEdit(event) {
     status.textContent = error.message;
     return;
   }
-  if (published) published.defaultChecked = published.checked;
+  markSaved(form, payload);
+  if (published) published.defaultChecked = "results_published" in payload;
   const saved = state.academic.courses.find((item) => item.id === payload.id);
-  if (saved && published) saved.results_published = published.checked;
+  if (saved && published) saved.results_published = published.defaultChecked;
   state.courseActionStatus = "Cambios guardados";
   status.textContent = state.courseActionStatus;
   try {
