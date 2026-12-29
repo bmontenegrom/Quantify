@@ -455,4 +455,39 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   await first.blur();
   await pointsAre("3 / 20");
   assert(posted.length === 1 && posted[0].raw_points === 3, `la nota debía guardarse una sola vez al salir, vi ${JSON.stringify(posted)}`);
+
+  step("admin: inscribir y dar de baja actualizan los puntos y las notas");
+  const third = await apiPost(page, "/api/users", { display_name: "Tercera Persona", email: "tercera@quantify.local", password: "tercera-clave-123", role: "estudiante" });
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.click('.tab[data-view="students"]:visible');
+  await openStudent(third.id);
+  await page.waitForLoadState("networkidle");
+  const card = page.locator(`#student-grades-panel [data-grade-course="${COURSE}"]`);
+  const unenroll = () => page.click(`#student-groups-panel [data-unenroll][data-course-id="${COURSE}"]`);
+  const enroll = async () => {
+    await page.selectOption('#student-course-form select[name="course_id"]', COURSE);
+    await page.click('#student-course-form button[type="submit"]');
+  };
+  await clearNotices();
+  await enroll();
+  await refreshed("Estudiante inscrito");
+  await messageIs("Estudiante inscrito");
+  assert((await card.locator(".grade-input").count()) === 2, `el curso debía verse con sus notas, vi "${await card.textContent()}"`);
+  assert((await points()) === "0 / 20", `los puntos debían sumar el curso, vi ${await points()}`);
+  await clearNotices();
+  await unenroll();
+  await refreshed("Estudiante dado de baja del curso");
+  await messageIs("Estudiante dado de baja del curso");
+  assert((await points()) === "-", `sin cursos no debían quedar puntos, vi ${await points()}`);
+
+  step("admin: si no se pueden recargar las notas, lo dice y la inscripción se ve igual");
+  for (const [act, shown] of [[enroll, "attached"], [unenroll, "detached"]]) {
+    (await holdRoute(page, "**/api/grades", "No se pudieron cargar las notas")).open();
+    await clearNotices();
+    await act();
+    await page.waitForSelector(`#student-groups-panel [data-unenroll][data-course-id="${COURSE}"]`, { state: shown, timeout: 10_000 });
+    await messageIs(reloadFailed);
+    assert((await toasts()).length === 0, `no debía haber avisos, vi ${JSON.stringify(await toasts())}`);
+  }
 });

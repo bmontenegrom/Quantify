@@ -3,8 +3,8 @@ import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
 import { canReview, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, formSnapshot, restoreSnapshot, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
-import { showError, showToast } from "./toast.js";
-import { refreshAcademic } from "./academic.js";
+import { RELOAD_FAILED, showError, showToast } from "./toast.js";
+import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { groupMembersHtml, openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
 import { gradeSavesSettled } from "./gradebook.js";
@@ -308,7 +308,7 @@ export function renderCoursesPage() {
     }
     const report = state.importReport?.report;
     if (report) report.missing = report.missing.filter((m) => m.id !== studentId);
-    await refreshAcademic("Estudiante dado de baja del curso");
+    await showEnrollment("Estudiante dado de baja del curso");
   });
   courseWorkspace.querySelector('#course-import-form input[name="file"]')?.addEventListener("change", () => {
     state.importReport = null;
@@ -463,6 +463,15 @@ function renderImportReport(report) {
   `;
 }
 
+async function showEnrollment(message) {
+  try {
+    await refreshEnrollment(message);
+  } catch {
+    renderCoursesPage();
+    showToast(RELOAD_FAILED, "error");
+  }
+}
+
 async function importMembers(course, form, confirm) {
   const liveBox = () => courseWorkspace.querySelector("#course-import-report");
   let box = liveBox();
@@ -471,7 +480,7 @@ async function importMembers(course, form, confirm) {
     const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, new FormData(form));
     if (confirm) {
       state.importReport = { courseId: course.id, report };
-      await refreshAcademic("Inscriptos importados");
+      await showEnrollment("Inscriptos importados");
     } else {
       state.importReport = null;
       box = liveBox() ?? box;

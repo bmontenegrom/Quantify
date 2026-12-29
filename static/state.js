@@ -1,6 +1,7 @@
 export const state = {
   user: null,
   academic: null,
+  academicSaves: 0,
   practices: [],
   submissions: [],
   gradebooks: [],

@@ -285,6 +285,7 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
       return rerender();
     }
     b.saving = false;
+    state.academicSaves += 1;
     const current = sourceGroup(group);
     if (current.course) rememberSaved(current.course, current.stored, practiceId, assignments);
     else rememberSaved(course, stored, practiceId, assignments);
@@ -320,6 +321,7 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
     } catch (error) {
       b.status = error.message;
     }
+    if (added.length) state.academicSaves += 1;
     for (const id of added) {
       const member = course?.members.find((m) => m.id === id);
       if (member && !stored.members.some((m) => m.id === id)) stored.members.push(member);

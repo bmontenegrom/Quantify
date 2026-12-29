@@ -217,6 +217,61 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   await valueIs(field("id"), first, "al quitar");
   await back();
 
+  step("admin: una respuesta anterior a un guardado no trae de vuelta los datos viejos");
+  const load = () => page.evaluate(async () => (await import("/academic.js")).loadAcademic());
+  const oldContext = async () => {
+    const asked = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    await page.route("**/api/academic/context", async (route) => {
+      const response = await route.fetch();
+      asked.resolve();
+      await gate.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    const loading = load().then(() => null, (error) => error.message);
+    await asked.promise;
+    return async () => {
+      gate.resolve();
+      const answer = await Promise.race([loading, page.waitForTimeout(10_000).then(() => "no terminó")]);
+      assert(answer === null, `quien esperaba la respuesta descartada no debía ver un error, vi "${answer}"`);
+    };
+  };
+  await open(first);
+  let arrives = await oldContext();
+  await subgroup(3).fill("Reciente");
+  await saveNames();
+  await namesMessageIs("Nombres guardados");
+  await arrives();
+  await valueIs(subgroup(3), "Reciente", "al llegar la respuesta anterior a los nombres");
+  arrives = await oldContext();
+  await page.click("#group-board [data-board-discard]", { timeout: 1_000 }).catch(() => {});
+  await page.selectOption("#group-board [data-board-add-select]", studentId);
+  await page.click("#group-board [data-board-add]");
+  await page.waitForSelector("#group-members [data-remove-group-member]");
+  await arrives();
+  assert((await page.locator("#group-members [data-remove-group-member]").count()) === 1, "el integrante agregado debía seguir en el grupo");
+  arrives = await oldContext();
+  await page.check(`#group-board [data-board-select="${studentId}"]`);
+  await page.click('#group-board [data-board-target="3"]');
+  await page.click("#group-board [data-board-save]");
+  const inThird = `#group-board [data-board-column="3"] [data-board-user="${studentId}"]`;
+  await page.waitForSelector(`#group-board:has-text("Cambios guardados") ${inThird.replace("#group-board ", "")}`);
+  await arrives();
+  assert((await page.locator(inThird).count()) === 1, "el subgrupo guardado en el tablero debía seguir");
+  arrives = await oldContext();
+  await field("name").fill("Nombre Nuevo");
+  await save();
+  await page.waitForFunction(() => document.querySelector("#group-workspace h3").textContent === "Nombre Nuevo", null, { timeout: 10_000 });
+  await arrives();
+  assert((await page.locator("#group-workspace h3").first().textContent()) === "Nombre Nuevo", "la respuesta más vieja no debía reemplazar a la nueva");
+  await clearNotices();
+  await page.click("#group-members [data-remove-group-member]");
+  await refreshed("Estudiante removido del grupo");
+  await subgroup(3).fill("");
+  await saveNames();
+  await namesMessageIs("Nombres guardados");
+  await back();
+
   step("admin: el final de un guardado de otro grupo conserva lo escrito");
   await clearNotices();
   await open(first);
@@ -342,6 +397,12 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
     datePosts.length = 0;
     await datesRedrawn(() => (how === "Enter" ? locator.press("Enter") : locator.blur()));
   };
+  const datesKept = async (action) => {
+    const answered = page.waitForResponse((response) => response.url().endsWith("/practice-dates"));
+    await action();
+    await (await answered).finished();
+    await page.waitForTimeout(300);
+  };
   const typeWhileSaving = async (type) => {
     held = await holdRoute(page, editUrl);
     await save();
@@ -351,7 +412,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   };
   for (const [typedDate, how] of [["2027-04-14", "blur"], ["2027-04-21", "Enter"]]) {
     await typeWhileSaving(() => date.fill(typedDate));
-    await datesRedrawn(() => held.release());
+    await datesKept(() => held.release());
     assert(datePosts.length === 0, `redibujar no debía guardar la fecha, vi ${JSON.stringify(datePosts)}`);
     await valueIs(date, typedDate, "la fecha a medio escribir");
     assert(await isFocused(date), "la fecha debía conservar el foco");
@@ -380,6 +441,59 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   await due.fill("2027-05-05");
   await leaveDate(due, "Enter");
 
+  step("admin: actualizar la tabla a mitad de una fecha guardada no cambia lo que se escribe");
+  for (const [base, before, after] of [
+    ["2027-05-05", ["1"], ["2"]],
+    ["2028-01-01", ["1"], ["2"]],
+    ["2027-05-05", ["ArrowRight"], ["1", "2"]],
+  ]) {
+    const press = async (keys) => {
+      for (const key of keys) await page.keyboard.press(key);
+    };
+    await due.fill("2027-06-06");
+    await leaveDate(due, "Enter");
+    await due.fill(base);
+    await leaveDate(due, "Enter");
+    await due.blur();
+    await due.focus();
+    await valueIs(due, base, "antes de escribir");
+    await press([...before, ...after]);
+    const expected = await due.inputValue();
+    assert(expected !== base, "escribir debía cambiar la fecha");
+    await due.evaluate((el) => (el.value = el.defaultValue));
+    await due.blur();
+    await typeWhileSaving(async () => {
+      await due.focus();
+      await press(before);
+    });
+    await datesKept(() => held.release());
+    await press(after);
+    await valueIs(due, expected, `${base}, al actualizarse después de ${before}`);
+    await leaveDate(due, "blur");
+    assert(datePosts.length === 1 && datePosts[0].due_date === expected, `debía guardarse una vez la fecha escrita, vi ${JSON.stringify(datePosts)}`);
+    await valueIs(due, expected, "la fecha guardada");
+  }
+
+  step("admin: una respuesta pedida antes de guardar una fecha no trae de vuelta la anterior");
+  const early = Promise.withResolvers();
+  const asked = Promise.withResolvers();
+  await page.route("**/practice-dates", async (route) => {
+    const response = await route.fetch();
+    asked.resolve();
+    await early.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await load();
+  await asked.promise;
+  held = await holdRoute(page, "**/practices/*/dates");
+  await due.fill("2027-07-07");
+  await due.press("Enter");
+  await held.arrived;
+  await datesKept(() => early.resolve());
+  await valueIs(due, "2027-07-07", "mientras se guarda");
+  await datesRedrawn(() => held.release());
+  await valueIs(due, "2027-07-07", "al terminar de guardar");
+
   step("admin: actualizar la tabla no guarda la fecha que se está escribiendo");
   held = await holdRoute(page, "**/practices/*/dates");
   await date.fill("2027-04-28");
@@ -387,7 +501,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   await held.arrived;
   await due.fill("2027-05-12");
   datePosts.length = 0;
-  await datesRedrawn(() => held.release());
+  await datesKept(() => held.release());
   await valueIs(due, "2027-05-12", "al actualizar la tabla");
   assert(await isFocused(due), "la fecha debía conservar el foco al actualizar la tabla");
   assert(datePosts.length === 0, `actualizar la tabla no debía guardar la fecha, vi ${JSON.stringify(datePosts)}`);

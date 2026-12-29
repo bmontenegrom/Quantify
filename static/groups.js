@@ -156,7 +156,10 @@ export function renderGroupsPage(snapshot = unsavedFields) {
   `;
   redrawSections(groupWorkspace, html, groupWorkspace.querySelector("#group-dates"));
   groupWorkspace.querySelectorAll("[data-date-field]").forEach((input) => {
-    if (!group.courseActive) input.value = input.defaultValue;
+    if (!group.courseActive) {
+      input.value = input.defaultValue;
+      input.removeAttribute("data-typing");
+    }
     input.disabled = !group.courseActive;
   });
   GROUP_FORMS.forEach((selector, index) => restoreSnapshot(groupWorkspace.querySelector(selector), typed[index]));
@@ -182,21 +185,22 @@ export function renderGroupsPage(snapshot = unsavedFields) {
 
 async function loadGroupDates(group) {
   const container = () => (state.activeGroupId === group.id ? groupWorkspace?.querySelector("[data-group-dates]") : null);
+  const saving = datesSaving;
   let dates;
   try {
     dates = await fetchJson(`/api/academic/groups/${encodeURIComponent(group.id)}/practice-dates`);
   } catch (error) {
     const box = container();
     if (!box) return;
-    if (dirtyDates(box, dateKey).size || incompleteDate(box)) showError(error);
+    if (dirtyDates(box, dateKey).size || typingDate(box)) showError(error);
     else box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
     return;
   }
   const box = container();
-  if (!box) return;
-  const incomplete = incompleteDate(box);
-  if (incomplete) {
-    incomplete.onblur = () => datesSaving.then(() => loadGroupDates(group));
+  if (!box || saving !== datesSaving) return;
+  const typing = typingDate(box);
+  if (typing) {
+    typing.onblur = () => saving === datesSaving && loadGroupDates(group);
     return;
   }
   const active = box.contains(document.activeElement) ? document.activeElement : null;
@@ -213,18 +217,22 @@ async function loadGroupDates(group) {
       (date) => saveGroupDates(group, input.closest("tr").dataset.practiceId, { [input.dataset.dateField]: date }),
       (message) => showToast(message, "error"),
     );
+    ["pointerdown", "keydown", "input"].forEach((type) => {
+      input.addEventListener(type, (event) => input.toggleAttribute("data-typing", event.key !== "Enter"));
+    });
   });
   box.querySelectorAll("[data-reset-dates]").forEach((button) => {
     button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", () => {
       button.closest("tr").querySelectorAll("[data-date-field]:invalid").forEach((input) => (input.value = input.defaultValue));
       commitPendingDates(box);
+      box.querySelectorAll("[data-typing]").forEach((input) => input.removeAttribute("data-typing"));
       saveGroupDates(group, button.closest("tr").dataset.practiceId, { session_date: null, due_date: null });
     });
   });
 }
 
-const incompleteDate = (box) => (box.contains(document.activeElement) && document.activeElement.matches("[data-date-field]:invalid") ? document.activeElement : null);
+const typingDate = (box) => (box.contains(document.activeElement) && document.activeElement.matches("[data-date-field]:is(:invalid, [data-typing])") ? document.activeElement : null);
 
 const dateKey = (input) => `${input.closest("tr")?.dataset.practiceId}:${input.dataset.dateField}`;
 
@@ -371,6 +379,7 @@ async function saveSubgroupNames(event) {
     rejection = error;
   }
   const savedAny = Object.keys(saved).length > 0;
+  if (savedAny) state.academicSaves += 1;
   rememberSubgroupNames(groupId, saved);
   if (rejection) {
     if (!action.failed(rejection) && savedAny && state.activeGroupId === groupId) renderGroupsPage();

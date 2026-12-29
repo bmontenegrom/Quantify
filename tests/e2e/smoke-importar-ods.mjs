@@ -8,6 +8,8 @@ const FIXTURE = join(ROOT, "tests", "fixtures", "inscriptos.ods");
 await withE2E({ port: PORT, dbName: "quantify-importar-ods.db" }, async ({ browser, base, session, login }) => {
   step("docente: vista previa del ODS de bedelía");
   const { page } = await login(TEACHER, "docente");
+  await page.click('.tab[data-view="students"]:visible');
+  await page.waitForSelector('#student-directory :text("Puntos acumulados")');
   await page.click('.tab[data-view="courses"]:visible');
   await page.click(SEEDED);
   await revealFolds(page, "#course-import-form");
@@ -25,6 +27,15 @@ await withE2E({ port: PORT, dbName: "quantify-importar-ods.db" }, async ({ brows
   const groups = await page.locator("#course-workspace").textContent();
   for (const group of ["G1", "G2", "GX"]) assert(groups.includes(group), `faltaba el grupo ${group}`);
   assert(groups.includes("Pérez González, María"), "el nombre debía quedar en formato título");
+
+  step("docente: los importados ya tienen sus puntos en la ficha del grupo");
+  await page.locator('#course-workspace tr:has(strong:text-is("G1")) [data-group-open]').click();
+  await page.waitForSelector("#group-members [data-student-open]");
+  const members = await page.locator("#group-members").innerText();
+  assert(members.includes("Puntos acumulados") && !members.includes("Sin notas cargadas"), `los importados debían tener sus puntos, vi ${members}`);
+  await page.click('.tab[data-view="courses"]:visible');
+  await page.click(SEEDED);
+  await revealFolds(page, "#course-import-form");
 
   step("admin: carga la cédula de la cuenta sembrada que quedó como aviso");
   const { page: admin } = await login(ADMIN, "admin");

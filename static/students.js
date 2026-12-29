@@ -8,7 +8,7 @@ import {
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
   edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, redrawSections,
 } from "./lib.js";
-import { refreshAcademic } from "./academic.js";
+import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, refreshGradeTotals, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
@@ -347,7 +347,7 @@ export function renderStudentsPage(snapshot = unsavedFields) {
       try {
         if (!(await unenrollStudent(button.dataset.courseId, student.id, student.display_name))) return;
         action.succeeded("Estudiante dado de baja del curso");
-        await refreshAcademic("Estudiante dado de baja del curso");
+        await refreshEnrollment("Estudiante dado de baja del curso");
       } catch (error) {
         action.failed(error);
       }
@@ -417,7 +417,7 @@ async function saveStudentEnrollment(event) {
       user_id: payload.student_id,
     });
     action.succeeded("Estudiante inscrito");
-    await refreshAcademic("Estudiante inscrito");
+    await refreshEnrollment("Estudiante inscrito");
   } catch (error) {
     action.failed(error);
   }
