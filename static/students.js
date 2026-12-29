@@ -198,7 +198,7 @@ export function renderStudentGradeEditor(student) {
       const summary = book?.students.find((item) => item.student.id === student.id);
       if (!book || !summary) {
         return `
-          <section class="grade-course">
+          <section class="grade-course" data-grade-course="${escapeHtml(course.id)}">
             <div>
               <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
               <p class="submission-meta">Sin notas cargadas para este curso.</p>
@@ -208,7 +208,7 @@ export function renderStudentGradeEditor(student) {
       }
       if (gradeItems(book).length === 0) {
         return `
-          <section class="grade-course">
+          <section class="grade-course" data-grade-course="${escapeHtml(course.id)}">
             <div>
               <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
               <p class="submission-meta">Este curso todavía no tiene ítems evaluables.</p>
@@ -218,7 +218,7 @@ export function renderStudentGradeEditor(student) {
         `;
       }
       return `
-        <section class="grade-course" data-grade-card="${escapeHtml(`${course.id}|${student.id}`)}">
+        <section class="grade-course" data-grade-course="${escapeHtml(course.id)}" data-grade-card="${escapeHtml(`${course.id}|${student.id}`)}">
           <div>
             <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
             <p class="submission-meta">Total: <span data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</span></p>
@@ -286,7 +286,9 @@ export function renderStudentsPage(snapshot = unsavedFields) {
   const courses = studentCourses(state.academic, student.id);
   const groups = studentGroups(state.academic, student.id);
   const drawnGrades = studentWorkspace.querySelector("#student-grades-panel");
-  const keptGrades = drawnGrades && typingGrade(drawnGrades) ? drawnGrades : null;
+  const sameCourses = [...studentWorkspace.querySelectorAll("[data-grade-course]")].every((card) => courses.some((course) => course.id === card.dataset.gradeCourse));
+  const keptGrades = drawnGrades && sameCourses && typingGrade(drawnGrades) ? drawnGrades : null;
+  if (!keptGrades) drawnGrades?.querySelectorAll(".grade-input").forEach((input) => (input.value = input.defaultValue));
   const html = `
     <div class="workspace-head">
       <div>
@@ -349,8 +351,6 @@ export function renderStudentsPage(snapshot = unsavedFields) {
     });
   });
   if (!keptGrades) wireGradeInputs(studentWorkspace);
-
-  focusStudentSection();
 }
 
 const page = trackPage("students", () => renderStudentsPage(formSnapshot));
@@ -363,6 +363,7 @@ export function openStudentWorkspace(studentId, section = "overview") {
   state.studentDetailSection = section;
   renderStudentsPage();
   selectView("students");
+  focusStudentSection();
 }
 
 export function closeStudentWorkspace() {

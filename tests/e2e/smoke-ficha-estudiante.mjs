@@ -380,4 +380,56 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   await first.blur();
   await pointsAre("9 / 20");
   assert(posted.length === 1 && posted[0].raw_points === 5, `la nota debía guardarse una sola vez, vi ${JSON.stringify(posted)}`);
+
+  step("admin: la ficha se desplaza a la sección solo al abrirla");
+  await back();
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.evaluate(() => {
+    window.scrolled = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (...args) {
+      window.scrolled.push(this.id);
+      return original.apply(this, args);
+    };
+  });
+  await openStudent(student.id);
+  await page.waitForFunction(() => window.scrolled.includes("student-profile-panel"), null, { timeout: 10_000 });
+  await first.waitFor();
+  await clearNotices();
+  held = await holdRoute(page, actions[3].url);
+  await page.click('#student-group-form button[type="submit"]');
+  await held.arrived;
+  await first.fill("6");
+  await first.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.evaluate(() => (window.scrolled = []));
+  await held.release();
+  await refreshed("Estudiante asignado a grupo");
+  await page.waitForTimeout(800);
+  const visible = await first.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= window.innerHeight;
+  });
+  assert(visible, "la nota que se está escribiendo debía seguir a la vista");
+  assert((await page.evaluate(() => window.scrolled.length)) === 0, "redibujar no debía desplazar la ficha");
+  await first.blur();
+  await pointsAre("10 / 20");
+
+  step("admin: al dar de baja del curso se van sus notas, sin guardar la que se estaba escribiendo");
+  await apiPost(page, `/api/academic/courses/${COURSE}/members`, { user_id: other.id });
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.click('.tab[data-view="students"]:visible');
+  await openStudent(other.id);
+  await first.waitFor();
+  held = await holdRoute(page, "**/api/academic/courses/*/members/remove");
+  await page.click(`#student-groups-panel [data-unenroll][data-course-id="${COURSE}"]`);
+  await held.arrived;
+  await first.fill("3");
+  posted.length = 0;
+  await held.release();
+  await refreshed("Estudiante dado de baja del curso");
+  await messageIs("Estudiante dado de baja del curso");
+  assert((await page.locator(`#student-grades-panel [data-component-id="${itemIds[0]}"]`).count()) === 0, "las notas del curso no debían seguir en la ficha");
+  await page.waitForTimeout(300);
+  assert(posted.length === 0, `la nota a medio escribir no debía guardarse, vi ${JSON.stringify(posted)}`);
 });
