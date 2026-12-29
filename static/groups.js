@@ -183,21 +183,24 @@ export function renderGroupsPage(snapshot = unsavedFields) {
   loadDatesOnce();
 }
 
+let datesRequested = 0;
+
 async function loadGroupDates(group) {
+  if (state.activeGroupId !== group.id) return;
   const container = () => (state.activeGroupId === group.id ? groupWorkspace?.querySelector("[data-group-dates]") : null);
   const saving = datesSaving;
-  let dates;
-  try {
-    dates = await fetchJson(`/api/academic/groups/${encodeURIComponent(group.id)}/practice-dates`);
-  } catch (error) {
-    const box = container();
-    if (!box) return;
+  const request = ++datesRequested;
+  const { dates, error } = await fetchJson(`/api/academic/groups/${encodeURIComponent(group.id)}/practice-dates`).then(
+    (dates) => ({ dates }),
+    (error) => ({ error }),
+  );
+  const box = container();
+  if (!box || request !== datesRequested || saving !== datesSaving) return;
+  if (error) {
     if (dirtyDates(box, dateKey).size || typingDate(box)) showError(error);
     else box.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
     return;
   }
-  const box = container();
-  if (!box || saving !== datesSaving) return;
   const typing = typingDate(box);
   if (typing) {
     typing.onblur = () => saving === datesSaving && loadGroupDates(group);

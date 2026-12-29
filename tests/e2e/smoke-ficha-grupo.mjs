@@ -494,6 +494,38 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   await datesRedrawn(() => held.release());
   await valueIs(due, "2027-07-07", "al terminar de guardar");
 
+  step("admin: un pedido viejo de las fechas que falla o llega tarde no reemplaza la tabla nueva");
+  const practiceId = await due.evaluate((el) => el.closest("tr").dataset.practiceId);
+  const saveInField = async (value) => {
+    await due.fill(value);
+    await due.press("Enter");
+  };
+  const saveElsewhere = async (value) => {
+    await apiPost(page, `/api/academic/groups/${first}/practices/${practiceId}/dates`, { due_date: value });
+    await load();
+  };
+  for (const [when, change, value, fails] of [
+    ["falla después de guardar", saveInField, "2027-07-14", true],
+    ["falla después de otro pedido", saveElsewhere, "2027-07-21", true],
+    ["llega después de otro pedido", saveElsewhere, "2027-07-28", false],
+  ]) {
+    const older = Promise.withResolvers();
+    const arrived = Promise.withResolvers();
+    await page.route("**/practice-dates", async (route) => {
+      const response = await route.fetch();
+      arrived.resolve();
+      await older.promise;
+      await route.fulfill(fails ? { status: 500, json: { error: "Pedido viejo" } } : { response });
+    }, { times: 1 });
+    await load();
+    await arrived.promise;
+    await datesRedrawn(() => change(value));
+    await datesKept(() => older.resolve());
+    const seen = await page.locator("#group-dates [data-group-dates]").evaluate((box) => box.querySelector('[data-date-field="due_date"]')?.value ?? box.textContent);
+    assert(seen === value, `${when}: debía seguir la fecha ${value}, vi "${seen}"`);
+    await datesRedrawn(load);
+  }
+
   step("admin: actualizar la tabla no guarda la fecha que se está escribiendo");
   held = await holdRoute(page, "**/practices/*/dates");
   await date.fill("2027-04-28");
