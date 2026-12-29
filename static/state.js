@@ -14,6 +14,7 @@ export const state = {
   activeGroupId: null,
   groupActionStatus: "",
   subgroupNameStatus: "",
+  groupMemberStatus: "",
   activeCourseId: null,
   courseActionStatus: "",
   courseDuplicate: null,

@@ -253,8 +253,9 @@ export function formSnapshot(form) {
 
 export function restoreSnapshot(form, snapshot) {
   for (const [name, value] of snapshot) {
-    const field = form?.elements[name];
+    const field = [...(form?.elements ?? [])].find((item) => item.name === name);
     if (!field) continue;
+    if (field.tagName === "SELECT" && ![...field.options].some((option) => option.value === value)) continue;
     if (typeof value === "boolean") field.checked = value;
     else field.value = value;
   }
@@ -264,6 +265,24 @@ export function edited(field) {
   if (field.type === "checkbox") return field.checked !== field.defaultChecked;
   if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
   return field.value !== field.defaultValue;
+}
+
+export function unsavedFields(form) {
+  const unsaved = new Set([...(form?.elements ?? [])].filter(edited).map((field) => field.name));
+  return formSnapshot(form).filter(([name]) => unsaved.has(name));
+}
+
+export function markSaved(form, submitted) {
+  for (const field of form?.elements ?? []) {
+    if (!(field.name in submitted)) continue;
+    const typed = field.value;
+    if (field.tagName === "SELECT") {
+      for (const option of field.options) option.defaultSelected = option.value === submitted[field.name];
+    } else {
+      field.defaultValue = submitted[field.name];
+    }
+    field.value = typed;
+  }
 }
 
 export function changedCheckbox(field) {

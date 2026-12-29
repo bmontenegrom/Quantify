@@ -1,8 +1,8 @@
 import { state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { fetchJson, postJson } from "./api.js";
-import { showError, showToast, trackPage } from "./toast.js";
-import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds, longDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { RELOAD_FAILED, showError, showToast, trackPage } from "./toast.js";
+import { escapeHtml, allGroups, foldHtml, openCourses, studentCourses, studentGroups, studentTotals, renderGroupType, renderGroupSchedule, groupScheduleFields, groupSchedulePayload, subgroupLabel, matchingMembers, mountTable, tableQuery, wireFolds, longDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates, formSnapshot, restoreSnapshot, unsavedFields, markSaved } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { canLeaveBoard, renderGroupBoard, wireGroupBoard } from "./group-board.js";
 import { selectView } from "./navigation.js";
@@ -82,7 +82,15 @@ export function renderGroupDirectory() {
   });
 }
 
-export function renderGroupsPage() {
+const GROUP_FORMS = ["#group-profile-form", "#group-subgroup-names-form"];
+
+function clearGroupStatus() {
+  state.groupActionStatus = "";
+  state.subgroupNameStatus = "";
+  state.groupMemberStatus = "";
+}
+
+export function renderGroupsPage(snapshot = unsavedFields) {
   renderGroupDirectory();
   if (!groupWorkspace) return;
 
@@ -94,6 +102,7 @@ export function renderGroupsPage() {
     return;
   }
 
+  const typed = GROUP_FORMS.map((selector) => snapshot(groupWorkspace.querySelector(selector)));
   groupWorkspace.toggleAttribute("data-can-manage", Boolean(group.courseCanManage));
   groupWorkspace.toggleAttribute("data-archived", !group.courseActive);
   groupWorkspace.innerHTML = `
@@ -142,10 +151,10 @@ export function renderGroupsPage() {
     </section>
 
     <section class="panel workspace-panel" id="group-members">
-      <h3>Estudiantes del grupo</h3>
-      ${renderGroupMembersPanel(group)}
+      ${groupMembersSection(group)}
     </section>
   `;
+  GROUP_FORMS.forEach((selector, index) => restoreSnapshot(groupWorkspace.querySelector(selector), typed[index]));
 
   groupWorkspace.classList.remove("hidden");
   groupDirectory.closest(".panel")?.classList.add("hidden");
@@ -255,8 +264,13 @@ function wireGroupMembers(container) {
     button.addEventListener("click", () => openStudentWorkspace(button.dataset.studentId, button.dataset.studentOpen));
   });
   container.querySelectorAll("[data-remove-group-member]").forEach((button) => {
-    button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, startAction()));
+    button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, page.startAction((text) => (state.groupMemberStatus = text))));
   });
+}
+
+function groupMembersSection(group) {
+  const status = state.groupMemberStatus ? `<p class="submission-meta" data-member-status>${escapeHtml(state.groupMemberStatus)}</p>` : "";
+  return `<h3>Estudiantes del grupo</h3>${status}${renderGroupMembersPanel(group)}`;
 }
 
 function renderMembers() {
@@ -265,7 +279,7 @@ function renderMembers() {
   if (!group || !container) return renderGroupsPage();
   renderGroupDirectory();
   groupWorkspace.querySelector("[data-group-member-count]").textContent = group.members.length;
-  container.innerHTML = `<h3>Estudiantes del grupo</h3>${renderGroupMembersPanel(group)}`;
+  container.innerHTML = groupMembersSection(group);
   wireGroupMembers(container);
   renderBoard();
 }
@@ -308,7 +322,7 @@ function renderGroupSubgroupsPanel(group) {
           (n) => `
             <label>
               ${subgroupLabel(n, null)}
-              <input name="${n}" maxlength="40" placeholder="Sin nombre" value="${escapeHtml(names[n] ?? "")}" data-original="${escapeHtml(names[n] ?? "")}" />
+              <input name="${n}" maxlength="40" placeholder="Sin nombre" value="${escapeHtml(names[n] ?? "")}" />
             </label>`,
         )
         .join("")}
@@ -324,45 +338,35 @@ async function saveSubgroupNames(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const groupId = form.dataset.groupId;
-  const pending = new Map(
-    [...form.querySelectorAll("input")]
-      .filter((input) => input.value.trim() !== input.dataset.original)
-      .map((input) => [input.name, input.value]),
-  );
-  const changedCount = pending.size;
+  const changed = [...form.querySelectorAll("input")].filter((input) => input.value.trim() !== input.defaultValue).map((input) => [input.name, input.value]);
   const action = page.startAction((text) => (state.subgroupNameStatus = text));
-  const saved = new Map();
+  const saved = {};
+  let rejection = null;
   form.querySelector('button[type="submit"]').disabled = true;
+  clearGroupStatus();
   try {
-    state.subgroupNameStatus = "";
-    state.groupActionStatus = "";
-    for (const [number, name] of [...pending]) {
+    for (const [number, name] of changed) {
       await postJson(`/api/academic/groups/${encodeURIComponent(groupId)}/subgroups/${number}/name`, { name });
-      saved.set(number, name.trim());
-      pending.delete(number);
+      saved[number] = name;
     }
   } catch (error) {
-    rememberSubgroupNames(groupId, saved);
-    if (!action.failed(error)) {
-      if (saved.size && state.activeGroupId === groupId) renderGroupsPage();
-      return;
-    }
-    const fresh = document.querySelector("#group-subgroup-names-form");
-    for (const [number, name] of pending) {
-      const input = fresh?.querySelector(`input[name="${number}"]`);
-      if (input) input.value = name;
-    }
-    return;
+    rejection = error;
   }
+  const savedAny = Object.keys(saved).length > 0;
   rememberSubgroupNames(groupId, saved);
-  action.succeeded(changedCount ? "Nombres guardados" : "Sin cambios");
-  if (state.activeGroupId === groupId) renderGroupsPage();
-  if (!changedCount) return;
+  if (rejection) {
+    if (!action.failed(rejection) && savedAny && state.activeGroupId === groupId) renderGroupsPage();
+  } else {
+    if (action.succeeded(savedAny ? "Nombres guardados" : "Sin cambios")) markSaved(groupWorkspace.querySelector("#group-subgroup-names-form"), saved);
+    if (state.activeGroupId === groupId) renderGroupsPage();
+  }
+  if (!savedAny) return;
   try {
     const { refreshSubmissionLabels } = await import("./submissions.js");
     await refreshSubmissionLabels();
-  } catch {
-    showToast("Se guardaron los nombres, pero no se pudo actualizar la lista de entregas. Recargá la página.", "error");
+  } catch (error) {
+    if (rejection) showToast(RELOAD_FAILED, "error");
+    else action.failed(error);
   }
 }
 
@@ -371,8 +375,8 @@ function rememberSubgroupNames(groupId, saved) {
     const group = course.groups.find((g) => g.id === groupId);
     if (!group) continue;
     group.subgroup_names ??= {};
-    for (const [number, name] of saved) {
-      if (name) group.subgroup_names[number] = name;
+    for (const [number, name] of Object.entries(saved)) {
+      if (name.trim()) group.subgroup_names[number] = name.trim();
       else delete group.subgroup_names[number];
     }
   }
@@ -440,15 +444,14 @@ function renderBoard() {
   wireGroupBoard(container, group, renderBoard, renderMembers);
 }
 
-const page = trackPage("groups", renderGroupsPage);
-const startAction = () => page.startAction((text) => (state.groupActionStatus = text));
+const page = trackPage("groups", () => renderGroupsPage(formSnapshot));
 
 export function openGroupWorkspace(groupId) {
   if (!canLeaveBoard(groupId)) return;
   page.changeVisit();
   state.activeGroupId = groupId;
-  state.groupActionStatus = "";
-  state.subgroupNameStatus = "";
+  clearGroupStatus();
+  groupWorkspace.innerHTML = "";
   renderGroupsPage();
   selectView("groups");
 }
@@ -457,8 +460,7 @@ export function closeGroupWorkspace() {
   if (!canLeaveBoard(null)) return;
   page.changeVisit();
   state.activeGroupId = null;
-  state.groupActionStatus = "";
-  state.subgroupNameStatus = "";
+  clearGroupStatus();
   renderGroupsPage();
 }
 
@@ -471,8 +473,7 @@ export async function unenrollStudent(courseId, studentId, studentName) {
 export async function removeGroupMember(groupId, studentId, action) {
   try {
     state.studentActionStatus = "";
-    state.groupActionStatus = "";
-    state.subgroupNameStatus = "";
+    clearGroupStatus();
     await postJson(`/api/academic/groups/${groupId}/members/remove`, { user_id: studentId });
     action.succeeded("Estudiante removido del grupo");
     await refreshAcademic("Estudiante removido del grupo");
@@ -484,21 +485,18 @@ export async function removeGroupMember(groupId, studentId, action) {
 async function saveGroupEdit(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
-  const action = startAction();
+  const action = page.startAction((text) => (state.groupActionStatus = text));
   try {
-    state.groupActionStatus = "";
-    state.subgroupNameStatus = "";
+    clearGroupStatus();
     await postJson(`/api/academic/groups/${payload.id}`, {
       name: payload.name,
       subgroup_count: Number(payload.subgroup_count),
       group_type: payload.group_type,
       ...groupSchedulePayload(payload),
     });
-    action.succeeded("Cambios guardados");
+    if (action.succeeded("Cambios guardados")) markSaved(groupWorkspace.querySelector("#group-profile-form"), payload);
     await refreshAcademic("Grupo actualizado");
   } catch (error) {
-    if (!action.failed(error)) return;
-    const form = groupWorkspace?.querySelector("#group-profile-form");
-    for (const [name, value] of Object.entries(payload)) if (form?.elements[name]) form.elements[name].value = value;
+    action.failed(error);
   }
 }

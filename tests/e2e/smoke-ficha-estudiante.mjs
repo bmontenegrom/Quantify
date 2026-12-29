@@ -102,7 +102,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   const noContext = (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"No se pudo recargar"}' });
   await page.route("**/api/academic/context", noContext);
   await save();
-  await statusIs("No se pudo recargar");
+  await statusIs("Se guardó, pero no se pudieron actualizar los datos. Recargá la página.");
   await expectForm({ display_name: "Nombre Final" }, "sin poder recargar");
   await page.unroute("**/api/academic/context", noContext);
   await save();
@@ -321,4 +321,43 @@ await withE2E({ port: process.env.E2E_PORT ?? "8239", dbName: "quantify-ficha-es
   await actions[2].run();
   await messageIs("Estudiante removido del grupo");
   assert((await toasts()).length === 0, `no debía haber avisos, vi ${JSON.stringify(await toasts())}`);
+
+  step("admin: un rechazo conserva el curso y el grupo elegidos");
+  await apiPost(page, "/api/academic/courses", { name: "Curso Otro", term: "2028" });
+  await apiPost(page, `/api/academic/courses/${COURSE}/groups`, { name: "Grupo 3" });
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.click('.tab[data-view="students"]:visible');
+  await openStudent(student.id);
+  for (const [selector, name, url] of [
+    ["#student-course-form", "course_id", actions[0].url],
+    ["#student-group-form", "group_id", actions[3].url],
+  ]) {
+    const select = page.locator(`${selector} select[name="${name}"]`);
+    const options = await select.locator("option").evaluateAll((items) => items.map((option) => option.value));
+    assert(options.length > 1, `${name}: debía haber más de una opción, vi ${JSON.stringify(options)}`);
+    await select.selectOption(options.at(-1));
+    held = await holdRoute(page, url, `Rechazo de ${name}`);
+    await page.click(`${selector} button[type="submit"]`);
+    await held.release();
+    await messageIs(`Rechazo de ${name}`);
+    assert((await select.inputValue()) === options.at(-1), `${name}: debía quedar la opción elegida, vi "${await select.inputValue()}"`);
+  }
+
+  step("admin: si se inscribe pero no se pueden recargar los datos, lo dice en la ficha o con un aviso");
+  const reloadFailed = "Se guardó, pero no se pudieron actualizar los datos. Recargá la página.";
+  await clearNotices();
+  (await holdRoute(page, "**/api/academic/context", "No se pudo recargar")).open();
+  await page.click('#student-course-form button[type="submit"]');
+  await messageIs(reloadFailed);
+  assert((await toasts()).length === 0, `no debía haber avisos, vi ${JSON.stringify(await toasts())}`);
+  held = await holdRoute(page, "**/api/academic/context", "No se pudo recargar");
+  await page.click('#student-group-form button[type="submit"]');
+  await held.arrived;
+  await back();
+  await openStudent(other.id);
+  await held.release();
+  await page.waitForSelector(".toast", { timeout: 10_000 });
+  assert((await toasts()).join("|") === reloadFailed, `debía haber un solo aviso, vi ${JSON.stringify(await toasts())}`);
+  assert((await messages()) === "", `la otra ficha no debía mostrar mensajes, vi "${await messages()}"`);
 });

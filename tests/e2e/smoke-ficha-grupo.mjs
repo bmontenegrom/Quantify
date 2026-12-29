@@ -1,4 +1,6 @@
-import { ADMIN, addStudentToSecondGroup, assert, holdRoute, step, withE2E } from "./lib.mjs";
+import { ADMIN, STUDENT, addStudentToSecondGroup, apiPost, assert, cancelDemoSubmission, holdRoute, step, withE2E } from "./lib.mjs";
+
+const COURSE = "fisica-experimental-i-2026";
 
 await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-grupo.db" }, async ({ login }) => {
   const first = await addStudentToSecondGroup(login);
@@ -13,7 +15,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   const subgroup = (number) => page.locator(`#group-subgroup-names-form input[name="${number}"]`);
   const save = () => page.click('#group-profile-form button[type="submit"]');
   const saveNames = () => page.click('#group-subgroup-names-form button[type="submit"]');
-  const messages = async () => (await page.locator("#group-workspace .detail-actions .submission-meta").allTextContents()).join("");
+  const messages = async () => (await page.locator("#group-workspace .detail-actions .submission-meta, #group-workspace [data-member-status]").allTextContents()).join("");
   const toasts = () => page.locator(".toast span").allTextContents();
   const clearNotices = () =>
     page.evaluate(() => {
@@ -167,4 +169,229 @@ await withE2E({ port: process.env.E2E_PORT ?? "8240", dbName: "quantify-ficha-gr
   await oneToast("Tampoco se pudo guardar", "en otra vista");
   await messageIs("Tampoco se pudo guardar");
   assert((await field("name").inputValue()) === "Mismo Lugar", "debía conservarse lo escrito en otra vista");
+
+  step("docente que no administra el curso: ve el resultado de quitar a un integrante");
+  const helper = { email: "ayudante@quantify.local", password: "clave-segura" };
+  const { id: helperId } = await apiPost(page, "/api/users", { ...helper, display_name: "Ayudante", role: "docente" });
+  const studentId = await page.evaluate(async (email) => (await (await fetch("/api/academic/context")).json()).students.find((s) => s.email === email).id, STUDENT.email);
+  await apiPost(page, "/api/academic/institutes/instituto/staff", { user_id: helperId, manager: false });
+  await apiPost(page, `/api/academic/courses/${COURSE}/staff`, { user_id: helperId, manager: false });
+  await apiPost(page, `/api/academic/groups/${first}/members`, { user_id: studentId });
+  const { page: helperPage, context: helperContext } = await login(helper, "ayudante");
+  await helperPage.click('.tab[data-view="groups"]:visible');
+  await helperPage.click(`#group-directory [data-group-open][data-group-id="${first}"]`);
+  assert(!(await helperPage.locator("#group-profile-form").isVisible()), "el ayudante no debía ver los datos del grupo");
+  held = await holdRoute(helperPage, removeUrl, "No se pudo quitar");
+  await helperPage.click("#group-members [data-remove-group-member]");
+  await held.release();
+  await helperPage.locator('#group-members :text-is("No se pudo quitar")').waitFor({ timeout: 10_000 });
+  await helperPage.click("#group-members [data-remove-group-member]");
+  await helperPage.locator('#group-members :text-is("Estudiante removido del grupo")').waitFor({ timeout: 10_000 });
+  assert((await helperPage.locator(".toast").count()) === 0, "con la ficha a la vista no debía haber avisos");
+  await helperContext.close();
+
+  const reopen = async () => {
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await page.click('.tab[data-view="groups"]:visible');
+  };
+  const weekday = () => field("weekday").inputValue();
+  const valueIs = async (locator, expected, when) => {
+    const seen = await locator.inputValue();
+    assert(seen === expected, `${when}: debía verse "${expected}", vi "${seen}"`);
+  };
+  const namesMessageIs = (text) =>
+    page.waitForFunction((t) => document.querySelector("#group-subgroup-names-form .submission-meta")?.textContent === t, text, { timeout: 10_000 });
+
+  step("admin: quitar a un integrante conserva lo escrito en los dos formularios");
+  await apiPost(page, `/api/academic/groups/${first}/members`, { user_id: studentId });
+  await reopen();
+  await open(first);
+  await field("name").fill("Sin Guardar");
+  await subgroup(2).fill("Dos sin guardar");
+  await page.click("#group-members [data-remove-group-member]");
+  await refreshed("Estudiante removido del grupo");
+  await valueIs(field("name"), "Sin Guardar", "al quitar");
+  await valueIs(subgroup(2), "Dos sin guardar", "al quitar");
+  await valueIs(subgroup(1), "Primero", "al quitar");
+  await valueIs(field("id"), first, "al quitar");
+  await back();
+
+  step("admin: el final de un guardado de otro grupo conserva lo escrito");
+  await clearNotices();
+  await open(first);
+  await field("name").fill("Grupo Tres");
+  held = await holdRoute(page, editUrl);
+  await save();
+  await held.arrived;
+  await back();
+  await open(other);
+  await field("name").fill("Otro Sin Guardar");
+  await subgroup(3).fill("Tres sin guardar");
+  await held.release();
+  await refreshed("Grupo actualizado");
+  await valueIs(field("name"), "Otro Sin Guardar", "al terminar el otro guardado");
+  await valueIs(subgroup(3), "Tres sin guardar", "al terminar el otro guardado");
+  await valueIs(field("id"), other, "al terminar el otro guardado");
+
+  step("admin: volver a abrir el mismo grupo muestra lo guardado");
+  const dirty = async () => {
+    await field("name").fill("Descartado");
+    await subgroup(3).fill("Descartado");
+  };
+  const clean = async (when) => {
+    await valueIs(field("name"), "Otro Grupo", when);
+    await valueIs(subgroup(3), "", when);
+  };
+  await dirty();
+  await page.click('.tab[data-view="courses"]:visible');
+  await page.click(`#course-catalog [data-course-open][data-course-id="${COURSE}"]`);
+  await page.locator(`#course-workspace [data-group-open][data-group-id="${other}"]`).first().evaluate((button) => button.click());
+  await page.waitForSelector("#groups-view.active");
+  await clean("desde Cursos");
+  await dirty();
+  await back();
+  await open(other);
+  await clean("desde el listado");
+  await dirty();
+  await page.click('.tab[data-view="groups"]:visible');
+  await open(other);
+  await clean("desde la pestaña");
+  await back();
+
+  step("admin: un rechazo conserva lo último que se escribió");
+  await open(first);
+  await field("name").fill("Enviado");
+  held = await holdRoute(page, editUrl, "No se pudo guardar");
+  await save();
+  await held.arrived;
+  await field("name").fill("Escrito después");
+  await held.release();
+  await messageIs("No se pudo guardar");
+  await valueIs(field("name"), "Escrito después", "edición rechazada");
+  await subgroup(1).fill("Nombre enviado");
+  held = await holdRoute(page, `**/api/academic/groups/${first}/subgroups/1/name`, "No se pudo nombrar");
+  await saveNames();
+  await held.arrived;
+  await subgroup(1).fill("Nombre posterior");
+  await held.release();
+  await namesMessageIs("No se pudo nombrar");
+  await valueIs(subgroup(1), "Nombre posterior", "nombre rechazado");
+  await valueIs(field("name"), "Escrito después", "nombre rechazado");
+  await back();
+
+  step("admin: al guardar, lo que cambió mientras tanto queda y el resto muestra lo guardado");
+  await open(first);
+  await field("name").fill("Grupo Cuatro");
+  held = await holdRoute(page, editUrl);
+  await save();
+  await held.arrived;
+  await field("weekday").selectOption("3");
+  await held.release();
+  await messageIs("Cambios guardados");
+  await page.waitForFunction(() => document.querySelector("#group-workspace h3").textContent === "Grupo Cuatro", null, { timeout: 10_000 });
+  await valueIs(field("name"), "Grupo Cuatro", "edición aceptada");
+  assert((await weekday()) === "3", `el día elegido mientras se guardaba debía quedar, vi "${await weekday()}"`);
+  await subgroup(1).fill("  Con espacios  ");
+  await subgroup(2).fill("Dos enviado");
+  held = await holdRoute(page, `**/api/academic/groups/${first}/subgroups/2/name`);
+  await saveNames();
+  await held.arrived;
+  await subgroup(2).fill("Dos posterior");
+  await held.release();
+  await namesMessageIs("Nombres guardados");
+  await valueIs(subgroup(1), "Con espacios", "nombres aceptados");
+  await valueIs(subgroup(2), "Dos posterior", "nombres aceptados");
+  assert((await weekday()) === "3", "guardar los nombres no debía borrar el día elegido");
+  await saveNames();
+  await page.waitForFunction(() => document.querySelector('#group-subgroup-names-form input[name="2"]').defaultValue === "Dos posterior", null, { timeout: 10_000 });
+  const posts = [];
+  page.on("request", (request) => request.url().includes("/subgroups/") && posts.push(request.url()));
+  await saveNames();
+  await namesMessageIs("Sin cambios");
+  assert(posts.length === 0, `sin cambios no debía guardarse nada, vi ${JSON.stringify(posts)}`);
+
+  step("admin: los movimientos del tablero y la fecha escrita siguen después de redibujar");
+  await apiPost(page, `/api/academic/groups/${first}/members`, { user_id: studentId });
+  await reopen();
+  await open(first);
+  await page.check(`#group-board [data-board-select="${studentId}"]`);
+  await page.click('#group-board [data-board-target="2"]');
+  await page.click("#group-dates summary");
+  const date = page.locator('#group-dates [data-date-field="session_date"]').first();
+  await date.fill("2027-03-10");
+  await field("name").fill("Grupo Cinco");
+  await save();
+  await messageIs("Cambios guardados");
+  await page.waitForLoadState("networkidle");
+  await valueIs(date, "2027-03-10", "la fecha");
+  assert(await page.locator(`#group-board [data-board-column="2"] [data-board-user="${studentId}"]`).count(), "el movimiento sin guardar debía seguir en el tablero");
+  await page.click("#group-board [data-board-discard]");
+  await back();
+
+  step("admin: si un nombre se guarda y el siguiente se rechaza, las entregas muestran el guardado");
+  const { page: studentPage, context: studentContext } = await login(STUDENT, "estudiante");
+  await cancelDemoSubmission(studentPage, "p1-estadistica");
+  await apiPost(studentPage, `/api/academic/groups/${other}/practice-subgroup`, { practice_id: "p1-estadistica", subgroup_number: 1 });
+  const definition = await studentPage.evaluate(async () => (await fetch("/api/practices/p1-estadistica/definition")).json());
+  const count = definition.determinations?.count ?? definition.parts?.find((part) => part.determinations)?.determinations.count;
+  await apiPost(studentPage, "/api/submissions/form", {
+    course_id: COURSE,
+    group_id: other,
+    practice_id: "p1-estadistica",
+    subgroup_number: 1,
+    measurements: definition.quantities.map((q) => {
+      const base = q.default_value ?? 1.234;
+      const series = q.is_given ? [base] : [base * 0.97, base, base * 1.04, base * 1.01];
+      return {
+        quantity_id: q.id,
+        instrument_id: null,
+        scale_id: null,
+        values: q.per_determination ? [] : series,
+        operator_replicas: q.per_determination ? Array.from({ length: count }, () => series) : null,
+        given_u: q.is_given && q.has_uncertainty ? base / 100 : null,
+      };
+    }),
+  });
+  await studentContext.close();
+  await reopen();
+  await open(other);
+  await subgroup(1).fill("Los Primeros");
+  await subgroup(2).fill("Los Segundos");
+  held = await holdRoute(page, `**/api/academic/groups/${other}/subgroups/2/name`, "No se pudo nombrar");
+  await saveNames();
+  await held.release();
+  await namesMessageIs("No se pudo nombrar");
+  await page.waitForFunction(() => document.querySelector("#submission-list").textContent.includes("Los Primeros"), null, { timeout: 10_000 });
+  await back();
+
+  step("admin: si se guarda pero no se pueden recargar los datos, lo dice y conserva lo escrito");
+  const reloadFailed = "Se guardó, pero no se pudieron actualizar los datos. Recargá la página.";
+  const noReload = (url) => holdRoute(page, url, "No se pudo recargar");
+  await clearNotices();
+  await open(first);
+  await field("name").fill("Grupo Seis");
+  await subgroup(4).fill("Cuatro sin guardar");
+  (await noReload("**/api/academic/context")).open();
+  await save();
+  await messageIs(reloadFailed);
+  await valueIs(field("name"), "Grupo Seis", "sin poder recargar");
+  await valueIs(subgroup(4), "Cuatro sin guardar", "sin poder recargar");
+  assert((await toasts()).length === 0, `no debía haber avisos, vi ${JSON.stringify(await toasts())}`);
+  assert((await storedName(first)) === "Grupo Seis", "el grupo debía quedar guardado");
+  (await noReload("**/api/submissions")).open();
+  await saveNames();
+  await namesMessageIs(reloadFailed);
+  await valueIs(subgroup(4), "Cuatro sin guardar", "sin poder recargar las entregas");
+  await valueIs(field("name"), "Grupo Seis", "sin poder recargar las entregas");
+  assert((await toasts()).length === 0, `no debía haber avisos, vi ${JSON.stringify(await toasts())}`);
+  await field("name").fill("Grupo Siete");
+  held = await noReload("**/api/academic/context");
+  await save();
+  await held.arrived;
+  await back();
+  await open(other);
+  await held.release();
+  await oneToast(reloadFailed, "sin poder recargar después de salir");
+  await noMessage("sin poder recargar después de salir");
 });

@@ -111,6 +111,7 @@ export async function holdRoute(page, url, error = null) {
   });
   return {
     arrived: arrived.promise,
+    open: () => gate.resolve(),
     release: async () => {
       const answered = page.waitForResponse(url);
       gate.resolve();

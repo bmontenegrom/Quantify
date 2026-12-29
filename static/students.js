@@ -6,7 +6,7 @@ import {
   escapeHtml, format, canReview,
   studentCourses, studentGroups, studentTotals,
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
-  edited, formSnapshot, restoreSnapshot,
+  edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved,
 } from "./lib.js";
 import { refreshAcademic } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, refreshGradeTotals, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
@@ -266,25 +266,9 @@ export function refreshStudentGrades() {
   wireGradeInputs(panel);
 }
 
-function profileForm(studentId) {
-  const form = studentWorkspace?.querySelector("#student-profile-form");
-  return form?.elements.id.value === studentId ? form : null;
-}
+const STUDENT_FORMS = ["#student-profile-form", "#student-course-form", "#student-group-form"];
 
-function markSaved(form, submitted) {
-  for (const field of form?.elements ?? []) {
-    if (!(field.name in submitted)) continue;
-    const typed = field.value;
-    if (field.tagName === "SELECT") {
-      for (const option of field.options) option.defaultSelected = option.value === submitted[field.name];
-    } else {
-      field.defaultValue = submitted[field.name];
-    }
-    field.value = typed;
-  }
-}
-
-export function renderStudentsPage() {
+export function renderStudentsPage(snapshot = unsavedFields) {
   renderStudentDirectory();
   if (!studentWorkspace) return;
 
@@ -296,8 +280,7 @@ export function renderStudentsPage() {
     return;
   }
 
-  const form = profileForm(student.id);
-  const unsaved = formSnapshot(form).filter(([name]) => edited(form.elements[name]));
+  const typed = STUDENT_FORMS.map((selector) => snapshot(studentWorkspace.querySelector(selector)));
   const totals = studentTotals(state.gradebooks, student.id);
   const courses = studentCourses(state.academic, student.id);
   const groups = studentGroups(state.academic, student.id);
@@ -338,7 +321,7 @@ export function renderStudentsPage() {
 
     <section class="panel workspace-panel" id="student-grades-panel">${studentGradesHtml(student)}</section>
   `;
-  restoreSnapshot(profileForm(student.id), unsaved);
+  STUDENT_FORMS.forEach((selector, index) => restoreSnapshot(studentWorkspace.querySelector(selector), typed[index]));
   studentWorkspace.classList.remove("hidden");
   studentDirectory.closest(".panel")?.classList.add("hidden");
 
@@ -366,7 +349,7 @@ export function renderStudentsPage() {
   focusStudentSection();
 }
 
-const page = trackPage("students", renderStudentsPage);
+const page = trackPage("students", () => renderStudentsPage(formSnapshot));
 const startAction = () => page.startAction((text) => (state.studentActionStatus = text));
 
 export function openStudentWorkspace(studentId, section = "overview") {
@@ -408,11 +391,10 @@ async function saveStudentEdit(event) {
       role: payload.role,
       document: payload.document,
     });
-    if (action.succeeded("Cambios guardados")) markSaved(profileForm(payload.id), payload);
+    if (action.succeeded("Cambios guardados")) markSaved(studentWorkspace.querySelector("#student-profile-form"), payload);
     await refreshAcademic("Estudiante actualizado");
   } catch (error) {
-    const typed = formSnapshot(profileForm(payload.id));
-    if (action.failed(error)) restoreSnapshot(profileForm(payload.id), typed);
+    action.failed(error);
   }
 }
 
