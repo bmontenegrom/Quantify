@@ -13673,7 +13673,8 @@ async fn an_enrolled_person_joins_the_staff_only_after_leaving_the_course() {
         assert_eq!(
             answer["error"],
             "Esa persona está inscripta como estudiante en este curso. \
-             Dale de baja antes de agregarla al personal."
+             Para agregarla al personal primero hay que darle de baja, y eso solo se puede \
+             si no tiene entregas ni notas en el curso."
         );
         assert_eq!(
             db::staff_manager_flag(&app.pool, course, &person.id)
@@ -13823,4 +13824,44 @@ async fn managing_a_course_does_not_open_the_practices_of_the_institute_where_so
         .unwrap();
     let (status, answer) = app.post(&uri, &person.session, body).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn leaving_a_course_does_not_bring_back_an_old_staff_row() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let person = app.both_roles().await;
+    let course = &person.studies.course;
+    app.insert_course_manager(course, &person.id).await;
+    let (status, answer) = app
+        .post(
+            &format!("/academic/courses/{course}/members/remove"),
+            &teacher,
+            json!({ "user_id": person.id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    for (course, flag) in [(course, None), (&person.teaches.course, Some(true))] {
+        assert_eq!(
+            db::staff_manager_flag(&app.pool, course, &person.id)
+                .await
+                .unwrap(),
+            flag
+        );
+    }
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course}/groups"),
+            &person.session,
+            json!({ "name": "Grupo nuevo" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .get(
+            &format!("/academic/groups/{}/practice-dates", person.studies.group),
+            Some(&person.session),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

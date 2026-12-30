@@ -1048,7 +1048,8 @@ pub(super) async fn add_course_staff(
         if db::is_course_member(&state.pool, &course_id, &input.user_id).await? {
             return Err(AppError::conflict(
                 "Esa persona está inscripta como estudiante en este curso. \
-                 Dale de baja antes de agregarla al personal.",
+                 Para agregarla al personal primero hay que darle de baja, y eso solo se puede \
+                 si no tiene entregas ni notas en el curso.",
             ));
         }
         return Err(AppError::bad_request(
