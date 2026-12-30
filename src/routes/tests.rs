@@ -2007,6 +2007,75 @@ async fn linking_an_item_copies_reviews_already_graded() {
 }
 
 #[tokio::test]
+async fn the_last_saved_review_feeds_the_gradebook() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let other_id = app.new_student(&teacher, "otro@quantify.local").await;
+    app.enroll(&teacher, &course_id, &group_id, &other_id).await;
+    let student = app.login(STUDENT).await;
+    let other = app.login(("otro@quantify.local", "clave-segura")).await;
+    let (_, a) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    let (_, b) = app.form_submission(&other, &course_id, &group_id, 3).await;
+    let (a, b) = (a["id"].as_str().unwrap(), b["id"].as_str().unwrap());
+    sqlx::query(
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
+         VALUES (?1, ?2, 'member', 'accepted', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(b)
+    .bind(&student_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (_, category) = app
+        .post(
+            "/grades/categories",
+            &teacher,
+            json!({ "course_id": course_id, "kind": "informe", "name": "Informes", "equal_items": false }),
+        )
+        .await;
+    let (status, component) = app
+        .post(
+            "/grades/components",
+            &teacher,
+            json!({ "category_id": category["id"], "name": "Informe P1", "max_points": 10.0,
+                    "weight_points": 5.0, "practice_id": "p1-partes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{component}");
+    let review = |submission: &str, score: f64| {
+        let uri = format!("/submissions/{submission}/review");
+        let body = json!({ "status": "aprobada", "teacher_comment": "", "score": score });
+        let (app, teacher) = (&app, &teacher);
+        async move { app.post(&uri, teacher, body).await }
+    };
+    let points = || async {
+        sqlx::query_scalar::<_, f64>(
+            "SELECT raw_points FROM grade_scores WHERE component_id = ?1 AND student_id = ?2",
+        )
+        .bind(component["id"].as_str().unwrap())
+        .bind(&student_id)
+        .fetch_optional(&app.pool)
+        .await
+        .unwrap()
+    };
+
+    let (status, _) = review(a, 6.0).await;
+    assert_eq!(status, StatusCode::OK);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let (status, _) = review(b, 8.0).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points().await, Some(8.0));
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let (status, _) = review(a, 9.0).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points().await, Some(9.0));
+}
+
+#[tokio::test]
 async fn the_review_grades_the_report_of_each_accepted_member() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
@@ -2490,6 +2559,153 @@ async fn a_student_edits_and_cancels_a_submission() {
 }
 
 #[tokio::test]
+async fn editing_a_submission_keeps_its_discarded_readings() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    let t1 = definition["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "T1")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let (status, table) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{table}");
+    let meta = json!({ t1: { "bins": 7, "discarded": [3250] } });
+    let (status, created) = app
+        .post(
+            "/submissions/form",
+            &student,
+            json!({
+                "course_id": course_id,
+                "group_id": group_id,
+                "practice_id": "p1-partes",
+                "measurements": [{ "quantity_id": t1, "values": [5.0, 5.2, 4.9] }],
+                "meta": meta,
+                "subgroup_number": 1,
+                "student_results": [],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["measurement_meta"], meta);
+    let uri = format!("/submissions/{}", created["id"].as_str().unwrap());
+
+    let sent = [
+        None,
+        Some(Value::Null),
+        Some(json!({ t1: { "bins": 3, "discarded": [1] } })),
+    ];
+    let mut first = 6.0;
+    for (who, session) in [("estudiante", &student), ("docente", &teacher)] {
+        for other in &sent {
+            first += 1.0;
+            let comment = format!("{who} {first}");
+            let mut body = json!({
+                "measurements": [{ "quantity_id": t1, "values": [first, 5.2, 4.9] }],
+                "student_comment": comment,
+            });
+            if let Some(other) = other {
+                body["meta"] = other.clone();
+            }
+            let (status, edited) = app.post(&format!("{uri}/edit"), session, body).await;
+            assert_eq!(status, StatusCode::OK, "{edited}");
+            let (_, read) = app.get(&uri, Some(session)).await;
+            for seen in [&edited, &read] {
+                assert_eq!(seen["measurement_meta"], meta, "{comment}: {other:?}");
+                assert_eq!(seen["student_comment"], comment.as_str());
+                assert_eq!(seen["measurements"][0]["value"], first, "{seen}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_record_of_discarded_readings_is_rejected() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    let t1 = definition["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "T1")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let (status, table) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{table}");
+    let body = |meta: &Value| {
+        json!({
+            "course_id": course_id,
+            "group_id": group_id,
+            "practice_id": "p1-partes",
+            "measurements": [{ "quantity_id": t1, "values": [5.0, 5.2, 4.9] }],
+            "meta": meta,
+            "subgroup_number": 1,
+            "student_results": [],
+        })
+    };
+
+    for meta in [
+        json!({ t1: { "discarded": "abc" } }),
+        json!({ t1: { "discarded": ["x"] } }),
+        json!({ t1: { "bins": { "a": 1 } } }),
+        json!({ t1: { "bins": -1 } }),
+        json!({ t1: { "bins": 0 } }),
+        json!({ t1: null }),
+        json!({ t1: [7, [3250]] }),
+        json!("hola"),
+        json!([1]),
+    ] {
+        let (status, refused) = app.post("/submissions/form", &student, body(&meta)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{meta}: {refused}");
+        assert_eq!(
+            refused["error"],
+            "El registro de lecturas descartadas no tiene el formato esperado. \
+             Recargá la página y volvé a entregar.",
+            "{meta}"
+        );
+        let (_, list) = app.get("/submissions", Some(&student)).await;
+        assert_eq!(list, json!([]), "{meta}");
+    }
+
+    for meta in [
+        Value::Null,
+        json!({ t1: { "bins": null, "discarded": [3250] } }),
+    ] {
+        let (status, created) = app.post("/submissions/form", &student, body(&meta)).await;
+        assert_eq!(status, StatusCode::OK, "{meta}: {created}");
+        assert_eq!(created["measurement_meta"], meta);
+        let uri = format!("/submissions/{}", created["id"].as_str().unwrap());
+        let (status, deleted) = app.delete(&uri, &student).await;
+        assert!(status.is_success(), "{deleted}");
+    }
+}
+
+#[tokio::test]
 async fn a_manager_sets_how_the_course_expresses_results() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
@@ -2919,6 +3135,48 @@ async fn a_reviewed_submission_is_locked_for_the_student() {
         app.delete(&format!("/submissions/{id}"), &student).await.0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn a_pending_review_hides_the_teacher_comment_from_the_student() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 1)
+        .await;
+    let id = created["id"].as_str().unwrap().to_string();
+
+    for (state, visible, shown) in [
+        ("pendiente", false, false),
+        ("pendiente", true, false),
+        ("observada", false, true),
+        ("aprobada", false, true),
+        ("pendiente", false, false),
+    ] {
+        let (status, reviewed) = app
+            .post(
+                &format!("/submissions/{id}/review"),
+                &teacher,
+                json!({ "status": state, "teacher_comment": "borrador", "results_visible": visible }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{reviewed}");
+        assert_eq!(reviewed["teacher_comment"], "borrador");
+        let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&student)).await;
+        let expected = if shown {
+            json!("borrador")
+        } else {
+            json!(null)
+        };
+        assert_eq!(detail["teacher_comment"], expected, "{state} {visible}");
+        assert_eq!(detail["reviewed_at"].is_null(), !shown, "{state} {visible}");
+        assert_eq!(detail["analysis"].is_null(), !visible, "{state} {visible}");
+        let (_, staff) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+        assert_eq!(staff["teacher_comment"], "borrador");
+        assert_eq!(staff["reviewed_at"].is_null(), !shown, "{state} {visible}");
+    }
 }
 
 #[tokio::test]
@@ -9169,7 +9427,7 @@ async fn reviewed_published_or_archived_submissions_keep_their_files_read_only()
         ),
         (
             "UPDATE submissions SET results_visible_to_student = 1",
-            "ya fue corregida",
+            "con los resultados habilitados por el docente",
         ),
         ("UPDATE courses SET active = 0", "archivado"),
         (
@@ -9338,10 +9596,9 @@ async fn a_submission_reviewed_before_the_edit_keeps_its_measurements() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let err =
-        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
-            .await
-            .unwrap_err();
+    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, false)
+        .await
+        .unwrap_err();
     assert_eq!(
         err.to_string(),
         "No podés modificar una entrega que ya fue corregida."
@@ -9418,10 +9675,9 @@ async fn editing_a_submission_that_vanished_is_not_found() {
     db::delete_submission(&app.pool, app._dir.path(), &id, None, None)
         .await
         .unwrap();
-    let err =
-        crate::computation::update_form_submission(&app.pool, &id, &input, None, None, None, false)
-            .await
-            .unwrap_err();
+    let err = crate::computation::update_form_submission(&app.pool, &id, &input, None, None, false)
+        .await
+        .unwrap_err();
     assert_eq!(
         submissions::submission_write_error(err).status(),
         StatusCode::NOT_FOUND
@@ -9444,6 +9700,512 @@ async fn cancelling_a_submission_deletes_its_files() {
         .await
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn a_student_without_the_course_or_practice_cannot_cancel() {
+    let lose = [
+        "UPDATE course_practices SET enabled = 0 WHERE practice_id = 'p1-partes'",
+        "DELETE FROM course_members WHERE user_id = (SELECT id FROM users WHERE email = 'estudiante@quantify.local')",
+        "UPDATE practices SET status = 'archivada' WHERE id = 'p1-partes'",
+    ];
+    for sql in lose {
+        let app = TestApp::new().await;
+        let (teacher, student, id) = app.submission_with_files().await;
+        let uri = format!("/submissions/{id}");
+        let (_, file) = app
+            .upload_to(&student, &format!("{uri}/files"), "informe.pdf", b"x")
+            .await;
+        let fid = file["id"].as_str().unwrap();
+        let (_, before) = app.get(&uri, Some(&teacher)).await;
+        assert!(!before["measurements"].as_array().unwrap().is_empty());
+        let changed = sqlx::query(sql).execute(&app.pool).await.unwrap();
+        assert!(changed.rows_affected() > 0, "{sql}");
+
+        let (status, body) = app.delete(&uri, &student).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{sql}: {body}");
+        assert_eq!(
+            body["error"],
+            "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente."
+        );
+        let (status, after) = app.get(&uri, Some(&teacher)).await;
+        assert_eq!(status, StatusCode::OK, "{sql}");
+        assert_eq!(after["measurements"], before["measurements"], "{sql}");
+        let (_, files) = app.get(&format!("{uri}/files"), Some(&teacher)).await;
+        assert_eq!(files[0]["id"], fid, "{sql}");
+        assert!(app.stored(fid).exists(), "{sql}");
+
+        if sql.contains("enabled") {
+            let course = before["course_id"].as_str().unwrap();
+            let (status, body) = app
+                .post(
+                    &format!("/academic/courses/{course}/practices"),
+                    &teacher,
+                    json!({ "practice_id": "p1-partes" }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let (status, body) = app.delete(&uri, &student).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_student_out_of_the_group_but_still_enrolled_can_cancel() {
+    let app = TestApp::new().await;
+    let (teacher, student, id) = app.submission_with_files().await;
+    let uri = format!("/submissions/{id}");
+    let (_, detail) = app.get(&uri, Some(&student)).await;
+    let user = app.user_id(&teacher, STUDENT.0).await;
+    let (status, body) = app
+        .post(
+            &format!(
+                "/academic/groups/{}/members/remove",
+                detail["group_id"].as_str().unwrap()
+            ),
+            &teacher,
+            json!({ "user_id": user }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = app.delete(&uri, &student).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn course_staff_can_delete_a_submission_of_a_disabled_practice() {
+    let app = TestApp::new().await;
+    let (teacher, _, id) = app.submission_with_files().await;
+    sqlx::query("UPDATE course_practices SET enabled = 0 WHERE practice_id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, body) = app.delete(&format!("/submissions/{id}"), &teacher).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+const OTHER_GROUP_REPORTED: &str = "No podés cancelar esta entrega: ahora estás en otro grupo y tu subgrupo ya tiene un informe de esta práctica, así que no podrías volver a entregar. Consultá con tu docente.";
+const OTHER_GROUP_LATE: &str = "No podés cancelar esta entrega: ahora estás en otro grupo y el plazo para entregar esta práctica ya venció, así que no podrías volver a entregar. Consultá con tu docente.";
+const NEW_SUBGROUP_REPORTED: &str = "No podés cancelar esta entrega: tu subgrupo cambió y el nuevo ya tiene un informe de esta práctica, así que no podrías volver a entregar. Consultá con tu docente.";
+const MATE: &str = "socio@quantify.local";
+const MATE_OTHER_GROUP_REPORTED: &str = "No podés cancelar esta entrega: socio@quantify.local está ahora en otro grupo y su subgrupo ya tiene un informe de esta práctica, así que no podría volver a entregar. Consultá con tu docente.";
+const MATE_OTHER_GROUP_LATE: &str = "No podés cancelar esta entrega: socio@quantify.local está ahora en otro grupo y el plazo para entregar esta práctica ya venció, así que no podría volver a entregar. Consultá con tu docente.";
+const MATE_NEW_SUBGROUP_REPORTED: &str = "No podés cancelar esta entrega: socio@quantify.local cambió de subgrupo y el nuevo ya tiene un informe de esta práctica, así que no podría volver a entregar. Consultá con tu docente.";
+
+struct Moved {
+    app: TestApp,
+    teacher: Session,
+    student: Session,
+    student_id: String,
+    course_id: String,
+    old_group: String,
+    uri: String,
+    file: String,
+}
+
+impl Moved {
+    async fn new() -> Self {
+        let app = TestApp::new().await;
+        let (teacher, student, id) = app.submission_with_files().await;
+        let uri = format!("/submissions/{id}");
+        let (_, file) = app
+            .upload_to(&student, &format!("{uri}/files"), "informe.pdf", b"x")
+            .await;
+        let (_, detail) = app.get(&uri, Some(&student)).await;
+        let text = |value: &Value| value.as_str().unwrap().to_string();
+        let student_id = app.user_id(&teacher, STUDENT.0).await;
+        Self {
+            student_id,
+            course_id: text(&detail["course_id"]),
+            old_group: text(&detail["group_id"]),
+            file: text(&file["id"]),
+            app,
+            teacher,
+            student,
+            uri,
+        }
+    }
+
+    async fn post(&self, uri: &str, session: &Session, body: Value) -> Value {
+        let (status, answer) = self.app.post(uri, session, body).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {answer}");
+        answer
+    }
+
+    async fn new_mate(&self) -> String {
+        let id = self.app.new_student(&self.teacher, MATE).await;
+        self.app
+            .enroll(&self.teacher, &self.course_id, &self.old_group, &id)
+            .await;
+        id
+    }
+
+    async fn add_member(&self, user_id: &str, force_accept: bool) {
+        self.post(
+            &format!("{}/members", self.uri),
+            &self.teacher,
+            json!({ "user_id": user_id, "force_accept": force_accept }),
+        )
+        .await;
+    }
+
+    async fn with_moving_mate() -> Self {
+        let mut moved = Self::new().await;
+        let mate = moved.new_mate().await;
+        moved.add_member(&mate, true).await;
+        moved.student_id = mate;
+        moved
+    }
+
+    async fn join(&self, name: &str) -> String {
+        let group = self
+            .post(
+                &format!("/academic/courses/{}/groups", self.course_id),
+                &self.teacher,
+                json!({ "name": name, "subgroup_count": 4 }),
+            )
+            .await;
+        let id = group["id"].as_str().unwrap().to_string();
+        self.post(
+            &format!("/academic/groups/{id}/members"),
+            &self.teacher,
+            json!({ "user_id": self.student_id }),
+        )
+        .await;
+        id
+    }
+
+    async fn leave_old_group(&self) {
+        self.post(
+            &format!("/academic/groups/{}/members/remove", self.old_group),
+            &self.teacher,
+            json!({ "user_id": self.student_id }),
+        )
+        .await;
+    }
+
+    async fn pick_first_subgroup(&self, group_id: &str) {
+        self.post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &self.student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    }
+
+    async fn assign_first_subgroup(&self, group_id: &str, practice_id: Value) {
+        self.assign_subgroup(group_id, practice_id, json!(1)).await;
+    }
+
+    async fn usual_subgroup(&self, number: Value) {
+        self.assign_subgroup(&self.old_group, Value::Null, number)
+            .await;
+    }
+
+    async fn assign_subgroup(&self, group_id: &str, practice_id: Value, number: Value) {
+        self.post(
+            &format!("/academic/groups/{group_id}/subgroups"),
+            &self.teacher,
+            json!({
+                "practice_id": practice_id,
+                "assignments": [{ "user_id": self.student_id, "subgroup_number": number }],
+            }),
+        )
+        .await;
+    }
+
+    async fn due(&self, group_id: &str, days_from_today: i64) {
+        let due =
+            crate::courses::today_uy(chrono::Utc::now()) + chrono::Duration::days(days_from_today);
+        self.post(
+            &format!("/academic/groups/{group_id}/practices/p1-partes/dates"),
+            &self.teacher,
+            json!({ "due_date": due.to_string() }),
+        )
+        .await;
+    }
+
+    async fn report_by_someone_else(&self, group_id: &str) {
+        self.report_in_subgroup(group_id, 1).await;
+    }
+
+    async fn report_in_subgroup(&self, group_id: &str, number: i64) {
+        let email = "otro@quantify.local";
+        let other = self.app.new_student(&self.teacher, email).await;
+        self.app
+            .enroll(&self.teacher, &self.course_id, group_id, &other)
+            .await;
+        let session = self.app.login((email, "clave-segura")).await;
+        let (status, body) = self
+            .app
+            .form_submission(&session, &self.course_id, group_id, number)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    async fn exec(&self, sql: &'static str, binds: &[&str]) {
+        let mut query = sqlx::query(sql);
+        for bind in binds {
+            query = query.bind(bind.to_string());
+        }
+        let done = query.execute(&self.app.pool).await.unwrap();
+        assert!(done.rows_affected() > 0, "{sql}");
+    }
+
+    async fn refused(&self, message: &str) {
+        let (_, before) = self.app.get(&self.uri, Some(&self.teacher)).await;
+        assert!(!before["measurements"].as_array().unwrap().is_empty());
+        let (status, body) = self.app.delete(&self.uri, &self.student).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], message);
+        let (status, after) = self.app.get(&self.uri, Some(&self.teacher)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(after["measurements"], before["measurements"]);
+        assert_eq!(after["members"], before["members"]);
+        let (_, files) = self
+            .app
+            .get(&format!("{}/files", self.uri), Some(&self.teacher))
+            .await;
+        assert_eq!(files[0]["id"], self.file.as_str());
+        assert!(self.app.stored(&self.file).exists());
+    }
+
+    async fn cancelled_by(&self, session: &Session) {
+        let (status, body) = self.app.delete(&self.uri, session).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_moved_student_can_cancel_if_they_picked_a_subgroup_that_already_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.pick_first_subgroup(&group).await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_if_their_usual_subgroup_already_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved.assign_first_subgroup(&group, Value::Null).await;
+    moved.refused(OTHER_GROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_a_pick_that_their_usual_subgroup_locks() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.pick_first_subgroup(&group).await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved
+        .exec(
+            "UPDATE group_members SET subgroup_number = 2 WHERE group_id = ?1 AND user_id = ?2",
+            &[&group, &moved.student_id],
+        )
+        .await;
+    moved.refused(OTHER_GROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_if_the_subgroup_the_teacher_assigned_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved
+        .assign_first_subgroup(&group, json!("p1-partes"))
+        .await;
+    moved.refused(OTHER_GROUP_REPORTED).await;
+    moved
+        .exec(
+            "DELETE FROM practice_subgroup_assignments WHERE group_id = ?1 AND user_id = ?2",
+            &[&group, &moved.student_id],
+        )
+        .await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_moved_student_cannot_cancel_if_the_new_group_is_past_due() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.due(&group, -1).await;
+    moved.refused(OTHER_GROUP_LATE).await;
+    moved.due(&group, 0).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn cancelling_looks_at_the_default_group_before_the_first_one() {
+    let moved = Moved::new().await;
+    let first = moved.join("Grupo 2").await;
+    let default = moved.join("Grupo 3").await;
+    moved.leave_old_group().await;
+    moved.due(&first, -1).await;
+    moved.refused(OTHER_GROUP_LATE).await;
+    moved
+        .exec(
+            "UPDATE users SET default_group_id = ?1 WHERE id = ?2",
+            &[&default, &moved.student_id],
+        )
+        .await;
+    moved.due(&first, 0).await;
+    moved.due(&default, -1).await;
+    moved.refused(OTHER_GROUP_LATE).await;
+    moved.due(&first, -1).await;
+    moved.due(&default, 0).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_still_in_the_submission_group_cancels_even_if_another_group_is_past_due() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 0").await;
+    moved.due(&group, -1).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_without_any_group_can_cancel() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.due(&group, -1).await;
+    moved
+        .exec(
+            "DELETE FROM group_members WHERE user_id = ?1",
+            &[&moved.student_id],
+        )
+        .await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn staff_cancel_even_if_their_own_group_has_a_report() {
+    let moved = Moved::new().await;
+    let group = moved.join("Grupo 2").await;
+    moved.report_by_someone_else(&group).await;
+    moved
+        .exec(
+            "INSERT INTO group_members (group_id, user_id, subgroup_number, created_at) SELECT ?1, id, 1, '2026-01-01T00:00:00Z' FROM users WHERE email = ?2",
+            &[&group, TEACHER.0],
+        )
+        .await;
+    moved.cancelled_by(&moved.teacher).await;
+}
+
+#[tokio::test]
+async fn a_student_cannot_cancel_if_their_new_subgroup_in_the_same_group_has_a_report() {
+    let moved = Moved::new().await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.refused(NEW_SUBGROUP_REPORTED).await;
+    moved.cancelled_by(&moved.teacher).await;
+}
+
+#[tokio::test]
+async fn a_student_can_cancel_if_their_new_subgroup_in_the_same_group_has_no_report() {
+    let moved = Moved::new().await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.report_in_subgroup(&moved.old_group, 3).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_who_picked_their_subgroup_can_cancel_even_if_others_have_reports() {
+    let moved = Moved::new().await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_with_the_same_usual_subgroup_can_cancel() {
+    let moved = Moved::new().await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_whose_usual_subgroup_was_cleared_can_cancel() {
+    let moved = Moved::new().await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.usual_subgroup(Value::Null).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_student_cannot_cancel_if_a_teammates_new_subgroup_has_a_report() {
+    let moved = Moved::with_moving_mate().await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.refused(MATE_NEW_SUBGROUP_REPORTED).await;
+    moved.cancelled_by(&moved.teacher).await;
+}
+
+#[tokio::test]
+async fn a_student_cannot_cancel_if_a_teammates_subgroup_in_another_group_has_a_report() {
+    let moved = Moved::with_moving_mate().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.report_by_someone_else(&group).await;
+    moved.assign_first_subgroup(&group, Value::Null).await;
+    moved.refused(MATE_OTHER_GROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_student_cannot_cancel_if_a_teammates_new_group_is_past_due() {
+    let moved = Moved::with_moving_mate().await;
+    let group = moved.join("Grupo 2").await;
+    moved.leave_old_group().await;
+    moved.due(&group, -1).await;
+    moved.refused(MATE_OTHER_GROUP_LATE).await;
+}
+
+#[tokio::test]
+async fn the_reason_of_who_cancels_goes_before_the_teammates() {
+    let mut moved = Moved::with_moving_mate().await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.refused(MATE_NEW_SUBGROUP_REPORTED).await;
+    moved.student_id = moved.app.user_id(&moved.teacher, STUDENT.0).await;
+    moved.usual_subgroup(json!(1)).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.refused(NEW_SUBGROUP_REPORTED).await;
+}
+
+#[tokio::test]
+async fn a_student_can_cancel_if_a_teammates_new_subgroup_has_no_report() {
+    let moved = Moved::with_moving_mate().await;
+    moved.report_in_subgroup(&moved.old_group, 3).await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.cancelled_by(&moved.student).await;
+}
+
+#[tokio::test]
+async fn a_pending_invitee_does_not_stop_the_cancel() {
+    let mut moved = Moved::new().await;
+    moved.report_in_subgroup(&moved.old_group, 2).await;
+    moved.student_id = moved.new_mate().await;
+    moved.usual_subgroup(json!(2)).await;
+    moved.add_member(&moved.student_id, false).await;
+    let (_, detail) = moved.app.get(&moved.uri, Some(&moved.teacher)).await;
+    assert!(detail["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["user_id"] == json!(moved.student_id) && m["status"] == "pending"));
+    moved.cancelled_by(&moved.student).await;
 }
 
 #[tokio::test]
@@ -10152,17 +10914,10 @@ async fn staff_set_due_dates_and_late_students_cannot_submit() {
     assert_eq!(error["error"], late_message);
     let measurements: Vec<crate::computation::MeasurementInput> =
         serde_json::from_value(edit["measurements"].clone()).unwrap();
-    let late = crate::computation::update_form_submission(
-        &app.pool,
-        &id,
-        &measurements,
-        None,
-        None,
-        None,
-        true,
-    )
-    .await
-    .unwrap_err();
+    let late =
+        crate::computation::update_form_submission(&app.pool, &id, &measurements, None, None, true)
+            .await
+            .unwrap_err();
     assert_eq!(late.to_string(), late_message.as_str().unwrap());
     let results_uri = format!("/submissions/{id}/student-results");
     let (status, error) = app
@@ -11451,4 +12206,493 @@ async fn gradebook_export_shows_points_and_percentages_like_the_app() {
     let row = rows.iter().find(|r| r[2] == STUDENT.0).unwrap();
     assert_eq!(row.len(), rows[0].len());
     assert_eq!(row[4..9], ["7,9996", "7,9996", "79,99", "7,9996", "79,99"]);
+}
+
+#[tokio::test]
+async fn a_form_submission_rejects_instruments_that_do_not_fit_the_quantity() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let other_course = app.new_course(TEACHER.0).await;
+    let instrument = |course: &str, quantity: &str, unit: &str| {
+        let body = json!({ "course_id": course, "name": "Instrumento", "kind": "digital", "quantity": quantity, "unit": unit });
+        let app = &app;
+        let teacher = &teacher;
+        let unit = unit.to_string();
+        async move {
+            let (status, created) = app.post("/instruments", teacher, body).await;
+            assert_eq!(status, StatusCode::OK, "{created}");
+            let id = created["id"].as_str().unwrap().to_string();
+            let (status, scale) = app
+                .post(
+                    &format!("/instruments/{id}/scales"),
+                    teacher,
+                    json!({ "label": "1", "step": 0.01, "b_model": "resolucion", "unit": unit }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{scale}");
+            (id, scale["id"].as_str().unwrap().to_string())
+        }
+    };
+    let (clock, clock_scale) = instrument(&course_id, "tiempo", "s").await;
+    let (scale_meter, scale_meter_scale) = instrument(&course_id, "masa", "g").await;
+    let (foreign, foreign_scale) = instrument(&other_course, "tiempo", "s").await;
+
+    let student = app.login(STUDENT).await;
+    let (status, table) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{table}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    let t1 = definition["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "T1")
+        .unwrap()["id"]
+        .clone();
+    let measurement = |extra: Value| {
+        let mut m = json!({ "quantity_id": t1, "values": [5.0, 5.2, 4.9] });
+        m.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!([m])
+    };
+    let submit = |extra: Value| {
+        app.post(
+            "/submissions/form",
+            &student,
+            json!({
+                "course_id": course_id,
+                "group_id": group_id,
+                "practice_id": "p1-partes",
+                "measurements": measurement(extra),
+                "subgroup_number": 1,
+                "student_results": [],
+            }),
+        )
+    };
+    let prefix = "\"Periodo - Operador 1\" (T1): ";
+    for (extra, problem) in [
+        (
+            json!({ "scale_id": clock_scale }),
+            "elegiste una escala sin instrumento.",
+        ),
+        (
+            json!({ "instrument_id": "no-existe" }),
+            "el instrumento elegido no existe.",
+        ),
+        (
+            json!({ "instrument_id": foreign, "scale_id": foreign_scale }),
+            "el instrumento elegido no es de este curso.",
+        ),
+        (
+            json!({ "instrument_id": scale_meter, "scale_id": scale_meter_scale }),
+            "el instrumento elegido no mide esa magnitud.",
+        ),
+    ] {
+        let (status, body) = submit(extra.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}: {body}");
+        assert_eq!(body["error"], format!("{prefix}{problem}"), "{extra}");
+    }
+
+    let (status, preview) = app
+        .post(
+            "/practices/p1-partes/analyze-preview",
+            &student,
+            json!({ "measurements": measurement(json!({ "instrument_id": scale_meter, "scale_id": scale_meter_scale })) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+
+    let (status, created) =
+        submit(json!({ "instrument_id": clock, "scale_id": clock_scale })).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": measurement(json!({ "instrument_id": scale_meter, "scale_id": scale_meter_scale })) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        format!("{prefix}el instrumento elegido no mide esa magnitud.")
+    );
+}
+
+struct AppreciationCase {
+    course_id: String,
+    group_id: String,
+    t1: Value,
+    scales: [(Value, Value); 2],
+}
+
+async fn appreciation_case(app: &TestApp) -> AppreciationCase {
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let mut scales = vec![];
+    for b_model in ["apreciacion", "resolucion"] {
+        let (status, created) = app
+            .post(
+                "/instruments",
+                &teacher,
+                json!({ "course_id": course_id, "name": "Cronómetro", "kind": "analogico", "quantity": "tiempo", "unit": "s" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        let (status, scale) = app
+            .post(
+                &format!("/instruments/{}/scales", created["id"].as_str().unwrap()),
+                &teacher,
+                json!({ "label": "1", "step": 1.0, "appreciation": 1.0, "b_model": b_model, "unit": "s" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{scale}");
+        scales.push((created["id"].clone(), scale["id"].clone()));
+    }
+    let student = app.login(STUDENT).await;
+    let (status, table) = app
+        .post(
+            &format!("/academic/groups/{group_id}/practice-subgroup"),
+            &student,
+            json!({ "practice_id": "p1-partes", "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{table}");
+    let (_, definition) = app
+        .get("/practices/p1-partes/definition", Some(&student))
+        .await;
+    let t1 = definition["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["symbol"] == "T1")
+        .unwrap()["id"]
+        .clone();
+    AppreciationCase {
+        course_id,
+        group_id,
+        t1,
+        scales: scales.try_into().unwrap(),
+    }
+}
+
+impl AppreciationCase {
+    fn measurements(&self, scale: usize, appreciation: Value) -> Value {
+        let (instrument, scale) = &self.scales[scale];
+        json!([{
+            "quantity_id": self.t1,
+            "instrument_id": instrument,
+            "scale_id": scale,
+            "values": [5.0, 5.2, 4.9],
+            "appreciation": appreciation,
+        }])
+    }
+
+    fn form(&self, scale: usize, appreciation: Value) -> Value {
+        json!({
+            "course_id": self.course_id,
+            "group_id": self.group_id,
+            "practice_id": "p1-partes",
+            "measurements": self.measurements(scale, appreciation),
+            "subgroup_number": 1,
+            "student_results": [],
+        })
+    }
+}
+
+fn t1_of(analysis: &Value) -> Value {
+    std::iter::once(analysis)
+        .chain(
+            analysis["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| &p["analysis"]),
+        )
+        .flat_map(|a| a["quantities"].as_array().into_iter().flatten())
+        .find(|q| q["symbol"] == "T1")
+        .unwrap_or_else(|| panic!("{analysis}"))
+        .clone()
+}
+
+#[tokio::test]
+async fn a_form_submission_keeps_the_entered_appreciation() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let teacher = app.login(TEACHER).await;
+    let (status, created) = app
+        .post("/submissions/form", &student, case.form(0, json!(0.5)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    let check = |detail: &Value| {
+        let rows = detail["measurements"].as_array().unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| r["appreciation"] == 0.5), "{rows:?}");
+        assert!(
+            rows.iter().all(|r| r["appreciation_unit"] == "s"),
+            "{rows:?}"
+        );
+        let t1 = t1_of(&detail["analysis"]);
+        assert!((t1["result"]["u_b"].as_f64().unwrap() - 0.5 / 6f64.sqrt()).abs() < 1e-12);
+        assert_eq!(t1["appreciation"], json!({ "value": 0.5, "unit": "s" }));
+    };
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    check(&detail);
+
+    let (status, edited) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": case.measurements(0, json!(0.5)) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    check(&detail);
+
+    let (instrument, scale) = &case.scales[0];
+    let (status, updated) = app
+        .post(
+            &format!(
+                "/instruments/{}/scales/{}",
+                instrument.as_str().unwrap(),
+                scale.as_str().unwrap()
+            ),
+            &teacher,
+            json!({ "label": "1", "step": 1.0, "appreciation": 1.0, "b_model": "apreciacion", "unit": "ms" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    check(&detail);
+    sqlx::query("UPDATE instrument_scales SET unit = 's' WHERE id = ?1")
+        .bind(scale.as_str().unwrap())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    sqlx::query("UPDATE submission_measurements SET appreciation = NULL WHERE submission_id = ?1")
+        .bind(&id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    assert!(detail["measurements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["appreciation"].is_null()));
+    let (status, edited) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": case.measurements(0, Value::Null) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (_, detail) = app.get(&format!("/submissions/{id}"), Some(&teacher)).await;
+    assert!(detail["measurements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["appreciation_unit"].is_null()));
+    let t1 = t1_of(&detail["analysis"]);
+    assert!((t1["result"]["u_b"].as_f64().unwrap() - 1.0 / 6f64.sqrt()).abs() < 1e-12);
+    assert!(t1["appreciation"].is_null());
+}
+
+#[tokio::test]
+async fn a_form_submission_rejects_bad_appreciations() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let prefix = "\"Periodo - Operador 1\" (T1): ";
+    for (scale, appreciation, problem) in [
+        (
+            0,
+            0.0,
+            "la apreciación tiene que ser un número mayor que 0.",
+        ),
+        (
+            0,
+            -1.0,
+            "la apreciación tiene que ser un número mayor que 0.",
+        ),
+        (1, 0.5, "la escala elegida no usa apreciación."),
+        (2, 0.5, "la escala elegida no existe."),
+        (
+            2,
+            0.0,
+            "la apreciación tiene que ser un número mayor que 0.",
+        ),
+        (3, 0.5, "elegiste una apreciación sin escala."),
+    ] {
+        let mut form = case.form(scale.min(1), json!(appreciation));
+        let m = &mut form["measurements"][0];
+        match scale {
+            2 => m["scale_id"] = json!("no-existe"),
+            3 => m["scale_id"] = Value::Null,
+            _ => {}
+        }
+        let (status, body) = app.post("/submissions/form", &student, form).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], format!("{prefix}{problem}"));
+    }
+    let teacher = app.login(TEACHER).await;
+    let other_course = app.new_course(TEACHER.0).await;
+    let (status, foreign) = app
+        .post(
+            "/instruments",
+            &teacher,
+            json!({ "course_id": other_course, "name": "Cronómetro", "kind": "analogico", "quantity": "tiempo", "unit": "s" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{foreign}");
+    let (status, foreign_scale) = app
+        .post(
+            &format!("/instruments/{}/scales", foreign["id"].as_str().unwrap()),
+            &teacher,
+            json!({ "label": "1", "step": 1.0, "appreciation": 1.0, "b_model": "resolucion", "unit": "s" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{foreign_scale}");
+    let mut form = case.form(0, json!(0.5));
+    form["measurements"][0]["instrument_id"] = foreign["id"].clone();
+    form["measurements"][0]["scale_id"] = foreign_scale["id"].clone();
+    let (status, body) = app.post("/submissions/form", &student, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        format!("{prefix}la escala elegida no es de este curso.")
+    );
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    let (status, created) = app
+        .post("/submissions/form", &student, case.form(0, json!(0.5)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let mut measurements = case.measurements(0, json!(0.7));
+    measurements[0]["scale_id"] = json!("no-existe");
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": measurements }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        format!("{prefix}la escala elegida no existe.")
+    );
+    let stored: Vec<(Option<String>, Option<f64>)> = sqlx::query_as(
+        "SELECT scale_id, appreciation FROM submission_measurements WHERE submission_id = ?1",
+    )
+    .bind(id)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert!(!stored.is_empty());
+    assert!(stored
+        .iter()
+        .all(|(scale, a)| scale.as_deref() == case.scales[0].1.as_str() && *a == Some(0.5)));
+}
+
+#[tokio::test]
+async fn an_appreciation_entered_in_another_unit_is_rejected() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let form = |unit: Value| {
+        let mut form = case.form(0, json!(0.5));
+        form["measurements"][0]["appreciation_unit"] = unit;
+        form
+    };
+    let (status, body) = app
+        .post("/submissions/form", &student, form(json!("ms")))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"].as_str().unwrap();
+    assert!(
+        message.ends_with(
+            "(T1): la unidad de la escala cambió desde que abriste el formulario; \
+             recargá la página y revisá la apreciación."
+        ),
+        "{message}"
+    );
+    let (status, created) = app
+        .post("/submissions/form", &student, form(json!("s")))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let (status, body) = app
+        .post(
+            &format!("/submissions/{id}/edit"),
+            &student,
+            json!({ "measurements": form(json!("ms"))["measurements"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"].as_str().unwrap();
+    assert!(
+        message.ends_with(
+            "(T1): la unidad de la escala cambió desde que abriste el formulario; \
+             recargá la página y revisá la apreciación; al recargar se pierden los cambios \
+             sin guardar: copialos antes."
+        ),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn an_appreciation_on_an_unknown_quantity_is_left_to_the_quantity_check() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let mut form = case.form(0, json!(0.5));
+    let unknown = json!({ "quantity_id": "no-existe", "values": [1.0], "appreciation": -1.0 });
+    form["measurements"].as_array_mut().unwrap().push(unknown);
+    let (status, body) = app.post("/submissions/form", &student, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "una de las mediciones no corresponde a una magnitud de esta practica"
+    );
+}
+
+#[tokio::test]
+async fn a_scale_of_another_instrument_is_rejected() {
+    let app = TestApp::new().await;
+    let case = appreciation_case(&app).await;
+    let student = app.login(STUDENT).await;
+    let mut form = case.form(0, Value::Null);
+    form["measurements"][0]["scale_id"] = case.scales[1].1.clone();
+    let (status, body) = app.post("/submissions/form", &student, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "la escala elegida no pertenece al instrumento seleccionado"
+    );
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM submissions")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }

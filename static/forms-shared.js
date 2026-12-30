@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { escapeHtml, unitHtml, unitText, compatibleInstruments, POINT_KINDS, seriesPart, hasUncertainty, exactNumber, kOf } from "./lib.js";
+import { escapeHtml, unitHtml, unitText, compatibleInstruments, POINT_KINDS, seriesPart, hasUncertainty, exactNumber, kOf, expandDeterminationResults, toDeclared, unitNow, withPreviousUnits } from "./lib.js";
 
 export function formPracticeVersion(practiceId) {
   const definition = state.practiceForm?.definition;
@@ -78,13 +78,36 @@ export function groupBySections(items, sections) {
   return { grouped, rest };
 }
 
-export function inputUnits(symbol, unit) {
-  const units = state.practiceForm?.definition?.resolved?.input_units?.[symbol];
+export function inputUnits(symbol, unit, definition = state.practiceForm?.definition) {
+  const units = definition?.resolved?.input_units?.[symbol];
   return units?.length ? units : [{ label: unit ?? "", factor: 1, offset: 0 }];
 }
 
 export function quantityUnits(q) {
   return inputUnits(q.symbol, q.unit);
+}
+
+function unitFields(definition) {
+  const finals = expandDeterminationResults(definition, (definition.results ?? []).filter((r) => r.is_final));
+  return [
+    ...finals.map((r) => ({ id: r.symbol, symbol: r.base ?? r.symbol, unit: r.unit })),
+    ...definition.quantities.map((q) => ({ id: q.id, symbol: q.symbol, unit: q.unit, slots: q.slot_count })),
+  ];
+}
+
+export function definitionUnits(definition) {
+  return Object.fromEntries([
+    ...(definition.point_results ?? []).map((p) => [p.symbol, [{ label: p.unit ?? "", factor: 1, offset: 0 }]]),
+    ...unitFields(definition).map(({ id, symbol, unit }) => [id, inputUnits(symbol, unit, definition)]),
+  ]);
+}
+
+export function offerPreviousUnits(definition, draft) {
+  if (!draft?.inputUnits) return;
+  const offered = ((definition.resolved ??= {}).input_units ??= {});
+  for (const { id, symbol, unit, slots } of unitFields(definition)) {
+    if (!slots) offered[symbol] = withPreviousUnits(draft, id, inputUnits(symbol, unit, definition));
+  }
 }
 
 export function unitSelectHtml(units, { text = true } = {}) {
@@ -105,13 +128,20 @@ export function unitConversion(wrap) {
     : { factor: 1, offset: 0 };
 }
 
-export function toDeclaredUnit(raw, wrap, { uncertainty = false } = {}) {
-  const { factor, offset } = unitConversion(wrap);
-  return Number((Number(raw) * factor + (uncertainty ? 0 : offset)).toPrecision(15));
+export function toDeclaredUnit(raw, wrap, options) {
+  return toDeclared(raw, unitConversion(wrap), options);
 }
 
 export function fromDeclaredUnit(value, { factor, offset }, { uncertainty = false } = {}) {
-  return Number(((Number(value) - (uncertainty ? 0 : offset)) / factor).toPrecision(15));
+  const shift = uncertainty ? 0 : offset;
+  const exact = (Number(value) - shift) / factor;
+  const noise = (2e-14 * (Math.abs(value) + Math.abs(shift))) / Math.abs(factor);
+  if (Math.abs(exact) <= noise) return 0;
+  for (let digits = 1; digits < 15; digits++) {
+    const rounded = Number(exact.toPrecision(digits));
+    if (Math.abs(rounded - exact) <= noise) return rounded;
+  }
+  return Number(exact.toPrecision(15));
 }
 
 const UNIT_WRAPS = ".replica-input-wrap, .replica, .series-cell";
@@ -121,30 +151,53 @@ function keyedUnitSelects(container) {
   return [...container.querySelectorAll(".unit-select")].map((select) => {
     const wrap = select.closest(UNIT_WRAPS);
     const holder = select.closest("[data-quantity-id], [data-symbol]") ?? wrap?.querySelector("[data-quantity-id]");
-    const id = `${holder?.dataset.quantityId ?? holder?.dataset.symbol ?? ""}|${wrap?.querySelector('[class$="-u"]') ? "u" : "v"}`;
-    const n = seen.get(id) ?? 0;
-    seen.set(id, n + 1);
-    return { key: `${id}|${n}`, select, wrap };
+    const id = holder?.dataset.quantityId ?? holder?.dataset.symbol ?? "";
+    const kind = `${id}|${wrap?.querySelector('[class$="-u"]') ? "u" : "v"}`;
+    const n = seen.get(kind) ?? 0;
+    seen.set(kind, n + 1);
+    const inputs = [...(wrap?.querySelectorAll('input[type="number"]') ?? [])].filter((input) => input.value.trim() !== "");
+    return { id, kind, key: `${kind}|${n}`, select, wrap, inputs };
   });
+}
+
+export function writtenUnits(container) {
+  const out = {};
+  for (const { id, select, inputs } of keyedUnitSelects(container)) {
+    if (!inputs.length) continue;
+    const operator = select.closest("[data-operator-index]")?.dataset.operatorIndex;
+    const place = operator == null ? id : `${id}#${operator}`;
+    const unit = select.selectedOptions[0].textContent;
+    out[place] = place in out && out[place] !== unit ? null : unit;
+  }
+  return out;
 }
 
 export function unitChoices(container) {
   return Object.fromEntries(
     keyedUnitSelects(container)
       .filter(({ select }) => select.selectedIndex > 0)
-      .map(({ key, select }) => [key, select.selectedIndex]),
+      .map(({ key, select }) => [key, select.selectedOptions[0].textContent]),
   );
 }
 
-export function restoreUnitChoices(container, choices) {
-  if (!choices || typeof choices !== "object") return;
-  for (const { key, select, wrap } of keyedUnitSelects(container)) {
-    const index = choices[key];
-    if (!(Number.isInteger(index) && index > 0 && index < select.options.length) || !wrap) continue;
+export function restoreUnitChoices(container, draft, now) {
+  if (!draft?.inputUnits) return;
+  const fields = keyedUnitSelects(container);
+  const written = ({ inputs }) => inputs.some((input) => input.dataset.keptDefault == null);
+  for (const field of fields) {
+    const { id, kind, select, wrap, inputs } = field;
+    const before = draft.inputUnits[id];
+    const declared = unitNow(before, now[id]);
+    if (!declared || !wrap) continue;
+    const beside = () => (inputs.length ? null : fields.find((other) => other.id === id && other.kind !== kind && written(other)));
+    const source = declared.index === 0 || written(field) ? field : beside();
+    if (!source) continue;
+    const picked = draft.units?.[source.key];
+    const { index } = (picked && unitNow(before, now[id], picked)) || declared;
+    if (declared.index === 0 && index === 0) continue;
     select.selectedIndex = index;
     const conversion = unitConversion(wrap);
-    wrap.querySelectorAll('input[type="number"]').forEach((input) => {
-      if (input.value.trim() === "") return;
+    inputs.forEach((input) => {
       input.value = fromDeclaredUnit(input.value, conversion, { uncertainty: [...input.classList].some((c) => c.endsWith("-u")) });
     });
     select.dispatchEvent(new Event("input", { bubbles: true }));
@@ -194,6 +247,73 @@ export function populateScaleOptions(row) {
     .concat(scales.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)} (${escapeHtml(s.unit)})</option>`))
     .join("");
   if (scales.length === 1) scaleSelect.value = scales[0].id;
+  syncAppreciationField(row);
+}
+
+function scaleAppreciation(scale) {
+  return scale.appreciation > 0 ? scale.appreciation : scale.step;
+}
+
+export function appreciationField(scale, value) {
+  if (scale?.b_model !== "apreciacion") return null;
+  const raw = String(value ?? "").trim();
+  const fallback = scaleAppreciation(scale);
+  return { unit: scale.unit, placeholder: fallback, value: raw === "" ? fallback : Number(raw) };
+}
+
+export function appreciationPayload(scale, raw) {
+  if (scale?.b_model !== "apreciacion") return null;
+  const text = String(raw ?? "").trim();
+  const n = Number(text);
+  return text !== "" && Number.isFinite(n) && n !== scaleAppreciation(scale) ? n : null;
+}
+
+export function appreciationValidity(raw, hasReadings) {
+  const text = String(raw ?? "").trim();
+  return hasReadings && text !== "" && Number(text) <= 0 ? "La apreciación tiene que ser un número mayor que 0." : "";
+}
+
+export function selectedScale(selectors) {
+  const instrumentId = selectors.querySelector(".measure-instrument")?.value;
+  const scaleId = selectors.querySelector(".measure-scale")?.value;
+  const instrument = state.practiceForm?.instruments.find((i) => i.id === instrumentId);
+  return instrument?.scales?.find((s) => s.id === scaleId) ?? null;
+}
+
+export function syncAppreciationField(el) {
+  const selectors = el.matches(".measure-selectors") ? el : el.querySelector(".measure-selectors");
+  if (!selectors) return;
+  const scale = selectedScale(selectors);
+  const current = selectors.querySelector(".measure-appreciation-field");
+  const field = selectors.closest(".operator-quantity") ? null : appreciationField(scale, "");
+  if (current?.dataset.scaleId === scale?.id && field) return;
+  if (current) {
+    selectors.dataset.typedAppreciations = rememberTyped(
+      selectors.dataset.typedAppreciations,
+      current.dataset.scaleId,
+      current.querySelector(".measure-appreciation").value,
+    );
+    current.remove();
+  }
+  if (!field) return;
+  selectors.insertAdjacentHTML(
+    "beforeend",
+    `<label class="measure-appreciation-field" data-scale-id="${escapeHtml(scale.id)}">Apreciación (${unitHtml(field.unit)}) <input type="number" step="any" class="measure-appreciation" placeholder="${escapeHtml(String(field.placeholder ?? ""))}" value="${escapeHtml(String(field.value ?? ""))}" /></label>`,
+  );
+  const typed = typedFor(selectors.dataset.typedAppreciations, scale.id);
+  if (typed != null) selectors.querySelector(".measure-appreciation").value = typed;
+}
+
+export function rememberTyped(memory, scaleId, value) {
+  return JSON.stringify({ ...JSON.parse(memory || "{}"), [scaleId]: value });
+}
+
+export function typedFor(memory, scaleId) {
+  return JSON.parse(memory || "{}")[scaleId] ?? null;
+}
+
+export function savedAppreciation(saved, scale) {
+  return saved.scale_id === scale?.id && saved.appreciation_unit === scale?.unit ? saved.appreciation ?? null : null;
 }
 
 export function instrumentSelectorsHtml(instruments, q, preselectChrono = false) {
@@ -212,8 +332,15 @@ export function instrumentSelectorsHtml(instruments, q, preselectChrono = false)
 export function wireInstrumentSelectors(root) {
   root.querySelectorAll(".measure-selectors").forEach((selectors) => {
     selectors.querySelector(".measure-instrument").addEventListener("change", () => populateScaleOptions(selectors));
+    selectors.querySelector(".measure-scale").addEventListener("change", () => syncAppreciationField(selectors));
     populateScaleOptions(selectors);
   });
+}
+
+export function lostAppreciationNote(e) {
+  if (e.appreciation == null) return null;
+  const original = `${exactNumber(e.appreciation)} ${e.appreciation_unit ?? ""}`.trim();
+  return `Tu apreciación anterior (${original}) no se recuperó porque la escala cambió. Revisala antes de guardar.`;
 }
 
 export function retiredInstrumentNote(instruments, e) {
@@ -239,9 +366,9 @@ export function replicaInputHtml(quantityId, k) {
   return `<input class="series-replica" type="number" step="any" data-quantity-id="${escapeHtml(quantityId)}" placeholder="valor ${k + 1}" />`;
 }
 
-export function cellReplicaValues(cell) {
+export function cellReplicaValues(cell, { incomplete = false } = {}) {
   return [...cell.querySelectorAll(".series-replica")]
     .map((input) => input.value.trim())
-    .filter((raw) => raw !== "")
-    .map((raw) => toDeclaredUnit(raw, cell));
+    .filter((raw) => incomplete || raw !== "")
+    .map((raw) => (raw === "" ? NaN : toDeclaredUnit(raw, cell)));
 }

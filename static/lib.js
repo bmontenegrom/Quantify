@@ -105,6 +105,103 @@ export function unitText(value) {
     .replace(/([A-Za-zµΩ]+)(-?\d+)/g, (_, base, d) => base + sup(d));
 }
 
+const LOOKALIKES = new Map([
+  ...Object.entries(SUPERSCRIPTS).map(([plain, raised]) => [raised, plain]),
+  ["\u2212", "-"], ["\u00ba", "\u00b0"], ["\u03bc", "\u00b5"], ["\u2126", "\u03a9"],
+]);
+
+export function unitKey(value) {
+  const plain = [...String(value ?? "").trim()].map((c) => LOOKALIKES.get(c) ?? c).join("");
+  return unitText(plain.replace(/°\s+C/g, "°C").replace(/%\s+m[/]v/g, "%m/v"))
+    .replace(/[\s.·⋅∙•*×]+/g, "·")
+    .replace(/·?[/]·?/g, "/");
+}
+
+export function nearly(a, b, scale = 0) {
+  return Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), Math.abs(scale));
+}
+
+export function toDeclared(value, { factor, offset }, { uncertainty = false } = {}) {
+  return Number((Number(value) * factor + (uncertainty ? 0 : offset)).toPrecision(15));
+}
+
+export function unitNow(before, now, label = before?.[0]?.label) {
+  const named = (units, text) => units?.find((u) => unitKey(u.label) === unitKey(text));
+  const unit = named(before, label);
+  const shared = unit && [unit, ...before].find((u) => named(now, u.label));
+  if (!shared) return null;
+  const twin = named(now, shared.label);
+  const scale = twin.factor / shared.factor;
+  const factor = unit.factor * scale;
+  const offset = twin.offset + (unit.offset - shared.offset) * scale;
+  const index = now.findIndex((u) => nearly(u.factor, factor) && nearly(u.offset, offset, twin.offset));
+  return { ...(index < 0 ? { label: unit.label, factor, offset } : now[index]), index };
+}
+
+export function withPreviousUnits(draft, id, now) {
+  const before = draft?.inputUnits?.[id];
+  if (!before) return now;
+  const picked = Object.entries(draft.units ?? {}).filter(([key]) => key.startsWith(`${id}|`));
+  const units = [...now];
+  for (const label of [before[0].label, ...picked.map(([, unit]) => unit)]) {
+    const unit = unitNow(before, units, label);
+    if (unit?.index === -1) units.push({ label: unit.label, factor: unit.factor, offset: unit.offset });
+  }
+  return units;
+}
+
+export function sameValue(value, units, current, now) {
+  if (value == null || current == null) return value === current;
+  const unit = unitNow(units, now);
+  return unit != null && nearly(toDeclared(value, unit), current, unit.offset);
+}
+
+export function unitChangeNote({ from, unit, values, u }, to, column = "") {
+  const numbers = values.map((v) => exactNumber(v));
+  const last = numbers.pop();
+  const list = numbers.length ? `${numbers.join("; ")} y ${last}` : last;
+  const written = [list, u == null ? "" : `± ${exactNumber(u)}`, unitText(unit)].filter(Boolean).join(" ");
+  const [before, now] = [unitText(from), unitText(to)];
+  let change = `Tu docente cambió la unidad de ${before} a ${now}. `;
+  if (unitKey(from) === unitKey(to)) change = "";
+  else if (!before) change = `Tu docente cambió la unidad: antes no tenía y ahora es ${now}. `;
+  else if (!now) change = "Tu docente quitó la unidad. ";
+  const text = `${change}Habías escrito ${written}.`;
+  return column ? `${column}: ${text[0].toLowerCase()}${text.slice(1)}` : text;
+}
+
+export function draftInUnits(draft, now) {
+  if (!draft?.inputUnits) return draft;
+  const converter = (id) => {
+    const before = draft.inputUnits[id];
+    const unit = unitNow(before, now[id]);
+    const convert = (options) => (v) => (v == null || !unit?.index ? v : toDeclared(v, unit, options));
+    return { before, unit, lost: before && !unit && { lost: before }, value: convert(), u: convert({ uncertainty: true }) };
+  };
+  return {
+    ...draft,
+    measurements: (draft.measurements ?? []).map((m) => {
+      const { before, unit, lost, value, u } = converter(m.quantity_id);
+      return {
+        ...m,
+        ...lost,
+        values: m.values?.map(value),
+        point_replicas: m.point_replicas?.map((reps) => reps.map(value)),
+        operator_replicas: m.operator_replicas?.map((reps) => reps.map(value)),
+        given_u: u(m.given_u),
+        ...("default_value" in m && {
+          default_value: value(m.default_value),
+          ...(before && { before: { default_value: m.default_value, units: before } }),
+        }),
+      };
+    }),
+    finalResults: (draft.finalResults ?? []).map((r) => {
+      const { lost, value, u } = converter(draft.inputUnits[r.symbol] ? r.symbol : r.symbol.split("#")[0]);
+      return { ...r, ...lost, value: value(r.value), u_expanded: u(r.u_expanded) };
+    }),
+  };
+}
+
 export function cssEscape(value) {
   if (typeof window !== "undefined" && window.CSS?.escape) {
     return window.CSS.escape(String(value));
@@ -151,16 +248,52 @@ export function definitionExpansion(definition, partId = null) {
 }
 
 export function formSnapshot(form) {
-  return form ? [...form.elements].filter((field) => field.name).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]) : [];
+  return form ? [...form.elements].filter((field) => field.name && !field.validity?.badInput).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]) : [];
 }
 
 export function restoreSnapshot(form, snapshot) {
   for (const [name, value] of snapshot) {
-    const field = form?.elements[name];
+    const field = [...(form?.elements ?? [])].find((item) => item.name === name);
     if (!field) continue;
+    if (field.tagName === "SELECT" && ![...field.options].some((option) => option.value === value)) continue;
     if (typeof value === "boolean") field.checked = value;
     else field.value = value;
   }
+}
+
+export function edited(field) {
+  if (field.type === "checkbox") return field.checked !== field.defaultChecked;
+  if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
+  return field.value !== field.defaultValue;
+}
+
+export function unsavedFields(form) {
+  const unsaved = new Set([...(form?.elements ?? [])].filter(edited).map((field) => field.name));
+  return formSnapshot(form).filter(([name]) => unsaved.has(name));
+}
+
+export function markSaved(form, submitted) {
+  for (const field of form?.elements ?? []) {
+    if (!(field.name in submitted)) continue;
+    const typed = field.value;
+    const incomplete = field.validity?.badInput;
+    if (field.tagName === "SELECT") {
+      for (const option of field.options) option.defaultSelected = option.value === submitted[field.name];
+    } else {
+      field.defaultValue = submitted[field.name];
+    }
+    if (!incomplete) field.value = typed;
+  }
+}
+
+export function redrawSections(workspace, html, keep) {
+  const next = document.createElement("div");
+  next.innerHTML = html;
+  const drawn = [...workspace.children];
+  [...next.children].forEach((section, index) => {
+    if (!drawn.length) workspace.append(section);
+    else if (drawn[index] !== keep) drawn[index].replaceWith(section);
+  });
 }
 
 export function changedCheckbox(field) {
@@ -674,6 +807,13 @@ export function seriesStats(values) {
   return { n, mean, std, stdMean: std / Math.sqrt(n) };
 }
 
+export const MAX_BINS = 40;
+
+export function histogramBins(value) {
+  if (!Number.isFinite(value) || value < 1) return 0;
+  return Math.min(MAX_BINS, Math.round(value));
+}
+
 export function histogram(values, bins) {
   const xs = (values ?? []).filter((v) => Number.isFinite(v));
   if (xs.length === 0 || bins < 1) return null;
@@ -888,6 +1028,12 @@ export function draftMeasurementsByQuantity(measurements) {
       value_u: m.given_u ?? null,
       instrument_id: m.instrument_id ?? null,
       scale_id: m.scale_id ?? null,
+      appreciation: m.appreciation ?? null,
+      appreciation_unit: m.appreciation_unit ?? null,
+      ...(m.retired && { retired: m.retired }),
+      ...("default_value" in m && { default_value: m.default_value }),
+      ...(m.before && { before: m.before }),
+      ...(m.lost && { lost: m.lost }),
     });
   }
   return map;
@@ -1361,40 +1507,27 @@ export function foldHtml(folds, key, { summary, body, open = false, force = fals
 
 const wiredFolds = new WeakSet();
 
-const APP_OPEN = Symbol("foldAppOpen");
-let appOpensMarked = false;
-
-function markAppOpens() {
-  if (appOpensMarked) return;
-  appOpensMarked = true;
-  const open = Object.getOwnPropertyDescriptor(HTMLDetailsElement.prototype, "open");
-  Object.defineProperty(HTMLDetailsElement.prototype, "open", {
-    ...open,
-    set(value) {
-      if (Boolean(value) !== this.open) this[APP_OPEN] = Boolean(value);
-      open.set.call(this, value);
-    },
-  });
+export function foldToggleChoice(open, { drawn, forced }) {
+  return forced || (drawn && open) ? null : open;
 }
 
-export function foldToggleChoice(open, { app, drawn, forced }) {
-  return forced || app === open || (drawn && open) ? null : open;
+export function openFold(details) {
+  if (details.open) return;
+  details.setAttribute("data-fold-drawn", "");
+  details.open = true;
 }
 
 export function wireFolds(root, folds) {
   if (wiredFolds.has(root)) return;
   wiredFolds.add(root);
-  markAppOpens();
   root.addEventListener("toggle", (event) => {
     const details = event.target;
     if (!details.matches?.("details[data-fold]")) return;
     const open = event.newState ? event.newState === "open" : details.open;
     const choice = foldToggleChoice(open, {
-      app: details[APP_OPEN],
       drawn: details.hasAttribute("data-fold-drawn"),
       forced: details.hasAttribute("data-fold-forced"),
     });
-    delete details[APP_OPEN];
     details.removeAttribute("data-fold-drawn");
     if (choice !== null) folds[details.dataset.fold] = choice;
   }, true);

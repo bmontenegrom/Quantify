@@ -185,6 +185,14 @@ export function pointResultsComparisonMarkup(analysis, studentResults, title = n
     </div>`;
 }
 
+export function pointAppreciationsMarkup(appreciations) {
+  const entries = Object.entries(appreciations ?? {});
+  if (!entries.length) return "";
+  return `<p class="submission-meta">Apreciación ingresada: ${entries
+    .map(([symbol, a]) => `${symbolHtml(symbol)} ${format(a.value)} ${unitHtml(a.unit)}`)
+    .join(" · ")}</p>`;
+}
+
 export function quantitiesTableMarkup(quantities, expansion) {
   if (!quantities.length) return `<p class="submission-meta">Sin magnitudes cargadas.</p>`;
   const showNu = (expansion?.confidence != null || canReview(state.user)) && quantities.some((q) => q.result && "nu" in q.result);
@@ -199,7 +207,7 @@ export function quantitiesTableMarkup(quantities, expansion) {
             .map(
               (q) => `
               <tr>
-                <td class="directory-primary"><strong>${symbolHtml(q.symbol)}</strong> <span class="submission-meta">${unitHtml(q.unit)}</span></td>
+                <td class="directory-primary"><strong>${symbolHtml(q.symbol)}</strong> <span class="submission-meta">${unitHtml(q.unit)}${q.appreciation ? ` · apreciación ingresada ${format(q.appreciation.value)} ${unitHtml(q.appreciation.unit)}` : ""}</span></td>
                 <td>${q.result.n}</td>
                 <td>${escapeHtml(measureParts(q.result.mean, q.result.u_expanded).value)}</td>
                 <td>${format(q.result.s)}</td>

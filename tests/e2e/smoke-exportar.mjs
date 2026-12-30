@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { STUDENT, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
+import { STUDENT, TEACHER, apiPost, assert, coursesLoaded, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8235";
 const COURSE = "fisica-experimental-i-2026";
@@ -108,7 +108,9 @@ try {
 
     step("estudiante: no ve los botones y el GET directo da 403");
     await sp.reload();
-    await sp.waitForSelector("#app-shell:not(.hidden)");
+    await coursesLoaded(sp);
+    await sp.click('.tab[data-view="grades"]:visible');
+    await sp.waitForSelector("#student-grades .grade-course");
     assert((await sp.locator("#course-export, #gradebook-export:visible").count()) === 0, "el estudiante no debía ver botones de exportar");
     const statuses = await sp.evaluate(
       async (urls) => Promise.all(urls.map(async (url) => (await fetch(url)).status)),

@@ -32,6 +32,10 @@ pub struct MeasurementInput {
     pub operator_replicas: Option<Vec<Vec<f64>>>,
     #[serde(default)]
     pub operator_instruments: Option<Vec<InstrumentChoice>>,
+    #[serde(default)]
+    pub appreciation: Option<f64>,
+    #[serde(default)]
+    pub appreciation_unit: Option<String>,
 }
 
 pub fn with_fixed_values(
@@ -75,6 +79,7 @@ impl MeasurementInput {
     ///     quantity_id: "m".into(), instrument_id: Some("comun".into()), scale_id: Some("comun".into()),
     ///     values: vec![], given_u: None, point_replicas: None, operator_replicas: None,
     ///     operator_instruments: Some(vec![choice(None), choice(Some("balanza"))]),
+    ///     ..Default::default()
     /// };
     /// assert_eq!(m.instrument_for(Some(0)), (None, None));
     /// assert_eq!(m.instrument_for(Some(1)), (Some("balanza"), Some("balanza")));
@@ -86,6 +91,36 @@ impl MeasurementInput {
             Some(c) => (c.instrument_id.as_deref(), c.scale_id.as_deref()),
             None => (self.instrument_id.as_deref(), self.scale_id.as_deref()),
         }
+    }
+
+    /// Apreciación ingresada por el alumno, solo para las lecturas que usan la escala común de la magnitud.
+    ///
+    /// ```
+    /// use quantify::computation::{InstrumentChoice, MeasurementInput};
+    /// let choice = |s: Option<&str>| InstrumentChoice { instrument_id: s.map(Into::into), scale_id: s.map(Into::into) };
+    /// let m = MeasurementInput {
+    ///     quantity_id: "m".into(), instrument_id: Some("comun".into()), scale_id: Some("comun".into()),
+    ///     values: vec![], given_u: None, point_replicas: None, operator_replicas: None,
+    ///     operator_instruments: Some(vec![choice(None), choice(Some("balanza")), choice(Some("comun"))]),
+    ///     appreciation: Some(0.5),
+    ///     ..Default::default()
+    /// };
+    /// assert_eq!(m.appreciation_for(Some(0)), None);
+    /// assert_eq!(m.appreciation_for(Some(1)), None);
+    /// assert_eq!(m.appreciation_for(Some(2)), Some(0.5));
+    /// assert_eq!(m.appreciation_for(Some(3)), Some(0.5));
+    /// assert_eq!(m.appreciation_for(None), Some(0.5));
+    /// let negative = MeasurementInput { appreciation: Some(-1.0), ..m };
+    /// assert_eq!(negative.appreciation_for(None), None);
+    /// ```
+    pub fn appreciation_for(&self, operator: Option<usize>) -> Option<f64> {
+        self.appreciation
+            .filter(|a| a.is_finite() && *a > 0.0)
+            .filter(|_| self.on_common_scale(operator))
+    }
+
+    pub(crate) fn on_common_scale(&self, operator: Option<usize>) -> bool {
+        self.instrument_for(operator).1 == self.scale_id.as_deref()
     }
 
     fn all_instruments(&self) -> impl Iterator<Item = (Option<&str>, Option<&str>)> {
@@ -131,6 +166,14 @@ pub struct QuantityComputation {
     pub scale_id: Option<String>,
     pub values: Vec<f64>,
     pub result: crate::uncertainty::QuantityResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub appreciation: Option<Appreciation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Appreciation {
+    pub value: f64,
+    pub unit: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -255,6 +298,8 @@ pub struct FormAnalysis {
     pub parts: Vec<PartAnalysis>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub compatibility: std::collections::BTreeMap<String, crate::uncertainty::Compatibility>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub point_appreciations: std::collections::BTreeMap<String, Appreciation>,
 }
 
 #[derive(Debug, Serialize)]

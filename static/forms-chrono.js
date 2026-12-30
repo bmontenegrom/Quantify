@@ -1,6 +1,6 @@
 import { state } from "./state.js";
 import { measurementFields } from "./dom.js";
-import { seriesStats, histogram, normalCurve } from "./lib.js";
+import { seriesStats, histogram, histogramBins, MAX_BINS, normalCurve } from "./lib.js";
 import { Chronometer } from "./chronometer.js";
 import { saveDraft } from "./forms-draft.js";
 
@@ -107,7 +107,7 @@ export function wireChronometerWidget(row, quantityId) {
       return;
     }
     const shown = r.slice(0, 8).map((v) => v.toFixed(3)).join(", ");
-    preview.textContent = r.length > 8 ? `${shown} … (+${r.length - 8} más)` : shown;
+    preview.textContent = r.length > 8 ? `${shown} s … (+${r.length - 8} más)` : `${shown} s`;
   }
 
   function tick() {
@@ -180,6 +180,7 @@ export function wireChronometerWidget(row, quantityId) {
     const typing = e.target.isContentEditable || ["BUTTON", "SELECT", "INPUT", "TEXTAREA"].includes(e.target.tagName);
     if (e.code === "Space" && !typing && spaceTarget() === quantityId) {
       e.preventDefault();
+      if (measurementFields.inert) return;
       chrono.mark();
       saveDraft();
       updatePreview();
@@ -214,8 +215,8 @@ function renderSeriesDebug(row, quantityId, readings) {
   const kept = readings.filter((_, i) => !dbg.discarded.has(i));
   const stats = seriesStats(kept);
   const defaultBins = Math.max(1, Math.min(20, Math.round(Math.sqrt(kept.length || 1))));
-  const bins = dbg.bins && dbg.bins > 0 ? dbg.bins : defaultBins;
-  const hist = kept.length > 0 ? histogram(kept, bins) : null;
+  const shownBins = () => dbg.bins || defaultBins;
+  const drawing = () => histogramSvg(histogram(kept, shownBins()), stats.mean, stats.std, kept.length);
 
   const ordered = readings.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
   const items = ordered
@@ -236,19 +237,20 @@ function renderSeriesDebug(row, quantityId, readings) {
     <div class="series-debug-grid">
       <div class="series-hist">
         <label class="hist-bins-label">Intervalos (bins):
-          <input type="number" class="hist-bins" min="1" max="40" value="${bins}" />
+          <input type="number" class="hist-bins" min="1" max="${MAX_BINS}" value="${shownBins()}" />
         </label>
-        ${hist ? histogramSvg(hist, stats.mean, stats.std, kept.length) : `<p class="submission-meta">Sin datos conservados.</p>`}
+        ${kept.length > 0 ? drawing() : `<p class="submission-meta">Sin datos conservados.</p>`}
       </div>
       <ol class="series-point-list">${items}</ol>
     </div>
   `;
 
   container.querySelector(".hist-bins")?.addEventListener("change", (e) => {
-    const n = Math.round(Number(e.target.value));
-    dbg.bins = Number.isFinite(n) && n >= 1 ? n : 0;
+    dbg.bins = histogramBins(Number(e.target.value));
     saveDraft();
-    renderSeriesDebug(row, quantityId, readings);
+    e.target.value = shownBins();
+    const svg = container.querySelector(".histogram");
+    if (svg) svg.outerHTML = drawing();
   });
   container.querySelectorAll(".series-point-toggle").forEach((btn) => {
     btn.addEventListener("click", () => {

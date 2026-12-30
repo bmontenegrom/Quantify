@@ -63,6 +63,9 @@ await withE2E({ port: PORT, dbName: "quantify-simbolo-mostrar.db" }, async ({ lo
   await page.selectOption('#edit-quantity-form [name="label_mode"]', "nombre_simbolo");
   await page.selectOption('#edit-quantity-form [name="input_widget"]', "cronometro");
   await page.click('#edit-quantity-form button[type="submit"]');
+  await statusIncludes("El cronómetro necesita una unidad de tiempo, por ejemplo s, ms o min.");
+  await page.fill('#edit-quantity-form [name="unit"]', "s");
+  await page.click('#edit-quantity-form button[type="submit"]');
   await page.waitForSelector("#edit-quantity-form", { state: "detached" });
   const edited = (await definition()).quantities.find((q) => q.symbol === "Zy");
   assert(edited.label_mode === "nombre_simbolo", `rótulo guardado: ${edited.label_mode}`);

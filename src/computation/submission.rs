@@ -1,8 +1,10 @@
-use super::engines::analyze_definition;
+use super::engines::analyze_with_scales;
 use super::MeasurementInput;
 use crate::db::{self, AuthUser};
 use chrono::Utc;
 use serde::Deserialize;
+use std::collections::HashMap;
+use std::num::NonZeroU64;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -37,7 +39,7 @@ fn series_quantity_ids(
         .collect()
 }
 
-async fn insert_measurements(
+pub(super) async fn insert_measurements(
     conn: &mut sqlx::SqliteConnection,
     submission_id: &str,
     measurements: &[MeasurementInput],
@@ -88,17 +90,17 @@ async fn insert_measurements(
                     .collect()
             };
         for (operator_index, point_index, replicate_index, value, value_u) in rows {
-            let (instrument_id, scale_id) = measurement.instrument_for(
-                measurement
-                    .operator_replicas
-                    .as_ref()
-                    .map(|_| operator_index as usize),
-            );
+            let operator = measurement
+                .operator_replicas
+                .as_ref()
+                .map(|_| operator_index as usize);
+            let (instrument_id, scale_id) = measurement.instrument_for(operator);
             sqlx::query(
                 "INSERT INTO submission_measurements \
                  (id, submission_id, quantity_id, instrument_id, scale_id, \
-                  operator_index, point_index, replicate_index, value, value_u) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                  operator_index, point_index, replicate_index, value, value_u, appreciation, \
+                  appreciation_unit) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             )
             .bind(Uuid::new_v4().to_string())
             .bind(submission_id)
@@ -110,6 +112,12 @@ async fn insert_measurements(
             .bind(replicate_index)
             .bind(value)
             .bind(value_u)
+            .bind(measurement.appreciation_for(operator))
+            .bind(
+                measurement
+                    .appreciation_for(operator)
+                    .and(measurement.appreciation_unit.as_deref()),
+            )
             .execute(&mut *conn)
             .await?;
         }
@@ -130,7 +138,15 @@ pub async fn create_form_submission(
     } = crate::practices::version_for_form(pool, &input.practice_id, input.practice_version)
         .await?;
     validate_student_results(&definition, &input.student_results)?;
-    let prepared = prepare(pool, &definition, &input.measurements, input.meta.as_ref()).await?;
+    let prepared = prepare(
+        pool,
+        Some(&input.course_id),
+        &definition,
+        &input.measurements,
+        input.meta.as_ref(),
+        false,
+    )
+    .await?;
     let student_comment = input
         .student_comment
         .as_deref()
@@ -221,14 +237,230 @@ struct Prepared {
     series: std::collections::HashSet<String>,
 }
 
+fn common_used(m: &MeasurementInput) -> bool {
+    let operators = m.operator_instruments.as_deref().unwrap_or_default();
+    match &m.operator_replicas {
+        Some(groups) => groups
+            .iter()
+            .enumerate()
+            .any(|(k, reps)| !reps.is_empty() && k >= operators.len()),
+        None => match &m.point_replicas {
+            Some(groups) => groups.iter().any(|reps| !reps.is_empty()),
+            None => !m.values.is_empty(),
+        },
+    }
+}
+
+pub(super) async fn check_instruments(
+    pool: &sqlx::SqlitePool,
+    course_id: Option<&str>,
+    definition: &crate::practices::PracticeDefinition,
+    measurements: &[MeasurementInput],
+) -> anyhow::Result<()> {
+    let mut instruments: std::collections::HashMap<&str, Option<(String, String)>> =
+        Default::default();
+    for m in measurements {
+        let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
+            continue;
+        };
+        let determinations = definition.quantity_determinations(&q.symbol);
+        let label = determinations
+            .map(|d| d.label.trim())
+            .filter(|l| !l.is_empty())
+            .unwrap_or("determinación");
+        let operators = m.operator_instruments.as_deref().unwrap_or_default();
+        let filled = m.operator_replicas.as_ref().map(|groups| {
+            groups
+                .iter()
+                .enumerate()
+                .filter(|(_, reps)| !reps.is_empty())
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
+        });
+        let pairs = std::iter::once((0, m.instrument_id.as_deref(), m.scale_id.as_deref()))
+            .filter(|_| common_used(m))
+            .chain(filled.iter().flatten().filter_map(|&k| {
+                operators
+                    .get(k)
+                    .map(|c| (k + 1, c.instrument_id.as_deref(), c.scale_id.as_deref()))
+            }));
+        for (k, instrument_id, scale_id) in pairs {
+            let problem = match (instrument_id, scale_id) {
+                (None, None) => continue,
+                (None, Some(_)) => "elegiste una escala sin instrumento",
+                (Some(id), _) => {
+                    if !instruments.contains_key(id) {
+                        let row = sqlx::query_as(
+                            "SELECT course_id, quantity FROM instruments WHERE id = ?1",
+                        )
+                        .bind(id)
+                        .fetch_optional(pool)
+                        .await?;
+                        instruments.insert(id, row);
+                    }
+                    match &instruments[id] {
+                        None => "el instrumento elegido no existe",
+                        Some((c, _)) if course_id.is_some_and(|course| course != c) => {
+                            "el instrumento elegido no es de este curso"
+                        }
+                        Some((_, quantity))
+                            if q.quantity
+                                .as_deref()
+                                .map(crate::magnitudes::canonical)
+                                .filter(|s| !s.is_empty())
+                                .is_some_and(|q| q != crate::magnitudes::canonical(quantity)) =>
+                        {
+                            "el instrumento elegido no mide esa magnitud"
+                        }
+                        Some(_) => continue,
+                    }
+                }
+            };
+            let determination = match k {
+                0 => String::new(),
+                k => format!(", {label} {k}"),
+            };
+            anyhow::bail!("\"{}\" ({}){determination}: {problem}.", q.name, q.symbol);
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn check_appreciations(
+    pool: &sqlx::SqlitePool,
+    course_id: Option<&str>,
+    definition: &crate::practices::PracticeDefinition,
+    measurements: &[MeasurementInput],
+) -> anyhow::Result<()> {
+    for m in measurements {
+        let Some(a) = m.appreciation else {
+            continue;
+        };
+        let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
+            continue;
+        };
+        let readings: Vec<Option<usize>> = match &m.operator_replicas {
+            Some(groups) => groups
+                .iter()
+                .enumerate()
+                .filter(|(_, reps)| !reps.is_empty())
+                .map(|(k, _)| Some(k))
+                .collect(),
+            None => match &m.point_replicas {
+                Some(groups) => groups.iter().any(|reps| !reps.is_empty()),
+                None => !m.values.is_empty(),
+            }
+            .then_some(None)
+            .into_iter()
+            .collect(),
+        };
+        let problem = if readings.is_empty() {
+            continue;
+        } else if q.is_given {
+            "una magnitud dato no usa apreciación"
+        } else if !a.is_finite() || a <= 0.0 {
+            "la apreciación tiene que ser un número mayor que 0"
+        } else if !readings.iter().any(|&op| m.on_common_scale(op)) {
+            "la apreciación solo se aplica a la escala común de la magnitud"
+        } else if let Some(id) = &m.scale_id {
+            let scale: Option<(String, String)> = sqlx::query_as(
+                "SELECT s.b_model, i.course_id FROM instrument_scales s \
+                 JOIN instruments i ON i.id = s.instrument_id WHERE s.id = ?1",
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+            match scale {
+                None => "la escala elegida no existe",
+                Some((_, c)) if course_id.is_some_and(|course| course != c) => {
+                    "la escala elegida no es de este curso"
+                }
+                Some((b_model, _)) if b_model == "apreciacion" => continue,
+                Some(_) => "la escala elegida no usa apreciación",
+            }
+        } else {
+            "elegiste una apreciación sin escala"
+        };
+        anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol);
+    }
+    Ok(())
+}
+
+fn settle_appreciation_units(
+    definition: &crate::practices::PracticeDefinition,
+    measurements: &mut [MeasurementInput],
+    scales: &std::collections::HashMap<String, db::InstrumentScale>,
+    editing: bool,
+) -> anyhow::Result<()> {
+    for m in measurements.iter_mut().filter(|m| m.appreciation.is_some()) {
+        let unit = m.scale_id.as_ref().and_then(|id| scales.get(id));
+        let unit = unit.map(|s| s.unit.clone());
+        let nested = [&m.point_replicas, &m.operator_replicas];
+        let has_readings = !m.values.is_empty()
+            || nested
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|reps| !reps.is_empty());
+        if has_readings && m.appreciation_unit.is_some() && m.appreciation_unit != unit {
+            let (name, symbol) = definition
+                .quantities
+                .iter()
+                .find(|q| q.id == m.quantity_id)
+                .map_or(("", ""), |q| (&q.name, &q.symbol));
+            let warning = if editing {
+                "; al recargar se pierden los cambios sin guardar: copialos antes"
+            } else {
+                ""
+            };
+            anyhow::bail!(
+                "\"{name}\" ({symbol}): la unidad de la escala cambió desde que abriste el \
+                 formulario; recargá la página y revisá la apreciación{warning}."
+            );
+        }
+        m.appreciation_unit = unit;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[allow(dead_code)]
+struct SeriesRecord {
+    #[serde(default)]
+    bins: Option<NonZeroU64>,
+    #[serde(default)]
+    discarded: Vec<f64>,
+}
+
+fn check_meta(meta: &serde_json::Value) -> anyhow::Result<()> {
+    let objects = meta
+        .as_object()
+        .is_some_and(|records| records.values().all(|record| record.is_object()));
+    if !objects || HashMap::<String, SeriesRecord>::deserialize(meta).is_err() {
+        anyhow::bail!(
+            "El registro de lecturas descartadas no tiene el formato esperado. \
+             Recargá la página y volvé a entregar."
+        );
+    }
+    Ok(())
+}
+
 async fn prepare(
     pool: &sqlx::SqlitePool,
+    course_id: Option<&str>,
     definition: &crate::practices::PracticeDefinition,
     measurements: &[MeasurementInput],
     meta: Option<&serde_json::Value>,
+    editing: bool,
 ) -> anyhow::Result<Prepared> {
-    let measurements = super::with_fixed_values(&definition.quantities, measurements);
-    let analysis = analyze_definition(pool, definition, &measurements).await?;
+    if let Some(meta) = meta {
+        check_meta(meta)?;
+    }
+    let mut measurements = super::with_fixed_values(&definition.quantities, measurements);
+    check_appreciations(pool, course_id, definition, &measurements).await?;
+    let (analysis, scales) = analyze_with_scales(pool, definition, &measurements).await?;
+    settle_appreciation_units(definition, &mut measurements, &scales, editing)?;
+    check_instruments(pool, course_id, definition, &measurements).await?;
     check_determination_groups(definition, &measurements)?;
     Ok(Prepared {
         analysis_json: serde_json::to_string(&analysis)?,
@@ -583,7 +815,6 @@ pub async fn update_form_submission(
     pool: &sqlx::SqlitePool,
     submission_id: &str,
     measurements: &[MeasurementInput],
-    meta: Option<&serde_json::Value>,
     student_results: Option<&[db::StudentResultInput]>,
     student_comment: Option<&str>,
     by_student: bool,
@@ -595,7 +826,18 @@ pub async fn update_form_submission(
         validate_student_results(&definition, results)?;
     }
 
-    let prepared = prepare(pool, &definition, measurements, meta).await?;
+    let course_id = crate::courses::submission_course_row(pool, submission_id)
+        .await?
+        .flatten();
+    let prepared = prepare(
+        pool,
+        course_id.as_deref(),
+        &definition,
+        measurements,
+        None,
+        true,
+    )
+    .await?;
 
     rewrite_submission(
         pool,
@@ -628,16 +870,12 @@ async fn rewrite_submission(
     if by_student {
         db::ensure_submission_on_time_in(&mut tx, None, submission_id, Utc::now()).await?;
     }
-    sqlx::query(
-        "UPDATE submissions SET analysis_json = ?2, measurement_meta_json = ?3, \
-         student_comment = ?4 WHERE id = ?1",
-    )
-    .bind(submission_id)
-    .bind(&prepared.analysis_json)
-    .bind(&prepared.meta_json)
-    .bind(student_comment)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE submissions SET analysis_json = ?2, student_comment = ?3 WHERE id = ?1")
+        .bind(submission_id)
+        .bind(&prepared.analysis_json)
+        .bind(student_comment)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM submission_measurements WHERE submission_id = ?1")
         .bind(submission_id)
         .execute(&mut *tx)

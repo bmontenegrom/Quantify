@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { seriesStats, histogram, normalCurve } from "../static/lib.js";
+import { seriesStats, histogram, histogramBins, normalCurve } from "../static/lib.js";
 
 test("seriesStats: n, media, s (n-1) y error de la media", () => {
   const s = seriesStats([2, 4, 4, 4, 5, 5, 7, 9]);
@@ -41,6 +41,14 @@ test("histogram: valores iguales → un solo bin; sin datos → null", () => {
   assert.deepEqual(h.counts, [3]);
   assert.equal(histogram([], 5), null);
   assert.equal(histogram([1, 2, 3], 0), null);
+});
+
+test("histogramBins: entre 1 y 40; lo que no es un número desde 1 → 0 (automático)", () => {
+  const cases = [
+    [1, 1], [40, 40], [41, 40], [200000, 40], [1e21, 40], [2.6, 3],
+    [0.4, 0], [0.6, 0], [0.99, 0], [0, 0], [-3, 0], [NaN, 0], [Infinity, 0], ["7", 0], [null, 0], [undefined, 0],
+  ];
+  for (const [value, expected] of cases) assert.equal(histogramBins(value), expected, String(value));
 });
 
 test("normalCurve: simétrica, máximo en la media, área≈1", () => {
