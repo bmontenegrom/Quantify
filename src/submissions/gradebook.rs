@@ -5,6 +5,7 @@ use crate::users::AuthUser;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize, FromRow)]
@@ -137,7 +138,7 @@ pub struct GradeComponentFields {
 
 #[derive(Debug, Deserialize)]
 pub struct SchemeItems {
-    pub expected_items: i64,
+    pub expected: Vec<SchemeItemWeight>,
     pub add: Vec<NewSchemeItem>,
     pub weights: Vec<SchemeItemWeight>,
 }
@@ -659,34 +660,50 @@ fn name_item(name: &str, err: anyhow::Error) -> anyhow::Error {
     anyhow::anyhow!("\"{}\": {err}", name.trim())
 }
 
+fn same_scheme(expected: &[SchemeItemWeight], categories: &[GradeCategory]) -> bool {
+    let seen: HashMap<&str, f64> = expected
+        .iter()
+        .map(|item| (item.id.as_str(), item.weight_points))
+        .collect();
+    let current: Vec<&GradeComponent> = categories.iter().flat_map(|c| &c.items).collect();
+    expected.len() == current.len()
+        && current.iter().all(|item| {
+            let points = item.weight_points.unwrap_or(0.0);
+            seen.get(item.id.as_str())
+                .is_some_and(|seen| (seen - points).abs() <= 1e-9 * points.abs().max(1.0))
+        })
+}
+
 pub async fn save_scheme_items(
     pool: &SqlitePool,
     course_id: &str,
     input: SchemeItems,
 ) -> anyhow::Result<()> {
     let mut tx = crate::db::begin_write(pool).await?;
-    let items: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM grade_components gc \
-         JOIN grade_categories cat ON cat.id = gc.category_id WHERE cat.course_id = ?1",
-    )
-    .bind(course_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if items != input.expected_items {
+    let mut categories = grade_categories(&mut tx, course_id).await?;
+    if !same_scheme(&input.expected, &categories) {
         anyhow::bail!(
             "El esquema cambió mientras lo editabas. Recargá la página y volvé a intentar."
         );
     }
     for item in input.weights {
-        let category = match component_by_id(&mut tx, &item.id).await? {
-            Some(component) => category_by_id(&mut tx, &component.category_id).await?,
-            None => None,
-        };
-        let Some(category) = category.filter(|category| category.course_id == course_id) else {
+        let found = categories.iter_mut().find_map(|category| {
+            let name = category
+                .items
+                .iter()
+                .find(|i| i.id == item.id)?
+                .name
+                .clone();
+            Some((category, name))
+        });
+        let Some((category, name)) = found else {
             anyhow::bail!("Uno de los ítems ya no existe en este curso.");
         };
-        make_items_individual(&mut tx, &category).await?;
-        require_weight(&mut tx, &category.id, Some(item.weight_points), 0.0).await?;
+        make_items_individual(&mut tx, category).await?;
+        category.equal_items = false;
+        require_weight(&mut tx, &category.id, Some(item.weight_points), 0.0)
+            .await
+            .map_err(|err| name_item(&name, err))?;
         sqlx::query("UPDATE grade_components SET weight_points = ?2 WHERE id = ?1")
             .bind(&item.id)
             .bind(item.weight_points)
@@ -1090,7 +1107,7 @@ pub async fn course_gradebook(
     course: Course,
     only: Option<&AuthUser>,
 ) -> anyhow::Result<CourseGradebook> {
-    let mut categories = grade_categories(pool, &course.id).await?;
+    let mut categories = grade_categories(&mut *pool.acquire().await?, &course.id).await?;
     let students = match only {
         Some(user) => vec![user.clone()],
         None => students_for_course(pool, &course.id).await?,
@@ -1129,21 +1146,21 @@ pub async fn course_gradebook(
 }
 
 async fn grade_categories(
-    pool: &SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     course_id: &str,
 ) -> anyhow::Result<Vec<GradeCategory>> {
     let mut categories: Vec<GradeCategory> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{CATEGORY_COLUMNS} WHERE course_id = ?1 ORDER BY position, name"
     )))
     .bind(course_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     let mut items: Vec<GradeComponent> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{COMPONENT_COLUMNS} WHERE category_id IN (SELECT id FROM grade_categories WHERE course_id = ?1) \
          ORDER BY position, name"
     )))
     .bind(course_id)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
     for category in &mut categories {
         let (mine, rest) = items

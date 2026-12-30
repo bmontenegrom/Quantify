@@ -280,15 +280,15 @@ fn check_scheme_items(input: &db::SchemeItems) -> Result<(), AppError> {
             "Se pueden guardar hasta {MAX_SCHEME_ENTRIES} cambios por vez."
         )));
     }
-    for item in &input.add {
+    for (index, item) in input.add.iter().enumerate() {
         check_grade_category(&mut item.category_fields())
             .and_then(|()| check_grade_component(&item.fields))
             .map_err(|err| {
-                AppError::bad_request(format!(
-                    "\"{}\": {}",
-                    item.fields.name.trim(),
-                    err.message()
-                ))
+                let label = match item.fields.name.trim() {
+                    "" => format!("Ítem {}", index + 1),
+                    name => format!("\"{name}\""),
+                };
+                AppError::bad_request(format!("{label}: {}", err.message()))
             })?;
     }
     let mut seen = std::collections::HashSet::new();

@@ -2018,6 +2018,16 @@ async fn scheme_rows(app: &TestApp) -> Vec<String> {
     .unwrap()
 }
 
+fn scheme_seen(book: &Value) -> Value {
+    book["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|category| category["items"].as_array().unwrap())
+        .map(|item| json!({ "id": item["id"], "weight_points": item["weight_points"] }))
+        .collect()
+}
+
 fn scheme_item(kind: &str, name: &str, max: f64, weight: f64, practice: Value) -> Value {
     json!({ "kind": kind, "category_name": format!("Categoría {kind}"), "name": name,
             "max_points": max, "weight_points": weight, "practice_id": practice })
@@ -2041,7 +2051,7 @@ async fn the_scheme_table_creates_categories_and_items_in_one_call() {
         .put(
             &uri,
             &teacher,
-            json!({ "expected_items": 0, "weights": [], "add": [
+            json!({ "expected": [], "weights": [], "add": [
                 scheme_item("informe", "Informe – Partes", 10.0, 5.0, json!("p1-partes")),
                 scheme_item("pregunta", "Pregunta 1 – Partes", 4.0, 2.5, json!("p1-partes")),
                 scheme_item("informe", "Informe – Fluidos", 12.0, 7.5, json!("fluidos-1")),
@@ -2131,12 +2141,13 @@ async fn a_rejected_scheme_table_leaves_the_course_as_it_was() {
     let uri = format!("/grades/courses/{course_id}/items");
     let informe = || scheme_item("informe", "Informe – Partes", 10.0, 5.0, json!("p1-partes"));
     let parcial = |weight: f64| scheme_item("parcial", "Parcial 1", 10.0, weight, Value::Null);
-    let first = json!({ "expected_items": 0, "add": [informe()], "weights": [] });
+    let first = json!({ "expected": [], "add": [informe()], "weights": [] });
     let (status, answer) = app.put(&uri, &teacher, first.clone()).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let book = app.gradebook(&teacher, &course_id).await;
     let item_id = book["categories"][0]["items"][0]["id"].clone();
     let weight = |id: &Value, points: f64| json!({ "id": id, "weight_points": points });
+    let seen = scheme_seen(&book);
     let before = scheme_rows(&app).await;
 
     let stale = "El esquema cambió mientras lo editabas. Recargá la página y volvé a intentar.";
@@ -2145,43 +2156,51 @@ async fn a_rejected_scheme_table_leaves_the_course_as_it_was() {
     for (body, error) in [
         (first, stale),
         (
-            json!({ "expected_items": 1, "add": [parcial(5.0), informe()], "weights": [weight(&item_id, 9.0)] }),
+            json!({ "expected": [seen[0], seen[0]], "add": [parcial(5.0)], "weights": [] }),
+            stale,
+        ),
+        (
+            json!({ "expected": seen, "add": [parcial(5.0), parcial(5.0), scheme_item("parcial", " ", 10.0, 5.0, Value::Null)], "weights": [] }),
+            "Ítem 3: el item necesita nombre y una escala de al menos 0,01",
+        ),
+        (
+            json!({ "expected": seen, "add": [parcial(5.0), informe()], "weights": [weight(&item_id, 9.0)] }),
             "\"Informe – Partes\": esa práctica ya tiene un ítem de informe",
         ),
         (
-            json!({ "expected_items": 1, "add": [parcial(5.0)], "weights": [weight(&item_id, 9.0), weight(&foreign["id"], 9.0)] }),
+            json!({ "expected": seen, "add": [parcial(5.0)], "weights": [weight(&item_id, 9.0), weight(&foreign["id"], 9.0)] }),
             gone,
         ),
         (
-            json!({ "expected_items": 1, "add": [], "weights": [weight(&json!("no-existe"), 9.0)] }),
+            json!({ "expected": seen, "add": [], "weights": [weight(&json!("no-existe"), 9.0)] }),
             gone,
         ),
         (
-            json!({ "expected_items": 1, "add": [], "weights": [weight(&item_id, 9.0), weight(&item_id, 8.0)] }),
+            json!({ "expected": seen, "add": [], "weights": [weight(&item_id, 9.0), weight(&item_id, 8.0)] }),
             "Hay un ítem repetido en los cambios.",
         ),
         (
-            json!({ "expected_items": 1, "add": [], "weights": [] }),
+            json!({ "expected": seen, "add": [], "weights": [] }),
             "No hay cambios para guardar.",
         ),
         (
-            json!({ "expected_items": 1, "add": many, "weights": [] }),
+            json!({ "expected": seen, "add": many, "weights": [] }),
             "Se pueden guardar hasta 500 cambios por vez.",
         ),
         (
-            json!({ "expected_items": 1, "add": [], "weights": [weight(&item_id, 0.0)] }),
-            "el aporte del item tiene que ser al menos 0,01",
+            json!({ "expected": seen, "add": [], "weights": [weight(&item_id, 0.0)] }),
+            "\"Informe – Partes\": el aporte del item tiene que ser al menos 0,01",
         ),
         (
-            json!({ "expected_items": 1, "add": [parcial(0.0)], "weights": [] }),
+            json!({ "expected": seen, "add": [parcial(0.0)], "weights": [] }),
             "\"Parcial 1\": el aporte del item tiene que ser al menos 0,01",
         ),
         (
-            json!({ "expected_items": 1, "add": [scheme_item("tarea", "Tarea", 10.0, 5.0, Value::Null)], "weights": [] }),
+            json!({ "expected": seen, "add": [scheme_item("tarea", "Tarea", 10.0, 5.0, Value::Null)], "weights": [] }),
             "\"Tarea\": la categoria necesita nombre y un tipo valido",
         ),
         (
-            json!({ "expected_items": 1, "add": [scheme_item("parcial", "Parcial 1", 0.0, 5.0, Value::Null)], "weights": [] }),
+            json!({ "expected": seen, "add": [scheme_item("parcial", "Parcial 1", 0.0, 5.0, Value::Null)], "weights": [] }),
             "\"Parcial 1\": el item necesita nombre y una escala de al menos 0,01",
         ),
     ] {
@@ -2204,7 +2223,7 @@ async fn a_rejected_scheme_table_leaves_the_course_as_it_was() {
     assert_eq!(status, StatusCode::OK);
     for login in [("ayudante@quantify.local", "clave-segura"), STUDENT] {
         let session = app.login(login).await;
-        let body = json!({ "expected_items": 1, "add": [parcial(5.0)], "weights": [] });
+        let body = json!({ "expected": seen, "add": [parcial(5.0)], "weights": [] });
         let (status, _) = app.put(&uri, &session, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{}", login.0);
     }
@@ -2249,7 +2268,7 @@ async fn the_scheme_table_makes_only_the_touched_equal_categories_individual() {
         .put(
             &format!("/grades/courses/{course_id}/items"),
             &teacher,
-            json!({ "expected_items": 8,
+            json!({ "expected": scheme_seen(&app.gradebook(&teacher, &course_id).await),
                     "add": [scheme_item("pregunta", "Nueva", 3.0, 3.0, Value::Null)],
                     "weights": [{ "id": parciales[1], "weight_points": 9.0 }] }),
         )
@@ -2288,6 +2307,74 @@ async fn the_scheme_table_makes_only_the_touched_equal_categories_individual() {
 }
 
 #[tokio::test]
+async fn the_scheme_table_notices_every_change_made_by_someone_else() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let category = |equal: bool| json!({ "course_id": course_id, "kind": "parcial", "name": "Parciales", "equal_items": equal, "total_points": 10.0 });
+    let (status, created) = app
+        .post("/grades/categories", &teacher, category(true))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let category_uri = format!("/grades/categories/{}", created["id"].as_str().unwrap());
+    let item = |name: &str, weight: f64| json!({ "category_id": created["id"], "name": name, "max_points": 10.0, "weight_points": weight });
+    let mut ids = Vec::new();
+    for name in ["Parcial 1", "Parcial 2", "Parcial 3"] {
+        let (status, item) = app
+            .post("/grades/components", &teacher, item(name, 1.0))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+        ids.push(item["id"].as_str().unwrap().to_string());
+    }
+    let uri = format!("/grades/courses/{course_id}/items");
+    let save = |seen: Value| {
+        let body = json!({ "expected": seen, "weights": [],
+            "add": [scheme_item("examen", "Examen", 10.0, 5.0, Value::Null)] });
+        let (app, teacher, uri) = (&app, &teacher, &uri);
+        async move { app.put(uri, teacher, body).await }
+    };
+    let seen = || async { scheme_seen(&app.gradebook(&teacher, &course_id).await) };
+    let rejected = |seen: Value| {
+        let (app, save) = (&app, &save);
+        async move {
+            let before = scheme_rows(app).await;
+            let (status, answer) = save(seen).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+            assert_eq!(
+                answer["error"],
+                "El esquema cambió mientras lo editabas. Recargá la página y volvé a intentar."
+            );
+            assert_eq!(scheme_rows(app).await, before);
+        }
+    };
+
+    let (status, answer) = save(seen().await).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let (status, _) = app.put(&category_uri, &teacher, category(false)).await;
+    assert_eq!(status, StatusCode::OK);
+    let old = seen().await;
+    let first_uri = format!("/grades/components/{}", ids[0]);
+    let (status, _) = app.put(&first_uri, &teacher, item("Parcial 1", 6.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    rejected(old).await;
+
+    let old = seen().await;
+    let (status, _) = app.put(&category_uri, &teacher, category(true)).await;
+    assert_eq!(status, StatusCode::OK);
+    rejected(old).await;
+
+    let old = seen().await;
+    let (status, _) = app.delete(&first_uri, &teacher).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post("/grades/components", &teacher, item("Parcial 4", 1.0))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    rejected(old).await;
+}
+
+#[tokio::test]
 async fn the_scheme_table_changes_weights_without_touching_scales_or_scores() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
@@ -2309,7 +2396,8 @@ async fn the_scheme_table_changes_weights_without_touching_scales_or_scores() {
         .put(
             &format!("/grades/courses/{course_id}/items"),
             &teacher,
-            json!({ "expected_items": 1, "add": [],
+            json!({ "expected": scheme_seen(&before),
+                    "add": [],
                     "weights": [{ "id": item["id"], "weight_points": 30.0 }] }),
         )
         .await;
@@ -2342,7 +2430,7 @@ async fn the_scheme_table_brings_the_grades_of_approved_reports() {
     .unwrap();
     let uri = format!("/grades/courses/{course_id}/items");
     let body = |max: f64| {
-        json!({ "expected_items": 0, "weights": [], "add": [
+        json!({ "expected": [], "weights": [], "add": [
             scheme_item("informe", "Informe – Partes", max, 5.0, json!("p1-partes"))
         ] })
     };
