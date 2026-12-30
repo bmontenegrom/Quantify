@@ -400,7 +400,14 @@ function renderSchema(book, submitted) {
   wireFolds(gradeSchema, state.folds);
   wireGradeTable(gradeSchema, book, practices, table.state, async (request, form) => {
     if (book.course.results_published && !window.confirm(`${PUBLISHED_NOTICE} ¿Guardar el esquema?`)) return;
-    await schemaAction(() => putJson(`/api/grades/courses/${encodeURIComponent(book.course.id)}/items`, request), "Esquema guardado", form);
+    await schemaAction(async () => {
+      try {
+        await putJson(`/api/grades/courses/${encodeURIComponent(book.course.id)}/items`, request);
+      } catch (error) {
+        await loadGrades().then(() => renderGradebookAdmin()).catch(() => {});
+        throw error;
+      }
+    }, "Esquema guardado", form);
   });
   gradeSchema.querySelectorAll("[data-list-form]").forEach((form) => {
     if (listDrafts.has(form.dataset.listForm)) form.dataset.dirty = "1";

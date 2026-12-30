@@ -649,6 +649,11 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.grade-table thead tr:first-child th:first-child {
+  left: 0;
+  z-index: 2;
+}
+
 .grade-table input {
   min-width: 76px;
   width: 100%;

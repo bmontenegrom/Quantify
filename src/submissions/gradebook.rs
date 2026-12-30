@@ -703,9 +703,7 @@ pub async fn save_scheme_items(
     let mut tx = crate::db::begin_write(pool).await?;
     let mut categories = grade_categories(&mut tx, course_id).await?;
     if !same_scheme(&input.expected, &categories) {
-        anyhow::bail!(
-            "El esquema cambió mientras lo editabas. Recargá la página y volvé a intentar."
-        );
+        anyhow::bail!("El esquema cambió mientras lo editabas. Revisá la tabla y volvé a guardar.");
     }
     for item in input.weights {
         let found = categories.iter_mut().find_map(|category| {

@@ -106,11 +106,25 @@ test("una práctica recién habilitada arranca en 0 y al vaciar la celda suma su
   );
 });
 
-test("la numeración de preguntas y parciales sigue después de los existentes", () => {
+test("los ítems nuevos toman el primer número libre y no repiten nombres del mismo tipo", () => {
   const book = saved(bookOf(), planWith(bookOf(), EXAMPLE));
   const plan = planWith(book, { "practice.c.count": "3", "parcial.count": "3" });
   assert.deepEqual(plan.add.map((entry) => entry.name), ["Pregunta 2 – P-c", "Pregunta 3 – P-c", "Parcial 3"]);
   assert.deepEqual(plan.add.map((entry) => entry.weight_points), [5, 5, 20]);
+  const named = (name, practiceId) => ({ ...item(5, practiceId), name });
+  const gaps = bookOf(
+    category("pregunta", "Preguntas", [named("Pregunta 2 – P-a", "a"), named("pregunta 1 – P-b", null)]),
+    category("parcial", "Parciales", [named("Parcial 2"), named("Parcial 3")]),
+    category("informe", "Informes", [named("Informe – P-a", null)]),
+    category("otro", "Otros", [named("Parcial 1")]),
+  );
+  const names = planWith(gaps, { "practice.a.count": "3", "practice.b.count": "2", "parcial.count": "4", "practice.a.informe": "5", "practice.b.informe": "5" })
+    .add.map((entry) => entry.name);
+  assert.deepEqual(names, [
+    "Informe 2 – P-a", "Informe – P-b", "Pregunta 1 – P-a", "Pregunta 3 – P-a", "Pregunta 2 – P-b", "Pregunta 3 – P-b", "Parcial 1", "Parcial 4",
+  ]);
+  const twins = [{ id: "x", name: "Igual" }, { id: "y", name: "Igual" }];
+  assert.deepEqual(planWith(bookOf(), { "general.count": "1", "general.points": "1" }, twins).add.map((entry) => entry.name), ["Pregunta 1 – Igual", "Pregunta 2 – Igual"]);
 });
 
 test("en empate, el general es el de la primera práctica", () => {
@@ -157,6 +171,30 @@ test("valores fuera de rango, no numéricos o demasiados ítems se avisan antes 
     { "over.examen": "0" }, { "parcial.count": "2" }, { "general.count": "200", "general.points": "1" },
   ]) assert.equal(planWith(bookOf(), change).problems.length, 1, JSON.stringify(change));
   assert.match(planWith(bookOf(), { "practice.a.informe": "-1" }).problems[0], /^P-a: puntos del informe: tiene que ser 0 o/);
+});
+
+test("puntos sin cantidad se avisan una sola vez; una cantidad 0 es una decisión", () => {
+  const problems = (changes, book = bookOf()) => planWith(book, changes).problems;
+  assert.deepEqual(problems({ "parcial.points": "20" }), ["Parciales: cantidad: falta indicar cuántos ítems son."]);
+  assert.deepEqual(problems({ "general.points": "2" }), ["General: cantidad de preguntas: falta indicar cuántos ítems son."]);
+  assert.deepEqual(problems({ "general.points": "2", "practice.a.points": "3" }), ["General: cantidad de preguntas: falta indicar cuántos ítems son."]);
+  assert.deepEqual(problems({ "practice.b.points": "3" }), ["P-b: cantidad de preguntas: falta indicar cuántos ítems son."]);
+  assert.deepEqual(problems({ "parcial.points": "20", "parcial.count": "0", "general.points": "2", "general.count": "0" }), []);
+  assert.deepEqual(problems({ "general.points": "2", ...Object.fromEntries(practices.map(({ id }) => [`practice.${id}.count`, "1"])) }), []);
+  assert.deepEqual(problems({ "practice.b.points": "3" }, bookOf(category("pregunta", "Preguntas", [item(2, "a")]))), []);
+});
+
+test("el resumen omite lo que es 0", () => {
+  const summary = (add, weights) => {
+    const html = gradePreviewHtml({ ...planWith(bookOf()), add: Array(add).fill({}), weights: Array(weights).fill({}) }, { count: 0 });
+    return html.match(/data-grade-table-summary>([^<]*)</)[1];
+  };
+  assert.equal(summary(28, 0), "Se crean 28 ítems.");
+  assert.equal(summary(1, 0), "Se crea 1 ítem.");
+  assert.equal(summary(0, 1), "Cambia 1 puntaje.");
+  assert.equal(summary(0, 3), "Cambian 3 puntajes.");
+  assert.equal(summary(1, 2), "Se crea 1 ítem y cambian 2 puntajes.");
+  assert.equal(summary(0, 0), "No hay cambios para guardar.");
 });
 
 test("una categoría de ítems iguales se convierte solo si se la toca", () => {

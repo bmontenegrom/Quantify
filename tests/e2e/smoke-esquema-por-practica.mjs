@@ -57,7 +57,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
   const total = 10 + 5 + (count - 1) * 10 + 55;
   const created = 2 + (count - 1) * 3 + 3;
   assert((await preview()).includes(`Total del curso: ${total} puntos`), `total inesperado: ${await preview()}`);
-  assert((await preview()).includes(`Se crean ${created} ítems y cambian 0 puntajes`), `resumen inesperado: ${await preview()}`);
+  assert((await preview()).includes(`Se crean ${created} ítems.`), `resumen inesperado: ${await preview()}`);
 
   step("docente: un valor inválido se explica y no se puede guardar");
   await field("examen.points").fill("-1");
@@ -93,6 +93,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
   await statusIs("Esquema guardado");
   await page.unroute(ITEMS_URL);
   assert(puts === 1, `debía salir un solo pedido, salieron ${puts}`);
+  assert(await page.locator("#grade-table-form").isVisible(), "después de guardar la tabla debía seguir abierta");
 
   step("docente: los ítems aparecen en el editor y en la libreta");
   const editor = (name) => page.locator("[data-item-edit]").filter({ has: page.locator(`input[value="${name}"]`) });
@@ -118,7 +119,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
   assert((await field(`practice.${other.id}.informe`).inputValue()) === "", "la práctica igual al general debía quedar vacía");
   assert(await saveButton.isDisabled(), "abrir no debía generar cambios");
   await field("general.informe").fill("6");
-  assert((await preview()).includes(count === 2 ? "cambia 1 puntaje" : `cambian ${count - 1} puntajes`), `resumen inesperado: ${await preview()}`);
+  assert((await preview()).includes(count === 2 ? "Cambia 1 puntaje." : `Cambian ${count - 1} puntajes.`), `resumen inesperado: ${await preview()}`);
   await saveButton.click();
   await statusIs("Esquema guardado");
   assert((await cell.inputValue()) === "8", "la nota debía quedar");
@@ -136,9 +137,22 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
   await editor(`Pregunta 2 – ${other.name}`).locator("[data-item-delete]").click();
   await statusIs("Ítem borrado");
   assert((await field("concepto.points").inputValue()) === "3", "lo escrito debía conservarse");
-  assert((await preview()).includes("Se crea 1 ítem y cambian 0 puntajes"), `resumen inesperado: ${await preview()}`);
+  assert((await preview()).includes("Se crea 1 ítem."), `resumen inesperado: ${await preview()}`);
 
-  step("docente: si otra pestaña cambió el esquema, no se duplica nada");
+  step("docente: si falla el guardado y también la recarga, ve el error original y lo escrito queda");
+  await page.route(ITEMS_URL, (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Error de prueba" }) }));
+  await page.route("**/api/grades", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Falló la recarga" }) }));
+  await saveButton.click();
+  await statusIs("Error de prueba");
+  await page.waitForFunction(() => !document.querySelector("#grade-table-form fieldset").disabled);
+  assert((await field("concepto.points").inputValue()) === "3", "lo escrito debía quedar");
+  await page.unroute(ITEMS_URL);
+  await page.unroute("**/api/grades");
+
+  step("docente: si otra persona cambió el esquema, ve el aviso, conserva lo escrito y puede volver a guardar");
+  const totalNow = async () => Number((await page.locator("[data-grade-table-total]").innerText()).replace(",", "."));
+  const totalBefore = await totalNow();
+  await page.fill('#grade-category-form input[name="name"]', "Sin guardar");
   const examen = (await items()).find((item) => item.name === "Examen");
   const before = (await items()).length;
   await page.evaluate(async (item) => {
@@ -146,9 +160,16 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
     await putJson(`/api/grades/components/${item.id}`, { name: item.name, max_points: item.max_points, weight_points: 16 });
   }, examen);
   await saveButton.click();
-  await page.waitForFunction(() => document.querySelector("#grade-status")?.textContent.startsWith("El esquema cambió mientras lo editabas"));
+  await page.waitForFunction(() => document.querySelector("#grade-status")?.textContent.includes("Revisá la tabla y volvé a guardar"));
+  await page.waitForFunction(() => !document.querySelector("#grade-table-form fieldset").disabled);
   assert((await items()).length === before, "no debía guardarse nada");
   assert((await field("concepto.points").inputValue()) === "3" && (await saveButton.isEnabled()), "lo escrito debía quedar para reintentar");
+  assert((await page.inputValue('#grade-category-form input[name="name"]')) === "Sin guardar", "lo escrito en otro formulario debía conservarse");
+  assert((await field("examen.points").inputValue()) === "16", "la tabla debía mostrar el esquema actual");
+  assert((await totalNow()) === totalBefore + 1, "la vista previa debía recalcularse con el esquema actual");
+  await saveButton.click();
+  await statusIs("Esquema guardado");
+  assert((await items()).length === before + 1, "el segundo intento debía crear solo el ítem de concepto");
 
   step("docente: puntajes distintos en una práctica son de solo lectura");
   await page.evaluate(async (question) => {
@@ -171,7 +192,21 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
         return { page: root.scrollWidth - root.clientWidth, table: wrap.scrollWidth - wrap.clientWidth };
       });
       assert(wide <= 1, `la página se desborda ${wide}px a ${width}px`);
-      if (width === 380) assert(table > 0, "la tabla debía desplazarse dentro de su contenedor");
+      if (width === 380) {
+        assert(table > 0, "la tabla debía desplazarse dentro de su contenedor");
+        const moved = await page.evaluate(() => {
+          const wrap = document.querySelector("#grade-table-form .data-table-wrap");
+          const head = wrap.querySelector("thead th");
+          const start = head.getBoundingClientRect().left;
+          wrap.scrollLeft = 80;
+          const box = head.getBoundingClientRect();
+          const onTop = document.elementFromPoint(box.right - 4, box.top + 10);
+          const shift = Math.abs(box.left - start);
+          wrap.scrollLeft = 0;
+          return { shift, onTop: onTop === head || box.top < 0 || box.top > innerHeight };
+        });
+        assert(moved.shift <= 1 && moved.onTop, `el encabezado «Práctica» debía quedar fijo: ${JSON.stringify(moved)}`);
+      }
     }
   }
   await page.setViewportSize({ width: 1280, height: 900 });

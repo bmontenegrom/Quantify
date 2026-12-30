@@ -2154,7 +2154,7 @@ async fn a_rejected_scheme_table_leaves_the_course_as_it_was() {
     let seen = scheme_seen(&book);
     let before = scheme_rows(&app).await;
 
-    let stale = "El esquema cambió mientras lo editabas. Recargá la página y volvé a intentar.";
+    let stale = "El esquema cambió mientras lo editabas. Revisá la tabla y volvé a guardar.";
     let gone = "Uno de los ítems ya no existe en este curso.";
     let many: Vec<Value> = (0..501).map(|_| parcial(1.0)).collect();
     for (body, error) in [
@@ -2346,7 +2346,7 @@ async fn the_scheme_table_notices_every_change_made_by_someone_else() {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
             assert_eq!(
                 answer["error"],
-                "El esquema cambió mientras lo editabas. Recargá la página y volvé a intentar."
+                "El esquema cambió mientras lo editabas. Revisá la tabla y volvé a guardar."
             );
             assert_eq!(scheme_rows(app).await, before);
         }

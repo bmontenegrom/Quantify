@@ -125,6 +125,16 @@ export function gradeTablePlan(book, practices, values) {
   const weights = [];
   const touched = new Set();
   const subtotals = Object.fromEntries(KINDS.map(({ kind }) => [kind, 0]));
+  const used = new Set(book.categories.flatMap((category) => category.items.map((item) => `${category.kind}:${item.name.trim().toLowerCase()}`)));
+  const freeName = (kind, itemName) => {
+    for (let number = 1; ; number += 1) {
+      const name = itemName(number);
+      const key = `${kind}:${name.trim().toLowerCase()}`;
+      if (used.has(key)) continue;
+      used.add(key);
+      return name;
+    }
+  };
   const settle = (kind, items, countName, pointsName, itemName, practiceId = null) => {
     const points = numbers[pointsName];
     const count = countName ? numbers[countName] : points === 0 ? 0 : Math.max(items.length, 1);
@@ -135,7 +145,13 @@ export function gradeTablePlan(book, practices, values) {
       subtotals[kind] += sum(items);
       return;
     }
-    if (count === 0) return;
+    if (count === 0) {
+      if (points > 0 && countName && String(values[countName] ?? "").trim() === "") {
+        const missing = practiceId && !numbers[generalName("points")] ? `practice.${practiceId}.count` : countName;
+        problems.add(`${labels[missing]}: falta indicar cuántos ítems son.`);
+      }
+      return;
+    }
     if (points === 0) {
       problems.add(`${labels[pointsName]}: falta indicar cuánto vale.`);
       return;
@@ -147,12 +163,12 @@ export function gradeTablePlan(book, practices, values) {
       weights.push({ id: item.id, weight_points: points });
       touched.add(item.category.id);
     }
-    for (let number = items.length + 1; number <= count; number += 1) {
+    for (let created = items.length; created < count; created += 1) {
       subtotals[kind] += points;
       add.push({
         kind,
         category_name: KINDS.find((entry) => entry.kind === kind).category,
-        name: itemName(number),
+        name: freeName(kind, itemName),
         max_points: numbers[overName(kind)] || points,
         weight_points: points,
         practice_id: practiceId,
@@ -160,7 +176,7 @@ export function gradeTablePlan(book, practices, values) {
     }
   };
   practices.forEach((practice) =>
-    settle("informe", groups.of("informe", practice), null, source(practice, "informe"), () => `Informe – ${practice.name}`, practice.id));
+    settle("informe", groups.of("informe", practice), null, source(practice, "informe"), (n) => `Informe ${n === 1 ? "" : `${n} `}– ${practice.name}`, practice.id));
   practices.forEach((practice) =>
     settle("pregunta", groups.of("pregunta", practice), source(practice, "count"), source(practice, "points"), (n) => `Pregunta ${n} – ${practice.name}`, practice.id));
   settle("parcial", groups.of("parcial"), "parcial.count", "parcial.points", (n) => `Parcial ${n}`);
@@ -201,7 +217,10 @@ export function gradeTableRequest(book, { add, weights }) {
 
 function planSummary({ add, weights }) {
   if (add.length + weights.length === 0) return "No hay cambios para guardar.";
-  return `Se ${add.length === 1 ? "crea 1 ítem" : `crean ${add.length} ítems`} y ${weights.length === 1 ? "cambia 1 puntaje" : `cambian ${weights.length} puntajes`}.`;
+  const created = add.length === 1 ? "Se crea 1 ítem" : `Se crean ${add.length} ítems`;
+  const changed = weights.length === 1 ? "cambia 1 puntaje" : `cambian ${weights.length} puntajes`;
+  if (add.length === 0) return `C${changed.slice(1)}.`;
+  return weights.length === 0 ? `${created}.` : `${created} y ${changed}.`;
 }
 
 export function gradePreviewHtml(plan, others) {
@@ -306,11 +325,12 @@ function readValues(form, state) {
 
 export function drawGradeTable(root, book, practices, { folds, submitted }) {
   const old = root.querySelector("#grade-table-form");
-  const typed = old && old !== submitted && old.dataset.courseId === book.course.id && [...old.elements].some((field) => field.name && edited(field));
+  const redrawn = old?.dataset.courseId === book.course.id;
+  const typed = redrawn && old !== submitted && [...old.elements].some((field) => field.name && edited(field));
   const state = gradeTableState(book, practices, typed ? drawnTables.get(old) : null);
   return {
     state,
-    html: gradeTableHtml(book, state, practices, { folds, open: Boolean(typed) || book.categories.length === 0, saving: saving.has(book.course.id) }),
+    html: gradeTableHtml(book, state, practices, { folds, open: redrawn ? old.closest("details").open : book.categories.length === 0, saving: saving.has(book.course.id) }),
   };
 }
 
@@ -347,8 +367,10 @@ export function wireGradeTable(root, book, practices, state, save) {
     } finally {
       saving.delete(courseId);
       const current = root.querySelector("#grade-table-form");
-      if (current?.dataset.courseId === courseId) current.querySelector("fieldset").disabled = false;
-      if (current === form) button.focus();
+      if (current?.dataset.courseId === courseId) {
+        current.querySelector("fieldset").disabled = false;
+        if (document.activeElement === document.body) current.querySelector('button[type="submit"]').focus();
+      }
     }
   });
 }
