@@ -6833,7 +6833,10 @@ async fn a_course_manager_unenrolls_a_student_without_work() {
     let (status, _) = app
         .post(&uri, &teacher, json!({ "user_id": helper_id }))
         .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::OK);
+    assert!(!db::is_course_member(&app.pool, &course_id, &helper_id)
+        .await
+        .unwrap());
 
     sqlx::query("DELETE FROM course_members WHERE course_id = ?1 AND user_id = ?2")
         .bind(&course_id)
@@ -13626,6 +13629,14 @@ async fn an_enrolled_admin_is_still_staff() {
     app.insert_member(&case, &admin_id).await;
     app.staff_routes_answer(&admin, &case, &spare, StatusCode::OK)
         .await;
+    let (status, answer) = app
+        .post(
+            &format!("/academic/courses/{}/members/remove", case.course),
+            &admin,
+            json!({ "user_id": admin_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
 }
 
 #[tokio::test]
@@ -13671,12 +13682,32 @@ async fn an_enrolled_person_joins_the_staff_only_after_leaving_the_course() {
             None
         );
     }
-    sqlx::query("DELETE FROM course_members WHERE course_id = ?1 AND user_id = ?2")
-        .bind(course)
+    let unenroll = format!("/academic/courses/{course}/members/remove");
+    sqlx::query(
+        "INSERT INTO grade_scores (component_id, student_id, raw_points, updated_at) \
+         VALUES (?1, ?2, 5, 'x')",
+    )
+    .bind(&person.studies.component)
+    .bind(&person.id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (status, answer) = app.post(&unenroll, &teacher, body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer["error"],
+        "Tiene entregas o notas en el curso: no se puede dar de baja."
+    );
+    sqlx::query("DELETE FROM grade_scores WHERE student_id = ?1")
         .bind(&person.id)
         .execute(&app.pool)
         .await
         .unwrap();
+    let (status, answer) = app.post(&unenroll, &teacher, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = app.post(&unenroll, &teacher, body.clone()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(answer["error"], "el alumno no está inscripto en el curso");
     for session in [&teacher, &admin] {
         let (status, answer) = app.post(&uri, session, body.clone()).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
@@ -13713,13 +13744,12 @@ async fn the_course_someone_takes_gives_them_no_students_nor_management() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{copy}");
-    let copied: Vec<String> =
-        sqlx::query_scalar("SELECT user_id FROM course_staff WHERE course_id = ?1")
-            .bind(copy["id"].as_str().unwrap())
-            .fetch_all(&app.pool)
+    assert_eq!(
+        db::staff_manager_flag(&app.pool, copy["id"].as_str().unwrap(), &person.id)
             .await
-            .unwrap();
-    assert_eq!(copied, [app.user_id(&admin, TEACHER.0).await]);
+            .unwrap(),
+        Some(true)
+    );
 
     for sql in [
         "UPDATE institute_staff SET manager = 0 WHERE user_id = ?1",
