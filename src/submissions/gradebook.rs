@@ -138,9 +138,18 @@ pub struct GradeComponentFields {
 
 #[derive(Debug, Deserialize)]
 pub struct SchemeItems {
-    pub expected: Vec<SchemeItemWeight>,
+    pub expected: Vec<SeenSchemeItem>,
     pub add: Vec<NewSchemeItem>,
     pub weights: Vec<SchemeItemWeight>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SeenSchemeItem {
+    pub id: String,
+    pub weight_points: f64,
+    #[serde(deserialize_with = "present")]
+    pub practice_id: Option<String>,
+    pub kind: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,11 +204,15 @@ fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::deserialize(deserializer).map(Some)
 }
 
-fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
     Option::deserialize(deserializer)
 }
 
 pub const MIN_GRADE_POINTS: f64 = 0.01;
+pub const MAX_GRADE_POINTS: f64 = 100_000.0;
+pub const TOO_MANY_POINTS: &str = "Los puntos no pueden superar 100.000.";
 
 /// Indica si unos puntos llegan al mínimo de 0,01, tolerando el error de redondeo.
 ///
@@ -520,6 +533,8 @@ async fn require_weight(
         }
     } else if !weight_points.is_some_and(reaches_min_points) {
         anyhow::bail!("el aporte del item tiene que ser al menos 0,01");
+    } else if weight_points.is_some_and(|points| points > MAX_GRADE_POINTS) {
+        anyhow::bail!(TOO_MANY_POINTS);
     }
     Ok(())
 }
@@ -660,17 +675,23 @@ fn name_item(name: &str, err: anyhow::Error) -> anyhow::Error {
     anyhow::anyhow!("\"{}\": {err}", name.trim())
 }
 
-fn same_scheme(expected: &[SchemeItemWeight], categories: &[GradeCategory]) -> bool {
-    let seen: HashMap<&str, f64> = expected
+fn same_scheme(expected: &[SeenSchemeItem], categories: &[GradeCategory]) -> bool {
+    let seen: HashMap<&str, &SeenSchemeItem> = expected
         .iter()
-        .map(|item| (item.id.as_str(), item.weight_points))
+        .map(|item| (item.id.as_str(), item))
         .collect();
-    let current: Vec<&GradeComponent> = categories.iter().flat_map(|c| &c.items).collect();
+    let current: Vec<(&str, &GradeComponent)> = categories
+        .iter()
+        .flat_map(|c| c.items.iter().map(|item| (c.kind.as_str(), item)))
+        .collect();
     expected.len() == current.len()
-        && current.iter().all(|item| {
+        && current.iter().all(|(kind, item)| {
             let points = item.weight_points.unwrap_or(0.0);
-            seen.get(item.id.as_str())
-                .is_some_and(|seen| (seen - points).abs() <= 1e-9 * points.abs().max(1.0))
+            seen.get(item.id.as_str()).is_some_and(|seen| {
+                seen.kind == *kind
+                    && seen.practice_id == item.practice_id
+                    && (seen.weight_points - points).abs() <= 1e-9 * points.abs().max(1.0)
+            })
         })
 }
 

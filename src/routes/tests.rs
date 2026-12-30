@@ -2023,8 +2023,12 @@ fn scheme_seen(book: &Value) -> Value {
         .as_array()
         .unwrap()
         .iter()
-        .flat_map(|category| category["items"].as_array().unwrap())
-        .map(|item| json!({ "id": item["id"], "weight_points": item["weight_points"] }))
+        .flat_map(|category| {
+            category["items"].as_array().unwrap().iter().map(|item| {
+                json!({ "id": item["id"], "weight_points": item["weight_points"],
+                        "practice_id": item["practice_id"], "kind": category["kind"] })
+            })
+        })
         .collect()
 }
 
@@ -2372,6 +2376,94 @@ async fn the_scheme_table_notices_every_change_made_by_someone_else() {
         .await;
     assert_eq!(status, StatusCode::OK);
     rejected(old).await;
+
+    let old = seen().await;
+    let mut questions = category(true);
+    questions["kind"] = json!("pregunta");
+    let (status, _) = app.put(&category_uri, &teacher, questions).await;
+    assert_eq!(status, StatusCode::OK);
+    rejected(old).await;
+
+    let old = seen().await;
+    let mut linked = item("Parcial 2", 1.0);
+    linked["practice_id"] = json!("p1-partes");
+    let (status, answer) = app
+        .put(&format!("/grades/components/{}", ids[1]), &teacher, linked)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    rejected(old).await;
+
+    for field in ["practice_id", "kind"] {
+        let mut partial = seen().await;
+        partial[0].as_object_mut().unwrap().remove(field);
+        let (status, _) = save(partial).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+    }
+    let (status, answer) = save(seen().await).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn grade_points_have_an_upper_limit() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let error = "Los puntos no pueden superar 100.000.";
+    let named = format!("\"Parcial 1\": {error}");
+    let (limit, over) = (100_000.0, 100_000.5);
+
+    let category = |total: f64| json!({ "course_id": course_id, "kind": "otro", "name": "Otros", "equal_items": true, "total_points": total });
+    let (status, equal) = app
+        .post("/grades/categories", &teacher, category(limit))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{equal}");
+    let equal_uri = format!("/grades/categories/{}", equal["id"].as_str().unwrap());
+    let (_, created) = app.grade_item(&teacher, &course_id).await;
+    let item_uri = format!("/grades/components/{}", created["id"].as_str().unwrap());
+    let item = |max: f64, weight: f64| json!({ "category_id": created["category_id"], "name": "I", "max_points": max, "weight_points": weight });
+    let (status, answer) = app.put(&item_uri, &teacher, item(limit, limit)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let uri = format!("/grades/courses/{course_id}/items");
+    let table = |seen: &Value, max: f64, added: f64, changed: f64| {
+        json!({ "expected": seen,
+                "add": [scheme_item("parcial", "Parcial 1", max, added, Value::Null)],
+                "weights": [{ "id": created["id"], "weight_points": changed }] })
+    };
+    let seen = scheme_seen(&app.gradebook(&teacher, &course_id).await);
+    let before = scheme_rows(&app).await;
+    for points in [over, 1e300] {
+        for (method, uri, body, error) in [
+            (Method::POST, "/grades/categories", category(points), error),
+            (Method::PUT, &equal_uri, category(points), error),
+            (Method::POST, "/grades/components", item(points, 5.0), error),
+            (
+                Method::POST,
+                "/grades/components",
+                item(10.0, points),
+                error,
+            ),
+            (Method::PUT, &item_uri, item(points, 5.0), error),
+            (Method::PUT, &item_uri, item(10.0, points), error),
+            (Method::PUT, &uri, table(&seen, points, 5.0, 5.0), &named),
+            (Method::PUT, &uri, table(&seen, 10.0, points, 5.0), &named),
+            (
+                Method::PUT,
+                &uri,
+                table(&seen, 10.0, 5.0, points),
+                &format!("\"I\": {error}"),
+            ),
+        ] {
+            let (status, answer) = app.send(method, uri, Some(&teacher), Some(body)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {answer}");
+            assert_eq!(answer["error"], error, "{uri}");
+            assert_eq!(scheme_rows(&app).await, before, "{uri}");
+        }
+    }
+    let (status, answer) = app
+        .put(&uri, &teacher, table(&seen, limit, limit, limit))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
 }
 
 #[tokio::test]

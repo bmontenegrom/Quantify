@@ -247,6 +247,13 @@ fn check_grade_category(fields: &mut db::GradeCategoryFields) -> Result<(), AppE
             "con items iguales el total tiene que ser al menos 0,01",
         ));
     }
+    if fields.equal_items
+        && fields
+            .total_points
+            .is_some_and(|total| total > db::MAX_GRADE_POINTS)
+    {
+        return Err(AppError::bad_request(db::TOO_MANY_POINTS));
+    }
     if fields
         .min_pct
         .flatten()
@@ -264,6 +271,9 @@ fn check_grade_component(fields: &db::GradeComponentFields) -> Result<(), AppErr
         return Err(AppError::bad_request(
             "el item necesita nombre y una escala de al menos 0,01",
         ));
+    }
+    if fields.max_points > db::MAX_GRADE_POINTS {
+        return Err(AppError::bad_request(db::TOO_MANY_POINTS));
     }
     Ok(())
 }
