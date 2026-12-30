@@ -66,6 +66,16 @@ test("«Se corrige sobre» vacío usa los puntos; con valor va a todos los nuevo
   assert.deepEqual(scales("parcial"), [20, 20]);
 });
 
+test("la vista previa muestra los puntos sin redondear", () => {
+  const thirds = planWith(bookOf(), { "parcial.count": "3", "parcial.points": "33.3333", "examen.points": "1234.56" });
+  const html = gradePreviewHtml(thirds, { count: 1, points: 12345.678 });
+  for (const text of ["Parciales: <strong>99,9999</strong>", "Examen: <strong>1234,56</strong>", ">1334,5599</strong> puntos", "Otros ítems: 12345,678 puntos"]) {
+    assert.ok(html.includes(text), `${text} en ${html}`);
+  }
+  const lost = planWith(bookOf(category("examen", "Examen", [], { equal_items: true, total_points: 1234.56 })), { "examen.points": "1" });
+  assert.match(gradePreviewHtml(lost, { count: 0 }), /pierde su total de 1234,56 puntos/);
+});
+
 test("«Se corrige sobre» arranca con la escala que comparten los ítems del tipo", () => {
   const scaled = (weight, max_points, practiceId) => ({ ...item(weight, practiceId), max_points });
   const book = bookOf(
@@ -229,6 +239,9 @@ test("un 0 escrito en los puntos de las preguntas quiere decir que la práctica 
   assert.deepEqual([plan.add.filter((entry) => entry.practice_id === "a").length, plan.subtotals.pregunta], [1, 15]);
   isEmpty(planWith(bookOf(), { "general.count": "2", "general.points": "0" }));
   assert.deepEqual(planWith(bookOf(), { "general.count": "2" }).problems, ["General: puntos de cada pregunta: falta indicar cuánto vale."]);
+  const own = planWith(bookOf(), { "general.points": "0", "practice.a.count": "2" });
+  assert.deepEqual([own.problems, own.add], [["P-a: puntos de cada pregunta: falta indicar cuánto vale."], []]);
+  isEmpty(planWith(bookOf(), { "general.points": "0", "practice.a.count": "2", "practice.a.points": "0" }));
   const existing = planWith(bookOf(category("pregunta", "Preguntas", [item(2, "a")])), { "practice.a.points": "0" });
   assert.match(existing.problems[0], /Para quitar ítems/);
 });

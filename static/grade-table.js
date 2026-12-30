@@ -1,4 +1,4 @@
-import { edited, escapeHtml, foldHtml, format } from "./lib.js";
+import { edited, escapeHtml, foldHtml } from "./lib.js";
 
 const KINDS = [
   { kind: "informe", category: "Informes", label: "Informes", fresh: "Los informes nuevos van" },
@@ -20,6 +20,7 @@ const REMOVE = "Para quitar ítems usá el esquema de abajo.";
 const MIXED = "Puntajes distintos: se editan abajo";
 
 const tidy = (value) => Number(value.toFixed(9));
+const exact = (value) => tidy(value).toLocaleString("es-UY", { maximumFractionDigits: 9, useGrouping: false });
 const same = (a, b) => Math.abs(a - b) <= TOLERANCE;
 const sum = (items) => items.reduce((acc, item) => acc + item.weight_points, 0);
 const isMixed = (items) => items.some((item) => !same(item.weight_points, items[0].weight_points));
@@ -174,8 +175,9 @@ export function gradeTablePlan(book, practices, values) {
       return;
     }
     if (points === 0) {
-      if (practiceId && !blank(pointsName)) return;
-      problems.add(`${labels[pointsName]}: falta indicar cuánto vale.`);
+      const ownCount = practiceId && countName === `practice.${practiceId}.count` && pointsName === generalName("points");
+      if (practiceId && !blank(pointsName) && !ownCount) return;
+      problems.add(`${labels[ownCount && !blank(pointsName) ? `practice.${practiceId}.points` : pointsName]}: falta indicar cuánto vale.`);
       return;
     }
     for (const item of items) {
@@ -256,13 +258,13 @@ export function gradePreviewHtml(plan, others) {
     ...plan.targets.map(({ kind, names }) =>
       `${KINDS.find((entry) => entry.kind === kind).fresh} ${names.length > 1 ? "a las categorías" : "a la categoría"} ${new Intl.ListFormat("es").format(names.map((name) => `«${name}»`))}${names.length > 1 ? ", según la práctica" : ""}.`),
     ...plan.converts.map(({ name, lost_total }) =>
-      `${name} deja de repartirse en partes iguales${lost_total == null ? "" : ` y pierde su total de ${format(lost_total)} puntos: pasa a valer la suma de sus ítems`}.`),
+      `${name} deja de repartirse en partes iguales${lost_total == null ? "" : ` y pierde su total de ${exact(lost_total)} puntos: pasa a valer la suma de sus ítems`}.`),
   ];
   return `
     ${plan.problems.length ? `<ul class="warnings" data-grade-table-problems>${plan.problems.map((text) => `<li>${escapeHtml(text)}</li>`).join("")}</ul>` : ""}
-    <p>${KINDS.map(({ kind, label }) => `${label}: <strong>${format(plan.subtotals[kind])}</strong>`).join(" · ")}</p>
-    ${others.count ? `<p>Otros ítems: ${format(others.points)} puntos</p>` : ""}
-    <p>Total del curso: <strong data-grade-table-total>${format(plan.total)}</strong> puntos</p>
+    <p>${KINDS.map(({ kind, label }) => `${label}: <strong>${exact(plan.subtotals[kind])}</strong>`).join(" · ")}</p>
+    ${others.count ? `<p>Otros ítems: ${exact(others.points)} puntos</p>` : ""}
+    <p>Total del curso: <strong data-grade-table-total>${exact(plan.total)}</strong> puntos</p>
     ${notes.map((text) => `<p>${escapeHtml(text)}</p>`).join("")}
     <p data-grade-table-summary>${planSummary(plan)}</p>
   `;
@@ -283,7 +285,7 @@ function practicesTableHtml(state, practices, fields) {
         <th scope="row">${escapeHtml(practice.name)}</th>
         ${mixed("informe") ? `<td>${MIXED}</td>` : td(cellName(practice, "informe"), true)}
         ${mixed("pregunta")
-          ? `<td colspan="2">${questions.length} preguntas, ${format(sum(questions))} puntos. ${MIXED}</td>`
+          ? `<td colspan="2">${questions.length} preguntas, ${exact(sum(questions))} puntos. ${MIXED}</td>`
           : `${td(cellName(practice, "count"), true)}${td(cellName(practice, "points"), true)}`}
       </tr>
     `;
@@ -318,7 +320,7 @@ function practicesTableHtml(state, practices, fields) {
 export function gradeTableHtml(book, state, practices, { folds = {}, open = false, saving = false } = {}) {
   const fields = new Map(tableFields(practices, state.groups).map((field) => [field.name, field]));
   const extra = (kind, names) => (state.mixed.has(kind)
-    ? `<p class="submission-meta">${KINDS.find((entry) => entry.kind === kind).label}: ${format(sum(state.groups.of(kind)))} puntos. ${MIXED}</p>`
+    ? `<p class="submission-meta">${KINDS.find((entry) => entry.kind === kind).label}: ${exact(sum(state.groups.of(kind)))} puntos. ${MIXED}</p>`
     : [...names, overName(kind)]
         .map((name) => `<label>${escapeHtml(fields.get(name).label)} ${fieldHtml(state, fields.get(name), { labelled: true })}</label>`)
         .join(""));
@@ -359,7 +361,7 @@ function readValues(form, state) {
 export function drawGradeTable(root, book, practices, { folds, submitted }) {
   const old = root.querySelector("#grade-table-form");
   const redrawn = old?.dataset.courseId === book.course.id;
-  const typed = redrawn && !isSubmittedTable(old, submitted) && [...old.elements].some((field) => field.name && edited(field));
+  const typed = redrawn && !isSubmittedTable(old, submitted) && [...old.elements].some((field) => field.name && !field.validity.badInput && edited(field));
   const state = gradeTableState(book, practices, typed ? drawnTables.get(old) : null);
   return {
     state,
@@ -377,7 +379,7 @@ export function wireGradeTable(root, book, practices, state, save) {
     const values = readValues(form, state);
     for (const field of form.querySelectorAll("[data-grade-table-cell]")) {
       const general = Number(values[generalName(field.name.split(".").at(-1))]);
-      field.placeholder = Number.isFinite(general) ? format(general) : "0";
+      field.placeholder = Number.isFinite(general) ? exact(general) : "0";
     }
     const plan = gradeTablePlan(book, practices, values);
     const html = gradePreviewHtml(plan, state.others);

@@ -194,6 +194,29 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
   assert((await page.locator(`[data-grade-table-practice="${other.id}"]`).innerText()).includes("Puntajes distintos: se editan abajo"), "debía avisar que se editan abajo");
   assert(!(await field(`practice.${other.id}.count`).count()) && (await saveButton.isDisabled()), "no debía poder editarse ni cambiar nada");
 
+  step("docente: un número a medio escribir vuelve a su valor guardado al redibujar");
+  const halfTyped = async (locator) => {
+    await locator.click();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("1e");
+    assert(await locator.evaluate((input) => input.validity.badInput), "el número debía quedar a medio escribir");
+  };
+  const reportWeight = editor(`Informe – ${first.name}`).locator('[name="weight_points"]');
+  for (const typed of ["", "1234.56"]) {
+    await field("general.informe").fill(typed || "6");
+    await halfTyped(field(`practice.${first.id}.informe`));
+    await halfTyped(reportWeight);
+    if (typed) assert((await field(`practice.${other.id}.informe`).getAttribute("placeholder")) === "1234,56", "el valor heredado debía verse sin redondear");
+    await page.selectOption('#grade-category-form select[name="kind"]', "otro");
+    await page.fill('#grade-category-form input[name="name"]', `Otra${typed}`);
+    await page.click('#grade-category-form button[type="submit"]');
+    await page.waitForSelector(`[data-category-edit] input[value="Otra${typed}"]`);
+    assert((await field(`practice.${first.id}.informe`).inputValue()) === "10", "la celda debía volver a su valor guardado, no al general");
+    assert((await reportWeight.inputValue()) === "10", "el aporte del editor debía volver a su valor guardado");
+    assert((await field("general.informe").inputValue()) === (typed || "6"), "lo demás escrito debía conservarse");
+  }
+  await reopen();
+
   step("docente: a 380 px la página no se desplaza a lo ancho, en claro y en oscuro");
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);

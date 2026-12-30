@@ -348,7 +348,7 @@ function schemaDrafts(submitted) {
       .filter((form) => form !== submitted && !form.dataset.listForm && !isSubmittedTable(form, submitted))
       .map((form) => [
         schemaFormKey(form),
-        [...form.elements].filter((field) => field.name && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),
+        [...form.elements].filter((field) => field.name && !field.validity.badInput && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),
       ]),
   );
 }
