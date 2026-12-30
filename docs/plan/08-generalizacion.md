@@ -55,7 +55,7 @@ cuerpo con la plantilla, README "Funcionalidades" actualizado en cada `feat`.
 
 | Tema | Decisión |
 |---|---|
-| Roles | Globales **admin**, **docente** y **estudiante**. El personal de cada curso va en `course_staff(course_id, user_id, manager)`: quien tiene `manager` administra ese curso (estructura, instrumentos, inscripciones, componentes de nota, y puede editar las prácticas, que son globales) y los demás son docentes comunes (revisar, notas, grupos). Una persona puede administrar un curso y ser docente común en otro. Solo el admin crea cursos, edita cuentas, resetea claves y decide quién administra. |
+| Roles | Globales **admin**, **docente** y **estudiante**. El personal de cada curso va en `course_staff(course_id, user_id, manager)`: quien tiene `manager` administra ese curso (estructura, instrumentos, inscripciones, componentes de nota, y puede editar las prácticas, que son globales) y los demás son docentes comunes (revisar, notas, grupos). Una persona puede administrar un curso y ser docente común en otro. **El rol en un curso lo decide el servidor**: una cuenta `docente` inscripta en `course_members` es alumna de ese curso (ver «Una cuenta docente en un curso y alumna en otro»). Solo el admin crea cursos, edita cuentas, habilita una cuenta como `docente`, resetea claves y decide quién administra. |
 | Subgrupos | Reemplazan a las mesas. **Fijo dentro del grupo** con **excepción por práctica**. Número + **nombre opcional** que ponen los alumnos (o el docente). Los asigna el docente; el alumno puede elegir solo si no tiene uno. |
 | Incertidumbre expandida | Modo por práctica: **k fijo** (1, 2, 3) o **t de Student** con `ν_eff` (Welch–Satterthwaite) y nivel de confianza (68,27 / 90 / 95 / 95,45 / 99 %). Default: k = 2 (golden sin cambios). |
 | Compatibilidad | Prueba t de **una o dos colas** con nivel de significación, en medido vs teórico y contra el valor de referencia. Autocomparación: veredicto también para la U. |
@@ -518,11 +518,32 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 #### Pendientes (anotados en el review de #202, sin número de PR todavía)
 
-- **Una cuenta docente en un curso y alumna en otro.** Hoy el rol es de la cuenta: solo una
-  cuenta `estudiante` se inscribe como alumno y la cédula es única, así que esa persona necesita
-  dos cuentas (o la importación avisa que la cédula es de personal). Resolverlo pide el rol por
-  curso (`course_members` vs `course_staff`) en permisos, contexto, login y front. La clave
-  inicial (la cédula) solo vale para cuentas `estudiante`.
+- **Una cuenta docente en un curso y alumna en otro.** Para una persona y un curso, el rol sale de
+  esta regla, en este orden; nadie lo elige:
+  1. cuenta `admin`: personal, siempre. Nunca es alumna: si le quedaron filas de inscripción, de
+     grupo o de informes, se ignoran y no se borran;
+  2. inscripta en `course_members`: alumna, aunque también figure en `course_staff` o administre el
+     instituto del curso (ante la duda, menos permisos);
+  3. cuenta `docente` en `course_staff`, o que administra el instituto del curso: personal;
+  4. el resto no tiene rol en el curso. Una entrega solo la abre quien la integra, con la vista de
+     alumno.
+
+  El admin es el único que habilita una cuenta como `docente`. La inscripción de una cuenta `docente`
+  se sigue rechazando hasta la tercera PR; mientras tanto, las dos situaciones solo conviven si el
+  admin pasa a `docente` una cuenta de estudiante ya inscripta. Son tres PRs:
+  1. **Permisos del servidor (esta PR).** La regla está escrita una vez (`course_staff_sql!`) y la
+     usan los permisos de curso, las entregas, los archivos, la fecha de entrega y las prácticas.
+     Los inscriptos, la libreta, la asistencia, las invitaciones y los cambios de integrantes
+     cuentan a toda persona inscripta que no sea `admin`. Los listados de docente dejan afuera los
+     cursos que la persona cursa.
+  2. **Menú, pantallas y listados.** Falta que esa persona vea en el front los cursos que cursa, con
+     sus entregas, notas e invitaciones.
+  3. **Inscribir cuentas `docente`,** a mano y desde el ODS de bedelía. Tiene que rechazar a quien ya
+     es personal del mismo curso. La clave inicial (la cédula) sigue valiendo solo para cuentas
+     `estudiante`.
+
+  Límite conocido: las prácticas se comparten entre cursos, así que quien es docente del instituto ve
+  la definición y las fórmulas de una práctica que también cursa.
 - **`feat(cursos): dar de baja a un alumno del curso`.** Nunca hubo baja del curso: quitar de un
   grupo no borra `course_members`. Con la regla de General, quien queda sin grupo vuelve a
   General y General no se puede vaciar a mano, así que un ODS importado en el curso equivocado no

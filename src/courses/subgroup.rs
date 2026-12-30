@@ -233,7 +233,7 @@ pub async fn assign_subgroups(
     for assignment in &input.assignments {
         let member: Option<(String, Option<i64>)> = sqlx::query_as(
             "SELECT u.display_name, gm.subgroup_number FROM group_members gm JOIN users u ON u.id = gm.user_id \
-             WHERE gm.group_id = ?1 AND gm.user_id = ?2",
+             WHERE gm.group_id = ?1 AND gm.user_id = ?2 AND u.role <> 'admin'",
         )
         .bind(group_id)
         .bind(&assignment.user_id)

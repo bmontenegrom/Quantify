@@ -385,7 +385,7 @@ pub async fn import_members(
     let members: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT u.id, u.display_name, u.document FROM course_members cm \
          JOIN users u ON u.id = cm.user_id \
-         WHERE cm.course_id = ?1 AND u.role = 'estudiante' ORDER BY u.display_name",
+         WHERE cm.course_id = ?1 AND u.role <> 'admin' ORDER BY u.display_name",
     )
     .bind(course_id)
     .fetch_all(&mut *tx)

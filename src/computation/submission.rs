@@ -162,6 +162,7 @@ pub async fn create_form_submission(
         practice_id: &input.practice_id,
         student_results: &input.student_results,
         user_id: &user.id,
+        as_student: !user.role.is_staff(),
         version_id: &version_id,
         subgroup_number,
         student_comment,
@@ -485,7 +486,7 @@ async fn write_submission(
              Lo que cargaste queda guardado como borrador."
         );
     }
-    if db::is_unenrolled_student(&mut tx, row.course_id, row.user_id).await? {
+    if row.as_student && db::is_unenrolled_student(&mut tx, row.course_id, row.user_id).await? {
         anyhow::bail!(
             "No estás inscripto en el curso: no podés entregar. \
              Lo que cargaste queda guardado como borrador."
@@ -564,6 +565,7 @@ struct NewSubmission<'a> {
     practice_id: &'a str,
     student_results: &'a [db::StudentResultInput],
     user_id: &'a str,
+    as_student: bool,
     version_id: &'a str,
     subgroup_number: Option<i64>,
     student_comment: Option<&'a str>,

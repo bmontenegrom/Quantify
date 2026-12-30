@@ -890,6 +890,7 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
         SELECT 1 FROM grade_components gc
         JOIN grade_categories cat ON cat.id = gc.category_id
         JOIN course_members cm ON cm.course_id = cat.course_id
+        JOIN users u ON u.id = cm.user_id AND u.role <> 'admin'
         WHERE gc.id = ?1 AND cm.user_id = ?2
         "#,
     )
@@ -1028,15 +1029,16 @@ pub async fn sync_report_grade(
     let Some(item) = report_item(&mut *tx, practice_id, course_id).await? else {
         return Ok(());
     };
-    let manual: bool = sqlx::query_scalar(
+    let keeps_score: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM grade_scores \
-         WHERE component_id = ?1 AND student_id = ?2 AND source = 'manual')",
+         WHERE component_id = ?1 AND student_id = ?2 AND source = 'manual') \
+         OR EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role = 'admin')",
     )
     .bind(&item.component_id)
     .bind(user_id)
     .fetch_one(&mut *tx)
     .await?;
-    if manual {
+    if keeps_score {
         return Ok(());
     }
     let score: Option<f64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -1084,21 +1086,16 @@ pub async fn gradebook_for_user(
     user: &AuthUser,
 ) -> anyhow::Result<Vec<CourseGradebook>> {
     let courses = if user.role.is_staff() {
-        sqlx::query_as::<_, Course>(
+        sqlx::query_as::<_, Course>(concat!(
             r#"
             SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published
             FROM courses c
-            WHERE ?1 = 'admin'
-               OR EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = c.id AND cs.user_id = ?2)
-               OR EXISTS (
-                    SELECT 1 FROM institute_staff s
-                    WHERE s.institute_id = c.institute_id AND s.user_id = ?2 AND s.manager = 1
-               )
-            ORDER BY term DESC, name
-            "#,
-        )
-        .bind(user.role)
+            WHERE ?2 = 'admin' OR "#,
+            crate::courses::course_staff_sql!("c.id", "?1"),
+            " ORDER BY term DESC, name"
+        ))
         .bind(&user.id)
+        .bind(user.role)
         .fetch_all(pool)
         .await?
     } else {
@@ -1196,7 +1193,7 @@ async fn grade_categories(
 }
 
 const COURSE_STUDENTS: &str = "FROM users u JOIN course_members cm ON cm.user_id = u.id \
-     WHERE u.role = 'estudiante'";
+     WHERE u.role <> 'admin'";
 
 async fn students_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(sqlx::AssertSqlSafe(format!(

@@ -28,6 +28,21 @@ macro_rules! course_staff_sql {
 }
 pub(crate) use course_staff_sql;
 
+macro_rules! course_student_sql {
+    ($course:literal, $user:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM users role_su WHERE role_su.id = ",
+            $user,
+            " AND role_su.role <> 'admin' AND (role_su.role <> 'docente' \
+             OR EXISTS (SELECT 1 FROM course_members role_sm \
+             WHERE role_sm.user_id = role_su.id AND role_sm.course_id = ",
+            $course,
+            ")))"
+        )
+    };
+}
+pub(crate) use course_student_sql;
+
 mod attendance;
 mod duplicate;
 mod export;
@@ -704,18 +719,14 @@ async fn staff_course_summaries(
     pool: &SqlitePool,
     user_id: &str,
 ) -> anyhow::Result<Vec<CourseSummary>> {
-    let courses = sqlx::query_as::<_, Course>(
+    let courses = sqlx::query_as::<_, Course>(concat!(
         r#"
         SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation, c.results_published
         FROM courses c
-        WHERE EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = c.id AND cs.user_id = ?1)
-           OR EXISTS (
-                SELECT 1 FROM institute_staff s
-                WHERE s.institute_id = c.institute_id AND s.user_id = ?1 AND s.manager = 1
-           )
-        ORDER BY c.term DESC, c.name
-        "#,
-    )
+        WHERE "#,
+        course_staff_sql!("c.id", "?1"),
+        " ORDER BY c.term DESC, c.name"
+    ))
     .bind(user_id)
     .fetch_all(pool)
     .await?;
@@ -855,7 +866,7 @@ async fn course_members_for_course(
         SELECT u.id, u.username, u.email, u.display_name, u.role
         FROM course_members cm
         JOIN users u ON u.id = cm.user_id
-        WHERE cm.course_id = ?1 AND u.role = 'estudiante'
+        WHERE cm.course_id = ?1 AND u.role <> 'admin'
         ORDER BY u.display_name
         "#,
     )

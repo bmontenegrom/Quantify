@@ -1,5 +1,5 @@
 use super::{
-    current_user, ensure_submission_access, ensure_submission_member, read_text,
+    course_role, current_user, ensure_submission_access, ensure_submission_member, read_text,
     require_submission_staff, required, submission_role, Health, SharedState,
 };
 use crate::{
@@ -218,7 +218,11 @@ pub(super) async fn create_form_submission(
         &input.practice_id,
     )
     .await?;
-    let detail = computation::create_form_submission(&state.pool, &user, input)
+    let acting = db::AuthUser {
+        role: course_role(&state, &user, &input.course_id).await?,
+        ..user.clone()
+    };
+    let detail = computation::create_form_submission(&state.pool, &acting, input)
         .await
         .map_err(AppError::from_domain_or_db)?;
     let role = submission_role(&state, &user, &detail.id).await?;
@@ -472,6 +476,7 @@ pub(super) async fn existing_report(
                 .iter()
                 .any(|m| m.user_id == user.id && m.role == "owner");
             let can_accept = !is_member
+                && user.role != db::Role::Admin
                 && late.is_none()
                 && members
                     .iter()

@@ -363,10 +363,11 @@ pub(crate) async fn is_unenrolled_student(
     course_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role = 'estudiante' \
-         AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2))",
-    )
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2) \
+         AND NOT ",
+        super::course_staff_sql!("?1", "?2")
+    ))
     .bind(course_id)
     .bind(user_id)
     .fetch_one(&mut *conn)
@@ -550,7 +551,7 @@ pub async fn add_group_member(
         FROM users u
         JOIN lab_groups g ON g.id = ?2
         JOIN course_members cm ON cm.course_id = g.course_id AND cm.user_id = u.id
-        WHERE u.id = ?1 AND u.role = 'estudiante'
+        WHERE u.id = ?1 AND u.role <> 'admin'
         "#,
     )
     .bind(input.user_id)
@@ -651,7 +652,7 @@ pub async fn groups_for_course(
             SELECT u.id, u.username, u.email, u.display_name, u.role, gm.subgroup_number
             FROM group_members gm
             JOIN users u ON u.id = gm.user_id
-            WHERE gm.group_id = ?1
+            WHERE gm.group_id = ?1 AND u.role <> 'admin'
             ORDER BY u.display_name
             "#,
         )

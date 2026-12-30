@@ -545,12 +545,23 @@ async fn submission_role(
     if user.role == db::Role::Admin {
         return Ok(user.role);
     }
-    Ok(
-        match db::course_of_submission(&state.pool, submission_id).await? {
-            Some(course) if db::is_course_staff(&state.pool, user, &course).await? => user.role,
-            _ => db::Role::Estudiante,
-        },
-    )
+    match db::course_of_submission(&state.pool, submission_id).await? {
+        Some(course) => course_role(state, user, &course).await,
+        None => Ok(db::Role::Estudiante),
+    }
+}
+
+async fn course_role(
+    state: &SharedState,
+    user: &db::AuthUser,
+    course_id: &str,
+) -> Result<db::Role, AppError> {
+    let staff = db::is_course_staff(&state.pool, user, course_id).await?;
+    Ok(if staff {
+        user.role
+    } else {
+        db::Role::Estudiante
+    })
 }
 
 async fn session_user(
