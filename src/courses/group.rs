@@ -271,14 +271,34 @@ pub async fn unenroll_course_member(
     course_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
+    unenroll(pool, course_id, user_id, false).await
+}
+
+pub async fn unenroll_plain_course_member(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    unenroll(pool, course_id, user_id, true).await
+}
+
+async fn unenroll(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+    only_plain: bool,
+) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     super::ensure_course_open(&mut tx, course_id).await?;
     let enrolled: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM course_members cm JOIN users u ON u.id = cm.user_id \
-         WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role = 'estudiante')",
+         WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role <> 'admin' \
+         AND (?3 = 0 OR NOT EXISTS (SELECT 1 FROM course_staff cs \
+              WHERE cs.course_id = ?1 AND cs.user_id = ?2 AND cs.manager = 1)))",
     )
     .bind(course_id)
     .bind(user_id)
+    .bind(only_plain)
     .fetch_one(&mut *tx)
     .await?;
     if !enrolled {
@@ -324,6 +344,7 @@ pub async fn unenroll_course_member(
                                WHERE COALESCE(s.course_id, g.course_id) = ?1)",
         "DELETE FROM practice_subgroup_assignments WHERE course_id = ?1 AND user_id = ?2",
         "DELETE FROM attendance_overrides WHERE course_id = ?1 AND user_id = ?2",
+        "DELETE FROM course_staff WHERE course_id = ?1 AND user_id = ?2",
         "UPDATE users SET default_group_id = NULL WHERE id = ?2 \
          AND default_group_id IN (SELECT id FROM lab_groups WHERE course_id = ?1)",
     ] {
@@ -342,10 +363,12 @@ pub(crate) async fn is_unenrolled_student(
     course_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role = 'estudiante' \
-         AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2))",
-    )
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT EXISTS (SELECT 1 FROM courses WHERE id = ?1) \
+         AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2) \
+         AND NOT ",
+        super::course_staff_sql!("?1", "?2")
+    ))
     .bind(course_id)
     .bind(user_id)
     .fetch_one(&mut *conn)
@@ -529,7 +552,7 @@ pub async fn add_group_member(
         FROM users u
         JOIN lab_groups g ON g.id = ?2
         JOIN course_members cm ON cm.course_id = g.course_id AND cm.user_id = u.id
-        WHERE u.id = ?1 AND u.role = 'estudiante'
+        WHERE u.id = ?1 AND u.role <> 'admin'
         "#,
     )
     .bind(input.user_id)
@@ -630,7 +653,7 @@ pub async fn groups_for_course(
             SELECT u.id, u.username, u.email, u.display_name, u.role, gm.subgroup_number
             FROM group_members gm
             JOIN users u ON u.id = gm.user_id
-            WHERE gm.group_id = ?1
+            WHERE gm.group_id = ?1 AND u.role <> 'admin'
             ORDER BY u.display_name
             "#,
         )

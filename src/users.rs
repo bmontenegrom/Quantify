@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
+use crate::courses::course_staff_sql;
 use crate::db::{hash_password, verify_password, VerifyResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -197,9 +198,12 @@ pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::R
     if user.role != crate::users::Role::Docente {
         return Ok(false);
     }
-    let (manages,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM course_staff WHERE user_id = ?1 AND manager = 1)          OR EXISTS (SELECT 1 FROM institute_staff WHERE user_id = ?1 AND manager = 1)",
-    )
+    let (manages,): (bool,) = sqlx::query_as(concat!(
+        "SELECT EXISTS (SELECT 1 FROM institute_staff WHERE user_id = ?1 AND manager = 1) \
+         OR EXISTS (SELECT 1 FROM course_staff cs WHERE cs.user_id = ?1 AND cs.manager = 1 AND ",
+        course_staff_sql!("cs.course_id", "?1"),
+        ")"
+    ))
     .bind(&user.id)
     .fetch_one(pool)
     .await?;
@@ -236,7 +240,7 @@ pub async fn students_for_staff(
     if staff.role == crate::users::Role::Admin {
         return students(pool).await;
     }
-    Ok(sqlx::query_as::<_, AuthUser>(
+    Ok(sqlx::query_as::<_, AuthUser>(concat!(
         r#"
         SELECT u.id, u.username, u.email, u.display_name, u.role
         FROM users u
@@ -245,19 +249,14 @@ pub async fn students_for_staff(
             (?2 AND NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id))
             OR EXISTS (
                 SELECT 1 FROM course_members cm
-                JOIN course_staff cs ON cs.course_id = cm.course_id
-                WHERE cm.user_id = u.id AND cs.user_id = ?1
-            )
-            OR EXISTS (
-                SELECT 1 FROM course_members cm
-                JOIN courses c ON c.id = cm.course_id
-                JOIN institute_staff s ON s.institute_id = c.institute_id
-                WHERE cm.user_id = u.id AND s.user_id = ?1 AND s.manager = 1
+                WHERE cm.user_id = u.id AND "#,
+        course_staff_sql!("cm.course_id", "?1"),
+        r#"
             )
           )
         ORDER BY u.display_name
         "#,
-    )
+    ))
     .bind(&staff.id)
     .bind(include_unenrolled)
     .fetch_all(pool)

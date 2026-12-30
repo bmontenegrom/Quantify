@@ -495,6 +495,12 @@ pub(super) async fn duplicate_course(
     match db::duplicate_course(&state.pool, &user, &id, &input.name, &input.term).await? {
         Some(course) => Ok(Json(course)),
         None if admin => Err(AppError::not_found("curso no encontrado")),
+        None if db::is_course_member(&state.pool, &id, &user.id).await? => {
+            Err(AppError::forbidden(
+                "Estás inscripto en este curso: lo tiene que duplicar otra persona que \
+                 administre el instituto o un admin.",
+            ))
+        }
         None => Err(forbidden()),
     }
 }
@@ -738,11 +744,19 @@ pub(super) async fn remove_course_member(
     Path(course_id): Path<String>,
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
-    let removed = db::unenroll_course_member(&state.pool, &course_id, &input.user_id)
-        .await
-        .map_err(AppError::from_domain_or_db)?;
+    let user = require_course_manager(&state, &headers, &course_id).await?;
+    let removed = if only_removes_plain_staff(&state, &user, &course_id).await? {
+        db::unenroll_plain_course_member(&state.pool, &course_id, &input.user_id).await
+    } else {
+        db::unenroll_course_member(&state.pool, &course_id, &input.user_id).await
+    }
+    .map_err(AppError::from_domain_or_db)?;
     if !removed {
+        if db::is_course_member(&state.pool, &course_id, &input.user_id).await?
+            && db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await? == Some(true)
+        {
+            return Err(AppError::forbidden(ONLY_ADMIN_REMOVES_MANAGERS));
+        }
         return Err(AppError::not_found(
             "el alumno no está inscripto en el curso",
         ));
@@ -859,19 +873,20 @@ pub(super) async fn set_subgroup_name(
     let number: i64 = number
         .parse()
         .map_err(|_| AppError::bad_request("subgrupo no disponible para este grupo"))?;
+    let mut as_staff = false;
     if user.role.is_staff() {
-        require_course_staff(
-            &state,
-            &headers,
-            &group_course(&state, &headers, &group_id).await?,
-        )
-        .await?;
-    } else if !db::is_usual_subgroup_member(&state.pool, &group_id, &user.id, number).await? {
+        let course = group_course(&state, &headers, &group_id).await?;
+        as_staff = db::is_course_staff(&state.pool, &user, &course).await?;
+        if !as_staff && !db::is_course_member(&state.pool, &course, &user.id).await? {
+            return Err(AppError::forbidden("no sos docente de este curso"));
+        }
+    }
+    if !as_staff && !db::is_usual_subgroup_member(&state.pool, &group_id, &user.id, number).await? {
         return Err(AppError::forbidden(
             "solo los integrantes del subgrupo o el docente pueden ponerle nombre",
         ));
     }
-    if user.role.is_staff() {
+    if as_staff {
         require_open_group(&state, &group_id).await?;
     } else {
         let mut conn = state.pool.acquire().await?;
@@ -1045,11 +1060,32 @@ pub(super) async fn add_course_staff(
         db::add_plain_course_staff(&state.pool, &course_id, &input.user_id).await?
     };
     if !added {
+        if db::is_course_member(&state.pool, &course_id, &input.user_id).await? {
+            return Err(AppError::conflict(
+                "Esa persona está inscripta como estudiante en este curso. \
+                 Para agregarla al personal primero hay que darle de baja, y eso solo se puede \
+                 si no tiene entregas ni notas en el curso.",
+            ));
+        }
         return Err(AppError::bad_request(
             "solo se agregan docentes al personal",
         ));
     }
     Ok(Json(Health { status: "ok" }))
+}
+
+const ONLY_ADMIN_REMOVES_MANAGERS: &str = "solo un admin quita a quien administra el curso";
+
+async fn only_removes_plain_staff(
+    state: &SharedState,
+    user: &db::AuthUser,
+    course_id: &str,
+) -> Result<bool, AppError> {
+    let institute = db::institute_of_course(&state.pool, course_id)
+        .await?
+        .unwrap_or_default();
+    Ok(user.role != db::Role::Admin
+        && !db::is_institute_manager(&state.pool, user, &institute).await?)
 }
 
 pub(super) async fn remove_course_staff(
@@ -1059,18 +1095,12 @@ pub(super) async fn remove_course_staff(
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
-    let institute = db::institute_of_course(&state.pool, &course_id)
-        .await?
-        .unwrap_or_default();
-    let only_plain = user.role != crate::users::Role::Admin
-        && !db::is_institute_manager(&state.pool, &user, &institute).await?;
+    let only_plain = only_removes_plain_staff(&state, &user, &course_id).await?;
     if db::remove_course_staff(&state.pool, &course_id, &input.user_id, only_plain).await? {
         return Ok(Json(Health { status: "ok" }));
     }
     match db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await? {
-        Some(true) => Err(AppError::forbidden(
-            "solo un admin quita a quien administra el curso",
-        )),
+        Some(true) => Err(AppError::forbidden(ONLY_ADMIN_REMOVES_MANAGERS)),
         _ => Err(AppError::not_found(
             "el docente no es del personal del curso",
         )),

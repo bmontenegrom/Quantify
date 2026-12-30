@@ -312,13 +312,17 @@ pub async fn import_members(
             continue;
         }
         let document = document.unwrap_or_default();
-        let existing: Option<(String, String)> =
-            sqlx::query_as("SELECT id, role FROM users WHERE document = ?1")
-                .bind(&document)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let existing: Option<(String, bool)> = sqlx::query_as(concat!(
+            "SELECT u.id, NOT ",
+            super::course_student_sql!("?2", "u.id"),
+            " FROM users u WHERE u.document = ?1"
+        ))
+        .bind(&document)
+        .bind(course_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         let user_id = match existing {
-            Some((_, role)) if role != "estudiante" => {
+            Some((_, true)) => {
                 out.status = "aviso";
                 out.message = Some("la cédula ya es de una cuenta de personal".to_string());
                 rows.push(out);
@@ -385,7 +389,7 @@ pub async fn import_members(
     let members: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT u.id, u.display_name, u.document FROM course_members cm \
          JOIN users u ON u.id = cm.user_id \
-         WHERE cm.course_id = ?1 AND u.role = 'estudiante' ORDER BY u.display_name",
+         WHERE cm.course_id = ?1 AND u.role <> 'admin' ORDER BY u.display_name",
     )
     .bind(course_id)
     .fetch_all(&mut *tx)

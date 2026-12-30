@@ -37,7 +37,7 @@ pub async fn set_practice_subgroup_assignment(
     )
     .await?;
     let before = invites_in_own_subgroup(&mut tx, group_id, user_id).await?;
-    let inserted = sqlx::query(
+    let inserted = sqlx::query(concat!(
         r#"
         INSERT INTO practice_subgroup_assignments (
             course_id, practice_id, group_id, user_id, subgroup_number, self_assigned,
@@ -52,12 +52,15 @@ pub async fn set_practice_subgroup_assignment(
           AND NOT EXISTS (SELECT 1 FROM report_members rm
             JOIN submissions s ON s.id = rm.submission_id
             WHERE rm.user_id = ?2 AND rm.status = 'accepted' AND s.group_id = ?1 AND s.practice_id = ?3)
+          AND NOT "#,
+        course_staff_sql!("g.course_id", "?2"),
+        r#"
         ON CONFLICT(practice_id, group_id, user_id) DO UPDATE SET
             subgroup_number = excluded.subgroup_number,
             updated_at = excluded.updated_at
         WHERE practice_subgroup_assignments.self_assigned
         "#,
-    )
+    ))
     .bind(group_id)
     .bind(user_id)
     .bind(&input.practice_id)
@@ -230,7 +233,7 @@ pub async fn assign_subgroups(
     for assignment in &input.assignments {
         let member: Option<(String, Option<i64>)> = sqlx::query_as(
             "SELECT u.display_name, gm.subgroup_number FROM group_members gm JOIN users u ON u.id = gm.user_id \
-             WHERE gm.group_id = ?1 AND gm.user_id = ?2",
+             WHERE gm.group_id = ?1 AND gm.user_id = ?2 AND u.role <> 'admin'",
         )
         .bind(group_id)
         .bind(&assignment.user_id)

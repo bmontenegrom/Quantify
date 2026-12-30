@@ -120,12 +120,14 @@ pub async fn practice_institutes(
     institute_ids(
         pool,
         user,
-        r#"
+        concat!(
+            r#"
         SELECT institute_id FROM institute_staff WHERE user_id = ?1 AND manager = 1
         UNION
         SELECT c.institute_id FROM course_staff cs JOIN courses c ON c.id = cs.course_id
-        WHERE cs.user_id = ?1 AND cs.manager = 1 AND c.institute_id IS NOT NULL
-        "#,
+        WHERE cs.user_id = ?1 AND cs.manager = 1 AND c.institute_id IS NOT NULL AND "#,
+            course_staff_sql!("c.id", "?1")
+        ),
     )
     .await
 }
@@ -134,12 +136,14 @@ pub async fn visible_institutes(pool: &SqlitePool, user: &AuthUser) -> anyhow::R
     institute_ids(
         pool,
         user,
-        r#"
+        concat!(
+            r#"
         SELECT institute_id FROM institute_staff WHERE user_id = ?1
         UNION
         SELECT c.institute_id FROM course_staff cs JOIN courses c ON c.id = cs.course_id
-        WHERE cs.user_id = ?1 AND c.institute_id IS NOT NULL
-        "#,
+        WHERE cs.user_id = ?1 AND c.institute_id IS NOT NULL AND "#,
+            course_staff_sql!("c.id", "?1")
+        ),
     )
     .await
 }
