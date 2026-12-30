@@ -618,6 +618,65 @@ textarea {
   display: none;
 }
 
+.grade-table-fold {
+  margin-top: 14px;
+}
+
+.grade-table-fold > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+#grade-table-form fieldset {
+  border: 0;
+  display: grid;
+  gap: 12px;
+  margin: 10px 0 0;
+  min-width: 0;
+  padding: 0;
+}
+
+#grade-table-form fieldset > * {
+  margin: 0;
+  min-width: 0;
+}
+
+.grade-table tbody th,
+.grade-table tfoot th {
+  left: 0;
+  max-width: 220px;
+  min-width: 110px;
+  overflow-wrap: anywhere;
+}
+
+.grade-table input {
+  min-width: 76px;
+  width: 100%;
+}
+
+.grade-table [data-grade-table-cell]:not(:placeholder-shown) {
+  border-color: var(--accent);
+  border-width: 2px;
+  font-weight: 750;
+}
+
+.grade-table-preview {
+  background: var(--bg-soft);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+}
+
+.grade-table-preview > * {
+  margin: 0 0 6px;
+}
+
+#grade-table-form button:disabled {
+  cursor: default;
+  filter: none;
+  opacity: 0.5;
+}
+
 .grade-category-fields h5 {
   margin: 0 0 8px;
 }
