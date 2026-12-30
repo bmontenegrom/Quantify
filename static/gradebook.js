@@ -6,7 +6,7 @@ import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js
 import { escapeHtml, format, canReview, edited, studentTotals, courseExportUrl, whileDisabled, wireFolds } from "./lib.js";
 import { showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections, attendanceSavesSettled } from "./attendance.js";
-import { drawGradeTable, wireGradeTable } from "./grade-table.js";
+import { drawGradeTable, isSubmittedTable, wireGradeTable } from "./grade-table.js";
 import { downloadGradebookPdf } from "./pdf-gradebook.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
@@ -345,7 +345,7 @@ export function schemaNumber(field) {
 function schemaDrafts(submitted) {
   return new Map(
     [...gradeSchema.querySelectorAll("form")]
-      .filter((form) => form !== submitted && !form.dataset.listForm)
+      .filter((form) => form !== submitted && !form.dataset.listForm && !isSubmittedTable(form, submitted))
       .map((form) => [
         schemaFormKey(form),
         [...form.elements].filter((field) => field.name && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),

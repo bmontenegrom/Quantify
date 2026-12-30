@@ -730,15 +730,18 @@ pub async fn save_scheme_items(
             .await?;
     }
     for item in input.add {
-        let first: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM grade_categories WHERE course_id = ?1 AND kind = ?2 \
-             ORDER BY position, name LIMIT 1",
+        let practice_id = chosen_practice(item.fields.practice_id.clone(), None);
+        let target: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM grade_categories cat WHERE course_id = ?1 AND kind = ?2 \
+             ORDER BY EXISTS (SELECT 1 FROM grade_components gc \
+             WHERE gc.category_id = cat.id AND gc.practice_id = ?3) DESC, position, name LIMIT 1",
         )
         .bind(course_id)
         .bind(&item.kind)
+        .bind(practice_id)
         .fetch_optional(&mut *tx)
         .await?;
-        let category_id = match first {
+        let category_id = match target {
             Some(id) => {
                 if let Some(category) = category_by_id(&mut tx, &id).await? {
                     make_items_individual(&mut tx, &category).await?;

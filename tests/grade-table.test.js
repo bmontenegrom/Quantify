@@ -96,7 +96,7 @@ test("pasado el límite de 500 deja de armar ítems, pero los totales quedan bie
   assert.equal(plan.add.length, 501);
   assert.deepEqual([plan.subtotals.pregunta, plan.total], [150, 165]);
   assert.deepEqual(plan.problems, ["Se pueden guardar hasta 500 cambios por vez."]);
-  assert.deepEqual(plan.targets, [{ kind: "examen", name: "Final" }]);
+  assert.deepEqual(plan.targets, [{ kind: "examen", names: ["Final"] }]);
   assert.match(gradePreviewHtml(plan, { count: 0 }), /Se crean 1501 ítems\./);
   const fits = planWith(bookOf(), { "general.count": "50", "general.points": "1" }, rows.slice(0, 10));
   assert.deepEqual([fits.add.length, fits.problems.length], [500, 0]);
@@ -217,7 +217,46 @@ test("puntos sin cantidad se avisan una sola vez; una cantidad 0 es una decisió
   assert.deepEqual(problems({ "practice.b.points": "3" }), ["P-b: cantidad de preguntas: falta indicar cuántos ítems son."]);
   assert.deepEqual(problems({ "parcial.points": "20", "parcial.count": "0", "general.points": "2", "general.count": "0" }), []);
   assert.deepEqual(problems({ "general.points": "2", ...Object.fromEntries(practices.map(({ id }) => [`practice.${id}.count`, "1"])) }), []);
-  assert.deepEqual(problems({ "practice.b.points": "3" }, bookOf(category("pregunta", "Preguntas", [item(2, "a")]))), []);
+  const zero = ["P-b: cantidad de preguntas: está en 0, pero la práctica tiene puntos propios. Poné la cantidad o vaciá los puntos."];
+  assert.deepEqual(problems({ "practice.b.points": "3" }, bookOf(category("pregunta", "Preguntas", [item(2, "a")]))), zero);
+  assert.deepEqual(problems({ "practice.b.points": "3", "practice.b.count": "0" }), zero);
+  assert.deepEqual(problems({ "general.points": "3", "general.count": "0", "practice.b.count": "0" }), []);
+});
+
+test("un 0 escrito en los puntos de las preguntas quiere decir que la práctica no lleva", () => {
+  const plan = planWith(bookOf(), { ...GENERAL, "practice.a.points": "0" });
+  assert.deepEqual(plan.problems, []);
+  assert.deepEqual([plan.add.filter((entry) => entry.practice_id === "a").length, plan.subtotals.pregunta], [1, 15]);
+  isEmpty(planWith(bookOf(), { "general.count": "2", "general.points": "0" }));
+  assert.deepEqual(planWith(bookOf(), { "general.count": "2" }).problems, ["General: puntos de cada pregunta: falta indicar cuánto vale."]);
+  const existing = planWith(bookOf(category("pregunta", "Preguntas", [item(2, "a")])), { "practice.a.points": "0" });
+  assert.match(existing.problems[0], /Para quitar ítems/);
+});
+
+test("una pregunta nueva va a la categoría que ya tiene las de su práctica", () => {
+  const equal = { equal_items: true, total_points: 10 };
+  const book = bookOf(
+    category("pregunta", "Preguntas", [item(10, "b")], equal),
+    category("pregunta", "Taller", [item(2, "a")]),
+    category("pregunta", "Repetida", [item(2, "a")]),
+  );
+  const own = planWith(book, { "practice.a.count": "3" });
+  assert.deepEqual([own.add.length, own.converts, own.targets], [1, [], [{ kind: "pregunta", names: ["Taller"] }]]);
+  assert.match(gradePreviewHtml(own, { count: 0 }), /Las preguntas nuevas van a la categoría «Taller»\./);
+  const both = planWith(book, { "practice.a.count": "3", "practice.c.count": "1", "practice.c.points": "2" });
+  assert.deepEqual(both.targets, [{ kind: "pregunta", names: ["Preguntas", "Taller"] }]);
+  assert.deepEqual(both.converts.map((entry) => entry.name), ["Preguntas"]);
+  assert.match(gradePreviewHtml(both, { count: 0 }), /van a las categorías «Preguntas» y «Taller», según la práctica\./);
+  assert.deepEqual(planWith(book, { "practice.c.count": "1", "practice.c.points": "2" }).targets, []);
+});
+
+test("con varios exámenes o conceptos la etiqueta aclara que los puntos son de cada uno", () => {
+  const htmlOf = (...items) => {
+    const book = bookOf(category("examen", "Examen", items));
+    return gradeTableHtml(book, gradeTableState(book, practices), practices);
+  };
+  assert.match(htmlOf(item(10), item(10)), /<label>Examen \(2 ítems\): puntos de cada uno </);
+  assert.match(htmlOf(item(10)), /<label>Examen: puntos </);
 });
 
 test("el resumen omite lo que es 0", () => {

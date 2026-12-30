@@ -2311,6 +2311,91 @@ async fn the_scheme_table_makes_only_the_touched_equal_categories_individual() {
 }
 
 #[tokio::test]
+async fn a_new_question_goes_to_the_category_that_already_has_its_practice() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    for practice in ["p1-partes", "fluidos-1"] {
+        let (status, answer) = app
+            .post(
+                &format!("/academic/courses/{course_id}/practices"),
+                &teacher,
+                json!({ "practice_id": practice }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    for (name, equal, practice) in [
+        ("Iguales", true, Value::Null),
+        ("Propias", false, json!("p1-partes")),
+        ("Repetidas", false, json!("p1-partes")),
+    ] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": "pregunta", "name": name, "equal_items": equal, "total_points": 15.0 }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        let (status, item) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category["id"], "name": name, "max_points": 10.0, "weight_points": 2.0, "practice_id": practice }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+    }
+    let save = |practice: &'static str| {
+        let (app, teacher, course_id) = (&app, &teacher, &course_id);
+        async move {
+            let (status, answer) = app
+                .put(
+                    &format!("/grades/courses/{course_id}/items"),
+                    teacher,
+                    json!({ "expected": scheme_seen(&app.gradebook(teacher, course_id).await),
+                            "add": [scheme_item("pregunta", "Nueva", 3.0, 3.0, json!(practice))],
+                            "weights": [] }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let book = app.gradebook(teacher, course_id).await;
+            let shown: Vec<Value> = book["categories"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|category| {
+                    json!([
+                        category["name"],
+                        category["equal_items"],
+                        category["total_points"],
+                        category["items"].as_array().unwrap().len()
+                    ])
+                })
+                .collect();
+            json!(shown)
+        }
+    };
+    assert_eq!(
+        save("p1-partes").await,
+        json!([
+            ["Iguales", true, 15.0, 1],
+            ["Propias", false, 5.0, 2],
+            ["Repetidas", false, 2.0, 1]
+        ])
+    );
+    assert_eq!(
+        save("fluidos-1").await,
+        json!([
+            ["Iguales", false, 18.0, 2],
+            ["Propias", false, 5.0, 2],
+            ["Repetidas", false, 2.0, 1]
+        ])
+    );
+}
+
+#[tokio::test]
 async fn the_scheme_table_notices_every_change_made_by_someone_else() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;

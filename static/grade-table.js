@@ -85,8 +85,12 @@ export function gradeTableState(book, practices, drawn = null) {
   return { values, mixed, groups, others: { count: groups.others.length, points: tidy(sum(groups.others)) } };
 }
 
-function tableFields(practices) {
+function tableFields(practices, groups) {
   const columns = Object.entries(COLUMNS);
+  const single = (kind, label) => {
+    const count = groups.of(kind).length;
+    return { name: `${kind}.points`, type: "points", label: count > 1 ? `${label} (${count} ítems): puntos de cada uno` : `${label}: puntos` };
+  };
   const type = (column) => (column === "count" ? "count" : "points");
   return [
     ...columns.map(([column, { label }]) => ({ name: generalName(column), type: type(column), label: `General: ${label}` })),
@@ -94,8 +98,8 @@ function tableFields(practices) {
       columns.map(([column, { label }]) => ({ name: cellName(practice, column), type: type(column), label: `${practice.name}: ${label}` }))),
     { name: "parcial.count", type: "count", label: "Parciales: cantidad" },
     { name: "parcial.points", type: "points", label: "Parciales: puntos de cada uno" },
-    { name: "examen.points", type: "points", label: "Examen: puntos" },
-    { name: "concepto.points", type: "points", label: "Concepto: puntos" },
+    single("examen", "Examen"),
+    single("concepto", "Concepto"),
     ...KINDS.map(({ kind, label }) => ({ name: overName(kind), type: "over", label: `${label}: se corrige sobre` })),
   ];
 }
@@ -113,7 +117,7 @@ export function gradeTablePlan(book, practices, values) {
   const problems = new Set();
   const numbers = {};
   const labels = {};
-  for (const { name, type, label } of tableFields(practices)) {
+  for (const { name, type, label } of tableFields(practices, groups)) {
     labels[name] = label;
     const text = String(values[name] ?? "").trim();
     const [valid, message] = RULES[type];
@@ -123,15 +127,16 @@ export function gradeTablePlan(book, practices, values) {
       numbers[name] = null;
     }
   }
+  const blank = (name) => String(values[name] ?? "").trim() === "";
   const source = (practice, column) => {
     const name = cellName(practice, column);
-    return String(values[name] ?? "").trim() === "" ? generalName(column) : name;
+    return blank(name) ? generalName(column) : name;
   };
 
   const add = [];
   const weights = [];
   const touched = new Set();
-  const created = new Set();
+  const destinations = new Set();
   let creates = 0;
   const subtotals = Object.fromEntries(KINDS.map(({ kind }) => [kind, 0]));
   const used = new Set(book.categories.flatMap((category) => category.items.map((item) => `${category.kind}:${item.name.trim().toLowerCase()}`)));
@@ -160,13 +165,16 @@ export function gradeTablePlan(book, practices, values) {
       return;
     }
     if (count === 0) {
-      if (points > 0 && countName && String(values[countName] ?? "").trim() === "") {
+      if (points > 0 && countName && blank(countName)) {
         const missing = practiceId && !numbers[generalName("points")] ? `practice.${practiceId}.count` : countName;
         problems.add(`${labels[missing]}: falta indicar cuántos ítems son.`);
+      } else if (points > 0 && practiceId && countName === `practice.${practiceId}.count` && pointsName === `practice.${practiceId}.points`) {
+        problems.add(`${labels[countName]}: está en 0, pero la práctica tiene puntos propios. Poné la cantidad o vaciá los puntos.`);
       }
       return;
     }
     if (points === 0) {
+      if (practiceId && !blank(pointsName)) return;
       problems.add(`${labels[pointsName]}: falta indicar cuánto vale.`);
       return;
     }
@@ -180,7 +188,9 @@ export function gradeTablePlan(book, practices, values) {
     if (count === items.length) return;
     creates += count - items.length;
     subtotals[kind] += (count - items.length) * points;
-    created.add(kind);
+    const sameKind = book.categories.filter((category) => category.kind === kind);
+    const target = sameKind.find((category) => practiceId && category.items.some((item) => item.practice_id === practiceId)) ?? sameKind[0];
+    if (target) destinations.add(target);
     const nextName = freeNames(kind, itemName);
     for (let index = items.length; index < count && add.length + weights.length <= MAX_ITEMS; index += 1) {
       add.push({
@@ -204,10 +214,9 @@ export function gradeTablePlan(book, practices, values) {
 
   const targets = [];
   for (const { kind, category: name } of KINDS) {
-    const category = created.has(kind) && book.categories.find((entry) => entry.kind === kind);
-    if (!category) continue;
-    touched.add(category.id);
-    if (category.name !== name) targets.push({ kind, name: category.name });
+    const receiving = book.categories.filter((category) => category.kind === kind && destinations.has(category));
+    receiving.forEach((category) => touched.add(category.id));
+    if (receiving.length > 1 || receiving.some((category) => category.name !== name)) targets.push({ kind, names: receiving.map((category) => category.name) });
   }
   const total = tidy(Object.values(subtotals).reduce((acc, value) => acc + value, 0) + sum(groups.others));
   for (const kind of Object.keys(subtotals)) subtotals[kind] = tidy(subtotals[kind]);
@@ -244,7 +253,8 @@ function planSummary({ creates, weights }) {
 
 export function gradePreviewHtml(plan, others) {
   const notes = [
-    ...plan.targets.map(({ kind, name }) => `${KINDS.find((entry) => entry.kind === kind).fresh} a la categoría «${name}».`),
+    ...plan.targets.map(({ kind, names }) =>
+      `${KINDS.find((entry) => entry.kind === kind).fresh} ${names.length > 1 ? "a las categorías" : "a la categoría"} ${new Intl.ListFormat("es").format(names.map((name) => `«${name}»`))}${names.length > 1 ? ", según la práctica" : ""}.`),
     ...plan.converts.map(({ name, lost_total }) =>
       `${name} deja de repartirse en partes iguales${lost_total == null ? "" : ` y pierde su total de ${format(lost_total)} puntos: pasa a valer la suma de sus ítems`}.`),
   ];
@@ -306,7 +316,7 @@ function practicesTableHtml(state, practices, fields) {
 }
 
 export function gradeTableHtml(book, state, practices, { folds = {}, open = false, saving = false } = {}) {
-  const fields = new Map(tableFields(practices).map((field) => [field.name, field]));
+  const fields = new Map(tableFields(practices, state.groups).map((field) => [field.name, field]));
   const extra = (kind, names) => (state.mixed.has(kind)
     ? `<p class="submission-meta">${KINDS.find((entry) => entry.kind === kind).label}: ${format(sum(state.groups.of(kind)))} puntos. ${MIXED}</p>`
     : [...names, overName(kind)]
@@ -331,6 +341,10 @@ export function gradeTableHtml(book, state, practices, { folds = {}, open = fals
   });
 }
 
+export function isSubmittedTable(form, submitted) {
+  return form.id === "grade-table-form" && submitted?.id === form.id && submitted.dataset.courseId === form.dataset.courseId;
+}
+
 const drawnTables = new WeakMap();
 const saving = new Set();
 
@@ -345,7 +359,7 @@ function readValues(form, state) {
 export function drawGradeTable(root, book, practices, { folds, submitted }) {
   const old = root.querySelector("#grade-table-form");
   const redrawn = old?.dataset.courseId === book.course.id;
-  const typed = redrawn && old !== submitted && [...old.elements].some((field) => field.name && edited(field));
+  const typed = redrawn && !isSubmittedTable(old, submitted) && [...old.elements].some((field) => field.name && edited(field));
   const state = gradeTableState(book, practices, typed ? drawnTables.get(old) : null);
   return {
     state,
@@ -388,7 +402,8 @@ export function wireGradeTable(root, book, practices, state, save) {
       const current = root.querySelector("#grade-table-form");
       if (current?.dataset.courseId === courseId) {
         current.querySelector("fieldset").disabled = false;
-        if (document.activeElement === document.body) current.querySelector('button[type="submit"]').focus();
+        const submit = current.querySelector('button[type="submit"]');
+        if (document.activeElement === document.body) (submit.disabled ? current.closest("details").querySelector("summary") : submit).focus();
       }
     }
   });

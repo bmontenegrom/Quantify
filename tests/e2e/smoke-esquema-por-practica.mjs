@@ -94,6 +94,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
   await page.unroute(ITEMS_URL);
   assert(puts === 1, `debía salir un solo pedido, salieron ${puts}`);
   assert(await page.locator("#grade-table-form").isVisible(), "después de guardar la tabla debía seguir abierta");
+  await page.waitForFunction(() => document.activeElement?.matches(".grade-table-fold > summary"));
 
   step("docente: los ítems aparecen en el editor y en la libreta");
   const editor = (name) => page.locator("[data-item-edit]").filter({ has: page.locator(`input[value="${name}"]`) });
@@ -223,6 +224,24 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
     }
   }
   await page.setViewportSize({ width: 1280, height: 900 });
+
+  step("docente: otro formulario guardado mientras se guarda la tabla no deja cambios pendientes");
+  const inFlight = await holdRoute(page, ITEMS_URL);
+  await field("general.informe").fill("7");
+  await saveButton.click();
+  await inFlight.arrived;
+  await page.selectOption('#grade-category-form select[name="kind"]', "otro");
+  await page.fill('#grade-category-form input[name="name"]', "Otros");
+  await page.click('#grade-category-form button[type="submit"]');
+  await statusIs("Categoría creada");
+  assert(await page.locator("#grade-table-form fieldset").evaluate((fieldset) => fieldset.disabled), "la tabla redibujada debía seguir bloqueada");
+  await inFlight.release();
+  await statusIs("Esquema guardado");
+  await page.unroute(ITEMS_URL);
+  await page.waitForFunction(() => !document.querySelector("#grade-table-form fieldset").disabled);
+  const pending = await page.locator("#grade-table-form").evaluate((form) => [...form.elements].filter((input) => input.name && input.value !== input.defaultValue).map((input) => input.name));
+  assert(pending.length === 0, `no debían quedar cambios sin guardar: ${pending}`);
+  assert((await field("general.informe").inputValue()) === "7" && (await field(`practice.${other.id}.informe`).inputValue()) === "", "la tabla debía partir del esquema guardado");
 
   const { page: admin } = await login(ADMIN, "admin");
   step("docente: con resultados publicados pide confirmar");
