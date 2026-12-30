@@ -495,6 +495,12 @@ pub(super) async fn duplicate_course(
     match db::duplicate_course(&state.pool, &user, &id, &input.name, &input.term).await? {
         Some(course) => Ok(Json(course)),
         None if admin => Err(AppError::not_found("curso no encontrado")),
+        None if db::is_course_member(&state.pool, &id, &user.id).await? => {
+            Err(AppError::forbidden(
+                "Estás inscripto en este curso: lo tiene que duplicar otra persona que \
+                 administre el instituto o un admin.",
+            ))
+        }
         None => Err(forbidden()),
     }
 }

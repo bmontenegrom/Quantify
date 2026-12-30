@@ -13773,6 +13773,36 @@ async fn the_course_someone_takes_gives_them_no_students_nor_management() {
 }
 
 #[tokio::test]
+async fn an_institute_manager_is_told_why_they_cannot_duplicate_the_course_they_take() {
+    let app = TestApp::new().await;
+    let person = app.both_roles().await;
+    let duplicate = |course: &str| {
+        let uri = format!("/academic/courses/{course}/duplicate");
+        let (app, session) = (&app, &person.session);
+        async move {
+            app.post(&uri, session, json!({ "name": "Copia", "term": "2027" }))
+                .await
+        }
+    };
+    let (status, answer) = duplicate(&person.teaches.course).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        text(&answer),
+        "solo quien administra el instituto duplica el curso"
+    );
+    person.manages_the_institute(&app).await;
+    let (status, answer) = duplicate(&person.studies.course).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        text(&answer),
+        "Estás inscripto en este curso: lo tiene que duplicar otra persona que administre el \
+         instituto o un admin."
+    );
+    let (status, answer) = duplicate(&person.teaches.course).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
 async fn managing_a_course_does_not_open_the_practices_of_the_institute_where_someone_studies() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;

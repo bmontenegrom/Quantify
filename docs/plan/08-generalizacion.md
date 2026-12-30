@@ -542,10 +542,13 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
   2. **Menú, pantallas y listados.** Falta que esa persona vea en el front los cursos que cursa, con
      sus entregas, notas e invitaciones. También que «Editar» abra la ficha desde su fila del grupo:
      hoy no la abre porque el directorio Estudiantes solo lista cuentas `estudiante`.
+     El selector «Agregar docente» no tiene que ofrecer a quien está inscripto en el curso.
   3. **Inscribir cuentas `docente`,** a mano y desde el ODS de bedelía. Tiene que rechazar a quien ya
      es personal del mismo curso. La importación también tiene que avisar de las cuentas `docente`
-     inscriptas sin cédula, para no crearles una segunda cuenta. La clave inicial (la cédula)
-     sigue valiendo solo para cuentas `estudiante`.
+     inscriptas sin cédula, para no crearles una segunda cuenta. Al agregar a un grupo o a un
+     informe una cuenta `docente` no inscripta, tiene que decir que no está inscripta en el curso
+     (hoy dice «estudiante no encontrado»). La clave inicial (la cédula) sigue valiendo solo para
+     cuentas `estudiante`.
 
   Límite conocido: las prácticas se comparten entre cursos, así que quien es docente del instituto ve
   la definición y las fórmulas de una práctica que también cursa. Si además administra el instituto u
