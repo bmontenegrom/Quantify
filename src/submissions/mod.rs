@@ -359,6 +359,11 @@ pub async fn submission_list_for_user(
 
     let is_teacher = user.role.is_staff();
     let course_join = submission_course_join!();
+    let shown_score = concat!(
+        "CASE WHEN ",
+        crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "?2"),
+        " THEN s.score END AS score"
+    );
 
     let query = if is_teacher {
         format!(
@@ -368,7 +373,7 @@ pub async fn submission_list_for_user(
                 s.student_name, s.group_name, s.course,
                 COALESCE(s.course_id, g.course_id) AS course_id,
                 s.practice_id, p.name AS practice_name,
-                s.status, s.score, s.submitted_at,
+                s.status, {shown_score}, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
                 s.subgroup_number,
                 (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
@@ -395,7 +400,7 @@ pub async fn submission_list_for_user(
                 s.student_name, s.group_name, s.course,
                 COALESCE(s.course_id, g.course_id) AS course_id,
                 s.practice_id, p.name AS practice_name,
-                s.status, s.score, s.submitted_at,
+                s.status, NULL AS score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
                 s.subgroup_number,
                 (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,

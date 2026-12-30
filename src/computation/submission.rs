@@ -180,7 +180,10 @@ async fn resolve_subgroup(
     user: &AuthUser,
     input: &FormSubmissionInput,
 ) -> anyhow::Result<Option<i64>> {
-    if user.role.is_staff() {
+    let as_staff = user.role == db::Role::Admin
+        || (user.role.is_staff()
+            && !db::is_course_member(pool, &input.course_id, &user.id).await?);
+    if as_staff {
         return Ok(input.subgroup_number);
     }
     let assigned = db::resolve_user_subgroup(pool, &user.id, &input.group_id, &input.practice_id)

@@ -867,19 +867,20 @@ pub(super) async fn set_subgroup_name(
     let number: i64 = number
         .parse()
         .map_err(|_| AppError::bad_request("subgrupo no disponible para este grupo"))?;
+    let mut as_staff = false;
     if user.role.is_staff() {
-        require_course_staff(
-            &state,
-            &headers,
-            &group_course(&state, &headers, &group_id).await?,
-        )
-        .await?;
-    } else if !db::is_usual_subgroup_member(&state.pool, &group_id, &user.id, number).await? {
+        let course = group_course(&state, &headers, &group_id).await?;
+        as_staff = db::is_course_staff(&state.pool, &user, &course).await?;
+        if !as_staff && !db::is_course_member(&state.pool, &course, &user.id).await? {
+            return Err(AppError::forbidden("no sos docente de este curso"));
+        }
+    }
+    if !as_staff && !db::is_usual_subgroup_member(&state.pool, &group_id, &user.id, number).await? {
         return Err(AppError::forbidden(
             "solo los integrantes del subgrupo o el docente pueden ponerle nombre",
         ));
     }
-    if user.role.is_staff() {
+    if as_staff {
         require_open_group(&state, &group_id).await?;
     } else {
         let mut conn = state.pool.acquire().await?;

@@ -13933,3 +13933,568 @@ async fn the_staff_list_leaves_out_whoever_is_enrolled_in_the_course() {
     assert_eq!(staff(&person.teaches.course), both);
     assert_eq!(staff(&person.studies.course), [teacher_id]);
 }
+
+const DRAFT_COMMENT: &str = "borrador del docente";
+
+impl BothRoles {
+    async fn as_student_in_subgroup(app: &TestApp, number: i64) -> (Self, Session) {
+        let person = app.both_roles().await;
+        let teacher = app.login(TEACHER).await;
+        let (status, answer) = app
+            .post(
+                &format!("/academic/groups/{}/subgroups", person.studies.group),
+                &teacher,
+                json!({ "assignments": [{ "user_id": person.id, "subgroup_number": number }] }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        (person, teacher)
+    }
+}
+
+impl TestApp {
+    async fn submitted(&self, session: &Session, case: &RoleCourse, number: i64) -> Value {
+        let (status, created) = self
+            .submit_form(session, &case.course, &case.group, number)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        created
+    }
+
+    async fn reviewed(&self, teacher: &Session, id: &str, state: &str, visible: bool) {
+        let (status, answer) = self
+            .post(
+                &format!("/submissions/{id}/review"),
+                teacher,
+                json!({ "status": state, "teacher_comment": DRAFT_COMMENT, "results_visible": visible }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        sqlx::query("UPDATE submissions SET score = 7 WHERE id = ?1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
+    async fn past_due(&self, teacher: &Session, case: &RoleCourse) {
+        let (status, answer) = self
+            .post(
+                &format!("/academic/groups/{}/practices/p1-partes/dates", case.group),
+                teacher,
+                json!({ "due_date": "2020-03-20" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    async fn compared_result(&self, teacher: &Session) {
+        let (_, definition) = self
+            .get("/practices/p1-partes/definition", Some(teacher))
+            .await;
+        let section = definition["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["quantities"].as_array().unwrap().contains(&json!("T1")))
+            .unwrap()["id"]
+            .clone();
+        let (status, answer) = self
+            .post(
+                "/practices/p1-partes/results",
+                teacher,
+                json!({ "symbol": "T_t", "name": "T teórico", "unit": "s", "formula": "5", "compare_with": "T1", "section_id": section }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    async fn publish_draft(&self, teacher: &Session) {
+        let (_, draft) = self
+            .get("/practices/p1-partes/draft-changes", Some(teacher))
+            .await;
+        let (status, answer) = self
+            .post(
+                "/practices/p1-partes/versions",
+                teacher,
+                json!({ "expected_fingerprint": draft["fingerprint"] }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+}
+
+fn text(value: &Value) -> String {
+    value["error"].as_str().unwrap_or_default().to_string()
+}
+
+#[tokio::test]
+async fn a_teacher_submits_as_a_student_only_in_the_course_they_take() {
+    let app = TestApp::new().await;
+    let (person, teacher) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let (studies, teaches) = (&person.studies, &person.teaches);
+    let submit = |case: &RoleCourse, number| {
+        let (course, group) = (case.course.clone(), case.group.clone());
+        let (app, session) = (&app, &person.session);
+        async move { app.submit_form(session, &course, &group, number).await }
+    };
+
+    let (status, answer) = submit(studies, 3).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        text(&answer).starts_with("Tu subgrupo asignado para esta práctica es el 2, no el 3."),
+        "{answer}"
+    );
+
+    app.past_due(&teacher, studies).await;
+    app.past_due(&teacher, teaches).await;
+    let late = "El plazo de entrega de esta práctica venció el 20/03/2020.";
+    let (status, answer) = submit(studies, 2).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(text(&answer), late);
+    for (case, expected) in [(studies, json!(late)), (teaches, json!(null))] {
+        let (status, existing) = app
+            .get(
+                &format!(
+                    "/submissions/existing?practice_id=p1-partes&group_id={}&subgroup_number=1",
+                    case.group
+                ),
+                Some(&person.session),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{existing}");
+        assert_eq!(existing["late"], expected);
+        assert_eq!(existing["is_member"], false);
+    }
+    let own = app.submitted(&person.session, teaches, 3).await;
+    assert!(own["analysis"].is_object(), "{own}");
+    assert_eq!(own["can_attach"], false);
+
+    sqlx::query("DELETE FROM group_practice_dates")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let created = app.submitted(&person.session, studies, 2).await;
+    assert_eq!(created["analysis"], json!(null));
+    assert_eq!(created["can_attach"], true);
+    let id = created["id"].as_str().unwrap();
+    let uri = format!("/submissions/{id}");
+    let edit = json!({ "measurements": measurements_input(&created["measurements"]) });
+    let (status, edited) = app
+        .post(&format!("{uri}/edit"), &person.session, edit.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["analysis"], json!(null));
+
+    app.past_due(&teacher, studies).await;
+    let (status, detail) = app.get(&uri, Some(&person.session)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["late"], late);
+    assert_eq!(detail["can_edit"], false);
+    for (status, answer) in [
+        app.post(&format!("{uri}/edit"), &person.session, edit)
+            .await,
+        app.post(
+            &format!("{uri}/student-results"),
+            &person.session,
+            json!({ "results": [] }),
+        )
+        .await,
+        app.upload_to(&person.session, &format!("{uri}/files"), "a.pdf", b"x")
+            .await,
+        app.delete(&uri, &person.session).await,
+    ] {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(text(&answer), late);
+    }
+    sqlx::query("DELETE FROM group_practice_dates")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, answer) = app.delete(&uri, &person.session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn a_teacher_sees_their_own_report_as_any_student() {
+    let app = TestApp::new().await;
+    let (person, teacher) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let session = &person.session;
+    app.compared_result(&teacher).await;
+    app.publish_draft(&teacher).await;
+    let created = app.submitted(session, &person.studies, 2).await;
+    let id = created["id"].as_str().unwrap();
+    let uri = format!("/submissions/{id}");
+    let results = json!({ "results": [] });
+
+    app.reviewed(&teacher, id, "pendiente", false).await;
+    let (status, detail) = app.get(&uri, Some(session)).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    for hidden in ["analysis", "score", "teacher_comment", "reviewed_at"] {
+        assert_eq!(detail[hidden], json!(null), "{hidden}");
+    }
+    assert_eq!(detail["references"], json!({}));
+    let (status, saved) = app
+        .post(&format!("{uri}/student-results"), session, results.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["analysis"], json!(null));
+    assert_eq!(saved["score"], json!(null));
+
+    let files = format!("{uri}/files");
+    let (status, file) = app.upload_to(session, &files, "informe.pdf", b"x").await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let file_id = file["id"].as_str().unwrap();
+    let (status, listed) = app.get(&files, Some(session)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed[0]["id"], file_id);
+    assert_eq!(app.download(session, file_id).await.0, StatusCode::OK);
+    let (status, answer) = app.delete(&format!("{files}/{file_id}"), session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    app.reviewed(&teacher, id, "aprobada", true).await;
+    let (_, detail) = app.get(&uri, Some(session)).await;
+    assert!(detail["analysis"].is_object(), "{detail}");
+    assert_eq!(compatibility_sections(&detail["analysis"]), 0);
+    assert_eq!(detail["score"], json!(null));
+    assert_eq!(detail["teacher_comment"], DRAFT_COMMENT);
+    let (status, answer) = app
+        .post(&format!("{uri}/student-results"), session, results)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+
+    let taught = app.submitted(session, &person.teaches, 3).await;
+    assert_eq!(compatibility_sections(&taught["analysis"]), 1);
+    for (submission, sections) in [(&created, 0), (&taught, 1)] {
+        let body = json!({
+            "measurements": measurements_input(&submission["measurements"]),
+            "submission_id": submission["id"],
+        });
+        let (status, analysis) = app
+            .post(
+                "/practices/p1-partes/analyze-preview",
+                session,
+                body.clone(),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{analysis}");
+        assert_eq!(compatibility_sections(&analysis), sections);
+        let (status, rows) = app
+            .post("/practices/p1-partes/live-values", session, body)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{rows}");
+    }
+}
+
+#[tokio::test]
+async fn a_teacher_opens_every_report_where_they_teach_and_only_theirs_where_they_study() {
+    let app = TestApp::new().await;
+    let person = app.both_roles().await;
+    let teacher = app.login(TEACHER).await;
+    let student = app.login(STUDENT).await;
+    let session = &person.session;
+    app.insert_course_manager(&person.studies.course, &person.id)
+        .await;
+
+    for (case, staff) in [(&person.teaches, true), (&person.studies, false)] {
+        let id = &case.submission;
+        let uri = format!("/submissions/{id}");
+        let (status, file) = app
+            .upload_to(&student, &format!("{uri}/files"), "a.pdf", b"x")
+            .await;
+        assert_eq!(status, StatusCode::OK, "{file}");
+        app.reviewed(&teacher, id, "pendiente", false).await;
+        let (_, seen_by_teacher) = app.get(&uri, Some(&teacher)).await;
+        let measurements = measurements_input(&seen_by_teacher["measurements"]);
+        let allowed = if staff {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+
+        let (status, detail) = app.get(&uri, Some(session)).await;
+        assert_eq!(status, allowed, "{detail}");
+        if staff {
+            assert_eq!(detail, seen_by_teacher);
+            assert_eq!(detail["score"], 7.0);
+            assert!(detail["analysis"].is_object());
+        }
+        for end in ["definition", "files", "members"] {
+            let (status, answer) = app.get(&format!("{uri}/{end}"), Some(session)).await;
+            assert_eq!(status, allowed, "{end}: {answer}");
+        }
+        let (status, _, _) = app.download(session, file["id"].as_str().unwrap()).await;
+        assert_eq!(
+            status,
+            if staff {
+                StatusCode::OK
+            } else {
+                StatusCode::NOT_FOUND
+            }
+        );
+        let (status, answer) = app
+            .upload_to(session, &format!("{uri}/files"), "b.pdf", b"x")
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            text(&answer),
+            "Solo los integrantes de la entrega pueden modificar sus adjuntos."
+        );
+        let (_, list) = app.get("/submissions", Some(session)).await;
+        for item in list.as_array().unwrap() {
+            if item["course_id"] == case.course.as_str() {
+                assert_eq!(item["score"], if staff { json!(7.0) } else { json!(null) });
+            }
+        }
+        for (end, body) in [
+            ("edit", json!({ "measurements": measurements })),
+            ("student-results", json!({ "results": [] })),
+            (
+                "review",
+                json!({ "status": "pendiente", "teacher_comment": "" }),
+            ),
+        ] {
+            let (status, answer) = app.post(&format!("{uri}/{end}"), session, body).await;
+            assert_eq!(status, allowed, "{end}: {answer}");
+        }
+        let (status, answer) = app.delete(&uri, session).await;
+        assert_eq!(status, allowed, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn an_enrolled_teacher_accepts_an_invitation_without_seeing_the_teacher_data() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let person = app.both_roles().await;
+    let id = &person.studies.submission;
+    app.reviewed(&teacher, id, "pendiente", false).await;
+    app.insert_course_manager(&person.studies.course, &person.id)
+        .await;
+    for institute_manager in [false, true] {
+        sqlx::query("UPDATE institute_staff SET manager = ?2 WHERE user_id = ?1")
+            .bind(&person.id)
+            .bind(institute_manager)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT OR REPLACE INTO report_members (submission_id, user_id, role, status, invited_at) \
+             VALUES (?1, ?2, 'member', 'pending', ?3)",
+        )
+        .bind(id)
+        .bind(&person.id)
+        .bind(chrono::Utc::now())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        let uri = format!("/submissions/{id}");
+        let (status, answer) = app.get(&uri, Some(&person.session)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        let (status, accepted) = app
+            .post(&format!("{uri}/accept"), &person.session, json!({}))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{accepted}");
+        let (status, detail) = app.get(&uri, Some(&person.session)).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        for seen in [&accepted, &detail] {
+            for hidden in ["analysis", "score", "teacher_comment"] {
+                assert_eq!(seen[hidden], json!(null), "{hidden}");
+            }
+            assert_eq!(seen["references"], json!({}));
+            assert_eq!(seen["can_attach"], true);
+        }
+    }
+}
+
+#[tokio::test]
+async fn old_staff_rows_do_not_stop_an_enrolled_person_from_submitting() {
+    let app = TestApp::new().await;
+    let (person, _) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let submits_as_student = || async {
+        let (status, answer) = app
+            .submit_form(
+                &person.session,
+                &person.studies.course,
+                &person.studies.group,
+                3,
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        let created = app.submitted(&person.session, &person.studies, 2).await;
+        assert_eq!(created["analysis"], json!(null));
+        let uri = format!("/submissions/{}", created["id"].as_str().unwrap());
+        let (status, detail) = app.get(&uri, Some(&person.session)).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["analysis"], json!(null));
+        let (status, answer) = app.delete(&uri, &person.session).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    };
+    app.insert_course_manager(&person.studies.course, &person.id)
+        .await;
+    submits_as_student().await;
+    sqlx::query("DELETE FROM course_staff WHERE user_id = ?1")
+        .bind(&person.id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE institute_staff SET manager = 1 WHERE user_id = ?1")
+        .bind(&person.id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    submits_as_student().await;
+}
+
+#[tokio::test]
+async fn an_enrolled_teacher_gets_the_published_practice_of_another_institute() {
+    let app = TestApp::new().await;
+    let (person, teacher) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let admin = app.login(ADMIN).await;
+    let session = &person.session;
+    app.compared_result(&teacher).await;
+    let (status, file) = app.upload(&teacher, "p1-partes", "guia.pdf", b"x").await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let (_, other) = app
+        .post("/academic/institutes", &admin, json!({ "name": "Química" }))
+        .await;
+    sqlx::query("UPDATE practices SET institute_id = ?1")
+        .bind(other["id"].as_str().unwrap())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let uri = "/practices/p1-partes";
+    let symbols = |definition: &Value| definition["results"].to_string().contains("T_t");
+    let (_, draft) = app.get(&format!("{uri}/definition"), Some(&admin)).await;
+    assert!(symbols(&draft));
+    for query in ["", "?published=true"] {
+        let (status, seen) = app
+            .get(&format!("{uri}/definition{query}"), Some(session))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{seen}");
+        assert!(!symbols(&seen));
+        assert!(seen.get("formula_scopes").is_none());
+    }
+    for end in ["analyze-preview", "live-values"] {
+        for (draft, expected) in [(false, StatusCode::OK), (true, StatusCode::FORBIDDEN)] {
+            let (status, answer) = app
+                .post(
+                    &format!("{uri}/{end}"),
+                    session,
+                    json!({ "measurements": [], "draft": draft }),
+                )
+                .await;
+            assert_eq!(status, expected, "{end}: {answer}");
+        }
+    }
+    let (status, _) = app
+        .get(&format!("{uri}/draft-changes"), Some(session))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, listed) = app.get(&format!("{uri}/files"), Some(session)).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let (status, _, _) = app.download(session, file["id"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    app.submitted(session, &person.studies, 2).await;
+
+    let (status, _) = app
+        .get("/practices/p3-relajacion/definition", Some(session))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    sqlx::query("UPDATE practices SET status = 'borrador' WHERE id = 'p1-partes'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, _) = app.get(&format!("{uri}/definition"), Some(session)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_subgroup_is_named_and_picked_with_the_role_of_the_course() {
+    let app = TestApp::new().await;
+    let (person, _) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let admin = app.login(ADMIN).await;
+    app.new_user(&admin, "ajeno@quantify.local", "docente")
+        .await;
+    let outsider = app.login(("ajeno@quantify.local", "clave-segura")).await;
+    let only_members = "solo los integrantes del subgrupo o el docente pueden ponerle nombre";
+    for (session, case, number, expected) in [
+        (&person.session, &person.studies, 2, None),
+        (&person.session, &person.studies, 1, Some(only_members)),
+        (&person.session, &person.teaches, 1, None),
+        (
+            &outsider,
+            &person.studies,
+            1,
+            Some("no sos docente de este curso"),
+        ),
+    ] {
+        let (status, answer) = app
+            .post(
+                &format!("/academic/groups/{}/subgroups/{number}/name", case.group),
+                session,
+                json!({ "name": "Los péndulos" }),
+            )
+            .await;
+        match expected {
+            None => assert_eq!(status, StatusCode::OK, "{answer}"),
+            Some(message) => {
+                assert_eq!(status, StatusCode::FORBIDDEN);
+                assert_eq!(text(&answer), message);
+            }
+        }
+    }
+
+    let admin_id = app.user_id(&admin, ADMIN.0).await;
+    app.insert_member(&person.studies, &admin_id).await;
+    sqlx::query("UPDATE group_members SET subgroup_number = NULL WHERE user_id = ?1")
+        .bind(&person.id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for (session, expected) in [
+        (&person.session, StatusCode::OK),
+        (&admin, StatusCode::FORBIDDEN),
+    ] {
+        let (status, answer) = app
+            .post(
+                &format!(
+                    "/academic/groups/{}/practice-subgroup",
+                    person.studies.group
+                ),
+                session,
+                json!({ "practice_id": "p1-partes", "subgroup_number": 3 }),
+            )
+            .await;
+        assert_eq!(status, expected, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_submission_without_course_opens_only_for_its_students_and_the_admin() {
+    let app = TestApp::new().await;
+    let person = app.both_roles().await;
+    let (admin, student) = (app.login(ADMIN).await, app.login(STUDENT).await);
+    sqlx::query("UPDATE submissions SET course_id = NULL, group_id = NULL")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for case in [&person.teaches, &person.studies] {
+        let uri = format!("/submissions/{}", case.submission);
+        for (session, expected) in [
+            (&admin, StatusCode::OK),
+            (&student, StatusCode::OK),
+            (&person.session, StatusCode::NOT_FOUND),
+        ] {
+            let (status, answer) = app.get(&uri, Some(session)).await;
+            assert_eq!(status, expected, "{answer}");
+            if expected == StatusCode::OK {
+                assert_eq!(
+                    answer["analysis"].is_null(),
+                    std::ptr::eq(session, &student)
+                );
+            }
+        }
+    }
+}

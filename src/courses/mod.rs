@@ -442,7 +442,7 @@ async fn submit_allowed(
     group_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role.is_staff() {
+    if is_course_staff(pool, user, course_id).await? {
         let offered: Option<(i64,)> = sqlx::query_as(
             r#"
             SELECT 1
@@ -457,7 +457,7 @@ async fn submit_allowed(
         .bind(practice_id)
         .fetch_optional(pool)
         .await?;
-        return Ok(offered.is_some() && is_course_staff(pool, user, course_id).await?);
+        return Ok(offered.is_some());
     }
 
     let allowed: Option<(i64,)> = sqlx::query_as(

@@ -2,8 +2,6 @@ use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
-use crate::users::Role;
-
 /// ```
 /// use chrono::NaiveDate;
 /// use quantify::courses::effective_dates;
@@ -267,11 +265,16 @@ pub async fn late_in(
     now: DateTime<Utc>,
 ) -> anyhow::Result<Option<NaiveDate>> {
     if let Some(user_id) = user_id {
-        let role: Option<Role> = sqlx::query_scalar("SELECT role FROM users WHERE id = ?1")
-            .bind(user_id)
-            .fetch_optional(&mut *conn)
-            .await?;
-        if role.is_some_and(Role::is_staff) {
+        let as_staff: Option<bool> = sqlx::query_scalar(concat!(
+            "SELECT ",
+            course_staff_sql!("g.course_id", "?2"),
+            " FROM lab_groups g WHERE g.id = ?1"
+        ))
+        .bind(group_id)
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if as_staff == Some(true) {
             return Ok(None);
         }
     }

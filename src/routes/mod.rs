@@ -496,12 +496,14 @@ fn is_valid_email(email: &str) -> bool {
     !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
 }
 
+const NO_SUBMISSION_ACCESS: &str = "no tenes acceso a esta entrega";
+
 async fn ensure_submission_access(
     state: &SharedState,
     user: &db::AuthUser,
     submission_id: &str,
-) -> Result<(), AppError> {
-    ensure_submission_member(state, user, submission_id, "no tenes acceso a esta entrega").await
+) -> Result<db::Role, AppError> {
+    ensure_submission_member(state, user, submission_id, NO_SUBMISSION_ACCESS).await
 }
 
 async fn ensure_submission_member(
@@ -509,33 +511,46 @@ async fn ensure_submission_member(
     user: &db::AuthUser,
     submission_id: &str,
     forbidden: &str,
-) -> Result<(), AppError> {
-    if can_access_submission(state, user, submission_id).await? {
-        return Ok(());
-    }
-    Err(AppError::forbidden(forbidden))
+) -> Result<db::Role, AppError> {
+    submission_access(state, user, submission_id)
+        .await?
+        .ok_or_else(|| AppError::forbidden(forbidden))
 }
 
-async fn can_access_submission(
+async fn submission_access(
     state: &SharedState,
     user: &db::AuthUser,
     submission_id: &str,
-) -> Result<bool, AppError> {
-    Ok(if user.role == crate::users::Role::Admin {
-        found(
+) -> Result<Option<db::Role>, AppError> {
+    if user.role.is_staff() {
+        let course = found(
             db::submission_course_row(&state.pool, submission_id).await?,
             "entrega no encontrada",
         )?;
-        true
-    } else if user.role.is_staff() {
-        let course = found(
-            db::course_of_submission(&state.pool, submission_id).await?,
-            "entrega no encontrada",
-        )?;
-        db::is_course_staff(&state.pool, user, &course).await?
-    } else {
-        db::is_accepted_member(&state.pool, submission_id, &user.id).await?
-    })
+        if user.role != db::Role::Admin {
+            found(course, "entrega no encontrada")?;
+        }
+    }
+    let role = submission_role(state, user, submission_id).await?;
+    let allowed =
+        role.is_staff() || db::is_accepted_member(&state.pool, submission_id, &user.id).await?;
+    Ok(allowed.then_some(role))
+}
+
+async fn submission_role(
+    state: &SharedState,
+    user: &db::AuthUser,
+    submission_id: &str,
+) -> Result<db::Role, AppError> {
+    if user.role == db::Role::Admin {
+        return Ok(user.role);
+    }
+    Ok(
+        match db::course_of_submission(&state.pool, submission_id).await? {
+            Some(course) if db::is_course_staff(&state.pool, user, &course).await? => user.role,
+            _ => db::Role::Estudiante,
+        },
+    )
 }
 
 async fn session_user(
