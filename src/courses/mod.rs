@@ -6,6 +6,28 @@ use uuid::Uuid;
 use crate::db::Practice;
 use crate::users::{AuthUser, Role};
 
+macro_rules! course_staff_sql {
+    ($course:literal, $user:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM users role_u WHERE role_u.id = ",
+            $user,
+            " AND (role_u.role = 'admin' OR (role_u.role = 'docente' \
+             AND NOT EXISTS (SELECT 1 FROM course_members role_cm \
+             WHERE role_cm.user_id = role_u.id AND role_cm.course_id = ",
+            $course,
+            ") AND (EXISTS (SELECT 1 FROM course_staff role_cs \
+             WHERE role_cs.user_id = role_u.id AND role_cs.course_id = ",
+            $course,
+            ") OR EXISTS (SELECT 1 FROM institute_staff role_is \
+             JOIN courses role_c ON role_c.institute_id = role_is.institute_id \
+             WHERE role_is.user_id = role_u.id AND role_is.manager = 1 AND role_c.id = ",
+            $course,
+            ")))))"
+        )
+    };
+}
+pub(crate) use course_staff_sql;
+
 mod attendance;
 mod duplicate;
 mod export;
@@ -360,16 +382,22 @@ pub async fn user_sees_course(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role.is_staff() {
-        return is_course_staff(pool, user, course_id).await;
-    }
-    let member: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2")
-            .bind(course_id)
-            .bind(&user.id)
-            .fetch_optional(pool)
-            .await?;
-    Ok(member.is_some())
+    Ok(is_course_staff(pool, user, course_id).await?
+        || is_course_member(pool, course_id, &user.id).await?)
+}
+
+pub async fn is_course_member(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2)",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -464,20 +492,13 @@ pub async fn is_course_staff(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role == crate::users::Role::Admin {
-        return Ok(true);
-    }
-    if !user.role.is_staff() {
-        return Ok(false);
-    }
-    let row: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM course_staff WHERE course_id = ?1 AND user_id = ?2")
+    Ok(
+        sqlx::query_scalar(concat!("SELECT ", course_staff_sql!("?1", "?2")))
             .bind(course_id)
             .bind(&user.id)
-            .fetch_optional(pool)
-            .await?;
-    Ok(row.is_some()
-        || manages_course_institute(&mut *pool.acquire().await?, user, course_id).await?)
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
 pub async fn manages_course_institute(
@@ -485,26 +506,18 @@ pub async fn manages_course_institute(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    match user.role {
-        Role::Admin => {
-            let row: Option<i64> = sqlx::query_scalar("SELECT 1 FROM courses WHERE id = ?1")
-                .bind(course_id)
-                .fetch_optional(&mut *conn)
-                .await?;
-            return Ok(row.is_some());
-        }
-        Role::Estudiante => return Ok(false),
-        Role::Docente => {}
-    }
-    let row: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM courses c JOIN institute_staff s ON s.institute_id = c.institute_id \
-         WHERE c.id = ?1 AND s.user_id = ?2 AND s.manager = 1",
-    )
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT EXISTS (SELECT 1 FROM courses c WHERE c.id = ?1 AND (?3 = 'admin' \
+         OR EXISTS (SELECT 1 FROM institute_staff s WHERE s.institute_id = c.institute_id \
+         AND s.user_id = ?2 AND s.manager = 1)) AND ",
+        course_staff_sql!("c.id", "?2"),
+        ")"
+    ))
     .bind(course_id)
     .bind(&user.id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    Ok(row.is_some())
+    .bind(user.role)
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 pub async fn is_course_manager(
@@ -512,10 +525,10 @@ pub async fn is_course_manager(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role == crate::users::Role::Admin {
+    if user.role == Role::Admin {
         return Ok(true);
     }
-    Ok(user.role == crate::users::Role::Docente
+    Ok(is_course_staff(pool, user, course_id).await?
         && (staff_manager_flag(pool, course_id, &user.id).await? == Some(true)
             || manages_course_institute(&mut *pool.acquire().await?, user, course_id).await?))
 }
@@ -632,6 +645,7 @@ pub async fn add_course_staff(
             SELECT 1 FROM institute_staff s JOIN courses c ON c.institute_id = s.institute_id
             WHERE c.id = ?1 AND s.user_id = ?2
           )
+          AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2)
         ON CONFLICT(course_id, user_id) DO UPDATE SET manager = excluded.manager
         "#,
     )
@@ -657,6 +671,7 @@ pub async fn add_plain_course_staff(
             SELECT 1 FROM institute_staff s JOIN courses c ON c.institute_id = s.institute_id
             WHERE c.id = ?1 AND s.user_id = ?2
           )
+          AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2)
         ON CONFLICT(course_id, user_id) DO UPDATE SET manager = manager
         "#,
     )
