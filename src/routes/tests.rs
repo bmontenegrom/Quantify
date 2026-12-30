@@ -15658,15 +15658,17 @@ async fn a_teacher_removed_while_submitting_is_stopped_at_write_time() {
         role: db::Role::Docente,
         document: None,
     };
-    let submit = || async {
+    let (pool, as_teacher) = (&app.pool, &as_teacher);
+    let submit = |subgroup: Option<i64>| async move {
         let form = serde_json::from_value(json!({
             "course_id": case.course,
             "group_id": case.group,
             "practice_id": "p1-partes",
             "measurements": [],
+            "subgroup_number": subgroup,
         }))
         .unwrap();
-        crate::computation::create_form_submission(&app.pool, &as_teacher, form).await
+        crate::computation::create_form_submission(pool, as_teacher, form).await
     };
     let stored = || async {
         sqlx::query_scalar::<_, i64>(
@@ -15678,14 +15680,16 @@ async fn a_teacher_removed_while_submitting_is_stopped_at_write_time() {
         .unwrap()
     };
     person.leaves_the_staff(&app).await;
-    let error = submit().await.unwrap_err().to_string();
-    assert!(
-        error.starts_with("No estás inscripto en el curso: no podés entregar."),
-        "{error}"
-    );
-    assert_eq!(stored().await, 0);
+    for subgroup in [None, Some(3)] {
+        let error = submit(subgroup).await.unwrap_err().to_string();
+        assert!(
+            error.starts_with("No estás inscripto en el curso: no podés entregar."),
+            "{error}"
+        );
+        assert_eq!(stored().await, 0);
+    }
     app.insert_course_manager(&case.course, &person.id).await;
-    submit().await.unwrap();
+    submit(Some(3)).await.unwrap();
     assert_eq!(stored().await, 1);
 }
 

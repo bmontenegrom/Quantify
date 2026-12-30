@@ -312,11 +312,11 @@ pub async fn import_members(
             continue;
         }
         let document = document.unwrap_or_default();
-        let existing: Option<(String, bool)> = sqlx::query_as(
-            "SELECT u.id, u.role = 'admin' OR (u.role = 'docente' AND NOT EXISTS \
-             (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id AND cm.course_id = ?2)) \
-             FROM users u WHERE u.document = ?1",
-        )
+        let existing: Option<(String, bool)> = sqlx::query_as(concat!(
+            "SELECT u.id, NOT ",
+            super::course_student_sql!("?2", "u.id"),
+            " FROM users u WHERE u.document = ?1"
+        ))
         .bind(&document)
         .bind(course_id)
         .fetch_optional(&mut *tx)
