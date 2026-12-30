@@ -76,6 +76,7 @@ function moveMarkup(submission, course) {
 export function wireMembersEditor(target, submissionId) {
   const editor = target.querySelector(".members-editor");
   if (!editor) return;
+  const { side } = state;
   const statusEl = editor.querySelector(".members-status");
   const setStatus = (msg) => { if (statusEl) statusEl.textContent = msg; };
   const groupSelect = editor.querySelector(".move-group-select");
@@ -103,7 +104,7 @@ export function wireMembersEditor(target, submissionId) {
       try {
         const [{ loadAcademic }, { loadSubmissions }] = await Promise.all([import("./academic.js"), import("./submissions.js")]);
         await Promise.all([loadAcademic(), loadSubmissions()]);
-        await openSubmissionWorkspace(submissionId);
+        await openSubmissionWorkspace(submissionId, side);
       } catch {
         setStatus("Se movió el informe; recargá la página para ver los cambios.");
       }
@@ -117,7 +118,7 @@ export function wireMembersEditor(target, submissionId) {
       await trackWorkspaceTask(submissionId, (async () => {
         try {
           await postJson(`/api/submissions/${submissionId}/members/remove`, { user_id: btn.dataset.userId });
-          await openSubmissionWorkspace(submissionId);
+          await openSubmissionWorkspace(submissionId, side);
         } catch (error) {
           setStatus(error.message);
           btn.disabled = false;
@@ -134,7 +135,7 @@ export function wireMembersEditor(target, submissionId) {
     await trackWorkspaceTask(submissionId, (async () => {
       try {
         await postJson(`/api/submissions/${submissionId}/members`, { user_id: userId, force_accept: true });
-        await openSubmissionWorkspace(submissionId);
+        await openSubmissionWorkspace(submissionId, side);
       } catch (error) {
         setStatus(error.message);
       }

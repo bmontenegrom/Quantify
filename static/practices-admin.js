@@ -307,6 +307,7 @@ async function runPracticeAction(fn, successMsg, { resetEditing = false } = {}) 
       if (done) elsewhere(done, "success");
       return;
     }
+    if (done && state.side === "take") elsewhere(done, "success");
     const edit = practiceWorkspace.querySelector(".scale-edit-cell form");
     if (resetEditing && (!edit || edit === form || !formFields(edit).some(fieldChanged))) {
       state.editing = { kind: null, id: null };
@@ -315,6 +316,7 @@ async function runPracticeAction(fn, successMsg, { resetEditing = false } = {}) 
     if (form) dropped.add(formKey(form));
   } catch (error) {
     if (state.activePracticeId !== practiceId) return elsewhere(error.message, "error");
+    if (state.side === "take") elsewhere(error.message, "error");
     state.practiceActionStatus = error.message;
   }
   renderPracticesPage();
@@ -362,6 +364,7 @@ async function deleteSymbolFormulaRow(kind, id, practiceId) {
 }
 
 export function renderPracticesPage() {
+  if (state.side === "take") return;
   ensureMagnitudesList();
   ensureConstants();
   const discarded = dropped;

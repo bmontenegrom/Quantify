@@ -7,7 +7,7 @@ import {
   passwordForm, passwordStatus, logoutButton, subgroupSelect,
 } from "./dom.js";
 import { send, readJson, postJson, setCsrfToken, errorText } from "./api.js";
-import { escapeHtml, canReview, subgroupLabel } from "./lib.js";
+import { escapeHtml, subgroupLabel } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 
 const accountDefaultGroup = () => document.querySelector("#account-default-group");
@@ -30,9 +30,16 @@ export function renderAccount() {
     nameEl.dataset.userId = state.user.id;
   }
 
-  if (!canReview(state.user)) {
+  if (state.user.takes) {
     renderDefaultGroupSelect();
   }
+}
+
+export function refreshDefaultGroupSelect() {
+  const nameEl = accountSubgroupName();
+  if (!state.user.takes || accountDefaultGroup()?.dataset.touched) return;
+  if (nameEl && nameEl.value !== (nameEl.dataset.original ?? "")) return;
+  renderDefaultGroupSelect();
 }
 
 export function renderDefaultGroupSelect() {
@@ -220,16 +227,17 @@ export function setupAuth(onLogin) {
         email: raw.email,
         role: state.user.role,
       };
-      if (!canReview(state.user) && accountDefaultGroup()?.dataset.touched) {
+      if (state.user.takes && accountDefaultGroup()?.dataset.touched) {
         payload.default_group_id = raw.default_group_id ?? "";
         payload.default_subgroup_number = Number(raw.default_subgroup_number) || null;
       }
       const nameEl = accountSubgroupName();
       const pendingName =
-        !canReview(state.user) && nameEl && !nameEl.disabled && nameEl.value.trim() !== nameEl.dataset.original
+        state.user.takes && nameEl && !nameEl.disabled && nameEl.value.trim() !== nameEl.dataset.original
           ? { groupId: accountDefaultGroup().value, number: accountDefaultSubgroup().value, name: nameEl.value }
           : null;
       state.user = await postJson("/api/auth/profile", payload);
+      state.academicSaves += 1;
       for (const group of (state.academic?.courses ?? []).flatMap((course) => course.groups)) {
         const number = state.user.subgroups?.[group.id];
         group.member_subgroups ??= {};
@@ -238,7 +246,7 @@ export function setupAuth(onLogin) {
       }
       import("./forms.js")
         .then(({ refreshOwnSubgroups, updateSubgroupSelector }) =>
-          canReview(state.user) ? updateSubgroupSelector() : refreshOwnSubgroups(),
+          state.user.takes ? refreshOwnSubgroups() : updateSubgroupSelector(),
         )
         .catch(showError);
       renderSessionUser();
@@ -256,6 +264,7 @@ export function setupAuth(onLogin) {
           showError(error);
           return;
         }
+        state.academicSaves += 1;
         rememberSubgroupName(pendingName.groupId, pendingName.number, pendingName.name.trim());
         renderAccount();
         refreshAfterSubgroupName().catch(() =>

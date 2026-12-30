@@ -2,6 +2,7 @@ import { ADMIN, TEACHER, apiPost, assert, coursesLoaded, step, withE2E } from ".
 
 const TAUGHT = "fisica-experimental-i-2026";
 const TAKEN_NAME = "Curso que cursa";
+const PRACTICE = "p1-estadistica";
 const PERSON = { email: "ambos@quantify.local", password: "clave-segura" };
 const PERSON_NAME = "Persona Con Ambos Roles";
 
@@ -28,6 +29,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   const taken = await apiPost(admin, "/api/academic/courses", { name: TAKEN_NAME, term: "2026", institute_id: institute });
   await apiPost(admin, `/api/academic/courses/${taken.id}/staff`, { user_id: teacher.id, manager: true });
   const group = await apiPost(admin, `/api/academic/courses/${taken.id}/groups`, { name: "Grupo que cursa", subgroup_count: 4 });
+  await apiPost(admin, `/api/academic/courses/${taken.id}/practices`, { practice_id: PRACTICE });
   const person = await apiPost(admin, "/api/users", { ...PERSON, display_name: PERSON_NAME, role: "estudiante" });
   await apiPost(admin, `/api/academic/courses/${taken.id}/members`, { user_id: person.id });
   await apiPost(admin, `/api/academic/groups/${group.id}/members`, { user_id: person.id });
@@ -52,6 +54,48 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
     const shown = await page.locator("#app-shell").textContent();
     assert(!shown.includes(TAKEN_NAME), `${view} no debía mostrar el curso que cursa`);
   }
+
+  step("ambos roles: entrega una práctica en el curso que cursa");
+  const { quantities } = await readJson(page, `/api/practices/${PRACTICE}/definition?published=true`);
+  await apiPost(page, `/api/academic/groups/${group.id}/practice-subgroup`, { practice_id: PRACTICE, subgroup_number: 1 });
+  await apiPost(page, "/api/submissions/form", {
+    course_id: taken.id,
+    group_id: group.id,
+    practice_id: PRACTICE,
+    measurements: quantities.map((q) => ({
+      quantity_id: q.id,
+      instrument_id: null,
+      scale_id: null,
+      values: q.is_given ? [q.default_value ?? 1] : [],
+      operator_replicas: q.per_determination ? [[1, 1.01, 0.99], [1.02, 1, 1.01]] : null,
+      given_u: null,
+    })),
+  });
+
+  step("ambos roles: el menú separa los cursos donde enseña de los que cursa");
+  const titles = await page.locator(".nav-side-title:visible").allTextContents();
+  assert(titles.join() === "Donde enseño,Donde curso", `debía ver los dos títulos, vi ${titles}`);
+  const activeTabs = () => page.locator(".tab.active").allTextContents();
+  const listed = async (tab, courseId, state = "visible") => {
+    const [answer] = await Promise.all([
+      page.waitForResponse((r) => new URL(r.url()).pathname === "/api/submissions"),
+      page.click(`.tab:text-is("${tab}")`),
+    ]);
+    const items = await answer.json();
+    assert(items.length > 0 && items.every((s) => s.course_id === courseId), `${tab} debía traer solo ${courseId}`);
+    await page.waitForFunction(
+      (ids) => {
+        const drawn = [...document.querySelectorAll("#submission-list .submission-item")].map((el) => el.dataset.id);
+        return drawn.length === ids.length && ids.every((id) => drawn.includes(id));
+      },
+      items.map((s) => s.id),
+    );
+    assert((await page.locator("#submissions-title").textContent()) === tab, `el título debía ser ${tab}`);
+    assert((await activeTabs()).join() === tab, `solo debía estar marcada ${tab}, vi ${await activeTabs()}`);
+  };
+  await listed("Mis entregas", taken.id);
+  await listed("Entregas", TAUGHT);
+
   await page.click('.tab[data-view="courses"]:visible');
   await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
   const open = await page.locator("#course-catalog [data-course-open]").evaluateAll((items) => [...new Set(items.map((i) => i.dataset.courseId))]);

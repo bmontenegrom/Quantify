@@ -1,5 +1,5 @@
 import { state } from "./state.js";
-import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, determinationsFor, expandDeterminationResults, studentResultsLock, exactNumber } from "./lib.js";
+import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, teacherView, cssEscape, hasUncertainty, analysisSections, determinationsFor, expandDeterminationResults, studentResultsLock, exactNumber } from "./lib.js";
 import { postJson } from "./api.js";
 import { showError } from "./toast.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
@@ -37,7 +37,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
   target.classList.remove("detail-empty");
 
   if (submission.entry_mode === "form") {
-    const isTeacher = canReview(state.user);
+    const isTeacher = teacherView(state);
     const studentResults = submission.student_results ?? [];
     const sections = submission.analysis ? analysisSections(submission.analysis) : [];
     let body = "";
@@ -418,6 +418,7 @@ function saveStudentResults(event, submissionId) {
 }
 
 async function postStudentResults(form, submissionId) {
+  const { side } = state;
   const results = [];
   form.querySelectorAll(".student-value").forEach((input) => {
     const value = input.value.trim();
@@ -429,7 +430,7 @@ async function postStudentResults(form, submissionId) {
   });
   try {
     await postJson(`/api/submissions/${submissionId}/student-results`, { results });
-    await openSubmissionWorkspace(submissionId);
+    await openSubmissionWorkspace(submissionId, side);
   } catch (error) {
     const note = form.querySelector(".student-results-status");
     if (note) note.textContent = error.message;

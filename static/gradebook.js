@@ -3,7 +3,7 @@ import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
 import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
-import { escapeHtml, format, canReview, edited, studentTotals, courseExportUrl, whileDisabled, wireFolds } from "./lib.js";
+import { escapeHtml, format, teacherView, listUrl, edited, studentTotals, courseExportUrl, whileDisabled, wireFolds } from "./lib.js";
 import { RELOAD_FAILED, showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections, attendanceSavesSettled } from "./attendance.js";
 import { drawGradeTable, isSubmittedTable, lockGradeTable, wireGradeTable } from "./grade-table.js";
@@ -15,15 +15,15 @@ const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 let gradesRequested = 0;
 let gradesApplied = 0;
 
-export async function loadGrades() {
+export async function loadGrades(side = state.side) {
   const request = ++gradesRequested;
   const since = correctionMark();
-  const books = await fetchJson("/api/grades");
-  if (request < gradesApplied) return books;
+  const books = await fetchJson(listUrl("/api/grades", { user: state.user, side }));
+  if (side !== state.side || request < gradesApplied) return books;
   gradesApplied = request;
   reapplyCorrections(books, since);
   state.gradebooks = books;
-  if (canReview(state.user)) renderGradeCourseOptions();
+  if (teacherView(state)) renderGradeCourseOptions();
   return books;
 }
 
@@ -564,7 +564,13 @@ gradebookExport.addEventListener("click", () =>
 const gradebookExportPdf = document.querySelector("#gradebook-export-pdf");
 gradebookExportPdf.addEventListener("click", () => downloadGradebookPdf(gradebookExportPdf, state.highlightedCourseId).catch(showError));
 
+let savedElsewhere = null;
+
 export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
+  if (state.side === "take") {
+    savedElsewhere = submitted ?? savedElsewhere;
+    return;
+  }
   gradebookExport.classList.toggle("hidden", state.gradebooks.length === 0);
   gradebookExportPdf.classList.toggle("hidden", state.gradebooks.length === 0);
   if (state.gradebooks.length === 0) {
@@ -577,7 +583,10 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   const book = state.gradebooks.find((item) => item.course.id === selectedId) ?? state.gradebooks[0];
   gradebookCourseFilter.value = book.course.id;
   state.highlightedCourseId = book.course.id;
-  if (schema) renderSchema(book, submitted);
+  if (schema) {
+    renderSchema(book, submitted ?? savedElsewhere);
+    savedElsewhere = null;
+  }
 
   const items = gradeItems(book);
   if (items.length === 0) {
@@ -838,6 +847,7 @@ export function studentSheetContent(section, user) {
 }
 
 export function renderStudentGrades() {
+  if (teacherView(state)) return;
   const books = state.gradebooks.filter((book) => book.students.length > 0);
   studentGrades.innerHTML = books.length
     ? books

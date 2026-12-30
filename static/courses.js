@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
-import { canReview, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { RELOAD_FAILED, showError, showToast } from "./toast.js";
 import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -178,6 +178,7 @@ async function changeInstitute(url, body, done) {
 }
 
 export function renderCoursesPage() {
+  if (state.side === "take") return;
   renderCourseCreate();
   renderInstitutePanel();
   renderCourseDirectory(state.academic?.courses ?? []);
@@ -226,7 +227,7 @@ export function renderCoursesPage() {
     </section>
 
     ${
-      canReview(state.user)
+      teacherView(state)
         ? `<section class="panel workspace-panel" id="course-export">
             <h3>Exportar</h3>
             <p class="submission-meta">CSV para abrir en Excel o LibreOffice, y la libreta en PDF.</p>
@@ -643,7 +644,7 @@ async function duplicateCourse(event, course) {
   const follow = state.activeCourseId === course.id;
   try {
     await refreshAcademic("Curso duplicado");
-    if (follow && state.activeCourseId === course.id) {
+    if (follow && state.side === "teach" && state.activeCourseId === course.id) {
       openCourseWorkspace(copy.id);
       if (state.activeCourseId === copy.id) {
         state.courseActionStatus = "Curso duplicado";
@@ -952,7 +953,7 @@ async function saveCourseEdit(event) {
   }
   markSaved(form, payload);
   if (published) published.defaultChecked = "results_published" in payload;
-  const saved = state.academic.courses.find((item) => item.id === payload.id);
+  const saved = state.academic?.courses.find((item) => item.id === payload.id);
   if (saved && published) saved.results_published = published.defaultChecked;
   state.courseActionStatus = "Cambios guardados";
   status.textContent = state.courseActionStatus;

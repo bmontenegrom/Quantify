@@ -40,11 +40,13 @@ export function gradebookPdfContent(book, groups = []) {
 }
 
 export function downloadGradebookPdf(button, courseId) {
+  const { side } = state;
+  const groups = state.academic?.courses.find((item) => item.id === courseId)?.groups;
   return whileDisabled(button, async () => {
     await Promise.all([gradeSavesSettled(), attendanceSavesSettled()]);
-    await loadGrades();
+    const loaded = await loadGrades(side);
     if (document.querySelector("#gradebook-view")?.classList.contains("active") && gradebookIdle()) renderGradebookAdmin({ schema: false });
-    const book = state.gradebooks.find((item) => item.course.id === courseId);
+    const book = (side === state.side ? state.gradebooks : loaded).find((item) => item.course.id === courseId);
     if (!book) return showToast("No se encontró la libreta del curso.", "error");
     const { course } = book;
     const build = () =>
@@ -52,7 +54,7 @@ export function downloadGradebookPdf(button, courseId) {
         title: "Libreta",
         header: `${course.name} (${course.term})`,
         orientation: "landscape",
-        content: gradebookPdfContent(book, state.academic?.courses.find((item) => item.id === courseId)?.groups),
+        content: gradebookPdfContent(book, groups),
       });
     await downloadPdf(button, build, pdfFileName("libreta", pdfText(course.name), pdfText(course.term)));
   });

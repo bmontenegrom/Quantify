@@ -3,7 +3,7 @@ import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { trackPage } from "./toast.js";
 import {
-  escapeHtml, format, canReview,
+  escapeHtml, format,
   studentCourses, studentGroups, studentTotals,
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
   edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, redrawSections,
@@ -23,7 +23,7 @@ export function renderStudentPoints(totals) {
 }
 
 export function renderStudentDirectory() {
-  if (!studentDirectory || !state.academic) return;
+  if (state.side === "take" || !studentDirectory || !state.academic) return;
 
   const students = allStudents(state.academic).map((student) => ({
     student,
@@ -251,6 +251,7 @@ function typingGrade(panel) {
 }
 
 export function refreshStudentGrades() {
+  if (state.side === "take") return;
   const student = allStudents(state.academic).find((item) => item.id === state.activeStudentId);
   const panel = studentWorkspace?.querySelector("#student-grades-panel");
   if (!student || !panel) {
@@ -270,6 +271,7 @@ export function refreshStudentGrades() {
 const STUDENT_FORMS = ["#student-profile-form", "#student-course-form", "#student-group-form"];
 
 export function renderStudentsPage(snapshot = unsavedFields) {
+  if (state.side === "take") return;
   renderStudentDirectory();
   if (!studentWorkspace) return;
 

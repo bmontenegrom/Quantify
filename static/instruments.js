@@ -43,6 +43,7 @@ export async function refreshInstruments() {
 }
 
 export function renderInstrumentsPage() {
+  if (state.side === "take") return;
   ensureMagnitudesList();
   const archived = managedCourses().find((c) => c.id === state.instrumentCourseId)?.active === false;
   document.querySelector("#instruments-view")?.toggleAttribute("data-archived", archived);

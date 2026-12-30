@@ -1,7 +1,7 @@
 import { showError } from "./toast.js";
-import { state } from "./state.js";
-import { sidebar, navToggle, practiceNavChildren, courseSelect, practiceSelect } from "./dom.js";
-import { escapeHtml, canReview } from "./lib.js";
+import { state, swapSide } from "./state.js";
+import { sidebar, navToggle, practiceNavChildren, courseSelect, practiceSelect, studentGrades } from "./dom.js";
+import { escapeHtml, hasBothSides, teacherView } from "./lib.js";
 import { renderAccount } from "./auth.js";
 import { loadGrades, renderGradebookAdmin, renderStudentGrades } from "./gradebook.js";
 import { renderStudentsPage, refreshStudentGrades } from "./students.js";
@@ -11,13 +11,56 @@ import { closeStudentWorkspace } from "./students.js";
 import { closeGroupWorkspace } from "./groups.js";
 import { canLeaveBoard } from "./group-board.js";
 import { closeCourseWorkspace } from "./courses.js";
-import { academicReady } from "./academic.js";
+import { academicReady, loadAcademic } from "./academic.js";
 
 const ACADEMIC_VIEWS = new Set(["gradebook", "attendance", "students", "groups", "courses"]);
 
+const viewActive = (view) => document.querySelector(`#${view}-view`).classList.contains("active");
+
+export function drawSide() {
+  const { teaches, takes } = state.user;
+  const both = hasBothSides(state.user);
+  const show = (selector, visible) =>
+    document.querySelectorAll(selector).forEach((el) => el.classList.toggle("hidden", !visible));
+  show(".nav .teacher-only", teaches);
+  show(".nav .student-only", takes);
+  show(".nav-side-title", both);
+  document.querySelectorAll(".nav-side").forEach((el) => (both ? el.setAttribute("role", "group") : el.removeAttribute("role")));
+  show("main .teacher-only", state.side === "teach");
+  show("main .student-only", takes);
+}
+
+export async function selectSide(side) {
+  if (!canLeaveBoard(null)) return false;
+  if (side === state.side) return true;
+  const [{ confirmDiscardForms }, { exitEditMode, leaveForm, renderStudentSelectors }, { drawSideSubmissions, renderSubmissionsPage }] = await Promise.all([
+    import("./practices-admin.js"),
+    import("./forms.js"),
+    import("./submissions.js"),
+  ]);
+  if (viewActive("practices") && !confirmDiscardForms()) return false;
+  exitEditMode();
+  leaveForm();
+  if (!swapSide(side)) return true;
+  drawSide();
+  renderStudentSelectors();
+  renderAccount();
+  drawSideSubmissions();
+  studentGrades.innerHTML = "";
+  if (side === "take" && state.gradebooks.length) renderStudentGrades();
+  (state.academic ? loadAcademic() : academicReady())
+    .then(() => {
+      if (teacherView(state) && viewActive("submissions")) renderSubmissionsPage();
+    })
+    .catch(showError);
+  return true;
+}
+
 export function selectView(view) {
   if (view !== "groups" && !canLeaveBoard(null)) return;
-  document.querySelectorAll(".tab").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
+  document.querySelectorAll(".tab").forEach((item) =>
+    item.classList.toggle("active", item.dataset.view === view && (item.dataset.side ?? state.side) === state.side),
+  );
   document.querySelectorAll(".view").forEach((item) => item.classList.remove("active"));
   const section = document.querySelector(`#${view}-view`);
   section.classList.add("active");
@@ -52,12 +95,13 @@ export function closeSidebarOnMobile() {
 
 export function renderPracticeNav() {
   if (!practiceNavChildren) return;
-  if (canReview(state.user)) {
+  const taken = state.side === "take" ? state.academic : state.parked.academic;
+  if (!state.user?.takes || !taken) {
     practiceNavChildren.innerHTML = "";
     return;
   }
   const seen = new Map();
-  for (const course of state.academic?.courses ?? []) {
+  for (const course of taken.courses) {
     for (const practice of course.practices ?? []) {
       if (!seen.has(practice.id)) seen.set(practice.id, practice);
     }
@@ -68,14 +112,17 @@ export function renderPracticeNav() {
     ? items
         .map(
           (p) =>
-            `<button class="tab nav-child" data-view="practica" data-practice-id="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button>`
+            `<button class="tab nav-child" data-side="take" data-view="practica" data-practice-id="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button>`
         )
         .join("")
     : `<p class="nav-empty submission-meta">Sin practicas habilitadas</p>`;
 
+  if (viewActive("practica")) highlightPracticeNav();
+
   practiceNavChildren.querySelectorAll(".nav-child").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       if (!canLeaveBoard(null)) return;
+      if (state.side !== "take" && !(await selectSide("take"))) return;
       closeSidebarOnMobile();
       import("./forms.js")
         .then(({ exitEditMode }) => {
@@ -109,13 +156,15 @@ export function highlightPracticeNav() {
   if (!practiceNavChildren) return;
   const current = practiceSelect.value;
   practiceNavChildren.querySelectorAll(".nav-child").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.practiceId === current);
+    btn.classList.toggle("active", state.side === "take" && btn.dataset.practiceId === current);
   });
 }
 
 document.querySelectorAll(".tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
+  tab.addEventListener("click", async () => {
     if (!canLeaveBoard(null)) return;
+    const side = tab.dataset.side ?? (state.user?.takes ? "take" : state.side);
+    if (side !== state.side && !(await selectSide(side))) return;
     closeSidebarOnMobile();
     import("./forms.js").then(({ exitEditMode }) => exitEditMode()).catch(showError);
     if (tab.dataset.view === "students" && state.activeStudentId) {

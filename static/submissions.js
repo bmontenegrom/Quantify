@@ -5,7 +5,7 @@ import {
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
 import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
-import { escapeHtml, format, canReview, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
+import { escapeHtml, format, teacherView, listUrl, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
@@ -13,9 +13,26 @@ const filterGroupEl = () => document.querySelector("#submission-filter-group");
 const filterSubgroupEl = () => document.querySelector("#submission-filter-subgroup");
 const searchEl = () => document.querySelector("#submission-search");
 
+let listsRequested = 0;
+let listsApplied = 0;
+
 export async function loadSubmissions() {
-  state.submissions = await fetchJson("/api/submissions");
+  const { side } = state;
+  const request = ++listsRequested;
+  const submissions = await fetchJson(listUrl("/api/submissions", state));
+  if (side !== state.side || request < listsApplied) return;
+  listsApplied = request;
+  state.submissions = submissions;
   renderSubmissionsPage();
+}
+
+export function drawSideSubmissions() {
+  const search = searchEl();
+  if (search) search.value = state.submissionFilters.query;
+  submissionWorkspace.innerHTML = "";
+  submissionList.innerHTML = "";
+  renderSubmissionsPage();
+  if (!state.submissions.length) submissionList.innerHTML = "";
 }
 
 export async function refreshSubmissionLabels() {
@@ -24,7 +41,7 @@ export async function refreshSubmissionLabels() {
 }
 
 export function renderSubmissionsPage() {
-  const teacher = canReview(state.user);
+  const teacher = teacherView(state);
   submissionsTitle.textContent = teacher ? "Entregas" : "Mis entregas";
   submissionsSubtitle.textContent = teacher
     ? "Todas las entregas organizadas por curso y grupo."
@@ -137,7 +154,7 @@ export function renderSubmissionList() {
   }
 
   wireFolds(submissionList, state.folds);
-  submissionList.innerHTML = canReview(state.user)
+  submissionList.innerHTML = teacherView(state)
     ? renderTeacherSubmissionGroups()
     : renderStudentSubmissionRows();
 
@@ -320,7 +337,7 @@ async function renderSubmission(id, submission, definition) {
   const detailBody = submissionWorkspace.querySelector("#submission-detail-body");
   const { renderAnalysis } = await import("./analysis.js");
   if (!detailBody.isConnected || state.activeSubmissionId !== id) return;
-  renderAnalysis(detailBody, submission, canReview(state.user), definition);
+  renderAnalysis(detailBody, submission, teacherView(state), definition);
   addPdfButton();
 }
 
@@ -342,7 +359,8 @@ async function reloadDefinition(id) {
   restoreReviewForm(values);
 }
 
-export function openSubmissionWorkspace(id) {
+export async function openSubmissionWorkspace(id, side = state.side) {
+  if (side !== state.side) return;
   return trackWorkspaceTask(id, loadSubmissionWorkspace(id));
 }
 
@@ -350,6 +368,7 @@ async function loadSubmissionWorkspace(id) {
   if (!canLeaveBoard(null)) return;
   state.activeSubmissionId = id;
   const [{ selectView }, { academicReady }] = await Promise.all([import("./navigation.js"), import("./academic.js")]);
+  if (state.activeSubmissionId !== id) return;
   const courses = academicReady();
   selectView("submissions");
   renderSubmissionsPage();
@@ -415,7 +434,7 @@ export function submissionHeader(submission) {
 
 export function teacherCommentMarkup(submission) {
   const comment = (submission.teacher_comment ?? "").trim();
-  const staff = canReview(state.user);
+  const staff = teacherView(state);
   const max = submission.report_item ? ` / ${format(submission.report_item.max_points)}` : "";
   const grade = staff
     ? submission.score != null && `${format(submission.score)}${max}`

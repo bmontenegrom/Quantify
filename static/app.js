@@ -1,11 +1,11 @@
 import { showError } from "./toast.js";
-import { state } from "./state.js";
+import { state, startSession } from "./state.js";
 import { loginScreen, appShell } from "./dom.js";
 import { fetchJson, setCsrfToken } from "./api.js";
-import { canReview } from "./lib.js";
-import { renderSessionUser, renderAccount, renderDefaultGroupSelect, setupAuth, showFirstLogin } from "./auth.js";
-import { selectView } from "./navigation.js";
-import { academicReady } from "./academic.js";
+import { hasBothSides } from "./lib.js";
+import { renderSessionUser, renderAccount, setupAuth, showFirstLogin } from "./auth.js";
+import { drawSide, selectView } from "./navigation.js";
+import { academicReady, loadTakenCourses } from "./academic.js";
 import { loadSubmissions } from "./submissions.js";
 import { loadInvitations } from "./invitations.js";
 
@@ -39,24 +39,24 @@ async function startApp() {
     showFirstLogin(startApp);
     return;
   }
+  startSession(state.user);
   loginScreen.classList.add("hidden");
   appShell.classList.remove("hidden");
   renderSessionUser();
   renderAccount();
 
   document.documentElement.toggleAttribute("data-is-admin", state.user?.role === "admin");
-  document.querySelectorAll(".teacher-only").forEach((el) => {
-    el.classList.toggle("hidden", !canReview(state.user));
-  });
-  document.querySelectorAll(".student-only").forEach((el) => {
-    el.classList.toggle("hidden", canReview(state.user));
-  });
+  drawSide();
 
+  const both = hasBothSides(state.user);
   selectView("submissions");
+  if (both) {
+    loadTakenCourses().catch(showError);
+    loadInvitations();
+  }
   if (!(await academicReady())) return;
-  if (!canReview(state.user)) renderDefaultGroupSelect();
   await loadSubmissions();
-  await loadInvitations();
+  if (!both) await loadInvitations();
 }
 
 window.addEventListener("unhandledrejection", (event) => showError(event.reason));

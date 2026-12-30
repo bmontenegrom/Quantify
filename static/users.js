@@ -6,6 +6,7 @@ import { refreshAcademic, withAdminError } from "./academic.js";
 import { renderStudentDirectory } from "./students.js";
 
 export function renderUsers() {
+  if (state.side === "take") return;
   const roleSelect = userForm.querySelector('select[name="role"]');
   const roles = state.user?.role === "admin" ? ["estudiante", "docente", "admin"] : ["estudiante"];
   const chosen = roles.includes(roleSelect.value) ? roleSelect.value : "estudiante";

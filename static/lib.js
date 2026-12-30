@@ -538,6 +538,14 @@ export function canReview(user) {
   return !!(user && ["docente", "admin"].includes(user.role));
 }
 
+export const initialSide = (user) => (user?.teaches ? "teach" : "take");
+
+export const hasBothSides = (user) => Boolean(user?.teaches && user?.takes);
+
+export const teacherView = ({ user, side }) => side === "teach" && canReview(user);
+
+export const listUrl = (path, { user, side }) => (side === "take" && user?.role === "docente" ? `${path}?as=student` : path);
+
 export function studentCourses(academic, studentId) {
   return academic.courses.filter((course) =>
     course.members.some((member) => member.id === studentId),

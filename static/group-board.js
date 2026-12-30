@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { fetchJson, postJson } from "./api.js";
 import { showToast } from "./toast.js";
-import { escapeHtml, subgroupLabel, distribute } from "./lib.js";
+import { escapeHtml, subgroupLabel, distribute, listUrl } from "./lib.js";
 
 const freshBoard = (groupId) => ({ groupId, practiceId: "", moves: new Map(), selected: new Set(), status: "" });
 let board = freshBoard(null);
@@ -293,9 +293,11 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
     b.status = "Cambios guardados";
     if (b === board) rerender();
     try {
-      if (!practiceId) {
-        const fresh = (await fetchJson("/api/academic/context")).courses.find((c) => c.id === sourceGroup(group).course?.id);
-        if (fresh) sourceGroup(group).course.subgroup_assignments = fresh.subgroup_assignments;
+      if (!practiceId && current.course) {
+        const { courses } = await fetchJson(listUrl("/api/academic/context", state));
+        const live = sourceGroup(group).course;
+        const fresh = courses.find((c) => c.id === live?.id);
+        if (fresh) live.subgroup_assignments = fresh.subgroup_assignments;
         if (b === board) rerender();
       }
       const { refreshSubmissionLabels } = await import("./submissions.js");

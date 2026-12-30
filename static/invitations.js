@@ -6,7 +6,7 @@ import { loadSubmissions } from "./submissions.js";
 
 export async function loadInvitations() {
   if (!invitationBanner) return;
-  if (state.user?.role !== "estudiante") {
+  if (!state.user?.takes) {
     invitationBanner.classList.add("hidden");
     return;
   }
@@ -63,7 +63,7 @@ function cardHtml(inv) {
 export async function acceptInvitation(submissionId) {
   try {
     await postJson(`/api/submissions/${encodeURIComponent(submissionId)}/accept`, {});
-    await Promise.all([loadInvitations(), loadSubmissions()]);
+    await Promise.all([loadInvitations(), state.side === "take" ? loadSubmissions() : null]);
   } catch (error) {
     const banner = document.createElement("p");
     banner.className = "submission-meta";

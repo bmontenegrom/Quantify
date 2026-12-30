@@ -85,6 +85,7 @@ export function cellHtml(courseId, summary, cell, closedOnly) {
 }
 
 export function renderAttendance() {
+  if (state.side === "take") return;
   const grid = el("attendance-grid");
   const courseSelect = el("attendance-course");
   if (!state.gradebooks.length) {

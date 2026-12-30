@@ -9,7 +9,7 @@ import { fetchJson, postJson, deleteJson, send, readJson, wireFileDownloads } fr
 import { showToast, showError } from "./toast.js";
 import {
   uLabel, definitionExpansion, exactNumber, unitText,
-  escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, canReview,
+  escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, teacherView, listUrl,
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
@@ -64,9 +64,51 @@ export function selectCourse(courseId) {
   updateSubgroupSelector();
 }
 
+let drawnSide = null;
+let leftSelection = null;
+
+const currentSelection = () => ({ courseId: courseSelect.value, groupId: groupSelect.value, practiceId: practiceSelect.value });
+
+export function leaveForm() {
+  flushDraftSave();
+  if (state.side === "take") leftSelection = currentSelection();
+  latestFormRequest++;
+  state.practiceForm = null;
+  delete measurementFields.dataset.practiceId;
+  delete measurementFields.dataset.groupId;
+  measurementFields.innerHTML = "";
+  latestResult.classList.add("hidden");
+  latestResult.innerHTML = "";
+  submitStatus.textContent = "";
+  studentComment.value = "";
+  practicaTitle.textContent = "Nueva entrega";
+  practicaSubtitle.textContent = DEFAULT_SUBTITLE;
+  renderPartTabs(null);
+  renderPracticeFiles(null);
+}
+
+function keepSelection(kept, arriving) {
+  courseSelect.value = kept.courseId;
+  const picked = pickedSubgroup();
+  updateStudentSelectors({ autoLoad: false });
+  if (hasOption(groupSelect, kept.groupId)) groupSelect.value = kept.groupId;
+  if (hasOption(practiceSelect, kept.practiceId)) practiceSelect.value = kept.practiceId;
+  redrawSubgroups(picked);
+  syncDueState();
+  if (arriving || (groupSelect.value === kept.groupId && practiceSelect.value === kept.practiceId)) return;
+  loadSubmissionForm().catch(showError);
+}
+
 export function renderStudentSelectors() {
   const courses = openCourses(state.academic);
+  const arriving = drawnSide !== state.side;
+  const kept = arriving ? leftSelection : currentSelection();
+  drawnSide = state.side;
   renderCourseOptions(courses);
+  if (state.side === "take" && courses.some((course) => course.id === kept?.courseId)) {
+    keepSelection(kept, arriving);
+    return;
+  }
 
   const defaultGroupId = state.user?.default_group_id;
   if (defaultGroupId) {
@@ -126,7 +168,7 @@ function findGroup(groupId) {
 }
 
 function selectedDue(practiceId) {
-  if (canReview(state.user) || state.draftPreviewPracticeId) return null;
+  if (teacherView(state) || state.draftPreviewPracticeId) return null;
   return findGroup(dueGroupId(state, groupSelect.value))?.due_dates?.[practiceId] ?? null;
 }
 
@@ -196,7 +238,7 @@ function syncSubmitLock() {
 
 async function buildSubmissionForm(request) {
   const previewing = Boolean(state.draftPreviewPracticeId);
-  if (canReview(state.user) && !previewing) {
+  if (teacherView(state) && !previewing) {
     renderPracticeFiles(null);
     if (practicaSubtitle) practicaSubtitle.textContent = DEFAULT_SUBTITLE;
     return;
@@ -1064,6 +1106,7 @@ export async function submitFormSubmission() {
 
   inFlight.add(key);
   syncSubmitLock();
+  const { side } = state;
   const editingId = state.editingSubmissionId;
   const practiceId = practiceSelect.value;
   const groupId = groupSelect.value;
@@ -1086,7 +1129,7 @@ export async function submitFormSubmission() {
       submitStatus.textContent = "Cambios guardados";
       exitEditMode();
       await loadSubmissions();
-      openSubmissionWorkspace(editingId).catch(showError);
+      openSubmissionWorkspace(editingId, side).catch(showError);
       return;
     }
     saveDraft();
@@ -1134,16 +1177,27 @@ export async function submitFormSubmission() {
       if (submitStatus.textContent === sending && !inFlight.has(submissionKey())) submitStatus.textContent = "";
     }
     syncDueState();
-    if (!editingId && !canReview(state.user)) await refreshOwnSubgroups();
+    if (!editingId && state.user?.takes) await refreshOwnSubgroups();
   }
 }
 
+function pickedSubgroup() {
+  return subgroupSelect.disabled || !changedFromRender(subgroupSelect) ? "" : subgroupSelect.value;
+}
+
+function redrawSubgroups(picked) {
+  updateSubgroupSelector();
+  if (!subgroupSelect.disabled && [...subgroupSelect.options].some((o) => o.value && o.value === picked)) subgroupSelect.value = picked;
+}
+
 export async function refreshOwnSubgroups() {
+  const { side } = state;
   const [academic, me] = await Promise.all([
-    fetchJson("/api/academic/context").catch(() => null),
+    side === "take" ? fetchJson(listUrl("/api/academic/context", state)).catch(() => null) : null,
     fetchJson("/api/auth/me").catch(() => null),
   ]);
   if (me) state.user = me.user;
+  if (side !== state.side) return;
   for (const fresh of academic?.courses ?? []) {
     const course = state.academic?.courses.find((item) => item.id === fresh.id);
     if (!course) continue;
@@ -1153,9 +1207,7 @@ export async function refreshOwnSubgroups() {
       if (current) current.member_subgroups = group.member_subgroups;
     }
   }
-  const picked = subgroupSelect.disabled || !changedFromRender(subgroupSelect) ? "" : subgroupSelect.value;
-  updateSubgroupSelector();
-  if (!subgroupSelect.disabled && [...subgroupSelect.options].some((o) => o.value && o.value === picked)) subgroupSelect.value = picked;
+  redrawSubgroups(pickedSubgroup());
 }
 
 let draftPreviewRequest = 0;
@@ -1288,7 +1340,9 @@ function knownCourseId(courseId) {
 const ACCESS_UNKNOWN = "No se pudo comprobar si seguís teniendo el curso y la práctica. Probá de nuevo.";
 
 async function refreshAccess(submission) {
-  const fresh = await fetchJson("/api/academic/context").catch(() => null);
+  if (state.side !== "take") return { left: true };
+  const fresh = await fetchJson(listUrl("/api/academic/context", state)).catch(() => null);
+  if (state.side !== "take") return { left: true };
   if (fresh) {
     state.academic = fresh;
     const { renderPracticeNav, highlightPracticeNav } = await import("./navigation.js");
@@ -1307,8 +1361,8 @@ function showBannerError(banner, error) {
 }
 
 export async function startEditSubmission(submission, banner) {
-  const { refreshed, available } = await refreshAccess(submission);
-  if (!banner.isConnected || banner.getClientRects().length === 0) return;
+  const { refreshed, available, left } = await refreshAccess(submission);
+  if (left || !banner.isConnected || banner.getClientRects().length === 0) return;
   if (!available) {
     showBannerError(banner, new Error(refreshed
       ? "No podés editar esta entrega porque ya no tenés disponible el curso o la práctica. Consultá con tu docente."
@@ -1370,7 +1424,8 @@ export async function cancelSubmission(submission, banner) {
     fail(error);
     return;
   }
-  const { refreshed, available } = await refreshAccess(submission);
+  const { refreshed, available, left } = await refreshAccess(submission);
+  if (left) return;
   if (!available) {
     fail(new Error(refreshed
       ? "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente."
@@ -1400,6 +1455,12 @@ export async function cancelSubmission(submission, banner) {
     return;
   }
 
+  if (state.side !== "take") {
+    clearDraft(draftKey(target));
+    storeDraft(draftKey(target), submissionDraft(submission, definition));
+    showToast("Entrega cancelada: tus valores quedaron en el borrador de la práctica.", "success");
+    return;
+  }
   exitEditMode();
   const { selectView, highlightPracticeNav } = await import("./navigation.js");
   selectView("practica");

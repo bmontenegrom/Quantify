@@ -23,7 +23,7 @@ export function groupMembersHtml(group, screen, query = "") {
 }
 
 export function renderGroupDirectory() {
-  if (!groupDirectory || !state.academic) return;
+  if (state.side === "take" || !groupDirectory || !state.academic) return;
   wireFolds(groupDirectory, state.folds);
   const archivedCount = state.academic.courses.filter((course) => course.active === false && course.groups.length).length;
   const groups = allGroups(state.showArchivedCourses ? state.academic : { courses: openCourses(state.academic) });
@@ -91,6 +91,7 @@ function clearGroupStatus() {
 }
 
 export function renderGroupsPage(snapshot = unsavedFields) {
+  if (state.side === "take") return;
   renderGroupDirectory();
   if (!groupWorkspace) return;
 
@@ -302,6 +303,7 @@ function groupMembersSection(group) {
 }
 
 function renderMembers() {
+  if (state.side === "take") return;
   const group = allGroups(state.academic).find((item) => item.id === state.activeGroupId);
   const container = groupWorkspace?.querySelector("#group-members");
   if (!group || !container) return renderGroupsPage();
@@ -466,6 +468,7 @@ function renderGroupMembersPanel(group) {
 }
 
 function renderBoard() {
+  if (state.side === "take") return;
   const group = allGroups(state.academic).find((item) => item.id === state.activeGroupId);
   const container = groupWorkspace?.querySelector("#group-board");
   if (!group || !container) return renderGroupsPage();
