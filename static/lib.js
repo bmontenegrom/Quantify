@@ -272,23 +272,102 @@ export function unsavedFields(form) {
   return formSnapshot(form).filter(([name]) => unsaved.has(name));
 }
 
-export function keepTyped(root, draw, forms = root) {
-  const typed = [...forms.querySelectorAll("form[id]")].map((form) => [form.id, unsavedFields(form)]);
-  const open = [...forms.querySelectorAll("details[open][data-add-panel]")].map((panel) => panel.dataset.addPanel);
-  const focused = root.contains(document.activeElement) && document.activeElement.name ? document.activeElement : null;
-  const alike = () => [...root.querySelectorAll("input, select, textarea")].filter((field) => field.name === focused.name);
-  const position = focused ? alike().indexOf(focused) : -1;
-  const caret = focused?.selectionStart ?? null;
-  draw();
-  for (const [id, fields] of typed) {
-    const form = forms.querySelector(`#${CSS.escape(id)}`);
-    restoreSnapshot(form, fields);
-    form?.querySelectorAll("select").forEach((select) => select.dispatchEvent(new Event("change", { bubbles: true })));
+const instituteOf = (el) => el.closest("[data-institute-id]")?.dataset.instituteId;
+
+function keyed(root, selector, keyOf) {
+  const seen = new Map();
+  return new Map(
+    [...root.querySelectorAll(selector)].map((el) => {
+      const key = JSON.stringify(keyOf(el));
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+      return [`${key}#${seen.get(key)}`, el];
+    }),
+  );
+}
+
+const keyedForms = (root) => keyed(root, "form", (form) => [form.getAttribute("id"), { ...form.dataset }, instituteOf(form)]);
+const keyedPanels = (root) => keyed(root, "details:is([data-add-panel], [data-institute-id])", (panel) => [panel.dataset.addPanel, instituteOf(panel)]);
+const looseFields = (root) =>
+  keyed(root, 'input[type="date"], select[multiple]', (field) => [field.form?.getAttribute("id"), { ...field.dataset }]);
+const keyOf = (map, el) => [...map].find(([, item]) => item === el)?.[0];
+const notRestorable = (field) => field.files?.length > 0 || Boolean(field.validity?.badInput);
+
+function focusedField(root) {
+  const field = document.activeElement;
+  if (!root.contains(field) || !field.matches("input, select, textarea")) return () => null;
+  const { form, name } = field;
+  const loose = name ? null : keyOf(looseFields(root), field);
+  if (!name && !loose) return () => null;
+  const formKey = form && keyOf(keyedForms(root), form);
+  const alike = (scope) => [...scope.querySelectorAll("input, select, textarea")].filter((item) => item.name === name && Boolean(item.form) === Boolean(form));
+  const position = name ? alike(form ?? root).indexOf(field) : 0;
+  return () => {
+    if (field.isConnected) return field;
+    if (!name) return looseFields(root).get(loose);
+    const scope = form ? keyedForms(root).get(formKey) : root;
+    return scope && alike(scope)[position];
+  };
+}
+
+const EDIT_EVENTS = ["blur", "focusout", "change"];
+
+function withoutEditEvents(draw) {
+  const hush = (event) => event.stopImmediatePropagation();
+  EDIT_EVENTS.forEach((type) => window.addEventListener(type, hush, true));
+  try {
+    draw();
+  } finally {
+    EDIT_EVENTS.forEach((type) => window.removeEventListener(type, hush, true));
   }
-  for (const panel of open) forms.querySelector(`details[data-add-panel="${CSS.escape(panel)}"]`)?.setAttribute("open", "");
-  const field = position < 0 || focused.isConnected ? null : alike()[position];
-  field?.focus();
-  if (field && caret !== null) field.setSelectionRange(caret, caret);
+}
+
+export function keepTyped(root, draw, restorable = root) {
+  const forms = [...keyedForms(root)].map(([key, form]) => ({
+    key,
+    form,
+    whole: [...form.elements].some(notRestorable),
+    typed: restorable.contains(form) ? unsavedFields(form) : [],
+  }));
+  const open = [...keyedPanels(root)].filter(([, panel]) => panel.open);
+  const loose = [...looseFields(root)]
+    .filter(([, field]) => !field.form && (field.multiple || edited(field) || notRestorable(field)))
+    .map(([key, field]) => ({ key, field, chosen: field.multiple ? [...field.selectedOptions].map((option) => option.value) : null }));
+  const active = document.activeElement;
+  const caret = active?.selectionStart ?? null;
+  const focused = focusedField(root);
+  withoutEditEvents(() => {
+    draw();
+    const drawn = keyedForms(root);
+    for (const { key, form, whole, typed } of forms) {
+      const fresh = drawn.get(key);
+      if (!fresh || form.isConnected) continue;
+      if (whole) {
+        const box = (el) => el.closest("[data-keep-whole]") ?? el;
+        box(fresh).replaceWith(box(form));
+      } else restoreSnapshot(fresh, typed);
+    }
+    const fields = looseFields(root);
+    for (const { key, field, chosen } of loose) {
+      const fresh = fields.get(key);
+      if (!fresh || field.isConnected) continue;
+      if (chosen) for (const option of fresh.options) option.selected = chosen.includes(option.value);
+      else fresh.replaceWith(field);
+    }
+  });
+  const drawn = keyedForms(root);
+  for (const { key, form, typed } of forms) {
+    if (form.isConnected) continue;
+    for (const [name] of typed) {
+      const field = drawn.get(key)?.elements[name];
+      if (field?.tagName === "SELECT") field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+  const panels = keyedPanels(root);
+  for (const [key] of open) panels.get(key)?.setAttribute("open", "");
+  const field = focused();
+  if (!field || field === document.activeElement) return;
+  field.focus();
+  if (caret !== null && field.selectionStart !== null) field.setSelectionRange?.(caret, caret);
 }
 
 export function markSaved(form, submitted) {

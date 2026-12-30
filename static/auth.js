@@ -237,7 +237,8 @@ export function setupAuth(onLogin) {
         state.user.takes && nameEl && !nameEl.disabled && nameEl.value.trim() !== nameEl.dataset.original
           ? { groupId: accountDefaultGroup().value, number: accountDefaultSubgroup().value, name: nameEl.value }
           : null;
-      state.user = await postJson("/api/auth/profile", payload);
+      const { replaceUser } = await import("./navigation.js");
+      await replaceUser(await postJson("/api/auth/profile", payload));
       state.academicSaves += 1;
       for (const group of (ownAcademic()?.courses ?? []).flatMap((course) => course.groups)) {
         const number = state.user.subgroups?.[group.id];

@@ -1,6 +1,6 @@
 import { initialSide } from "./lib.js";
 
-const sideState = () => ({
+export const sideState = () => ({
   academic: null,
   submissions: [],
   gradebooks: [],

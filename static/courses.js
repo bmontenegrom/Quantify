@@ -130,7 +130,7 @@ function renderInstitutePanel() {
   panel.querySelector("#institute-create-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const name = new FormData(event.currentTarget).get("name");
-    changeInstitute("/api/academic/institutes", { name }, "Instituto creado");
+    changeInstitute("/api/academic/institutes", { name }, "Instituto creado", event.currentTarget);
   });
   panel.querySelectorAll("[data-institute-id]").forEach((box) => {
     const id = box.dataset.instituteId;
@@ -146,7 +146,7 @@ function renderInstitutePanel() {
     box.querySelector("[data-institute-add]")?.addEventListener("submit", (event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
-      changeInstitute(`${url}/staff`, { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado al instituto");
+      changeInstitute(`${url}/staff`, { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado al instituto", event.currentTarget);
     });
     box.querySelectorAll("[data-institute-remove]").forEach((button) => {
       button.addEventListener("click", () => changeInstitute(`${url}/staff/remove`, { user_id: button.dataset.userId }, "Docente quitado del instituto"));
@@ -160,10 +160,11 @@ function renderInstitutePanel() {
   });
 }
 
-async function changeInstitute(url, body, done) {
+async function changeInstitute(url, body, done, form = null) {
   try {
     state.instituteStatus = "";
     await postJson(url, body);
+    form?.reset();
     await refreshAcademic(done);
   } catch (error) {
     state.instituteStatus = error.message;
@@ -249,7 +250,8 @@ export function renderCoursesPage() {
       "import",
       "Importar inscriptos",
       "",
-      `<p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
+      `<div data-keep-whole>
+      <p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
       <form id="course-import-form" class="detail-form compact">
         <label>
           Archivo
@@ -259,7 +261,8 @@ export function renderCoursesPage() {
           <button type="submit">Vista previa</button>
         </div>
       </form>
-      <div id="course-import-report">${renderImportReport(state.importReport?.courseId === course.id ? state.importReport.report : null)}</div>`,
+      <div id="course-import-report">${renderImportReport(state.importReport?.courseId === course.id ? state.importReport.report : null)}</div>
+      </div>`,
       "manager-only open-only",
     )}
 
@@ -325,7 +328,7 @@ export function renderCoursesPage() {
   courseWorkspace.querySelector("#course-staff-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    changeCourseStaff(course, "staff", { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado");
+    changeCourseStaff(course, "staff", { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado", event.currentTarget);
   });
   courseWorkspace.querySelectorAll("[data-remove-staff]").forEach((button) => {
     button.addEventListener("click", () => changeCourseStaff(course, "staff/remove", { user_id: button.dataset.userId }, "Docente quitado"));
@@ -483,6 +486,7 @@ async function importMembers(course, form, confirm) {
     box.textContent = confirm ? "Importando..." : "Leyendo el archivo...";
     const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, new FormData(form));
     if (confirm) {
+      form.reset();
       state.importReport = { courseId: course.id, report };
       await showEnrollment("Inscriptos importados");
     } else {
@@ -858,10 +862,11 @@ function renderCourseStaffPanel(course) {
   `;
 }
 
-async function changeCourseStaff(course, action, body, done) {
+async function changeCourseStaff(course, action, body, done, form = null) {
   try {
     state.courseStaffStatus = "";
     await postJson(`/api/academic/courses/${course.id}/${action}`, body);
+    form?.reset();
     state.courseStaffStatus = done;
     await refreshAcademic(done);
   } catch (error) {
@@ -967,7 +972,8 @@ async function saveCourseEdit(event) {
 async function saveCourseGroup(event) {
   event.preventDefault();
   clearGroupStatus();
-  const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const form = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(form).entries());
   try {
     state.courseActionStatus = "";
     const query = tableQuery(state.tables, "groups");
@@ -977,6 +983,7 @@ async function saveCourseGroup(event) {
       group_type: payload.group_type,
       ...groupSchedulePayload(payload),
     });
+    form.reset();
     groupStatus = { courseId: payload.course_id, message: "Grupo creado" };
     try {
       await refreshAcademic("Grupo creado");

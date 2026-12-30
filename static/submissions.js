@@ -1,4 +1,4 @@
-import { state } from "./state.js";
+import { sideData, state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import {
   submissionList, submissionWorkspace, submissionsTitle,
@@ -13,17 +13,17 @@ const filterGroupEl = () => document.querySelector("#submission-filter-group");
 const filterSubgroupEl = () => document.querySelector("#submission-filter-subgroup");
 const searchEl = () => document.querySelector("#submission-search");
 
-let listsRequested = 0;
-let listsApplied = 0;
+const rounds = { teach: { requested: 0, applied: 0 }, take: { requested: 0, applied: 0 } };
 
 export async function loadSubmissions() {
   const { side } = state;
-  const request = ++listsRequested;
+  const round = rounds[side];
+  const request = ++round.requested;
   const submissions = await fetchJson(listUrl("/api/submissions", state));
-  if (side !== state.side || request < listsApplied) return;
-  listsApplied = request;
-  state.submissions = submissions;
-  renderSubmissionsPage();
+  if (request < round.applied) return;
+  round.applied = request;
+  sideData(side).submissions = submissions;
+  if (side === state.side) renderSubmissionsPage();
 }
 
 export function drawSideSubmissions() {

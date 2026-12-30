@@ -1196,7 +1196,10 @@ export async function refreshOwnSubgroups() {
     side === "take" ? fetchJson(listUrl("/api/academic/context", state)).catch(() => null) : null,
     fetchJson("/api/auth/me").catch(() => null),
   ]);
-  if (me) state.user = me.user;
+  if (me) {
+    const { replaceUser } = await import("./navigation.js");
+    await replaceUser(me.user);
+  }
   if (side !== state.side) return;
   for (const fresh of academic?.courses ?? []) {
     const course = state.academic?.courses.find((item) => item.id === fresh.id);

@@ -12,18 +12,18 @@ import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfT
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
-let gradesRequested = 0;
-let gradesApplied = 0;
+const gradeRounds = { teach: { requested: 0, applied: 0 }, take: { requested: 0, applied: 0 } };
 
 export async function loadGrades(side = state.side) {
-  const request = ++gradesRequested;
+  const round = gradeRounds[side];
+  const request = ++round.requested;
   const since = correctionMark();
   const books = await fetchJson(listUrl("/api/grades", { user: state.user, side }));
-  if (side !== state.side || request < gradesApplied) return books;
-  gradesApplied = request;
+  if (request < round.applied) return books;
+  round.applied = request;
   reapplyCorrections(books, since);
-  state.gradebooks = books;
-  if (teacherView(state)) renderGradeCourseOptions();
+  sideData(side).gradebooks = books;
+  if (side === state.side && teacherView(state)) renderGradeCourseOptions();
   return books;
 }
 
@@ -569,11 +569,11 @@ gradebookExportPdf.addEventListener("click", () => downloadGradebookPdf(gradeboo
 let savedElsewhere = null;
 
 export function redrawGradebookAdmin() {
-  if (!state.gradebooks.length) return;
-  keepTyped(document.querySelector("#gradebook-view"), () => renderGradebookAdmin({ grid: gradebookIdle() }), document.createElement("div"));
+  const incomplete = [...gradeSchema.querySelectorAll("input")].some((field) => field.validity.badInput);
+  keepTyped(document.querySelector("#gradebook-view"), () => renderGradebookAdmin({ schema: !incomplete, typed: true }), teacherGradebook);
 }
 
-export function renderGradebookAdmin({ schema = true, grid = true, submitted = null } = {}) {
+export function renderGradebookAdmin({ schema = true, typed = false, submitted = null } = {}) {
   if (state.side === "take") {
     savedElsewhere = submitted ?? savedElsewhere;
     return;
@@ -583,6 +583,7 @@ export function renderGradebookAdmin({ schema = true, grid = true, submitted = n
   if (state.gradebooks.length === 0) {
     gradeSchema.classList.add("hidden");
     teacherGradebook.innerHTML = `<section class="detail-empty">No hay cursos cargados.</section>`;
+    delete teacherGradebook.dataset.courseId;
     return;
   }
 
@@ -594,7 +595,8 @@ export function renderGradebookAdmin({ schema = true, grid = true, submitted = n
     renderSchema(book, submitted ?? savedElsewhere);
     savedElsewhere = null;
   }
-  if (!grid) return;
+  if (typed && teacherGradebook.dataset.courseId === book.course.id && !gradebookIdle()) return;
+  teacherGradebook.dataset.courseId = book.course.id;
 
   const items = gradeItems(book);
   if (items.length === 0) {

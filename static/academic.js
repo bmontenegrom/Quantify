@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { adminStatus, userStatus } from "./dom.js";
 import { fetchJson } from "./api.js";
-import { listUrl, teacherView } from "./lib.js";
+import { keepTyped, listUrl, teacherView } from "./lib.js";
 import { showError } from "./toast.js";
 import { loadGrades, renderGradeCourseOptions } from "./gradebook.js";
 import { renderStudentsPage } from "./students.js";
@@ -11,7 +11,7 @@ import { renderUsers } from "./users.js";
 
 const rounds = { teach: { requested: 0, applied: 0 }, take: { requested: 0, applied: 0 } };
 
-export async function loadAcademic(side = state.side) {
+export async function loadAcademic(side = state.side, { typed = false } = {}) {
   const parked = side !== state.side;
   const round = rounds[side];
   const request = ++round.requested;
@@ -26,7 +26,7 @@ export async function loadAcademic(side = state.side) {
     import("./auth.js"),
   ]);
   if (!academic || request < round.applied) return;
-  if (saves !== state.academicSaves) return loadAcademic(side);
+  if (saves !== state.academicSaves) return loadAcademic(side, { typed });
   round.applied = request;
   if (side !== state.side) {
     state.parked.academic = academic;
@@ -42,12 +42,16 @@ export async function loadAcademic(side = state.side) {
     return;
   }
   state.practices = academic.practices;
-  renderAdmin();
-  renderStudentsPage();
-  renderGroupsPage();
-  renderCoursesPage();
-  renderGradeCourseOptions();
-  renderInstrumentCourseOptions();
+  const draw = () => {
+    renderAdmin();
+    renderStudentsPage();
+    renderGroupsPage();
+    renderCoursesPage();
+    renderGradeCourseOptions();
+    renderInstrumentCourseOptions();
+  };
+  if (typed) keepTyped(document.querySelector("main"), draw);
+  else draw();
 }
 
 const pendingLoads = {};

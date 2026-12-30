@@ -1,9 +1,9 @@
 import { showError } from "./toast.js";
-import { state, swapSide } from "./state.js";
+import { sideState, state, swapSide } from "./state.js";
 import { sidebar, navToggle, practiceNavChildren, courseSelect, practiceSelect, studentGrades } from "./dom.js";
 import { escapeHtml, hasBothSides, teacherView } from "./lib.js";
 import { renderAccount } from "./auth.js";
-import { loadGrades, redrawGradebookAdmin, renderGradebookAdmin, renderStudentGrades } from "./gradebook.js";
+import { loadGrades, redrawGradebookAdmin, renderStudentGrades } from "./gradebook.js";
 import { renderStudentsPage, refreshStudentGrades } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
 import { renderCoursesPage } from "./courses.js";
@@ -43,29 +43,52 @@ async function redrawTeacherView() {
   if (viewActive("submissions")) (await import("./submissions.js")).renderSubmissionsPage();
   if (viewActive("practices")) (await import("./practices-admin.js")).redrawPracticesPage();
   if (viewActive("instruments")) await (await import("./instruments.js")).refreshInstruments();
-  if (viewActive("gradebook")) redrawGradebookAdmin();
+  if (viewActive("gradebook") && state.gradebooks.length) redrawGradebookAdmin();
   if (viewActive("attendance") && state.gradebooks.length) (await import("./attendance.js")).renderAttendance();
 }
 
 export async function selectSide(side) {
   if (!canLeaveBoard(null)) return false;
-  if (side === state.side) return true;
+  if (side !== state.side) await changeSide(side);
+  return true;
+}
+
+async function changeSide(side) {
   const [{ exitEditMode, leaveForm, renderStudentSelectors }, { drawSideSubmissions }] = await Promise.all([
     import("./forms.js"),
     import("./submissions.js"),
   ]);
   exitEditMode();
   leaveForm();
-  if (!swapSide(side)) return true;
+  if (!swapSide(side)) return;
   drawSide();
   renderStudentSelectors();
   renderAccount();
   drawSideSubmissions();
   studentGrades.innerHTML = "";
   if (side === "take" && state.gradebooks.length) renderStudentGrades();
-  (state.academic ? loadAcademic() : academicReady()).then(redrawTeacherView).catch(showError);
-  if (side === "teach" && !state.parked.academic) loadAcademic("take").catch(showError);
-  return true;
+  (state.academic ? loadAcademic(side, { typed: true }) : academicReady()).then(redrawTeacherView).catch(showError);
+  if (side === "teach" && state.user.takes && !state.parked.academic) loadAcademic("take").catch(showError);
+}
+
+const SIDE_FLAG = { teach: "teaches", take: "takes" };
+
+export async function replaceUser(user) {
+  const { teaches, takes } = state.user;
+  state.user = user;
+  if (user.teaches === teaches && user.takes === takes) return;
+  const onAccount = viewActive("account");
+  const wanted = onAccount && user.takes ? "take" : state.side;
+  const side = user[SIDE_FLAG[wanted]] ? wanted : wanted === "teach" ? "take" : "teach";
+  const moved = side !== state.side;
+  if (moved) await changeSide(side);
+  else drawSide();
+  const other = side === "teach" ? "take" : "teach";
+  if (!user[SIDE_FLAG[other]]) state.parked = sideState();
+  else if (!state.parked.academic) loadAcademic(other).catch(showError);
+  renderPracticeNav();
+  import("./invitations.js").then(({ loadInvitations }) => loadInvitations()).catch(showError);
+  if (moved) selectView(onAccount ? "account" : "submissions");
 }
 
 export function selectView(view) {
@@ -85,7 +108,7 @@ export function selectView(view) {
 
 function drawView(view) {
   if (view === "submissions") import("./submissions.js").then(({ loadSubmissions }) => loadSubmissions()).catch(showError);
-  if (view === "gradebook") loadGrades().then(() => renderGradebookAdmin()).catch(showError);
+  if (view === "gradebook") loadGrades().then(() => redrawGradebookAdmin()).catch(showError);
   if (view === "attendance") Promise.all([loadGrades(), import("./attendance.js")]).then(([, { renderAttendance }]) => renderAttendance()).catch(showError);
   if (view === "grades") loadGrades().then(() => renderStudentGrades()).catch(showError);
   if (view === "students") {

@@ -223,6 +223,261 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await page.waitForSelector(nav, { state: "attached" });
   await page.unroute(TAKE_CONTEXT);
 
+  step("ambos roles: la recarga de fondo no borra nada escrito, elegido ni marcado en ninguna pantalla");
+  await apiPost(admin, `/api/academic/institutes/${institute}/staff`, { user_id: person.id, manager: true });
+  for (const n of [1, 2, 3, 4]) {
+    const extra = await apiPost(admin, "/api/users", { email: `docente${n}@quantify.local`, password: PERSON.password, display_name: `Docente ${n}`, role: "docente" });
+    if (n > 2) await apiPost(admin, `/api/academic/institutes/${institute}/staff`, { user_id: extra.id });
+  }
+  for (const n of [1, 2]) {
+    const extra = await apiPost(admin, "/api/users", { email: `alumno${n}@quantify.local`, password: PERSON.password, display_name: `Alumno ${n}`, role: "estudiante" });
+    await apiPost(admin, `/api/academic/courses/${TAUGHT}/members`, { user_id: extra.id });
+  }
+  for (const n of [1, 2]) {
+    await apiPost(admin, `/api/academic/courses/${TAUGHT}/groups`, { name: `Grupo extra ${n}`, subgroup_count: 4 });
+    const { id } = await apiPost(admin, "/api/practices", { name: `Para habilitar ${n}`, analysis_kind: "estadistico" });
+    await apiPost(admin, `/api/practices/${id}/quantities`, { symbol: "x", name: "Largo", unit: "m", repeated: true, quantity: "longitud" });
+    await apiPost(admin, `/api/practices/${id}/results`, { symbol: "y", name: "Doble", unit: "m", formula: "2*x", is_final: true });
+    await apiPost(admin, `/api/practices/${id}/status`, { status: "publicada" });
+  }
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await page.waitForSelector(DRAWN.submissions[0]);
+  page.setDefaultTimeout(10_000);
+  const fieldsOf = (view) =>
+    page.locator(`#${view}-view`).evaluate((root) => ({
+      open: [...root.querySelectorAll("details[open] > summary")].map((el) => el.textContent.trim()),
+      focus: document.activeElement?.name || JSON.stringify({ ...document.activeElement?.dataset }),
+      fields: [...root.querySelectorAll("input, select, textarea")].map((el) =>
+        [el.form?.getAttribute("id"), el.name || JSON.stringify({ ...el.dataset }), el.value, el.checked, el.files?.length, el.validity.badInput, [...(el.selectedOptions ?? [])].map((o) => o.value).join("+")].join("|"),
+      ),
+    }));
+  const survives = async (tab, view, redrawn, type, { from = "Mis entregas", fromView = "submissions", url = TEACH_CONTEXT } = {}) => {
+    await visit(from, fromView);
+    await page.waitForLoadState("networkidle");
+    const held = await holdRoute(page, url);
+    await visit(tab, view);
+    await held.arrived;
+    await type();
+    const before = await fieldsOf(view);
+    if (redrawn) await page.locator(redrawn).first().evaluate((el) => (el.dataset.old = "1"));
+    await held.release();
+    if (redrawn) await page.waitForFunction((selector) => document.querySelector(selector) && !document.querySelector(selector).dataset.old, redrawn);
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+    const after = await fieldsOf(view);
+    for (const key of ["open", "focus"]) assert(JSON.stringify(after[key]) === JSON.stringify(before[key]), `${tab}: cambió ${key}: ${JSON.stringify(before[key])} → ${JSON.stringify(after[key])}`);
+    const lost = before.fields.filter((field, i) => field !== after.fields[i]);
+    assert(!lost.length && before.fields.length === after.fields.length, `${tab}: se perdió ${lost}, quedó ${after.fields.filter((field, i) => field !== before.fields[i])}`);
+    await page.unroute(url);
+  };
+  const file = (name) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from("contenido") });
+  const last = async (selector) => {
+    await revealFolds(page, selector);
+    const values = await page.locator(`${selector} option`).evaluateAll((options) => options.map((o) => o.value));
+    assert(values.length > 1, `${selector} debía tener varias opciones, vi ${values}`);
+    await page.selectOption(selector, values.at(-1));
+  };
+  const openCourse = async () => {
+    await page.click(`[data-course-open][data-course-id="${TAUGHT}"]`);
+    await page.locator("#course-group-form").waitFor({ state: "attached" });
+  };
+
+  await survives("Cursos", "courses", "#institute-panel h3", async () => {
+    await last("[data-institute-add] select");
+    await page.click("#course-create-panel summary").catch(() => {});
+    await page.locator('#course-create-form [name="name"]').evaluate((el) => (el.value = "Curso a medio crear"));
+    await page.focus("[data-institute-add] select");
+  });
+  await survives("Cursos", "courses", "#course-workspace h3", async () => {
+    await openCourse();
+    await revealFolds(page, "#course-group-form");
+    await page.fill('#course-group-form [name="subgroup_count"]', "7");
+    await page.selectOption('#course-group-form [name="weekday"]', "3");
+    await page.fill('#course-group-form [name="start_time"]', "10:30");
+    await last('#course-staff-form [name="user_id"]');
+    await page.check('#course-staff-form [name="manager"]');
+    await last('#course-practice-form [name="practice_id"]');
+    await page.fill('#course-profile-form [name="name"]', "Nombre a medio cambiar");
+    await revealFolds(page, "#course-import-form");
+    await page.setInputFiles('#course-import-form [name="file"]', file("inscriptos.ods"));
+    await revealFolds(page, "#course-group-form");
+    await page.fill('#course-group-form [name="name"]', "Grupo a medio crear");
+  });
+  await survives("Cursos", "courses", "#course-workspace h3", async () => {
+    await openCourse();
+    await page.locator('#course-profile-form [name="submission_edit_hours"]').press("e");
+    await page.locator("[data-practice-week]").first().focus();
+    await page.keyboard.type("1");
+    assert(await page.locator("[data-practice-week]").first().evaluate((el) => el.validity.badInput), "la fecha debía quedar a medio escribir");
+  });
+  await survives("Cursos", "courses", "#course-workspace h3", async () => {
+    await openCourse();
+    await page.locator("[data-references-toggle]").first().click();
+    await page.locator('[data-ref-row] [name="value"]').first().fill("9.8");
+  });
+  const taughtGroup = await page.evaluate(async (id) => (await (await fetch("/api/academic/context")).json()).courses.find((c) => c.id === id).groups.find((g) => g.members.length && g.name !== "General").id, TAUGHT);
+  await survives("Grupos", "groups", "#group-workspace h3", async () => {
+    await page.click(`#group-directory [data-group-open][data-group-id="${taughtGroup}"]`);
+    await page.fill('#group-subgroup-names-form [name="2"]', "Mesa dos");
+    await page.locator("[data-board-select]").first().check();
+    await page.selectOption("[data-board-add-select]", await page.locator("[data-board-add-select] option").evaluateAll((options) => options.slice(0, 2).map((o) => o.value)));
+    await page.fill('#group-profile-form [name="name"]', "Grupo a medio cambiar");
+  });
+  await survives("Grupos", "groups", "#group-workspace h3", async () => {
+    await page.click(`#group-directory [data-group-open][data-group-id="${taughtGroup}"]`);
+    await page.locator('#group-profile-form [name="subgroup_count"]').press("e");
+  });
+  await survives("Estudiantes", "students", "#student-workspace h3", async () => {
+    await page.click("#student-directory [data-student-open]");
+    await last('#student-group-form [name="group_id"]');
+  });
+  await survives("Usuarios", "users", "#user-list tbody tr", async () => {
+    await page.locator('#user-list [data-user-action="reset"]').first().evaluate((el) => el.click());
+    await page.locator('[data-user-form="reset"] [name="password"]').evaluate((el) => (el.value = "clave a medio"));
+    await page.locator('#user-form [name="email"]').evaluate((el) => (el.value = "a-medio@quantify.local"));
+  });
+  await survives("Asistencia", "attendance", "#attendance-grid > *", async () => {
+    await page.waitForSelector(DRAWN.attendance[1]);
+    await page.check("#attendance-missed-any");
+    await last("#attendance-group");
+  });
+  await survives("Entregas", "submissions", null, async () => {
+    await page.click(DRAWN.submissions[0]);
+    await page.waitForSelector(".review-form");
+    await page.selectOption('.review-form select[name="status"]', "aprobada");
+    await page.locator(".review-form textarea").first().fill("Comentario a medio escribir");
+  });
+  await survives("Prácticas", "practices", "#practice-workspace h3", async () => {
+    await page.click('[data-practice-open][data-practice-id="llega-tarde"]');
+    await page.locator("#practice-file-form").waitFor({ state: "attached" });
+    await revealFolds(page, "#practice-file-form");
+    await page.setInputFiles('#practice-file-form [name="file"]', file("guia.pdf"));
+    await revealFolds(page, "#practice-info-form");
+    await page.fill('#practice-info-form [name="description"]', "Descripción a medio escribir");
+  });
+  await survives("Instrumentos", "instruments", "#instrument-workspace h3", async () => {
+    await page.click("[data-instrument-open]");
+    await page.fill('#instrument-profile-form [name="name"]', "Instrumento a medio cambiar");
+    await page.selectOption('#new-scale-form [name="b_model"]', "fabricante");
+    await page.fill('#new-scale-form [name="spec_fixed"]', "0.5");
+    await page.locator('#new-scale-form [name="step"]').press("e");
+  });
+  await survives("Datos", "account", null, async () => {
+    await page.fill("#account-display-name", "Nombre a medio cambiar");
+    await last("#account-default-group");
+  }, { from: "Entregas", url: TAKE_CONTEXT });
+
+  await survives("Cargar notas", "gradebook", "#grade-schema h3", async () => {
+    await page.waitForSelector("#teacher-gradebook .grade-input");
+    await revealFolds(page, '#grade-category-form [name="name"]');
+    await page.fill('#grade-category-form [name="name"]', "Categoría a medio crear");
+    await page.locator("#teacher-gradebook .grade-input").first().focus();
+    await page.keyboard.type("3");
+  });
+  await survives("Cargar notas", "gradebook", null, async () => {
+    await page.waitForSelector("#teacher-gradebook .grade-input");
+    await page.locator('#grade-category-form [name="min_pct"]').press("e");
+  });
+
+  await survives("Cargar notas", "gradebook", null, async () => {
+    await page.locator("#teacher-gradebook .grade-input").first().focus();
+    await page.keyboard.type("4");
+  }, { url: /\/api\/grades$/ });
+
+  step("ambos roles: las listas que llegan después de cambiar de lado se guardan para la vuelta");
+  for (const [url, tab, view, drawn] of [
+    [/\/api\/submissions$/, "Entregas", "submissions", DRAWN.submissions[0]],
+    [/\/api\/grades$/, "Cargar notas", "gradebook", "#teacher-gradebook .grade-input"],
+  ]) {
+    if (view === "gradebook") {
+      await page.reload();
+      await page.waitForLoadState("networkidle");
+    }
+    const first = await holdRoute(page, url);
+    if (view === "gradebook") await visit(tab, view);
+    else await page.reload();
+    await first.arrived;
+    await visit("Mis entregas", "submissions");
+    await first.release();
+    await page.unroute(url);
+    const second = await holdRoute(page, url);
+    await visit(tab, view);
+    await second.arrived;
+    await page.waitForSelector(drawn);
+    await second.release();
+    await page.unroute(url);
+  }
+
+  step("ambos roles: si cambian los permisos, el menú y el lado los siguen");
+  let flags = {};
+  let sessionFlags = {};
+  const withFlags = async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.user) Object.assign(body.user, flags, sessionFlags);
+    else Object.assign(body, flags);
+    await route.fulfill({ response, json: body });
+  };
+  await page.route("**/api/auth/profile", withFlags);
+  await page.route("**/api/auth/me", withFlags);
+  const saveProfile = async (name) => {
+    await page.fill("#account-display-name", name);
+    const me = page.waitForResponse("**/api/auth/me").catch(() => null);
+    await page.click('#account-profile-form button[type="submit"]');
+    await page.waitForFunction(() => document.querySelector("#account-status").textContent === "Cambios guardados");
+    return me;
+  };
+  const menu = async (teaches, takes) => {
+    await page.waitForFunction(
+      ([teach, take]) => {
+        const shown = (view) => Boolean(document.querySelector(view)?.offsetParent);
+        return shown('.tab[data-view="gradebook"]') === teach && shown('.tab[data-view="grades"]') === take && shown(".nav-side-title") === (teach && take);
+      },
+      [teaches, takes],
+    );
+    assert(await page.locator("#account-view.active").count(), "debía seguir en Datos");
+  };
+  await visit("Datos", "account");
+  await saveProfile("Con ambos");
+  await menu(true, true);
+  flags = { takes: false };
+  await saveProfile("Solo enseña");
+  await menu(true, false);
+  assert(await page.locator("#account-default-group").isHidden(), "sin cursos que cursar no debía elegir grupo");
+  await visit("Entregas", "submissions");
+  await page.waitForSelector(DRAWN.submissions[0]);
+  await visit("Datos", "account");
+  flags = {};
+  await saveProfile("Otra vez ambos");
+  await menu(true, true);
+  await page.waitForSelector(nav, { state: "attached" });
+  await page.waitForSelector(`#account-default-group option[value="${group.id}"]`, { state: "attached" });
+  flags = { teaches: false };
+  await saveProfile("Solo cursa");
+  await menu(false, true);
+  flags = {};
+  await saveProfile("Otra vez con ambos");
+  await menu(true, true);
+  sessionFlags = { teaches: false };
+  await saveProfile("Dejó de enseñar");
+  await menu(false, true);
+  sessionFlags = {};
+  await saveProfile("Volvió a enseñar");
+  await menu(true, true);
+
+  const lateMe = await holdRoute(page, "**/api/auth/me");
+  await page.fill("#account-display-name", PERSON_NAME);
+  await page.click('#account-profile-form button[type="submit"]');
+  await lateMe.arrived;
+  await page.waitForFunction(() => document.querySelector("#account-status").textContent === "Cambios guardados");
+  await page.fill("#account-display-name", "Escrito mientras tanto");
+  await lateMe.release();
+  await page.waitForLoadState("networkidle");
+  assert((await page.inputValue("#account-display-name")) === "Escrito mientras tanto", "no debía perderse lo escrito en Datos");
+  await page.unroute("**/api/auth/me");
+  await page.unroute("**/api/auth/profile");
+
   step("el menú nombra sus grupos solo para quien tiene ambos roles");
   const named = (target) => target.locator(".nav-side").evaluateAll((els) => els.map((el) => [el.getAttribute("role"), el.getAttribute("aria-labelledby")].join()));
   const both = await named(page);
