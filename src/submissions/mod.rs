@@ -681,11 +681,11 @@ pub async fn accept_report_invitation(
         return Ok(AcceptOutcome::NotInvited);
     };
 
-    if row.status == "accepted" {
-        return Ok(AcceptOutcome::AlreadyAccepted);
-    }
     if row.is_admin {
         return Ok(AcceptOutcome::NotInvited);
+    }
+    if row.status == "accepted" {
+        return Ok(AcceptOutcome::AlreadyAccepted);
     }
     if !row.course_active {
         return Ok(AcceptOutcome::CourseArchived);
@@ -756,8 +756,8 @@ async fn in_another_report(
         WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
           AND os.practice_id = s.practice_id
           AND COALESCE(os.course_id, og.course_id) = COALESCE(s.course_id, g.course_id)
-          AND "#,
-        crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "?2")
+          AND NOT "#,
+        crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "?2")
     ))
     .bind(submission_id)
     .bind(user_id)
@@ -1892,8 +1892,8 @@ async fn ensure_student_keeps_access(
     practice_id: &str,
 ) -> anyhow::Result<()> {
     let lost: bool = sqlx::query_scalar(concat!(
-        "SELECT ",
-        crate::courses::course_student_sql!("?2", "?1"),
+        "SELECT NOT ",
+        crate::courses::course_staff_sql!("?2", "?1"),
         " AND NOT EXISTS (SELECT 1 FROM course_members cm \
          JOIN course_practices cp ON cp.course_id = cm.course_id \
          JOIN practices p ON p.id = cp.practice_id \
@@ -1923,10 +1923,10 @@ async fn students_losing_the_report(
          JOIN users u ON u.id = rm.user_id \
          JOIN submissions s ON s.id = rm.submission_id \
          LEFT JOIN lab_groups g ON g.id = s.group_id \
-         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND ",
-        crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
-        " AND ",
-        crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "?2"),
+         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND NOT ",
+        crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
+        " AND NOT ",
+        crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "?2"),
         " ORDER BY u.id = ?2 DESC, u.display_name"
     ))
     .bind(submission_id)
@@ -1943,14 +1943,12 @@ async fn ensure_student_can_submit_again(
     course_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<()> {
-    let current_group: Option<String> = sqlx::query_scalar(concat!(
+    let current_group: Option<String> = sqlx::query_scalar(
         "SELECT g.id FROM users u \
          JOIN group_members gm ON gm.user_id = u.id \
          JOIN lab_groups g ON g.id = gm.group_id AND g.course_id = ?3 \
-         WHERE u.id = ?2 AND ",
-        crate::courses::course_student_sql!("?3", "?2"),
-        " ORDER BY g.id = ?1 DESC, g.id = u.default_group_id DESC, g.name LIMIT 1"
-    ))
+         WHERE u.id = ?2 ORDER BY g.id = ?1 DESC, g.id = u.default_group_id DESC, g.name LIMIT 1",
+    )
     .bind(cancelled_group)
     .bind(user_id)
     .bind(course_id)

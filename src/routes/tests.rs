@@ -15193,6 +15193,175 @@ async fn an_admin_gets_no_invitations_and_cannot_accept_an_old_one() {
     );
 }
 
+impl BothRoles {
+    async fn leaves_the_staff(&self, app: &TestApp) {
+        app.run_for(&self.id, &[NO_STAFF, NO_INSTITUTE]).await;
+    }
+}
+
+const NOT_AVAILABLE: &str = "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente.";
+
+#[tokio::test]
+async fn a_former_teacher_cannot_cancel_their_own_report() {
+    let app = TestApp::new().await;
+    let person = app.both_roles().await;
+    let case = &person.teaches;
+    let own = app.submitted(&person.session, case, 3).await;
+    let uri = format!("/submissions/{}", own["id"].as_str().unwrap());
+    person.leaves_the_staff(&app).await;
+
+    let (status, detail) = app.get(&uri, Some(&person.session)).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let (status, answer) = app.delete(&uri, &person.session).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(text(&answer), NOT_AVAILABLE);
+    let (_, after) = app.get(&uri, Some(&person.session)).await;
+    assert_eq!(after["measurements"], detail["measurements"]);
+
+    app.insert_course_manager(&case.course, &person.id).await;
+    let (status, answer) = app.delete(&uri, &person.session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn a_former_teacher_and_a_student_are_protected_when_either_cancels() {
+    let app = TestApp::new().await;
+    let person = app.both_roles().await;
+    let teacher = app.login(TEACHER).await;
+    let case = &person.teaches;
+    let (mate, mate_id) = app.classmate(&teacher, case, MATE, 3).await;
+    let shared = app.submitted(&person.session, case, 3).await;
+    let id = shared["id"].as_str().unwrap();
+    let uri = format!("/submissions/{id}");
+    let (status, answer) = app
+        .post(
+            &format!("{uri}/members"),
+            &teacher,
+            json!({ "user_id": mate_id, "force_accept": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    person.leaves_the_staff(&app).await;
+
+    let (status, answer) = app.delete(&uri, &person.session).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(text(&answer), NOT_AVAILABLE);
+    assert_eq!(
+        app.member_status(id, &mate_id).await.as_deref(),
+        Some("accepted")
+    );
+
+    sqlx::query("INSERT INTO group_members (group_id, user_id, subgroup_number, created_at) VALUES (?1, ?2, 1, ?3)")
+        .bind(&case.group)
+        .bind(&person.id)
+        .bind(chrono::Utc::now())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, answer) = app.delete(&uri, &mate).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(
+        text(&answer),
+        MATE_NEW_SUBGROUP_REPORTED.replace(MATE, ENROLLED)
+    );
+    app.run_for(
+        &person.id,
+        &["DELETE FROM group_members WHERE user_id = ?1"],
+    )
+    .await;
+    let (status, answer) = app.delete(&uri, &mate).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn staff_move_a_report_that_has_a_former_teacher() {
+    let app = TestApp::new().await;
+    let person = app.both_roles().await;
+    let teacher = app.login(TEACHER).await;
+    let case = &person.teaches;
+    let own = app.submitted(&person.session, case, 3).await;
+    let id = own["id"].as_str().unwrap();
+    person.leaves_the_staff(&app).await;
+    let (_, other) = app
+        .post(
+            &format!("/academic/courses/{}/groups", case.course),
+            &teacher,
+            json!({ "name": "Grupo 2", "subgroup_count": 4 }),
+        )
+        .await;
+    let (status, moved) = app
+        .post(
+            &format!("/submissions/{id}/report"),
+            &teacher,
+            json!({ "group_id": other["id"], "subgroup_number": 1 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["group_id"], other["id"]);
+    assert_eq!(
+        app.member_status(id, &person.id).await.as_deref(),
+        Some("accepted")
+    );
+}
+
+#[tokio::test]
+async fn a_former_teacher_is_not_accepted_in_a_second_report() {
+    let app = TestApp::new().await;
+    let person = app.both_roles().await;
+    let case = &person.teaches;
+    app.submitted(&person.session, case, 3).await;
+    person.leaves_the_staff(&app).await;
+    for sql in [
+        "INSERT INTO group_members (group_id, user_id, created_at) VALUES (?1, ?2, ?3)",
+        "INSERT INTO report_members (submission_id, user_id, role, status, invited_at) VALUES (?1, ?2, 'member', 'pending', ?3)",
+    ] {
+        let parent = if sql.contains("group_members") {
+            &case.group
+        } else {
+            &case.submission
+        };
+        sqlx::query(sql)
+            .bind(parent)
+            .bind(&person.id)
+            .bind(chrono::Utc::now())
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let (status, answer) = app
+        .post(
+            &format!("/submissions/{}/accept", case.submission),
+            &person.session,
+            json!({}),
+        )
+        .await;
+    assert!(status.is_client_error(), "{answer}");
+    assert!(text(&answer).contains("otro informe"), "{answer}");
+}
+
+#[tokio::test]
+async fn an_admin_who_had_accepted_an_invitation_is_not_invited() {
+    let app = TestApp::new().await;
+    let (person, teacher) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let case = &person.studies;
+    let (mate, _) = app.classmate(&teacher, case, MATE, 2).await;
+    let shared = app.submitted(&mate, case, 2).await;
+    let id = shared["id"].as_str().unwrap();
+    let uri = format!("/submissions/{id}/accept");
+    for _ in 0..2 {
+        let (status, answer) = app.post(&uri, &person.session, json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    person.becomes(&app, "admin").await;
+    let (status, answer) = app.post(&uri, &person.session, json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(text(&answer), "No tenés una invitación para este informe.");
+    assert_eq!(
+        app.member_status(id, &person.id).await.as_deref(),
+        Some("accepted")
+    );
+}
+
 #[tokio::test]
 async fn a_teacher_account_is_still_not_enrolled() {
     let app = TestApp::new().await;
