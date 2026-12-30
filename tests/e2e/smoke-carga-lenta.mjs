@@ -1,4 +1,4 @@
-import { TEACHER, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8238";
 const CONTEXT = "**/api/academic/context";
@@ -133,4 +133,74 @@ await withE2E({ port: PORT, dbName: "quantify-carga-lenta.db" }, async ({ login,
   await page.unroute(CONTEXT);
   await click("groups");
   await drawn("groups");
+
+  const { page: admin, context: adminContext } = await login(ADMIN, "admin");
+  const added = await apiPost(admin, "/api/users", {
+    email: "sumada@quantify.local", display_name: "Persona Sumada", role: "estudiante", password: "sumada-clave-123",
+  });
+  await apiPost(admin, "/api/academic/courses/fisica-experimental-i-2026/members", { user_id: added.id });
+  await apiPost(admin, "/api/academic/groups/fisica-exp-i-grupo-1/members", { user_id: added.id });
+  await adminContext.close();
+  const [first, second] = await page.evaluate(async () => (await fetch("/api/submissions")).json());
+  assert(first.practice_name !== second.practice_name, "hacían falta dos entregas de prácticas distintas");
+
+  const openEarly = async ({ id }) => {
+    const answered = page.waitForResponse(`**/api/submissions/${id}`);
+    await page.dispatchEvent(`.submission-item[data-id="${id}"]`, "click");
+    await (await answered).finished();
+  };
+  const opened = async ({ practice_name }) => {
+    await page.waitForSelector("#submission-pdf:enabled");
+    const title = await page.locator("#submission-detail-body h3").first().innerText();
+    assert(title === practice_name, `debía quedar abierta «${practice_name}», vi «${title}»`);
+  };
+
+  step("una entrega abierta antes de que lleguen los cursos muestra sus integrantes y el año del curso");
+  const early = await reloadHeld();
+  await openEarly(first);
+  const downloadable = await page.waitForSelector("#submission-pdf", { timeout: 1_000 }).then(() => true, () => false);
+  assert(!downloadable, "sin los cursos no debía poder bajarse un PDF sin el año");
+  assert((await page.locator("#submission-workspace .skeleton").count()) > 0, "la entrega debía esperar a los cursos");
+  early.release();
+  await opened(first);
+  await page.selectOption(".add-member-select", { label: "Persona Sumada" }, { timeout: 5_000 });
+  assert(await page.locator(".move-report-btn").isVisible(), "debía poder moverse el informe sin volver a abrir la entrega");
+  await page.evaluate(() => {
+    const ignore = () => {};
+    window.pdfMake = {
+      addVirtualFileSystem: ignore,
+      setFonts: ignore,
+      setUrlAccessPolicy: ignore,
+      createPdf: ({ header }) => {
+        window.pdfHeader = JSON.stringify(header());
+        return { getBlob: async () => new Blob(["pdf"]) };
+      },
+    };
+  });
+  await page.click("#submission-pdf");
+  await page.waitForFunction(() => window.pdfHeader);
+  const header = await page.evaluate(() => window.pdfHeader);
+  assert(header.includes("(2026)"), `el PDF debía llevar el año del curso, vi ${header}`);
+  assert(early.requests() === 1, `la entrega debía compartir el pedido de los cursos, hubo ${early.requests()}`);
+  await noErrors("al abrir una entrega con los cursos demorados");
+
+  step("abrir una entrega y después otra antes de que lleguen los cursos termina en la segunda");
+  const switching = await reloadHeld();
+  await openEarly(first);
+  await click("submissions");
+  await page.waitForSelector("#submission-workspace", { state: "hidden" });
+  await openEarly(second);
+  switching.release();
+  await opened(second);
+  await page.waitForLoadState("networkidle");
+  await opened(second);
+  await noErrors("al cambiar de entrega con los cursos demorados");
+
+  step("si los cursos no cargan, la entrega se abre igual y el error se ve una sola vez");
+  const broken = await reloadHeld();
+  await openEarly(first);
+  broken.release(failed);
+  await opened(first);
+  const seen = await toasts();
+  assert(seen.length === 1 && seen[0] === FAILURE, `debía verse un solo aviso, vi ${seen.join(" | ")}`);
 });

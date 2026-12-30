@@ -1,14 +1,14 @@
 import { state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
-import { showError } from "./toast.js";
+import { trackPage } from "./toast.js";
 import {
   escapeHtml, format, canReview,
   studentCourses, studentGroups, studentTotals,
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
-  edited, formSnapshot, restoreSnapshot,
+  edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, redrawSections,
 } from "./lib.js";
-import { refreshAcademic } from "./academic.js";
+import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, refreshGradeTotals, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
@@ -198,7 +198,7 @@ export function renderStudentGradeEditor(student) {
       const summary = book?.students.find((item) => item.student.id === student.id);
       if (!book || !summary) {
         return `
-          <section class="grade-course">
+          <section class="grade-course" data-grade-course="${escapeHtml(course.id)}">
             <div>
               <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
               <p class="submission-meta">Sin notas cargadas para este curso.</p>
@@ -208,7 +208,7 @@ export function renderStudentGradeEditor(student) {
       }
       if (gradeItems(book).length === 0) {
         return `
-          <section class="grade-course">
+          <section class="grade-course" data-grade-course="${escapeHtml(course.id)}">
             <div>
               <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
               <p class="submission-meta">Este curso todavía no tiene ítems evaluables.</p>
@@ -218,7 +218,7 @@ export function renderStudentGradeEditor(student) {
         `;
       }
       return `
-        <section class="grade-course" data-grade-card="${escapeHtml(`${course.id}|${student.id}`)}">
+        <section class="grade-course" data-grade-course="${escapeHtml(course.id)}" data-grade-card="${escapeHtml(`${course.id}|${student.id}`)}">
           <div>
             <h4>${escapeHtml(course.name)} (${escapeHtml(course.term)})</h4>
             <p class="submission-meta">Total: <span data-grade-total>${totalText(summary.total_points, summary.total_possible, summary.total_pct)}</span></p>
@@ -246,6 +246,10 @@ function wireGradeInputs(panel) {
   });
 }
 
+function typingGrade(panel) {
+  return panel.contains(document.activeElement) || [...panel.querySelectorAll(".grade-input")].some((input) => input.validity.badInput || edited(input));
+}
+
 export function refreshStudentGrades() {
   const student = allStudents(state.academic).find((item) => item.id === state.activeStudentId);
   const panel = studentWorkspace?.querySelector("#student-grades-panel");
@@ -255,10 +259,7 @@ export function refreshStudentGrades() {
   }
   renderStudentDirectory();
   studentWorkspace.querySelector("[data-student-points]").textContent = studentPointsText(studentTotals(state.gradebooks, student.id));
-  const typing =
-    panel.contains(document.activeElement) ||
-    [...panel.querySelectorAll(".grade-input")].some((input) => input.validity.badInput || edited(input));
-  if (typing) {
+  if (typingGrade(panel)) {
     studentCourses(state.academic, student.id).forEach((course) => refreshGradeTotals(course.id, student.id));
     return;
   }
@@ -266,25 +267,9 @@ export function refreshStudentGrades() {
   wireGradeInputs(panel);
 }
 
-function profileForm(studentId) {
-  const form = studentWorkspace?.querySelector("#student-profile-form");
-  return form?.elements.id.value === studentId ? form : null;
-}
+const STUDENT_FORMS = ["#student-profile-form", "#student-course-form", "#student-group-form"];
 
-function markSaved(form, submitted) {
-  for (const field of form?.elements ?? []) {
-    if (!(field.name in submitted)) continue;
-    const typed = field.value;
-    if (field.tagName === "SELECT") {
-      for (const option of field.options) option.defaultSelected = option.value === submitted[field.name];
-    } else {
-      field.defaultValue = submitted[field.name];
-    }
-    field.value = typed;
-  }
-}
-
-export function renderStudentsPage() {
+export function renderStudentsPage(snapshot = unsavedFields) {
   renderStudentDirectory();
   if (!studentWorkspace) return;
 
@@ -296,12 +281,18 @@ export function renderStudentsPage() {
     return;
   }
 
-  const form = profileForm(student.id);
-  const unsaved = formSnapshot(form).filter(([name]) => edited(form.elements[name]));
+  const typed = STUDENT_FORMS.map((selector) => snapshot(studentWorkspace.querySelector(selector)));
   const totals = studentTotals(state.gradebooks, student.id);
   const courses = studentCourses(state.academic, student.id);
   const groups = studentGroups(state.academic, student.id);
-  studentWorkspace.innerHTML = `
+  const drawnGrades = studentWorkspace.querySelector("#student-grades-panel");
+  drawnGrades?.querySelectorAll("[data-grade-course]").forEach((card) => {
+    if (courses.some((course) => course.id === card.dataset.gradeCourse)) return;
+    card.querySelectorAll(".grade-input").forEach((input) => (input.value = input.defaultValue));
+    card.remove();
+  });
+  const keptGrades = drawnGrades && typingGrade(drawnGrades) ? drawnGrades : null;
+  const html = `
     <div class="workspace-head">
       <div>
         <button type="button" class="back-link" id="student-workspace-back">Volver al listado</button>
@@ -338,7 +329,8 @@ export function renderStudentsPage() {
 
     <section class="panel workspace-panel" id="student-grades-panel">${studentGradesHtml(student)}</section>
   `;
-  restoreSnapshot(profileForm(student.id), unsaved);
+  redrawSections(studentWorkspace, html, keptGrades);
+  STUDENT_FORMS.forEach((selector, index) => restoreSnapshot(studentWorkspace.querySelector(selector), typed[index]));
   studentWorkspace.classList.remove("hidden");
   studentDirectory.closest(".panel")?.classList.add("hidden");
 
@@ -347,27 +339,25 @@ export function renderStudentsPage() {
   studentWorkspace.querySelector("#student-course-form")?.addEventListener("submit", saveStudentEnrollment);
   studentWorkspace.querySelector("#student-group-form")?.addEventListener("submit", saveStudentGroup);
   studentWorkspace.querySelectorAll("[data-remove-group-member]").forEach((button) => {
-    button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, "student"));
+    button.addEventListener("click", () => removeGroupMember(button.dataset.groupId, button.dataset.studentId, startAction()));
   });
   studentWorkspace.querySelectorAll("[data-unenroll]").forEach((button) => {
     button.addEventListener("click", async () => {
+      const action = startAction();
       try {
         if (!(await unenrollStudent(button.dataset.courseId, student.id, student.display_name))) return;
+        action.succeeded("Estudiante dado de baja del curso");
+        await refreshEnrollment("Estudiante dado de baja del curso");
       } catch (error) {
-        state.studentActionStatus = error.message;
-        renderStudentsPage();
-        return;
+        action.failed(error);
       }
-      state.studentActionStatus = "Estudiante dado de baja del curso";
-      await refreshAcademic("Estudiante dado de baja del curso");
     });
   });
-  wireGradeInputs(studentWorkspace);
-
-  focusStudentSection();
+  if (!keptGrades) wireGradeInputs(studentWorkspace);
 }
 
-let pageVisit = 0;
+const page = trackPage("students", () => renderStudentsPage(formSnapshot));
+const startAction = () => page.startAction((text) => (state.studentActionStatus = text));
 
 export function openStudentWorkspace(studentId, section = "overview") {
   if (!canLeaveBoard(null)) return;
@@ -376,10 +366,11 @@ export function openStudentWorkspace(studentId, section = "overview") {
   state.studentDetailSection = section;
   renderStudentsPage();
   selectView("students");
+  focusStudentSection();
 }
 
 export function closeStudentWorkspace() {
-  pageVisit += 1;
+  page.changeVisit();
   state.activeStudentId = null;
   state.studentDetailSection = "overview";
   state.studentActionStatus = "";
@@ -399,7 +390,7 @@ function focusStudentSection() {
 async function saveStudentEdit(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
-  const visit = pageVisit;
+  const action = startAction();
   try {
     state.studentActionStatus = "";
     await postJson(`/api/users/${payload.id}`, {
@@ -408,19 +399,10 @@ async function saveStudentEdit(event) {
       role: payload.role,
       document: payload.document,
     });
-    if (visit === pageVisit) {
-      markSaved(profileForm(payload.id), payload);
-      state.studentActionStatus = "Cambios guardados";
-    }
+    if (action.succeeded("Cambios guardados")) markSaved(studentWorkspace.querySelector("#student-profile-form"), payload);
     await refreshAcademic("Estudiante actualizado");
   } catch (error) {
-    const left = visit !== pageVisit;
-    if (left || !document.querySelector("#students-view").classList.contains("active")) showError(error);
-    if (left) return;
-    const typed = formSnapshot(profileForm(payload.id));
-    state.studentActionStatus = error.message;
-    renderStudentsPage();
-    restoreSnapshot(profileForm(payload.id), typed);
+    action.failed(error);
   }
 }
 
@@ -428,16 +410,16 @@ async function saveStudentEnrollment(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   if (!payload.course_id) return;
+  const action = startAction();
   try {
     state.studentActionStatus = "";
     await postJson(`/api/academic/courses/${payload.course_id}/members`, {
       user_id: payload.student_id,
     });
-    state.studentActionStatus = "Estudiante inscrito";
-    await refreshAcademic("Estudiante inscrito");
+    action.succeeded("Estudiante inscrito");
+    await refreshEnrollment("Estudiante inscrito");
   } catch (error) {
-    state.studentActionStatus = error.message;
-    renderStudentsPage();
+    action.failed(error);
   }
 }
 
@@ -445,15 +427,15 @@ async function saveStudentGroup(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   if (!payload.group_id) return;
+  const action = startAction();
   try {
     state.studentActionStatus = "";
     await postJson(`/api/academic/groups/${payload.group_id}/members`, {
       user_id: payload.student_id,
     });
-    state.studentActionStatus = "Grupo asignado";
+    action.succeeded("Grupo asignado");
     await refreshAcademic("Estudiante asignado a grupo");
   } catch (error) {
-    state.studentActionStatus = error.message;
-    renderStudentsPage();
+    action.failed(error);
   }
 }

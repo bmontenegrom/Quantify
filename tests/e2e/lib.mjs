@@ -63,6 +63,10 @@ export async function assignSection(page, list, symbol, label) {
   if (shown !== label) throw new Error(`no se pudo asignar ${symbol} a ${label} (muestra ${shown})`);
 }
 
+export async function coursesLoaded(page) {
+  await page.waitForSelector("#practice-nav-children .nav-child, #course-catalog [data-course-open]", { state: "attached" });
+}
+
 export async function openPractice(page, id) {
   await page.reload();
   await page.waitForSelector("#app-shell:not(.hidden)");
@@ -92,6 +96,28 @@ export async function apiPost(page, url, body) {
     },
     { url, body },
   );
+}
+
+export async function holdRoute(page, url, error = null) {
+  const gate = Promise.withResolvers();
+  const arrived = Promise.withResolvers();
+  let rejects = Boolean(error);
+  await page.route(url, async (route) => {
+    arrived.resolve();
+    await gate.promise;
+    if (!rejects) return route.continue();
+    rejects = false;
+    await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error }) });
+  });
+  return {
+    arrived: arrived.promise,
+    open: () => gate.resolve(),
+    release: async () => {
+      const answered = page.waitForResponse(url);
+      gate.resolve();
+      await (await answered).finished();
+    },
+  };
 }
 
 export async function addStudentToSecondGroup(login) {

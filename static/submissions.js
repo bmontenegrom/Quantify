@@ -349,7 +349,8 @@ export function openSubmissionWorkspace(id) {
 async function loadSubmissionWorkspace(id) {
   if (!canLeaveBoard(null)) return;
   state.activeSubmissionId = id;
-  const { selectView } = await import("./navigation.js");
+  const [{ selectView }, { academicReady }] = await Promise.all([import("./navigation.js"), import("./academic.js")]);
+  const courses = academicReady();
   selectView("submissions");
   renderSubmissionsPage();
   submissionWorkspace.innerHTML = `
@@ -377,8 +378,9 @@ async function loadSubmissionWorkspace(id) {
     } catch {
       definition = null;
     }
-    if (state.activeSubmissionId !== id) return;
   }
+  await courses;
+  if (state.activeSubmissionId !== id) return;
   await renderSubmission(id, submission, definition);
 }
 

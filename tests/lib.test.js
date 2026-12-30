@@ -1562,6 +1562,31 @@ test("formSnapshot y restoreSnapshot conservan casillas y textos", async () => {
   assert.deepEqual(formSnapshot(null), []);
 });
 
+test("restoreSnapshot busca por nombre aunque sea un número y no elige una opción que ya no está", async () => {
+  const { restoreSnapshot } = await import("../static/lib.js");
+  const first = { name: "1", tagName: "INPUT", value: "" };
+  const second = { name: "2", tagName: "INPUT", value: "" };
+  const course = { name: "course_id", tagName: "SELECT", value: "a", options: [{ value: "a" }, { value: "b" }] };
+  const form = { elements: [first, second, course] };
+  restoreSnapshot(form, [["1", "Uno"], ["course_id", "z"]]);
+  assert.deepEqual([first.value, second.value, course.value], ["Uno", "", "a"]);
+  restoreSnapshot(form, [["course_id", "b"]]);
+  assert.equal(course.value, "b");
+});
+
+test("markSaved deja como editado solo lo que cambió después de enviar", async () => {
+  const { formSnapshot, markSaved, unsavedFields } = await import("../static/lib.js");
+  const name = { name: "name", type: "text", tagName: "INPUT", value: "Nuevo", defaultValue: "Viejo" };
+  const start = { name: "start_time", type: "time", tagName: "INPUT", value: "09:00", defaultValue: "08:00" };
+  const form = { elements: [name, start] };
+  markSaved(form, { name: "Nuevo", start_time: "08:30" });
+  assert.deepEqual(unsavedFields(form), [["start_time", "09:00"]]);
+  assert.deepEqual(unsavedFields(null), []);
+  const half = { name: "start_time", type: "time", tagName: "INPUT", value: "", defaultValue: "08:00", validity: { badInput: true } };
+  assert.deepEqual(unsavedFields({ elements: [half] }), []);
+  assert.deepEqual(formSnapshot({ elements: [half] }), []);
+});
+
 test("courseExportUrl arma la ruta de exportación del curso", () => {
   assert.equal(courseExportUrl("fisica-2026", "libreta"), "/api/academic/courses/fisica-2026/export/libreta.csv");
   assert.equal(courseExportUrl("a b/c", "entregas"), "/api/academic/courses/a%20b%2Fc/export/entregas.csv");

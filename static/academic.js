@@ -3,14 +3,25 @@ import { adminStatus, userStatus } from "./dom.js";
 import { fetchJson } from "./api.js";
 import { canReview } from "./lib.js";
 import { showError } from "./toast.js";
-import { renderGradeCourseOptions } from "./gradebook.js";
+import { loadGrades, renderGradeCourseOptions } from "./gradebook.js";
 import { renderStudentsPage } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
 import { renderCoursesPage, renderCourseDirectory } from "./courses.js";
 import { renderUsers } from "./users.js";
 
+let requested = 0;
+let applied = 0;
+
 export async function loadAcademic() {
-  state.academic = await fetchJson("/api/academic/context");
+  const request = ++requested;
+  const saves = state.academicSaves;
+  const academic = await fetchJson("/api/academic/context").catch((error) => {
+    if (request > applied) throw error;
+  });
+  if (request < applied) return;
+  if (saves !== state.academicSaves) return loadAcademic();
+  applied = request;
+  state.academic = academic;
   document.documentElement.toggleAttribute("data-can-manage", Boolean(state.academic.can_manage));
   state.practices = state.academic.practices;
 
@@ -53,6 +64,12 @@ export async function refreshAcademic(message) {
     adminStatus.textContent = "";
     userStatus.textContent = "";
   }, 2500);
+}
+
+export async function refreshEnrollment(message) {
+  const [grades] = await Promise.allSettled([loadGrades()]);
+  await refreshAcademic(message);
+  if (grades.status === "rejected") throw grades.reason;
 }
 
 export async function withAdminError(action) {
