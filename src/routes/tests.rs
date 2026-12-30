@@ -13735,3 +13735,62 @@ async fn the_course_someone_takes_gives_them_no_students_nor_management() {
     let (status, _) = app.get("/users", Some(&person.session)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn managing_a_course_does_not_open_the_practices_of_the_institute_where_someone_studies() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    app.insert_course_manager(&person.studies.course, &person.id)
+        .await;
+    let (status, other) = app
+        .post("/academic/institutes", &admin, json!({ "name": "Química" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    sqlx::query("UPDATE courses SET institute_id = ?2 WHERE id = ?1")
+        .bind(&person.teaches.course)
+        .bind(other["id"].as_str().unwrap())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let new_practice = json!({ "name": "Nueva", "analysis_kind": "estadistico" });
+    let (status, own) = app
+        .post("/practices", &person.session, new_practice.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(own["institute_id"], other["id"]);
+    let (status, _) = app
+        .post(
+            "/practices?institute_id=instituto",
+            &person.session,
+            new_practice,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let edit = |id: &str| {
+        (
+            format!("/practices/{id}"),
+            json!({ "name": "Otro nombre", "description": "" }),
+        )
+    };
+    let (uri, body) = edit(own["id"].as_str().unwrap());
+    let (status, answer) = app.post(&uri, &person.session, body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (uri, body) = edit("p1-partes");
+    let (status, answer) = app.post(&uri, &person.session, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    let (status, _) = app
+        .upload(&person.session, "p1-partes", "guia.pdf", b"%PDF-1.4")
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    sqlx::query("DELETE FROM course_members WHERE user_id = ?1")
+        .bind(&person.id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, answer) = app.post(&uri, &person.session, body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
