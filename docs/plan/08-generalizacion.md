@@ -537,13 +537,16 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      cuentan a toda persona inscripta que no sea `admin`. Los listados de docente dejan afuera los
      cursos que la persona cursa.
   2. **Menú, pantallas y listados.** Falta que esa persona vea en el front los cursos que cursa, con
-     sus entregas, notas e invitaciones.
+     sus entregas, notas e invitaciones. También que «Editar» abra la ficha desde su fila del grupo:
+     hoy no la abre porque el directorio Estudiantes solo lista cuentas `estudiante`.
   3. **Inscribir cuentas `docente`,** a mano y desde el ODS de bedelía. Tiene que rechazar a quien ya
-     es personal del mismo curso. La clave inicial (la cédula) sigue valiendo solo para cuentas
-     `estudiante`.
+     es personal del mismo curso. La importación también tiene que avisar de las cuentas `docente`
+     inscriptas sin cédula, para no crearles una segunda cuenta. La clave inicial (la cédula)
+     sigue valiendo solo para cuentas `estudiante`.
 
   Límite conocido: las prácticas se comparten entre cursos, así que quien es docente del instituto ve
-  la definición y las fórmulas de una práctica que también cursa.
+  la definición y las fórmulas de una práctica que también cursa. Si además administra el instituto u
+  otro de sus cursos, puede editarla.
 - **`feat(cursos): dar de baja a un alumno del curso`.** Nunca hubo baja del curso: quitar de un
   grupo no borra `course_members`. Con la regla de General, quien queda sin grupo vuelve a
   General y General no se puede vaciar a mano, así que un ODS importado en el curso equivocado no

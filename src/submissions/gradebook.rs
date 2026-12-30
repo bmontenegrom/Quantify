@@ -858,6 +858,18 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
         return Err(anyhow::anyhow!("el componente de nota no existe"));
     };
     let Some(raw_points) = input.raw_points else {
+        let enrolled_admin: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM course_members cm JOIN users u ON u.id = cm.user_id \
+             WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role = 'admin')",
+        )
+        .bind(&course_id)
+        .bind(&input.student_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        anyhow::ensure!(
+            !enrolled_admin,
+            "el estudiante no esta inscripto en el curso"
+        );
         let comment: Option<String> = sqlx::query_scalar(
             "DELETE FROM grade_scores WHERE component_id = ?1 AND student_id = ?2 RETURNING comment",
         )
@@ -1029,27 +1041,26 @@ pub async fn sync_report_grade(
     let Some(item) = report_item(&mut *tx, practice_id, course_id).await? else {
         return Ok(());
     };
-    let keeps_score: bool = sqlx::query_scalar(
+    let manual: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM grade_scores \
-         WHERE component_id = ?1 AND student_id = ?2 AND source = 'manual') \
-         OR EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role = 'admin')",
+         WHERE component_id = ?1 AND student_id = ?2 AND source = 'manual')",
     )
     .bind(&item.component_id)
     .bind(user_id)
     .fetch_one(&mut *tx)
     .await?;
-    if keeps_score {
+    if manual {
         return Ok(());
     }
-    let score: Option<f64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+    let score: Option<f64> = sqlx::query_scalar(
         "SELECT s.score FROM submissions s \
          JOIN report_members rm ON rm.submission_id = s.id \
          LEFT JOIN lab_groups g ON g.id = s.group_id \
          WHERE s.practice_id = ?1 AND COALESCE(s.course_id, g.course_id) = ?2 AND rm.user_id = ?3 \
          AND rm.status = 'accepted' AND s.score IS NOT NULL AND s.status = 'aprobada' \
-         AND rm.user_id IN (SELECT u.id {COURSE_STUDENTS} AND cm.course_id = ?2) \
-         ORDER BY s.reviewed_at DESC LIMIT 1"
-    )))
+         AND EXISTS (SELECT 1 FROM course_members cm WHERE cm.course_id = ?2 AND cm.user_id = ?3) \
+         ORDER BY s.reviewed_at DESC LIMIT 1",
+    )
     .bind(practice_id)
     .bind(course_id)
     .bind(user_id)

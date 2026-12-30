@@ -91,10 +91,11 @@ pub async fn duplicate_course(
         .await?;
     }
 
-    sqlx::query(
+    sqlx::query(concat!(
         "INSERT INTO course_staff (course_id, user_id, manager, created_at) \
-         SELECT ?2, user_id, manager, ?3 FROM course_staff WHERE course_id = ?1",
-    )
+         SELECT ?2, cs.user_id, cs.manager, ?3 FROM course_staff cs WHERE cs.course_id = ?1 AND ",
+        course_staff_sql!("?1", "cs.user_id")
+    ))
     .bind(source_id)
     .bind(&id)
     .bind(now)

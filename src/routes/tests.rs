@@ -13745,12 +13745,17 @@ async fn the_course_someone_takes_gives_them_no_students_nor_management() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{copy}");
-    assert_eq!(
-        db::staff_manager_flag(&app.pool, copy["id"].as_str().unwrap(), &person.id)
-            .await
-            .unwrap(),
-        Some(true)
-    );
+    let copied = |user_id: String| {
+        let (pool, copy) = (&app.pool, copy["id"].as_str().unwrap());
+        async move { db::staff_manager_flag(pool, copy, &user_id).await.unwrap() }
+    };
+    assert_eq!(copied(person.id.clone()).await, None);
+    let teacher = app.user_id(&admin, TEACHER.0).await;
+    let source = db::staff_manager_flag(&app.pool, &person.studies.course, &teacher)
+        .await
+        .unwrap();
+    assert!(source.is_some());
+    assert_eq!(copied(teacher).await, source);
 
     for sql in [
         "UPDATE institute_staff SET manager = 0 WHERE user_id = ?1",
@@ -15096,7 +15101,7 @@ async fn an_admin_is_never_a_student_and_their_old_rows_are_kept() {
             .fetch_one(&app.pool)
             .await
             .unwrap();
-    assert_eq!(score, 8.0);
+    assert_eq!(score, 9.0);
     let someone = json!({ "user_id": person.id });
     for (uri, body, expected, message) in [
         (
@@ -15108,6 +15113,12 @@ async fn an_admin_is_never_a_student_and_their_old_rows_are_kept() {
         (
             "/grades/scores".into(),
             json!({ "component_id": case.component, "student_id": person.id, "raw_points": 5.0 }),
+            StatusCode::BAD_REQUEST,
+            "el estudiante no esta inscripto en el curso",
+        ),
+        (
+            "/grades/scores".into(),
+            json!({ "component_id": case.component, "student_id": person.id, "raw_points": null }),
             StatusCode::BAD_REQUEST,
             "el estudiante no esta inscripto en el curso",
         ),
@@ -15144,6 +15155,65 @@ async fn an_admin_is_never_a_student_and_their_old_rows_are_kept() {
 
     person.becomes(&app, "docente").await;
     assert_eq!(person.seen_in_studies(&app, &teacher).await, [true; 4]);
+}
+
+#[tokio::test]
+async fn a_review_made_while_someone_is_admin_reaches_their_grade() {
+    let app = TestApp::new().await;
+    let (person, teacher) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let case = &person.studies;
+    app.link_report_item(&teacher, case).await;
+    let own = app.submitted(&person.session, case, 2).await;
+    let review = format!("/submissions/{}/review", own["id"].as_str().unwrap());
+    for (state, score, expected) in [
+        ("aprobada", 5.0, json!(5.0)),
+        ("observada", 8.0, json!(null)),
+    ] {
+        app.approve(&teacher, own["id"].as_str().unwrap(), 8.0)
+            .await;
+        person.becomes(&app, "admin").await;
+        let (status, answer) = app
+            .post(
+                &review,
+                &teacher,
+                json!({ "status": state, "teacher_comment": "", "score": score }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(person.seen_in_studies(&app, &teacher).await, [false; 4]);
+
+        person.becomes(&app, "estudiante").await;
+        let book = app.gradebook(&teacher, &case.course).await;
+        let row = book["students"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["student"]["id"] == person.id.as_str())
+            .unwrap();
+        assert_eq!(row["scores"][0]["raw_points"], expected, "{state}: {row}");
+    }
+}
+
+#[tokio::test]
+async fn clearing_a_grade_still_works_for_someone_no_longer_enrolled() {
+    let app = TestApp::new().await;
+    let (person, teacher) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let case = &person.studies;
+    let score = |points: Value| json!({ "component_id": case.component, "student_id": person.id, "raw_points": points });
+    let (status, answer) = app
+        .post("/grades/scores", &teacher, score(json!(5.0)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    app.run_for(
+        &person.id,
+        &["DELETE FROM course_members WHERE user_id = ?1"],
+    )
+    .await;
+    let (status, answer) = app
+        .post("/grades/scores", &teacher, score(json!(null)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(person.rows(&app).await[5], 0);
 }
 
 #[tokio::test]
