@@ -3,7 +3,7 @@ use crate::{
     error::AppError,
 };
 use axum::{
-    extract::{Request, State},
+    extract::{Query, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -585,6 +585,18 @@ async fn current_user(state: &SharedState, headers: &HeaderMap) -> Result<db::Au
             "primero elegi tu clave y tu email (primer ingreso)",
         )),
         (user, false) => Ok(user),
+    }
+}
+
+type ListQuery = Query<std::collections::HashMap<String, String>>;
+
+fn list_viewer(user: &db::AuthUser, query: &ListQuery) -> Result<db::AuthUser, AppError> {
+    match query.get("as").map(String::as_str) {
+        None => Ok(user.clone()),
+        Some("student") => Ok(user.as_student()),
+        Some(_) => Err(AppError::bad_request(
+            "No se reconoce qué cursos querés ver: recargá la página.",
+        )),
     }
 }
 

@@ -68,6 +68,30 @@ pub struct AuthUser {
     pub document: Option<String>,
 }
 
+impl AuthUser {
+    /// La misma persona vista como estudiante de los cursos que cursa; un admin nunca lo es.
+    ///
+    /// ```
+    /// use quantify::users::{AuthUser, Role};
+    /// let user = |role| AuthUser {
+    ///     id: "u".into(), username: "u".into(), email: None,
+    ///     display_name: "U".into(), role, document: None,
+    /// };
+    /// assert_eq!(user(Role::Docente).as_student().role, Role::Estudiante);
+    /// assert_eq!(user(Role::Admin).as_student().role, Role::Admin);
+    /// ```
+    pub fn as_student(&self) -> Self {
+        let role = match self.role {
+            Role::Docente => Role::Estudiante,
+            role => role,
+        };
+        AuthUser {
+            role,
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Debug, Serialize, FromRow)]
 pub struct MeUser {
     pub id: String,
@@ -78,6 +102,8 @@ pub struct MeUser {
     pub must_change_password: bool,
     pub default_group_id: Option<String>,
     pub default_subgroup_number: Option<i64>,
+    pub teaches: bool,
+    pub takes: bool,
     #[sqlx(skip)]
     pub subgroups: std::collections::HashMap<String, i64>,
 }
@@ -235,7 +261,6 @@ pub async fn assignable_teachers(
 pub async fn students_for_staff(
     pool: &SqlitePool,
     staff: &AuthUser,
-    include_unenrolled: bool,
 ) -> anyhow::Result<Vec<AuthUser>> {
     if staff.role == crate::users::Role::Admin {
         return students(pool).await;
@@ -246,7 +271,7 @@ pub async fn students_for_staff(
         FROM users u
         WHERE u.role = 'estudiante'
           AND (
-            (?2 AND NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id))
+            NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id)
             OR EXISTS (
                 SELECT 1 FROM course_members cm
                 WHERE cm.user_id = u.id AND "#,
@@ -258,9 +283,37 @@ pub async fn students_for_staff(
         "#,
     ))
     .bind(&staff.id)
-    .bind(include_unenrolled)
     .fetch_all(pool)
     .await?)
+}
+
+pub async fn student_directory(
+    pool: &SqlitePool,
+    staff: &AuthUser,
+    every_student: bool,
+) -> anyhow::Result<Vec<AuthUser>> {
+    let mut people = sqlx::query_as::<_, AuthUser>(concat!(
+        r#"
+        SELECT u.id, u.username, u.email, u.display_name, u.role, u.document
+        FROM users u
+        WHERE (u.role = 'estudiante' AND ?2)
+           OR (u.role <> 'admin' AND EXISTS (
+                SELECT 1 FROM course_members cm
+                WHERE cm.user_id = u.id AND "#,
+        course_staff_sql!("cm.course_id", "?1"),
+        r#"
+           ))
+        ORDER BY u.display_name
+        "#,
+    ))
+    .bind(&staff.id)
+    .bind(every_student)
+    .fetch_all(pool)
+    .await?;
+    if staff.role != Role::Admin {
+        people.iter_mut().for_each(|person| person.document = None);
+    }
+    Ok(people)
 }
 
 pub async fn students(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
@@ -458,17 +511,25 @@ pub async fn me_user(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<
 }
 
 async fn me_row(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<MeUser>> {
-    Ok(sqlx::query_as::<_, MeUser>(
+    Ok(sqlx::query_as::<_, MeUser>(concat!(
         r#"
         SELECT u.id, u.username, u.email, u.display_name, u.role,
                u.must_change_password, u.default_group_id,
-               gm.subgroup_number AS default_subgroup_number
+               gm.subgroup_number AS default_subgroup_number,
+               u.role = 'estudiante' OR (u.role = 'docente'
+                   AND EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id)) AS takes,
+               u.role = 'admin' OR (u.role = 'docente' AND (
+                   NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id)
+                   OR EXISTS (SELECT 1 FROM institute_staff i WHERE i.user_id = u.id AND i.manager = 1)
+                   OR EXISTS (SELECT 1 FROM courses c WHERE "#,
+        course_staff_sql!("c.id", "u.id"),
+        r#"))) AS teaches
         FROM users u
         LEFT JOIN group_members gm
             ON gm.user_id = u.id AND gm.group_id = u.default_group_id
         WHERE u.id = ?1
         "#,
-    )
+    ))
     .bind(user_id)
     .fetch_optional(pool)
     .await?)
