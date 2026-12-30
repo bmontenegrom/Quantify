@@ -564,6 +564,11 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     administra el curso), libreta y ficha agrupadas por categoría con totales y %, y vista
     «Notas» del alumno. Duplicar curso copia el esquema sin notas. El asistente pasa a una PR
     aparte; `min_pct` va en la PR 27 y `practice_id` con el asistente o la PR 26.
+    **Asistente hecho:** tabla «Armar por práctica» en el mismo panel (`static/grade-table.js`):
+    fila general para todas las prácticas, valores propios por práctica, parciales, examen y
+    concepto, con subtotales y total a la vista. Guarda todo junto con
+    `PUT /grades/courses/{id}/items`; no borra ni renombra ítems. Smoke
+    `smoke-esquema-por-practica.mjs`.
 26. **`feat(notas): informes calificados desde la revisión`**.
     - La revisión de una entrega pide puntos sobre el máximo del componente de informe de esa
       práctica (reemplaza el 0–100). Al guardar, se copia a los integrantes aceptados

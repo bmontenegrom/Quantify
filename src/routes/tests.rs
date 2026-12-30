@@ -2006,6 +2006,630 @@ async fn linking_an_item_copies_reviews_already_graded() {
     assert_eq!(points(&second, &student_id).await, report(6.0));
 }
 
+async fn scheme_rows(app: &TestApp) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT json_array(id, kind, name, equal_items, total_points, position) FROM grade_categories \
+         UNION ALL SELECT json_array(id, name, max_points, weight_points, position, practice_id) FROM grade_components \
+         UNION ALL SELECT json_array(component_id, student_id, raw_points, source) FROM grade_scores \
+         ORDER BY 1",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap()
+}
+
+fn scheme_seen(book: &Value) -> Value {
+    book["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|category| {
+            category["items"].as_array().unwrap().iter().map(|item| {
+                json!({ "id": item["id"], "weight_points": item["weight_points"],
+                        "practice_id": item["practice_id"], "kind": category["kind"] })
+            })
+        })
+        .collect()
+}
+
+fn scheme_item(kind: &str, name: &str, max: f64, weight: f64, practice: Value) -> Value {
+    json!({ "kind": kind, "category_name": format!("Categoría {kind}"), "name": name,
+            "max_points": max, "weight_points": weight, "practice_id": practice })
+}
+
+#[tokio::test]
+async fn the_scheme_table_creates_categories_and_items_in_one_call() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/practices"),
+            &teacher,
+            json!({ "practice_id": "fluidos-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let uri = format!("/grades/courses/{course_id}/items");
+    let (status, answer) = app
+        .put(
+            &uri,
+            &teacher,
+            json!({ "expected": [], "weights": [], "add": [
+                scheme_item("informe", "Informe – Partes", 10.0, 5.0, json!("p1-partes")),
+                scheme_item("pregunta", "Pregunta 1 – Partes", 4.0, 2.5, json!("p1-partes")),
+                scheme_item("informe", "Informe – Fluidos", 12.0, 7.5, json!("fluidos-1")),
+                scheme_item("pregunta", "Pregunta 2 – Partes", 4.0, 2.5, json!("p1-partes")),
+                scheme_item("examen", "Examen", 100.0, 40.0, Value::Null),
+            ] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, json!({ "status": "ok" }));
+
+    let book = app.gradebook(&teacher, &course_id).await;
+    let shown: Vec<Value> = book["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|category| {
+            let items: Vec<Value> = category["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| {
+                    json!([
+                        i["name"],
+                        i["max_points"],
+                        i["weight_points"],
+                        i["practice_id"],
+                        i["position"]
+                    ])
+                })
+                .collect();
+            json!([
+                category["kind"],
+                category["name"],
+                category["equal_items"],
+                category["min_pct"],
+                category["position"],
+                items
+            ])
+        })
+        .collect();
+    assert_eq!(
+        json!(shown),
+        json!([
+            [
+                "informe",
+                "Categoría informe",
+                false,
+                null,
+                1,
+                [
+                    ["Informe – Partes", 10.0, 5.0, "p1-partes", 1],
+                    ["Informe – Fluidos", 12.0, 7.5, "fluidos-1", 2]
+                ]
+            ],
+            [
+                "pregunta",
+                "Categoría pregunta",
+                false,
+                null,
+                2,
+                [
+                    ["Pregunta 1 – Partes", 4.0, 2.5, "p1-partes", 1],
+                    ["Pregunta 2 – Partes", 4.0, 2.5, "p1-partes", 2]
+                ]
+            ],
+            [
+                "examen",
+                "Categoría examen",
+                false,
+                null,
+                3,
+                [["Examen", 100.0, 40.0, null, 1]]
+            ]
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_scheme_table_leaves_the_course_as_it_was() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let other_id = app.new_course(TEACHER.0).await;
+    let (_, foreign) = app.grade_item(&teacher, &other_id).await;
+    let uri = format!("/grades/courses/{course_id}/items");
+    let informe = || scheme_item("informe", "Informe – Partes", 10.0, 5.0, json!("p1-partes"));
+    let parcial = |weight: f64| scheme_item("parcial", "Parcial 1", 10.0, weight, Value::Null);
+    let first = json!({ "expected": [], "add": [informe()], "weights": [] });
+    let (status, answer) = app.put(&uri, &teacher, first.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let book = app.gradebook(&teacher, &course_id).await;
+    let item_id = book["categories"][0]["items"][0]["id"].clone();
+    let weight = |id: &Value, points: f64| json!({ "id": id, "weight_points": points });
+    let seen = scheme_seen(&book);
+    let before = scheme_rows(&app).await;
+
+    let stale = "El esquema cambió mientras lo editabas. Revisá la tabla y volvé a guardar.";
+    let gone = "Uno de los ítems ya no existe en este curso.";
+    let many: Vec<Value> = (0..501).map(|_| parcial(1.0)).collect();
+    for (body, error) in [
+        (first, stale),
+        (
+            json!({ "expected": [seen[0], seen[0]], "add": [parcial(5.0)], "weights": [] }),
+            stale,
+        ),
+        (
+            json!({ "expected": seen, "add": [parcial(5.0), parcial(5.0), scheme_item("parcial", " ", 10.0, 5.0, Value::Null)], "weights": [] }),
+            "Ítem 3: el item necesita nombre y una escala de al menos 0,01",
+        ),
+        (
+            json!({ "expected": seen, "add": [parcial(5.0), informe()], "weights": [weight(&item_id, 9.0)] }),
+            "\"Informe – Partes\": esa práctica ya tiene un ítem de informe",
+        ),
+        (
+            json!({ "expected": seen, "add": [parcial(5.0)], "weights": [weight(&item_id, 9.0), weight(&foreign["id"], 9.0)] }),
+            gone,
+        ),
+        (
+            json!({ "expected": seen, "add": [], "weights": [weight(&json!("no-existe"), 9.0)] }),
+            gone,
+        ),
+        (
+            json!({ "expected": seen, "add": [], "weights": [weight(&item_id, 9.0), weight(&item_id, 8.0)] }),
+            "Hay un ítem repetido en los cambios.",
+        ),
+        (
+            json!({ "expected": seen, "add": [], "weights": [] }),
+            "No hay cambios para guardar.",
+        ),
+        (
+            json!({ "expected": seen, "add": many, "weights": [] }),
+            "Se pueden guardar hasta 500 cambios por vez.",
+        ),
+        (
+            json!({ "expected": seen, "add": [], "weights": [weight(&item_id, 0.0)] }),
+            "\"Informe – Partes\": el aporte del item tiene que ser al menos 0,01",
+        ),
+        (
+            json!({ "expected": seen, "add": [parcial(0.0)], "weights": [] }),
+            "\"Parcial 1\": el aporte del item tiene que ser al menos 0,01",
+        ),
+        (
+            json!({ "expected": seen, "add": [scheme_item("tarea", "Tarea", 10.0, 5.0, Value::Null)], "weights": [] }),
+            "\"Tarea\": la categoria necesita nombre y un tipo valido",
+        ),
+        (
+            json!({ "expected": seen, "add": [scheme_item("parcial", "Parcial 1", 0.0, 5.0, Value::Null)], "weights": [] }),
+            "\"Parcial 1\": el item necesita nombre y una escala de al menos 0,01",
+        ),
+    ] {
+        let (status, answer) = app.put(&uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}: {answer}");
+        assert_eq!(answer["error"], error);
+        assert_eq!(scheme_rows(&app).await, before, "{error}");
+    }
+
+    app.new_user(&admin, "ayudante@quantify.local", "docente")
+        .await;
+    let helper_id = app.user_id(&admin, "ayudante@quantify.local").await;
+    let (status, _) = app
+        .post(
+            &format!("/academic/courses/{course_id}/staff"),
+            &teacher,
+            json!({ "user_id": helper_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    for login in [("ayudante@quantify.local", "clave-segura"), STUDENT] {
+        let session = app.login(login).await;
+        let body = json!({ "expected": seen, "add": [parcial(5.0)], "weights": [] });
+        let (status, _) = app.put(&uri, &session, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{}", login.0);
+    }
+    assert_eq!(scheme_rows(&app).await, before);
+}
+
+#[tokio::test]
+async fn the_scheme_table_makes_only_the_touched_equal_categories_individual() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let mut parciales = Vec::new();
+    for (kind, name) in [
+        ("pregunta", "Preguntas"),
+        ("parcial", "Parciales"),
+        ("otro", "Otros"),
+        ("pregunta", "Más preguntas"),
+    ] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": kind, "name": name, "equal_items": true, "total_points": 15.0 }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        for n in 1..=2 {
+            let (status, item) = app
+                .post(
+                    "/grades/components",
+                    &teacher,
+                    json!({ "category_id": category["id"], "name": format!("{name} {n}"), "max_points": 10.0 }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{item}");
+            if kind == "parcial" {
+                parciales.push(item["id"].clone());
+            }
+        }
+    }
+    let (status, answer) = app
+        .put(
+            &format!("/grades/courses/{course_id}/items"),
+            &teacher,
+            json!({ "expected": scheme_seen(&app.gradebook(&teacher, &course_id).await),
+                    "add": [scheme_item("pregunta", "Nueva", 3.0, 3.0, Value::Null)],
+                    "weights": [{ "id": parciales[1], "weight_points": 9.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let book = app.gradebook(&teacher, &course_id).await;
+    let shown: Vec<Value> = book["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|category| {
+            let weights: Vec<&Value> = category["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| &item["weight_points"])
+                .collect();
+            json!([
+                category["name"],
+                category["equal_items"],
+                category["total_points"],
+                weights
+            ])
+        })
+        .collect();
+    assert_eq!(
+        json!(shown),
+        json!([
+            ["Preguntas", false, 18.0, [7.5, 7.5, 3.0]],
+            ["Parciales", false, 16.5, [7.5, 9.0]],
+            ["Otros", true, 15.0, [7.5, 7.5]],
+            ["Más preguntas", true, 15.0, [7.5, 7.5]]
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_new_question_goes_to_the_category_that_already_has_its_practice() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    for practice in ["p1-partes", "fluidos-1"] {
+        let (status, answer) = app
+            .post(
+                &format!("/academic/courses/{course_id}/practices"),
+                &teacher,
+                json!({ "practice_id": practice }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    for (name, equal, practice) in [
+        ("Iguales", true, Value::Null),
+        ("Propias", false, json!("p1-partes")),
+        ("Repetidas", false, json!("p1-partes")),
+    ] {
+        let (status, category) = app
+            .post(
+                "/grades/categories",
+                &teacher,
+                json!({ "course_id": course_id, "kind": "pregunta", "name": name, "equal_items": equal, "total_points": 15.0 }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+        let (status, item) = app
+            .post(
+                "/grades/components",
+                &teacher,
+                json!({ "category_id": category["id"], "name": name, "max_points": 10.0, "weight_points": 2.0, "practice_id": practice }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+    }
+    let save = |practice: &'static str| {
+        let (app, teacher, course_id) = (&app, &teacher, &course_id);
+        async move {
+            let (status, answer) = app
+                .put(
+                    &format!("/grades/courses/{course_id}/items"),
+                    teacher,
+                    json!({ "expected": scheme_seen(&app.gradebook(teacher, course_id).await),
+                            "add": [scheme_item("pregunta", "Nueva", 3.0, 3.0, json!(practice))],
+                            "weights": [] }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let book = app.gradebook(teacher, course_id).await;
+            let shown: Vec<Value> = book["categories"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|category| {
+                    json!([
+                        category["name"],
+                        category["equal_items"],
+                        category["total_points"],
+                        category["items"].as_array().unwrap().len()
+                    ])
+                })
+                .collect();
+            json!(shown)
+        }
+    };
+    assert_eq!(
+        save("p1-partes").await,
+        json!([
+            ["Iguales", true, 15.0, 1],
+            ["Propias", false, 5.0, 2],
+            ["Repetidas", false, 2.0, 1]
+        ])
+    );
+    assert_eq!(
+        save("fluidos-1").await,
+        json!([
+            ["Iguales", false, 18.0, 2],
+            ["Propias", false, 5.0, 2],
+            ["Repetidas", false, 2.0, 1]
+        ])
+    );
+}
+
+#[tokio::test]
+async fn the_scheme_table_notices_every_change_made_by_someone_else() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let category = |equal: bool| json!({ "course_id": course_id, "kind": "parcial", "name": "Parciales", "equal_items": equal, "total_points": 10.0 });
+    let (status, created) = app
+        .post("/grades/categories", &teacher, category(true))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let category_uri = format!("/grades/categories/{}", created["id"].as_str().unwrap());
+    let item = |name: &str, weight: f64| json!({ "category_id": created["id"], "name": name, "max_points": 10.0, "weight_points": weight });
+    let mut ids = Vec::new();
+    for name in ["Parcial 1", "Parcial 2", "Parcial 3"] {
+        let (status, item) = app
+            .post("/grades/components", &teacher, item(name, 1.0))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+        ids.push(item["id"].as_str().unwrap().to_string());
+    }
+    let uri = format!("/grades/courses/{course_id}/items");
+    let save = |seen: Value| {
+        let body = json!({ "expected": seen, "weights": [],
+            "add": [scheme_item("examen", "Examen", 10.0, 5.0, Value::Null)] });
+        let (app, teacher, uri) = (&app, &teacher, &uri);
+        async move { app.put(uri, teacher, body).await }
+    };
+    let seen = || async { scheme_seen(&app.gradebook(&teacher, &course_id).await) };
+    let rejected = |seen: Value| {
+        let (app, save) = (&app, &save);
+        async move {
+            let before = scheme_rows(app).await;
+            let (status, answer) = save(seen).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+            assert_eq!(
+                answer["error"],
+                "El esquema cambió mientras lo editabas. Revisá la tabla y volvé a guardar."
+            );
+            assert_eq!(scheme_rows(app).await, before);
+        }
+    };
+
+    let (status, answer) = save(seen().await).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let (status, _) = app.put(&category_uri, &teacher, category(false)).await;
+    assert_eq!(status, StatusCode::OK);
+    let old = seen().await;
+    let first_uri = format!("/grades/components/{}", ids[0]);
+    let (status, _) = app.put(&first_uri, &teacher, item("Parcial 1", 6.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    rejected(old).await;
+
+    let old = seen().await;
+    let (status, _) = app.put(&category_uri, &teacher, category(true)).await;
+    assert_eq!(status, StatusCode::OK);
+    rejected(old).await;
+
+    let old = seen().await;
+    let (status, _) = app.delete(&first_uri, &teacher).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post("/grades/components", &teacher, item("Parcial 4", 1.0))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    rejected(old).await;
+
+    let old = seen().await;
+    let mut questions = category(true);
+    questions["kind"] = json!("pregunta");
+    let (status, _) = app.put(&category_uri, &teacher, questions).await;
+    assert_eq!(status, StatusCode::OK);
+    rejected(old).await;
+
+    let old = seen().await;
+    let mut linked = item("Parcial 2", 1.0);
+    linked["practice_id"] = json!("p1-partes");
+    let (status, answer) = app
+        .put(&format!("/grades/components/{}", ids[1]), &teacher, linked)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    rejected(old).await;
+
+    for field in ["practice_id", "kind"] {
+        let mut partial = seen().await;
+        partial[0].as_object_mut().unwrap().remove(field);
+        let (status, _) = save(partial).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+    }
+    let (status, answer) = save(seen().await).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn grade_points_have_an_upper_limit() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let error = "Los puntos no pueden superar 100.000.";
+    let named = format!("\"Parcial 1\": {error}");
+    let (limit, over) = (100_000.0, 100_000.5);
+
+    let category = |total: f64| json!({ "course_id": course_id, "kind": "otro", "name": "Otros", "equal_items": true, "total_points": total });
+    let (status, equal) = app
+        .post("/grades/categories", &teacher, category(limit))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{equal}");
+    let equal_uri = format!("/grades/categories/{}", equal["id"].as_str().unwrap());
+    let (_, created) = app.grade_item(&teacher, &course_id).await;
+    let item_uri = format!("/grades/components/{}", created["id"].as_str().unwrap());
+    let item = |max: f64, weight: f64| json!({ "category_id": created["category_id"], "name": "I", "max_points": max, "weight_points": weight });
+    let (status, answer) = app.put(&item_uri, &teacher, item(limit, limit)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let uri = format!("/grades/courses/{course_id}/items");
+    let table = |seen: &Value, max: f64, added: f64, changed: f64| {
+        json!({ "expected": seen,
+                "add": [scheme_item("parcial", "Parcial 1", max, added, Value::Null)],
+                "weights": [{ "id": created["id"], "weight_points": changed }] })
+    };
+    let seen = scheme_seen(&app.gradebook(&teacher, &course_id).await);
+    let before = scheme_rows(&app).await;
+    for points in [over, 1e300] {
+        for (method, uri, body, error) in [
+            (Method::POST, "/grades/categories", category(points), error),
+            (Method::PUT, &equal_uri, category(points), error),
+            (Method::POST, "/grades/components", item(points, 5.0), error),
+            (
+                Method::POST,
+                "/grades/components",
+                item(10.0, points),
+                error,
+            ),
+            (Method::PUT, &item_uri, item(points, 5.0), error),
+            (Method::PUT, &item_uri, item(10.0, points), error),
+            (Method::PUT, &uri, table(&seen, points, 5.0, 5.0), &named),
+            (Method::PUT, &uri, table(&seen, 10.0, points, 5.0), &named),
+            (
+                Method::PUT,
+                &uri,
+                table(&seen, 10.0, 5.0, points),
+                &format!("\"I\": {error}"),
+            ),
+        ] {
+            let (status, answer) = app.send(method, uri, Some(&teacher), Some(body)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {answer}");
+            assert_eq!(answer["error"], error, "{uri}");
+            assert_eq!(scheme_rows(&app).await, before, "{uri}");
+        }
+    }
+    let (status, answer) = app
+        .put(&uri, &teacher, table(&seen, limit, limit, limit))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn the_scheme_table_changes_weights_without_touching_scales_or_scores() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, _) = app.course_with_student(&teacher).await;
+    let student_id = app.user_id(&teacher, STUDENT.0).await;
+    let (_, item) = app.grade_item(&teacher, &course_id).await;
+    let (status, _) = app
+        .post(
+            "/grades/scores",
+            &teacher,
+            json!({ "component_id": item["id"], "student_id": student_id, "raw_points": 5.0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let before = app.gradebook(&teacher, &course_id).await;
+    assert_eq!(before["students"][0]["total_points"], 5.0, "{before}");
+
+    let (status, answer) = app
+        .put(
+            &format!("/grades/courses/{course_id}/items"),
+            &teacher,
+            json!({ "expected": scheme_seen(&before),
+                    "add": [],
+                    "weights": [{ "id": item["id"], "weight_points": 30.0 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let after = app.gradebook(&teacher, &course_id).await;
+    let changed = &after["categories"][0]["items"][0];
+    assert_eq!(changed["max_points"], 10.0);
+    assert_eq!(changed["weight_points"], 30.0);
+    let summary = &after["students"][0];
+    assert_eq!(summary["scores"][0]["raw_points"], 5.0, "{after}");
+    assert_eq!(summary["total_points"], 15.0, "{after}");
+    assert_eq!(summary["total_possible"], 30.0, "{after}");
+}
+
+#[tokio::test]
+async fn the_scheme_table_brings_the_grades_of_approved_reports() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let (course_id, group_id) = app.course_with_student(&teacher).await;
+    let student = app.login(STUDENT).await;
+    let (_, created) = app
+        .form_submission(&student, &course_id, &group_id, 2)
+        .await;
+    sqlx::query(
+        "UPDATE submissions SET status = 'aprobada', score = 7, reviewed_at = '2026-01-01T00:00:00Z' WHERE id = ?1",
+    )
+    .bind(created["id"].as_str().unwrap())
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let uri = format!("/grades/courses/{course_id}/items");
+    let body = |max: f64| {
+        json!({ "expected": [], "weights": [], "add": [
+            scheme_item("informe", "Informe – Partes", max, 5.0, json!("p1-partes"))
+        ] })
+    };
+
+    let (status, answer) = app.put(&uri, &teacher, body(6.0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let error = answer["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("\"Informe – Partes\": hay revisiones de informe con puntos que superan"),
+        "{error}"
+    );
+    assert!(scheme_rows(&app).await.is_empty());
+
+    let (status, answer) = app.put(&uri, &teacher, body(10.0)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let scores: Vec<(f64, String)> = sqlx::query_as("SELECT raw_points, source FROM grade_scores")
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(scores, [(7.0, "informe".to_string())]);
+}
+
 #[tokio::test]
 async fn the_last_saved_review_feeds_the_gradebook() {
     let app = TestApp::new().await;

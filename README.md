@@ -590,7 +590,8 @@ Los datos persistentes quedan en `./data`. Ver `deploy/ubuntu.md` para más deta
   habilitadas y subgrupos (`/academic/courses…`, `/academic/groups…`)
 - **Notas**: `GET /grades`, `POST /grades/categories`, `PUT/DELETE /grades/categories/{id}`,
   `POST /grades/components`, `PUT/DELETE /grades/components/{id}`, `POST /grades/scores`
-  (`raw_points: null` borra la nota), `PUT /grades/courses/{id}/scale` y
+  (`raw_points: null` borra la nota), `PUT /grades/courses/{id}/items` (crea varios ítems y cambia
+  aportes en una sola operación), `PUT /grades/courses/{id}/scale` y
   `PUT /grades/courses/{id}/outcomes` (reemplazan la lista completa)
 - **Exportar** (personal del curso): `GET /academic/courses/{id}/export/libreta.csv`,
   `GET /academic/courses/{id}/export/entregas.csv`

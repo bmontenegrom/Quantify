@@ -132,6 +132,10 @@ pub fn api_router(state: SharedState) -> Router {
             axum::routing::put(replace_grade_scale),
         )
         .route(
+            "/grades/courses/{course_id}/items",
+            axum::routing::put(save_scheme_items),
+        )
+        .route(
             "/grades/courses/{course_id}/outcomes",
             axum::routing::put(replace_course_outcomes),
         )

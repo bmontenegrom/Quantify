@@ -3,9 +3,10 @@ import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
 import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
-import { escapeHtml, format, canReview, edited, studentTotals, courseExportUrl, whileDisabled } from "./lib.js";
-import { showError, showToast } from "./toast.js";
+import { escapeHtml, format, canReview, edited, studentTotals, courseExportUrl, whileDisabled, wireFolds } from "./lib.js";
+import { RELOAD_FAILED, showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections, attendanceSavesSettled } from "./attendance.js";
+import { drawGradeTable, isSubmittedTable, lockGradeTable, wireGradeTable } from "./grade-table.js";
 import { downloadGradebookPdf } from "./pdf-gradebook.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
@@ -344,10 +345,10 @@ export function schemaNumber(field) {
 function schemaDrafts(submitted) {
   return new Map(
     [...gradeSchema.querySelectorAll("form")]
-      .filter((form) => form !== submitted && !form.dataset.listForm)
+      .filter((form) => form !== submitted && !form.dataset.listForm && !isSubmittedTable(form, submitted))
       .map((form) => [
         schemaFormKey(form),
-        [...form.elements].filter((field) => field.name && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),
+        [...form.elements].filter((field) => field.name && !field.validity.badInput && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),
       ]),
   );
 }
@@ -380,9 +381,12 @@ function renderSchema(book, submitted) {
     return;
   }
   gradeSchema.classList.remove("hidden");
+  const practices = course.practices.filter((practice) => practice.status === "publicada");
+  const table = drawGradeTable(gradeSchema, book, practices, { folds: state.folds, submitted });
   gradeSchema.innerHTML = `
     <h3>Esquema de calificación</h3>
     ${publishedNotice(book)}
+    ${table.html}
     ${book.categories.map((category) => renderSchemaCategory(category, schema)).join("") || `<p class="submission-meta">Todavía no hay categorías.</p>`}
     <h4>Nueva categoría</h4>
     <form id="grade-category-form" class="grade-schema-row" data-course-id="${escapeHtml(book.course.id)}">
@@ -393,6 +397,11 @@ function renderSchema(book, submitted) {
     ${listEditor("outcomes", listDrafts.get("outcomes") ?? book.outcomes, book.course.id)}
   `;
   restoreSchemaDrafts(drafts);
+  wireFolds(gradeSchema, state.folds);
+  wireGradeTable(gradeSchema, book, practices, table.state, async (request, form) => {
+    if (book.course.results_published && !window.confirm(`${PUBLISHED_NOTICE} ¿Guardar el esquema?`)) return;
+    await schemaAction(() => reloadIfRejected(() => putJson(`/api/grades/courses/${encodeURIComponent(book.course.id)}/items`, request)), "Esquema guardado", form);
+  });
   gradeSchema.querySelectorAll("[data-list-form]").forEach((form) => {
     if (listDrafts.has(form.dataset.listForm)) form.dataset.dirty = "1";
     wireListForm(book, form);
@@ -508,15 +517,7 @@ export function confirmKindChange(book, form) {
 
 function deleteSchema(url, what, notes, message, published = false, attendance = false) {
   if (!window.confirm(deleteQuestion(what, notes, published, attendance))) return;
-  schemaAction(async () => {
-    try {
-      await deleteJson(`${url}?expected_scores=${notes}`);
-    } catch (error) {
-      await loadGrades();
-      renderGradebookAdmin();
-      throw error;
-    }
-  }, message);
+  schemaAction(() => reloadIfRejected(() => deleteJson(`${url}?expected_scores=${notes}`)), message);
 }
 
 export function deleteQuestion(what, notes, published = false, attendance = false) {
@@ -529,10 +530,24 @@ export function affectsAttendance(book, items) {
   return linked.length > 0 && scoreCount(currentBook(book), linked.map((item) => item.id)) > 0;
 }
 
+async function reloadIfRejected(write) {
+  try {
+    await write();
+  } catch (error) {
+    await loadGrades().then(() => renderGradebookAdmin()).catch(() => {});
+    throw error;
+  }
+}
+
 async function schemaAction(action, message, submitted = null) {
   await withGradeError(async () => {
     await action();
-    await loadGrades();
+    try {
+      await loadGrades();
+    } catch {
+      lockGradeTable(gradeSchema, state.gradebooks);
+      throw new Error(RELOAD_FAILED);
+    }
     renderGradebookAdmin({ submitted });
     gradeStatus.textContent = message;
   });
