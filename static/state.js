@@ -1,6 +1,7 @@
 export const state = {
   user: null,
   academic: null,
+  academicSaves: 0,
   practices: [],
   submissions: [],
   gradebooks: [],
@@ -14,6 +15,7 @@ export const state = {
   activeGroupId: null,
   groupActionStatus: "",
   subgroupNameStatus: "",
+  groupMemberStatus: "",
   activeCourseId: null,
   courseActionStatus: "",
   courseDuplicate: null,

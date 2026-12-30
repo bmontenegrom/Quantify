@@ -4,25 +4,37 @@ import { sidebar, navToggle, practiceNavChildren, courseSelect, practiceSelect }
 import { escapeHtml, canReview } from "./lib.js";
 import { renderAccount } from "./auth.js";
 import { loadGrades, renderGradebookAdmin, renderStudentGrades } from "./gradebook.js";
-import { renderStudentsPage } from "./students.js";
+import { renderStudentsPage, refreshStudentGrades } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
 import { renderCoursesPage } from "./courses.js";
 import { closeStudentWorkspace } from "./students.js";
 import { closeGroupWorkspace } from "./groups.js";
 import { canLeaveBoard } from "./group-board.js";
 import { closeCourseWorkspace } from "./courses.js";
+import { academicReady } from "./academic.js";
+
+const ACADEMIC_VIEWS = new Set(["gradebook", "attendance", "students", "groups", "courses"]);
 
 export function selectView(view) {
   if (view !== "groups" && !canLeaveBoard(null)) return;
   document.querySelectorAll(".tab").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
   document.querySelectorAll(".view").forEach((item) => item.classList.remove("active"));
-  document.querySelector(`#${view}-view`).classList.add("active");
+  const section = document.querySelector(`#${view}-view`);
+  section.classList.add("active");
+  if (ACADEMIC_VIEWS.has(view) && !state.academic) {
+    academicReady().then((ready) => ready && section.classList.contains("active") && drawView(view)).catch(showError);
+    return;
+  }
+  drawView(view);
+}
+
+function drawView(view) {
   if (view === "submissions") import("./submissions.js").then(({ loadSubmissions }) => loadSubmissions()).catch(showError);
   if (view === "gradebook") loadGrades().then(() => renderGradebookAdmin()).catch(showError);
   if (view === "attendance") Promise.all([loadGrades(), import("./attendance.js")]).then(([, { renderAttendance }]) => renderAttendance()).catch(showError);
   if (view === "grades") loadGrades().then(() => renderStudentGrades()).catch(showError);
   if (view === "students") {
-    loadGrades().then(() => renderStudentsPage()).catch(showError);
+    loadGrades().then(() => refreshStudentGrades()).catch(showError);
     renderStudentsPage();
   }
   if (view === "groups") renderGroupsPage();
@@ -84,10 +96,9 @@ export async function selectPracticeFromNav(practiceId, courseId = null) {
     withPractice.find((c) => c.id === courseId) ??
     withPractice.find((c) => c.id === courseSelect.value) ??
     withPractice[0];
-  if (course && course.id !== courseSelect.value) {
-    courseSelect.value = course.id;
-    const { updateStudentSelectors } = await import("./forms.js");
-    updateStudentSelectors({ autoLoad: false });
+  if (course && (course.id !== courseSelect.value || ![...practiceSelect.options].some((o) => o.value === practiceId))) {
+    const { selectCourse } = await import("./forms.js");
+    selectCourse(course.id);
   }
   practiceSelect.value = practiceId;
   practiceSelect.dispatchEvent(new Event("change", { bubbles: true }));

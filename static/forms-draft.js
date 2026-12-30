@@ -1,32 +1,58 @@
 import { state } from "./state.js";
 import { courseSelect, groupSelect, measurementFields, practiceSelect, studentComment } from "./dom.js";
-import { collectMeasurements, collectFinalResults } from "./forms.js";
+import { collectDraftMeasurements, collectFinalResults } from "./forms.js";
 import { Chronometer, CHRONO_MODES } from "./chronometer.js";
 import { chronoKeyFor, chronoHelperKey } from "./forms-chrono.js";
-import { unitChoices } from "./forms-shared.js";
+import { histogramBins } from "./lib.js";
+import { definitionUnits, unitChoices, writtenUnits } from "./forms-shared.js";
 
-function draftKey() {
-  const uid = state.user?.id ?? "anon";
-  const groupId = measurementFields.dataset.groupId ?? groupSelect.value;
-  return `quantify-draft:${uid}:${courseSelect.value}:${groupId}:${practiceSelect.value}`;
+export function draftKey({
+  course_id = courseSelect.value,
+  group_id = measurementFields.dataset.groupId ?? groupSelect.value,
+  practice_id = practiceSelect.value,
+} = {}) {
+  return `quantify-draft:${state.user?.id ?? "anon"}:${course_id}:${group_id}:${practice_id}`;
+}
+
+const memoryDrafts = new Map();
+
+export function storeDraft(key, draft) {
+  const raw = JSON.stringify({ ...draft, savedAt: Date.now() });
+  try {
+    localStorage.setItem(key, raw);
+    memoryDrafts.delete(key);
+  } catch {
+    memoryDrafts.set(key, raw);
+  }
+}
+
+function canSaveDraft() {
+  if (state.draftPreviewPracticeId || state.editingSubmissionId || !state.practiceForm) return false;
+  if (measurementFields.dataset.groupId === undefined) return false;
+  return state.practiceForm.definition.practice_id === practiceSelect.value;
 }
 
 export function saveDraft() {
-  if (state.draftPreviewPracticeId || state.editingSubmissionId || state.restoringCancelledSubmission || !state.practiceForm) return;
-  if (measurementFields.dataset.groupId === undefined) return;
-  if (state.practiceForm.definition.practice_id !== practiceSelect.value) return;
-  const draft = {
-    measurements: collectMeasurements(),
-    finalResults: collectFinalResults(),
+  if (canSaveDraft()) writeDraft(draftKey());
+}
+
+function writeDraft(key) {
+  storeDraft(key, {
+    measurements: collectDraftMeasurements({ incomplete: true }),
+    finalResults: collectFinalResults({ incomplete: true }),
     comment: studentComment?.value ?? "",
     chrono: chronoDraft(),
+    ...draftUnits(),
+  });
+}
+
+export function draftUnits() {
+  return {
     units: unitChoices(measurementFields),
-    savedAt: Date.now(),
+    writtenUnits: writtenUnits(measurementFields),
+    inputUnits: definitionUnits(state.practiceForm.definition),
+    notes: [...measurementFields.querySelectorAll("[data-note]")].map((p) => JSON.parse(p.dataset.note)),
   };
-  try {
-    localStorage.setItem(draftKey(), JSON.stringify(draft));
-  } catch {
-  }
 }
 
 function renderedChronoKeys() {
@@ -50,7 +76,15 @@ function chronoDraft() {
   return out;
 }
 
-export function restoreChronoDraft(chrono) {
+let chronoDraftKey = null;
+
+export function forgetOtherChronos(key) {
+  if (chronoDraftKey !== key) chronoDraftKey = null;
+}
+
+export function restoreChronoDraft(chrono, key = null) {
+  const running = key && key === chronoDraftKey ? [...state.chronometers].filter(([, c]) => c.state === "running") : [];
+  chronoDraftKey = key;
   state.chronometers.clear();
   state.seriesDebug.clear();
   state.chronoModes.clear();
@@ -60,31 +94,44 @@ export function restoreChronoDraft(chrono) {
     if (restored.count) state.chronometers.set(key, restored);
     if (CHRONO_MODES.includes(saved.mode)) state.chronoModes.set(key, saved.mode);
     const discarded = Array.isArray(saved.discarded) ? saved.discarded.filter(Number.isInteger) : [];
-    const bins = Number.isInteger(saved.bins) && saved.bins > 0 ? saved.bins : 0;
+    const bins = histogramBins(saved.bins);
     if (restored.count && (discarded.length || bins)) {
       state.seriesDebug.set(key, { discarded: new Set(discarded), bins });
     }
   }
+  for (const [key, live] of running) state.chronometers.set(key, live);
 }
 
-export function loadDraft() {
+export function loadDraft(key = draftKey()) {
   try {
-    const raw = localStorage.getItem(draftKey());
+    const raw = memoryDrafts.get(key) ?? localStorage.getItem(key);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-export function clearDraft() {
+export function clearDraft(key) {
+  if (pendingDraftKey === key) pendingDraftKey = null;
+  if (chronoDraftKey === key) chronoDraftKey = null;
+  memoryDrafts.delete(key);
   try {
-    localStorage.removeItem(draftKey());
+    localStorage.removeItem(key);
   } catch {
   }
 }
 
 let draftSaveTimer = null;
+let pendingDraftKey = null;
 export function scheduleDraftSave() {
   clearTimeout(draftSaveTimer);
-  draftSaveTimer = setTimeout(saveDraft, 350);
+  pendingDraftKey = canSaveDraft() ? draftKey() : null;
+  draftSaveTimer = setTimeout(flushDraftSave, 350);
+}
+
+export function flushDraftSave() {
+  clearTimeout(draftSaveTimer);
+  const key = pendingDraftKey;
+  pendingDraftKey = null;
+  if (key && state.practiceForm) writeDraft(key);
 }

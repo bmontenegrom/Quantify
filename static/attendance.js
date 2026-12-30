@@ -222,7 +222,7 @@ if (typeof document !== "undefined" && el("attendance-view")) {
     renderAttendance();
   });
   ["attendance-group", "attendance-missed-any", "attendance-missed-practice", "attendance-closed-only"].forEach((id) =>
-    el(id).addEventListener("change", renderAttendanceGrid),
+    el(id).addEventListener("change", () => el("attendance-course").value && renderAttendanceGrid()),
   );
   el("attendance-grid").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-practice-id]");

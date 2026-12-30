@@ -14,7 +14,7 @@ biblioteca, correcciones de cálculo, documentación o reportes de errores. Al p
 
 ## Entorno de desarrollo
 
-Requisitos: Rust stable (con `rustfmt` y `clippy`) y Node 24 para los tests del frontend y los E2E.
+Requisitos: Rust stable (con `rustfmt` y `clippy`) y Node 26 para los tests del frontend y los E2E.
 
 ```bash
 git clone https://github.com/bmontenegrom/Quantify.git

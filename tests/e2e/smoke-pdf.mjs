@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { STUDENT, TEACHER, apiPost, assert, cancelDemoSubmission, step, withE2E } from "./lib.mjs";
+import { STUDENT, TEACHER, apiPost, assert, cancelDemoSubmission, coursesLoaded, step, withE2E } from "./lib.mjs";
 
 const PRACTICE = "fluidos-1";
 const COMMENT = "Revisar la incertidumbre de η ✓";
@@ -88,6 +88,7 @@ async function openSubmission(page, id) {
   await page.reload();
   await page.waitForSelector("#app-shell:not(.hidden)");
   await page.click('.tab[data-view="submissions"]:visible');
+  await coursesLoaded(page);
   await page.click(`.submission-item[data-id="${id}"]`);
   await page.waitForSelector("#submission-pdf");
 }

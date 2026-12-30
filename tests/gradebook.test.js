@@ -53,6 +53,22 @@ test("teacherCommentMarkup: sin comentario, la nota no queda bajo «Comentario d
   assert.match(teacherCommentMarkup({ ...graded, teacher_comment: "Bien" }), /Comentario del docente <span/);
 });
 
+test("teacherCommentMarkup: el docente ve el comentario pendiente como borrador y no va al PDF", async () => {
+  const { state } = await import("../static/state.js");
+  const { teacherCommentMarkup } = await import("../static/submissions.js");
+  state.user = { role: "docente" };
+  const draft = teacherCommentMarkup({ status: "pendiente", teacher_comment: "Revisar", score: null });
+  assert.match(draft, /<div class="teacher-comment" data-pdf-skip>/);
+  assert.match(draft, /Comentario del docente \(borrador\)/);
+  assert.match(draft, /<p class="teacher-comment-body" data-pdf-skip>Revisar<\/p>/);
+  const graded = teacherCommentMarkup({ status: "pendiente", teacher_comment: "Revisar", score: 4 });
+  assert.match(graded, /<div class="teacher-comment">/);
+  assert.match(graded, /<span data-pdf-skip>Comentario del docente \(borrador\)<\/span> <span class="teacher-comment-score">Nota: 4<\/span>/);
+  assert.match(graded, /<p class="teacher-comment-body" data-pdf-skip>/);
+  const observed = teacherCommentMarkup({ status: "observada", teacher_comment: "Revisar", score: 4 });
+  assert.doesNotMatch(observed, /borrador|data-pdf-skip/);
+});
+
 test("Quitar puntos: se deshabilita mientras se guarda y no cambia un comentario nulo", async (t) => {
   const { wireReviewForm } = await import("../static/submissions.js");
   let click;
@@ -76,8 +92,14 @@ test("Quitar puntos: se deshabilita mientras se guarda y no cambia un comentario
 
 test("renderReviewForm: los puntos aceptan el máximo del ítem aunque tenga más de dos decimales", async () => {
   const { renderReviewForm } = await import("../static/submissions.js");
-  const html = renderReviewForm({ status: "aprobada", score: null, report_item: { name: "Informe", max_points: 7.333 } });
+  const html = renderReviewForm({ id: "s1", status: "aprobada", score: null, report_item: { name: "Informe", max_points: 7.333 } });
   assert.match(html, /<input name="score" type="number" min="0" max="7.333" step="any"/);
+  assert.match(html, /El estudiante ve el comentario cuando la entrega está observada o aprobada\./);
+  assert.match(html, /<textarea name="teacher_comment" aria-describedby="review-comment-hint-s1">/);
+  assert.match(html, /<span class="submission-meta" id="review-comment-hint-s1"/);
+  const reviewed_at = "2026-01-01T00:00:00Z";
+  assert.doesNotMatch(renderReviewForm({ id: "s2", status: "pendiente", reviewed_at }), /Revisada:/);
+  assert.match(renderReviewForm({ id: "s3", status: "observada", reviewed_at }), /Revisada:/);
 });
 
 test("confirmRelink y confirmKindChange devuelven las notas que el docente confirmó, o null si cancela", async (t) => {

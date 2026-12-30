@@ -1,14 +1,36 @@
 import { state } from "./state.js";
-import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, expandDeterminationResults, studentResultsLock } from "./lib.js";
+import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, canReview, cssEscape, hasUncertainty, analysisSections, determinationsFor, expandDeterminationResults, studentResultsLock, exactNumber } from "./lib.js";
 import { postJson } from "./api.js";
+import { showError } from "./toast.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
 import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
-import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup } from "./analysis-compare.js";
+import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup, pointAppreciationsMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
 export { regressionMarkup, scatterMarkup, derivedBlockMarkup };
 
-export function renderAnalysis(target, submission, includeReview = false, definition = null) {
+const pendingBannerActions = new Set();
+
+function syncBannerButtons(id, root = document) {
+  root
+    .querySelectorAll(`.edit-banner[data-submission-id="${cssEscape(id)}"] button`)
+    .forEach((button) => (button.disabled = pendingBannerActions.has(id)));
+}
+
+async function runBannerAction(event, action) {
+  const banner = event.currentTarget.closest(".edit-banner");
+  const id = banner.dataset.submissionId;
+  pendingBannerActions.add(id);
+  syncBannerButtons(id);
+  try {
+    await action(await import("./forms.js"), banner);
+  } finally {
+    pendingBannerActions.delete(id);
+    syncBannerButtons(id);
+  }
+}
+
+export function renderAnalysis(target, submission, includeReview = false, definition = null, ownDefinition = definition) {
   const pairs = new Map(Object.entries(submission.comparisons ?? {}));
   setDisplaySymbols(submission.display_symbols);
   setResultFormat({ u_sig_figs: submission.u_sig_figs, notation: submission.notation });
@@ -60,7 +82,7 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       body += `<p class="submission-meta">El docente todavía no habilitó los resultados de esta entrega.</p>`;
     }
     body += referenceMarkup(submission.references);
-    body += measurementMetaMarkup(submission, definition);
+    body += measurementMetaMarkup(submission, ownDefinition);
     body += studentResultsFormMarkup(submission, definition, isTeacher);
     target.innerHTML = `
       ${submissionHeader(submission)}
@@ -72,16 +94,16 @@ export function renderAnalysis(target, submission, includeReview = false, defini
       ${includeReview ? renderReviewForm(submission) : ""}
       ${includeReview ? membersEditorMarkup(submission) : ""}
     `;
+    syncBannerButtons(submission.id, target);
     target
       .querySelector(".edit-submission-btn")
-      ?.addEventListener("click", () =>
-        import("./forms.js").then(({ startEditSubmission }) => startEditSubmission(submission))
-      );
+      ?.addEventListener("click", (event) => {
+        runBannerAction(event, ({ startEditSubmission }, banner) => startEditSubmission(submission, banner)).catch(showError);
+      });
     target
       .querySelector(".cancel-submission-btn")
       ?.addEventListener("click", (event) => {
-        const banner = event.currentTarget.closest(".edit-banner");
-        trackWorkspaceTask(submission.id, import("./forms.js").then(({ cancelSubmission }) => cancelSubmission(submission, banner)));
+        trackWorkspaceTask(submission.id, runBannerAction(event, ({ cancelSubmission }, banner) => cancelSubmission(submission, banner)).catch(showError));
       });
     wireReviewForm(target.querySelector(".review-form"), submission, definition);
     const studentForm = target.querySelector(".student-results-form");
@@ -179,13 +201,23 @@ function renderWarnings(warnings) {
 function measurementMetaMarkup(submission, definition) {
   const meta = submission.measurement_meta;
   if (!meta || typeof meta !== "object") return "";
-  const labelFor = (qid) => {
-    const fromAnalysis = (submission.analysis?.quantities ?? []).find((q) => q.quantity_id === qid);
-    if (fromAnalysis) return `${inlineMathHtml(fromAnalysis.name)} (${symbolHtml(fromAnalysis.symbol)})`;
-    const fromDef = (definition?.quantities ?? []).find((q) => q.id === qid);
-    if (fromDef) return `${inlineMathHtml(fromDef.name)} (${symbolHtml(fromDef.symbol)})`;
-    return escapeHtml(qid);
+  const sections = analysisSections(submission.analysis).map(({ analysis }) => analysis);
+  const labelFor = (key) => {
+    const [qid, index] = key.split("#");
+    const measured = (group) => (group?.quantities ?? []).find((a) => a.quantity_id === qid);
+    const determinations = sections.map((analysis) => analysis?.determinations ?? []).find((list) => list.some(measured));
+    const q =
+      measured(submission.analysis) ??
+      (definition?.quantities ?? []).find((d) => d.id === qid) ??
+      [...sections, ...(determinations ?? [])].map(measured).find(Boolean);
+    const name = q ? `${inlineMathHtml(q.name)} (${symbolHtml(q.symbol)})` : "Magnitud sin nombre";
+    if (!/^\d+$/.test(index)) return name;
+    const number = Number(index) + 1;
+    const d = q && determinationsFor(definition, q.symbol);
+    const label = d ? `${d.label.trim()} ${number}` : (determinations?.[number - 1]?.label.trim() ?? number);
+    return `${name} — ${escapeHtml(String(label))}`;
   };
+  const unitFor = (qid) => unitHtml(definition?.quantities.find((q) => q.id === qid.split("#")[0])?.unit ?? "");
   const blocks = Object.entries(meta)
     .map(([qid, m]) => {
       const discarded = m?.discarded ?? [];
@@ -195,7 +227,7 @@ function measurementMetaMarkup(submission, definition) {
         <strong>${labelFor(qid)}</strong>${bins ? ` <span class="submission-meta">· ${escapeHtml(String(bins))} intervalos</span>` : ""}
         ${
           discarded.length
-            ? `<div class="submission-meta">Puntos descartados (${discarded.length}): ${discarded.map((v) => Number(v).toFixed(3)).join(", ")}</div>`
+            ? `<div class="submission-meta">Puntos descartados (${discarded.length}): ${discarded.map((v) => exactNumber(Number(v).toPrecision(9))).join("; ")} ${unitFor(qid)}</div>`
             : `<div class="submission-meta">Sin puntos descartados.</div>`
         }
       </div>`;
@@ -242,6 +274,7 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
     return `
       <h3>Ajuste lineal</h3>
       ${regressionMarkup(analysis.regression, analysis)}
+      ${pointAppreciationsMarkup(analysis.point_appreciations)}
       ${derivedBlock}
       ${pointResultsMarkup([...(analysis.intermediates ?? []), ...(analysis.point_results ?? [])], analysis)}
       ${aggregatesMarkup(analysis.aggregates ?? [], analysis)}
@@ -266,6 +299,7 @@ function singleAnalysisMarkup(analysis, pairs, measured = analysis.quantities ??
     return `
       <h3>${title}</h3>
       ${blocks}
+      ${pointAppreciationsMarkup(analysis.point_appreciations)}
       ${pointResultsMarkup(analysis.intermediates ?? [], analysis)}
       ${quantitiesSection}
       ${derivedBlock}

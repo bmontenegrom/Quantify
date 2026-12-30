@@ -884,6 +884,13 @@ textarea {
   min-width: 0;
 }
 
+.measurement-fields[inert],
+#student-comment[inert],
+#submit-button[inert] {
+  opacity: 0.6;
+  transition: opacity 0.15s 0.2s;
+}
+
 .student-comment-field {
   margin: 14px 0;
 }
@@ -938,6 +945,21 @@ textarea {
   gap: 4px;
   grid-template-columns: minmax(160px, 1fr) minmax(120px, 0.8fr);
   min-width: 0;
+}
+
+.measure-appreciation-field {
+  align-items: center;
+  display: flex;
+  font-size: 0.8rem;
+  gap: 6px;
+  grid-column: 1 / -1;
+  white-space: nowrap;
+}
+
+.measure-appreciation-field input {
+  height: 32px;
+  padding: 5px 6px;
+  width: 9rem;
 }
 
 .measure-selectors select {
@@ -1879,6 +1901,10 @@ button.back-link {
   gap: 12px;
   margin-top: 18px;
   padding-top: 18px;
+}
+
+.review-form > label + .submission-meta {
+  margin-top: -5px;
 }
 
 .review-row {
