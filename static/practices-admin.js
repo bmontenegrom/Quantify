@@ -39,6 +39,7 @@ import {
   unseenProblems,
   problemFoldsToOpen,
   layoutProblemFold,
+  keepTyped,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
 import { showToast, showError } from "./toast.js";
@@ -361,6 +362,10 @@ async function deleteSymbolFormulaRow(kind, id, practiceId) {
     kind.statusDelete,
     { resetEditing: true },
   );
+}
+
+export function redrawPracticesPage() {
+  keepTyped(document.querySelector("#practices-view"), renderPracticesPage, practiceCatalog);
 }
 
 export function renderPracticesPage() {

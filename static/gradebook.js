@@ -1,9 +1,9 @@
-import { state } from "./state.js";
+import { sideData, state } from "./state.js";
 import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
 import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
-import { escapeHtml, format, teacherView, listUrl, edited, studentTotals, courseExportUrl, whileDisabled, wireFolds } from "./lib.js";
+import { escapeHtml, format, teacherView, listUrl, edited, keepTyped, studentTotals, courseExportUrl, whileDisabled, wireFolds } from "./lib.js";
 import { RELOAD_FAILED, showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections, attendanceSavesSettled } from "./attendance.js";
 import { drawGradeTable, isSubmittedTable, lockGradeTable, wireGradeTable } from "./grade-table.js";
@@ -531,21 +531,23 @@ export function affectsAttendance(book, items) {
 }
 
 async function reloadIfRejected(write) {
+  const { side } = state;
   try {
     await write();
   } catch (error) {
-    await loadGrades().then(() => renderGradebookAdmin()).catch(() => {});
+    await loadGrades(side).then(() => renderGradebookAdmin()).catch(() => {});
     throw error;
   }
 }
 
 async function schemaAction(action, message, submitted = null) {
+  const { side } = state;
   await withGradeError(async () => {
     await action();
     try {
-      await loadGrades();
+      await loadGrades(side);
     } catch {
-      lockGradeTable(gradeSchema, state.gradebooks);
+      lockGradeTable(gradeSchema, sideData(side).gradebooks);
       throw new Error(RELOAD_FAILED);
     }
     renderGradebookAdmin({ submitted });
@@ -566,7 +568,12 @@ gradebookExportPdf.addEventListener("click", () => downloadGradebookPdf(gradeboo
 
 let savedElsewhere = null;
 
-export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
+export function redrawGradebookAdmin() {
+  if (!state.gradebooks.length) return;
+  keepTyped(document.querySelector("#gradebook-view"), () => renderGradebookAdmin({ grid: gradebookIdle() }), document.createElement("div"));
+}
+
+export function renderGradebookAdmin({ schema = true, grid = true, submitted = null } = {}) {
   if (state.side === "take") {
     savedElsewhere = submitted ?? savedElsewhere;
     return;
@@ -587,6 +594,7 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
     renderSchema(book, submitted ?? savedElsewhere);
     savedElsewhere = null;
   }
+  if (!grid) return;
 
   const items = gradeItems(book);
   if (items.length === 0) {
@@ -801,6 +809,7 @@ async function saveGrade(input) {
     input.addEventListener("input", () => input.setCustomValidity(""), { once: true });
     return;
   }
+  const { side } = state;
   const submitted = input.value;
   const cleared = submitted === "";
   const courseId = state.gradebooks.find((book) => gradeItems(book).some((item) => item.id === input.dataset.componentId))?.course.id;
@@ -818,9 +827,9 @@ async function saveGrade(input) {
       throw error;
     }
     input.defaultValue = submitted;
-    await loadGrades();
+    const books = await loadGrades(side);
     refreshGradeTotals(courseId, input.dataset.studentId, input, submitted);
-    const restored = cleared && state.gradebooks
+    const restored = cleared && books
       .find((book) => book.course.id === courseId)
       ?.students.find((summary) => summary.student.id === input.dataset.studentId)
       ?.scores.find((score) => score.component_id === input.dataset.componentId)?.source === "informe";

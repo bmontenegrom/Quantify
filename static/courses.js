@@ -1,4 +1,4 @@
-import { state } from "./state.js";
+import { sideData, state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
@@ -953,7 +953,7 @@ async function saveCourseEdit(event) {
   }
   markSaved(form, payload);
   if (published) published.defaultChecked = "results_published" in payload;
-  const saved = state.academic?.courses.find((item) => item.id === payload.id);
+  const saved = sideData("teach").academic?.courses.find((item) => item.id === payload.id);
   if (saved && published) saved.results_published = published.defaultChecked;
   state.courseActionStatus = "Cambios guardados";
   status.textContent = state.courseActionStatus;

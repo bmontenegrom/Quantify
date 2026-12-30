@@ -1,4 +1,4 @@
-import { ADMIN, TEACHER, apiPost, assert, coursesLoaded, step, withE2E } from "./lib.mjs";
+import { ADMIN, TEACHER, apiPost, assert, coursesLoaded, holdRoute, revealFolds, step, withE2E } from "./lib.mjs";
 
 const TAUGHT = "fisica-experimental-i-2026";
 const TAKEN_NAME = "Curso que cursa";
@@ -76,7 +76,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   const titles = await page.locator(".nav-side-title:visible").allTextContents();
   assert(titles.join() === "Donde enseño,Donde curso", `debía ver los dos títulos, vi ${titles}`);
   const activeTabs = () => page.locator(".tab.active").allTextContents();
-  const listed = async (tab, courseId, state = "visible") => {
+  const listed = async (tab, courseId) => {
     const [answer] = await Promise.all([
       page.waitForResponse((r) => new URL(r.url()).pathname === "/api/submissions"),
       page.click(`.tab:text-is("${tab}")`),
@@ -113,6 +113,122 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
     page.click('.review-form button:has-text("Guardar correccion")'),
   ]);
   assert(reviewed.ok(), `la corrección debía guardarse: ${await reviewed.text()}`);
+
+  step("ambos roles: lo que llega tarde se dibuja en la pantalla abierta, sin perder lo escrito");
+  const TEACH_CONTEXT = /\/api\/academic\/context$/;
+  const TAKE_CONTEXT = /\/api\/academic\/context\?as=student$/;
+  const dialogs = [];
+  page.on("dialog", (dialog) => dialogs.push(dialog.message()));
+  const visit = async (tab, view) => {
+    await page.click(`.tab:text-is("${tab}")`);
+    await page.waitForFunction(
+      ([name, id]) => document.querySelector(`#${id}-view.active`) && document.querySelector(".tab.active")?.textContent === name,
+      [tab, view],
+    );
+  };
+  const late = await holdRoute(page, TEACH_CONTEXT);
+  await visit("Mis entregas", "submissions");
+  await apiPost(admin, "/api/practices", { name: "Llega tarde", analysis_kind: "estadistico" });
+  await visit("Prácticas", "practices");
+  await late.arrived;
+  await page.click("#practice-catalog summary:text-is('Nueva práctica')");
+  await page.fill('#new-practice-form [name="name"]', "A medio escribir");
+  assert((await page.locator('[data-practice-open][data-practice-id="llega-tarde"]').count()) === 0, "la práctica nueva todavía no debía estar");
+  await late.release();
+  await page.waitForSelector('[data-practice-id="llega-tarde"]', { state: "attached" });
+  assert((await page.inputValue('#new-practice-form [name="name"]')) === "A medio escribir", "no debía perderse el nombre escrito");
+  assert(await page.isVisible("#new-practice-form"), "el panel debía seguir abierto");
+  assert(await page.evaluate(() => document.activeElement?.closest("#new-practice-form") !== null), "el foco debía seguir en el formulario");
+  await page.unroute(TEACH_CONTEXT);
+
+  await visit("Mis entregas", "submissions");
+  const lateAgain = await holdRoute(page, TEACH_CONTEXT);
+  const catalogLoaded = () => page.waitForResponse((r) => new URL(r.url()).pathname === "/api/instruments");
+  await Promise.all([catalogLoaded(), visit("Instrumentos", "instruments")]);
+  await lateAgain.arrived;
+  await page.fill('#new-instrument-form [name="name"]', "Tester a medio cargar");
+  const [catalog] = await Promise.all([catalogLoaded(), lateAgain.release()]);
+  await catalog.finished();
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+  assert((await page.inputValue('#new-instrument-form [name="name"]')) === "Tester a medio cargar", "no debía perderse el instrumento escrito");
+  await page.unroute(TEACH_CONTEXT);
+
+  step("ambos roles: cambiar de lado no pregunta y conserva el formulario de la práctica");
+  await visit("Prácticas", "practices");
+  await page.click('[data-practice-open][data-practice-id="llega-tarde"]');
+  await page.locator("#practice-info-form").waitFor({ state: "attached" });
+  await revealFolds(page, "#practice-info-form");
+  await page.fill('#practice-info-form [name="description"]', "Texto sin guardar");
+  await visit("Datos", "account");
+  await visit("Prácticas", "practices");
+  assert((await page.inputValue('#practice-info-form [name="description"]')) === "Texto sin guardar", "debía conservar el texto");
+  assert(dialogs.length === 0, `no debía preguntar nada, preguntó ${dialogs}`);
+
+  step("ambos roles: la nota borrada avisa bien aunque ya esté del otro lado");
+  const exams = await apiPost(admin, "/api/grades/categories", { course_id: TAUGHT, kind: "parcial", name: "Pruebas", equal_items: true, total_points: 10 });
+  await apiPost(admin, "/api/grades/components", { category_id: exams.id, name: "Prueba corta", max_points: 10 });
+  await visit("Cargar notas", "gradebook");
+  const input = page.locator("#teacher-gradebook .grade-input").first();
+  await input.waitFor();
+  const cell = await input.evaluate((el) => ({ component_id: el.dataset.componentId, student_id: el.dataset.studentId }));
+  await input.fill("1");
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/grades")), input.press("Tab")]);
+  const GRADES = /\/api\/grades$/;
+  await page.route(GRADES, async (route) => {
+    const response = await route.fetch();
+    const books = await response.json();
+    for (const student of books.flatMap((book) => book.students)) {
+      if (student.student.id === cell.student_id) student.scores.unshift({ component_id: cell.component_id, source: "informe" });
+    }
+    await route.fulfill({ response, json: books });
+  });
+  const saving = await holdRoute(page, "**/api/grades/scores");
+  await input.fill("");
+  await input.press("Tab");
+  await saving.arrived;
+  await visit("Mis entregas", "submissions");
+  await saving.release();
+  await page.getByText("Se restauró la nota del informe").and(page.locator(":visible")).first().waitFor({ timeout: 10_000 });
+  await page.unroute(GRADES);
+  await page.unroute("**/api/grades/scores");
+
+  step("ambos roles: las prácticas que cursa aparecen aunque el pedido tarde o falle");
+  const nav = `#practice-nav-children [data-practice-id="${PRACTICE}"]`;
+  const slow = await holdRoute(page, TAKE_CONTEXT);
+  await page.reload();
+  await slow.arrived;
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await visit("Mis entregas", "submissions");
+  await visit("Entregas", "submissions");
+  assert((await page.locator(nav).count()) === 0, "las prácticas todavía no debían estar");
+  slow.open();
+  await page.waitForSelector(nav, { state: "attached" });
+  await page.unroute(TAKE_CONTEXT);
+
+  let failures = 0;
+  let broken = true;
+  await page.route(TAKE_CONTEXT, (route) => {
+    if (!broken) return route.continue();
+    failures += 1;
+    return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "No se pudo cargar" }) });
+  });
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await visit("Mis entregas", "submissions");
+  await page.waitForFunction(() => document.body.textContent.includes("No se pudo cargar"));
+  await page.waitForLoadState("networkidle");
+  assert(failures >= 2, `debían fallar el pedido inicial y el del cambio de lado, fallaron ${failures}`);
+  broken = false;
+  await visit("Entregas", "submissions");
+  await page.waitForSelector(nav, { state: "attached" });
+  await page.unroute(TAKE_CONTEXT);
+
+  step("el menú nombra sus grupos solo para quien tiene ambos roles");
+  const named = (target) => target.locator(".nav-side").evaluateAll((els) => els.map((el) => [el.getAttribute("role"), el.getAttribute("aria-labelledby")].join()));
+  const both = await named(page);
+  assert(both.join(" ") === "group,nav-teach-title group,nav-take-title", `debía nombrar los dos grupos, vi ${both}`);
+  const single = await named(admin);
+  assert(single.every((el) => el === ","), `con un solo rol no debía haber grupos, vi ${single}`);
 
   step("docente del otro curso: sigue viendo a esa persona entre los estudiantes y en las notas");
   const { page: other } = await login(TEACHER, "docente");

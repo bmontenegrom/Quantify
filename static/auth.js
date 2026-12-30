@@ -1,4 +1,4 @@
-import { state } from "./state.js";
+import { sideData, state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import {
   loginScreen, appShell, loginForm, loginStatus,
@@ -10,6 +10,7 @@ import { send, readJson, postJson, setCsrfToken, errorText } from "./api.js";
 import { escapeHtml, subgroupLabel } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 
+const ownAcademic = () => sideData(state.user.takes ? "take" : "teach").academic;
 const accountDefaultGroup = () => document.querySelector("#account-default-group");
 const accountDefaultSubgroup = () => document.querySelector("#account-default-subgroup");
 const accountSubgroupName = () => document.querySelector("#account-subgroup-name");
@@ -91,7 +92,7 @@ async function refreshAfterSubgroupName() {
 }
 
 function rememberSubgroupName(groupId, number, name) {
-  for (const course of state.academic?.courses ?? []) {
+  for (const course of ownAcademic()?.courses ?? []) {
     const group = course.groups.find((g) => g.id === groupId);
     if (!group) continue;
     group.subgroup_names ??= {};
@@ -238,7 +239,7 @@ export function setupAuth(onLogin) {
           : null;
       state.user = await postJson("/api/auth/profile", payload);
       state.academicSaves += 1;
-      for (const group of (state.academic?.courses ?? []).flatMap((course) => course.groups)) {
+      for (const group of (ownAcademic()?.courses ?? []).flatMap((course) => course.groups)) {
         const number = state.user.subgroups?.[group.id];
         group.member_subgroups ??= {};
         if (number == null) delete group.member_subgroups[state.user.id];

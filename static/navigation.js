@@ -3,7 +3,7 @@ import { state, swapSide } from "./state.js";
 import { sidebar, navToggle, practiceNavChildren, courseSelect, practiceSelect, studentGrades } from "./dom.js";
 import { escapeHtml, hasBothSides, teacherView } from "./lib.js";
 import { renderAccount } from "./auth.js";
-import { loadGrades, renderGradebookAdmin, renderStudentGrades } from "./gradebook.js";
+import { loadGrades, redrawGradebookAdmin, renderGradebookAdmin, renderStudentGrades } from "./gradebook.js";
 import { renderStudentsPage, refreshStudentGrades } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
 import { renderCoursesPage } from "./courses.js";
@@ -25,20 +25,35 @@ export function drawSide() {
   show(".nav .teacher-only", teaches);
   show(".nav .student-only", takes);
   show(".nav-side-title", both);
-  document.querySelectorAll(".nav-side").forEach((el) => (both ? el.setAttribute("role", "group") : el.removeAttribute("role")));
+  document.querySelectorAll(".nav-side").forEach((el) => {
+    if (both) {
+      el.setAttribute("role", "group");
+      el.setAttribute("aria-labelledby", el.querySelector(".nav-side-title").id);
+    } else {
+      el.removeAttribute("role");
+      el.removeAttribute("aria-labelledby");
+    }
+  });
   show("main .teacher-only", state.side === "teach");
   show("main .student-only", takes);
+}
+
+async function redrawTeacherView() {
+  if (!teacherView(state) || !state.academic) return;
+  if (viewActive("submissions")) (await import("./submissions.js")).renderSubmissionsPage();
+  if (viewActive("practices")) (await import("./practices-admin.js")).redrawPracticesPage();
+  if (viewActive("instruments")) await (await import("./instruments.js")).refreshInstruments();
+  if (viewActive("gradebook")) redrawGradebookAdmin();
+  if (viewActive("attendance") && state.gradebooks.length) (await import("./attendance.js")).renderAttendance();
 }
 
 export async function selectSide(side) {
   if (!canLeaveBoard(null)) return false;
   if (side === state.side) return true;
-  const [{ confirmDiscardForms }, { exitEditMode, leaveForm, renderStudentSelectors }, { drawSideSubmissions, renderSubmissionsPage }] = await Promise.all([
-    import("./practices-admin.js"),
+  const [{ exitEditMode, leaveForm, renderStudentSelectors }, { drawSideSubmissions }] = await Promise.all([
     import("./forms.js"),
     import("./submissions.js"),
   ]);
-  if (viewActive("practices") && !confirmDiscardForms()) return false;
   exitEditMode();
   leaveForm();
   if (!swapSide(side)) return true;
@@ -48,11 +63,8 @@ export async function selectSide(side) {
   drawSideSubmissions();
   studentGrades.innerHTML = "";
   if (side === "take" && state.gradebooks.length) renderStudentGrades();
-  (state.academic ? loadAcademic() : academicReady())
-    .then(() => {
-      if (teacherView(state) && viewActive("submissions")) renderSubmissionsPage();
-    })
-    .catch(showError);
+  (state.academic ? loadAcademic() : academicReady()).then(redrawTeacherView).catch(showError);
+  if (side === "teach" && !state.parked.academic) loadAcademic("take").catch(showError);
   return true;
 }
 

@@ -1,4 +1,4 @@
-import { state } from "./state.js";
+import { sideData, state } from "./state.js";
 import { groupDirectory, groupWorkspace } from "./dom.js";
 import { fetchJson, postJson } from "./api.js";
 import { RELOAD_FAILED, showError, showToast, trackPage } from "./toast.js";
@@ -402,7 +402,7 @@ async function saveSubgroupNames(event) {
 }
 
 function rememberSubgroupNames(groupId, saved) {
-  for (const course of state.academic?.courses ?? []) {
+  for (const course of sideData("teach").academic?.courses ?? []) {
     const group = course.groups.find((g) => g.id === groupId);
     if (!group) continue;
     group.subgroup_names ??= {};

@@ -1,4 +1,4 @@
-import { state } from "./state.js";
+import { sideData, state } from "./state.js";
 import { postJson } from "./api.js";
 import { escapeHtml } from "./lib.js";
 import { showToast } from "./toast.js";
@@ -166,7 +166,7 @@ export function focusAfterCorrection(grid, practiceId, userId) {
 }
 
 const findSummary = (courseId, userId) =>
-  state.gradebooks.find((book) => book.course.id === courseId)?.students.find((item) => item.student.id === userId);
+  sideData("teach").gradebooks.find((book) => book.course.id === courseId)?.students.find((item) => item.student.id === userId);
 
 const savingAttendance = new Set();
 

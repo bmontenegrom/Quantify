@@ -11,23 +11,28 @@ import { renderUsers } from "./users.js";
 
 const rounds = { teach: { requested: 0, applied: 0 }, take: { requested: 0, applied: 0 } };
 
-export async function loadAcademic() {
-  const { side } = state;
+export async function loadAcademic(side = state.side) {
+  const parked = side !== state.side;
   const round = rounds[side];
   const request = ++round.requested;
   const saves = state.academicSaves;
   const [academic, { renderStudentSelectors }, { renderPracticeNav }, { renderInstrumentCourseOptions }, { refreshDefaultGroupSelect }] = await Promise.all([
-    fetchJson(listUrl("/api/academic/context", state)).catch((error) => {
-      if (side === state.side && request > round.applied) throw error;
+    fetchJson(listUrl("/api/academic/context", { user: state.user, side })).catch((error) => {
+      if ((parked || side === state.side) && request > round.applied) throw error;
     }),
     import("./forms.js"),
     import("./navigation.js"),
     import("./instruments.js"),
     import("./auth.js"),
   ]);
-  if (side !== state.side || request < round.applied) return;
-  if (saves !== state.academicSaves) return loadAcademic();
+  if (!academic || request < round.applied) return;
+  if (saves !== state.academicSaves) return loadAcademic(side);
   round.applied = request;
+  if (side !== state.side) {
+    state.parked.academic = academic;
+    if (side === "take") renderPracticeNav();
+    return;
+  }
   state.academic = academic;
   document.documentElement.toggleAttribute("data-can-manage", Boolean(state.academic.can_manage));
   renderStudentSelectors();
@@ -43,14 +48,6 @@ export async function loadAcademic() {
   renderCoursesPage();
   renderGradeCourseOptions();
   renderInstrumentCourseOptions();
-}
-
-export async function loadTakenCourses() {
-  const academic = await fetchJson(listUrl("/api/academic/context", { user: state.user, side: "take" }));
-  if (state.side === "take" || state.parked.academic) return;
-  state.parked.academic = academic;
-  const { renderPracticeNav } = await import("./navigation.js");
-  renderPracticeNav();
 }
 
 const pendingLoads = {};

@@ -5,7 +5,7 @@ import { fetchJson, setCsrfToken } from "./api.js";
 import { hasBothSides } from "./lib.js";
 import { renderSessionUser, renderAccount, setupAuth, showFirstLogin } from "./auth.js";
 import { drawSide, selectView } from "./navigation.js";
-import { academicReady, loadTakenCourses } from "./academic.js";
+import { academicReady, loadAcademic } from "./academic.js";
 import { loadSubmissions } from "./submissions.js";
 import { loadInvitations } from "./invitations.js";
 
@@ -51,7 +51,7 @@ async function startApp() {
   const both = hasBothSides(state.user);
   selectView("submissions");
   if (both) {
-    loadTakenCourses().catch(showError);
+    loadAcademic("take").catch(showError);
     loadInvitations();
   }
   if (!(await academicReady())) return;

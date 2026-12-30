@@ -272,6 +272,25 @@ export function unsavedFields(form) {
   return formSnapshot(form).filter(([name]) => unsaved.has(name));
 }
 
+export function keepTyped(root, draw, forms = root) {
+  const typed = [...forms.querySelectorAll("form[id]")].map((form) => [form.id, unsavedFields(form)]);
+  const open = [...forms.querySelectorAll("details[open][data-add-panel]")].map((panel) => panel.dataset.addPanel);
+  const focused = root.contains(document.activeElement) && document.activeElement.name ? document.activeElement : null;
+  const alike = () => [...root.querySelectorAll("input, select, textarea")].filter((field) => field.name === focused.name);
+  const position = focused ? alike().indexOf(focused) : -1;
+  const caret = focused?.selectionStart ?? null;
+  draw();
+  for (const [id, fields] of typed) {
+    const form = forms.querySelector(`#${CSS.escape(id)}`);
+    restoreSnapshot(form, fields);
+    form?.querySelectorAll("select").forEach((select) => select.dispatchEvent(new Event("change", { bubbles: true })));
+  }
+  for (const panel of open) forms.querySelector(`details[data-add-panel="${CSS.escape(panel)}"]`)?.setAttribute("open", "");
+  const field = position < 0 || focused.isConnected ? null : alike()[position];
+  field?.focus();
+  if (field && caret !== null) field.setSelectionRange(caret, caret);
+}
+
 export function markSaved(form, submitted) {
   for (const field of form?.elements ?? []) {
     if (!(field.name in submitted)) continue;

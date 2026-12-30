@@ -73,6 +73,8 @@ export function startSession(user) {
   Object.assign(state, initialState(), { folds, user, side: initialSide(user) });
 }
 
+export const sideData = (side) => (side === state.side ? state : state.parked);
+
 export function swapSide(side) {
   if (side === state.side) return false;
   const left = Object.fromEntries(Object.keys(state.parked).map((key) => [key, state[key]]));

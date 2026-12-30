@@ -4,7 +4,7 @@ import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
-import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, groupByBaseName, mountTable, resetTableSearch, tableQuery, tableView } from "./lib.js";
+import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, groupByBaseName, keepTyped, mountTable, resetTableSearch, tableQuery, tableView } from "./lib.js";
 import { selectView } from "./navigation.js";
 
 const managedCourses = () => {
@@ -28,16 +28,18 @@ async function loadInstruments() {
   const courseId = state.instrumentCourseId || managedCourses()[0]?.id;
   if (!courseId) { state.instruments = []; return; }
   state.instrumentCourseId = courseId;
-  state.instruments = await fetchJson(`/api/instruments?course_id=${encodeURIComponent(courseId)}`);
+  const instruments = await fetchJson(`/api/instruments?course_id=${encodeURIComponent(courseId)}`);
+  if (courseId === state.instrumentCourseId) state.instruments = instruments;
 }
 
-export async function refreshInstruments() {
+export async function refreshInstruments({ typed = true } = {}) {
+  const draw = () => (typed ? keepTyped(document.querySelector("#instruments-view"), renderInstrumentsPage) : renderInstrumentsPage());
   try {
     await loadInstruments();
-    renderInstrumentsPage();
+    draw();
   } catch (error) {
     state.instruments = [];
-    renderInstrumentsPage();
+    draw();
     withInstrumentStatus(error.message);
   }
 }
@@ -510,5 +512,5 @@ instrumentCourseFilter.addEventListener("change", () => {
   state.instrumentCourseId = instrumentCourseFilter.value;
   state.activeInstrumentId = null;
   state.editingScaleId = null;
-  refreshInstruments().catch(showError);
+  refreshInstruments({ typed: false }).catch(showError);
 });
