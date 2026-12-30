@@ -312,7 +312,7 @@ function focusedField(root) {
 const EDIT_EVENTS = ["blur", "focusout", "change"];
 
 function withoutEditEvents(draw) {
-  const hush = (event) => event.stopImmediatePropagation();
+  const hush = (event) => event.isTrusted && event.stopImmediatePropagation();
   EDIT_EVENTS.forEach((type) => window.addEventListener(type, hush, true));
   try {
     draw();

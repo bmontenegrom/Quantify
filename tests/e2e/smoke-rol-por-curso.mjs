@@ -249,7 +249,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
       open: [...root.querySelectorAll("details[open] > summary")].map((el) => el.textContent.trim()),
       focus: document.activeElement?.name || JSON.stringify({ ...document.activeElement?.dataset }),
       fields: [...root.querySelectorAll("input, select, textarea")].map((el) =>
-        [el.form?.getAttribute("id"), el.name || JSON.stringify({ ...el.dataset }), el.value, el.checked, el.files?.length, el.validity.badInput, [...(el.selectedOptions ?? [])].map((o) => o.value).join("+")].join("|"),
+        [el.form?.getAttribute("id"), el.name || JSON.stringify({ ...el.dataset }), el.value, el.checked, el.files?.length, el.validity.badInput, el.disabled, el.closest("[hidden]") !== null, [...(el.selectedOptions ?? [])].map((o) => o.value).join("+")].join("|"),
       ),
     }));
   const survives = async (tab, view, redrawn, type, { from = "Mis entregas", fromView = "submissions", url = TEACH_CONTEXT } = {}) => {
@@ -348,11 +348,21 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
     await page.selectOption('.review-form select[name="status"]', "aprobada");
     await page.locator(".review-form textarea").first().fill("Comentario a medio escribir");
   });
+  const draft = "/api/practices/llega-tarde";
+  const part = await apiPost(admin, `${draft}/parts`, { title: "Parte medida", analysis_kind: "estadistico" });
+  const section = await apiPost(admin, `${draft}/sections`, { title: "Primera sección", part_id: part.id });
+  await apiPost(admin, `${draft}/quantities`, { symbol: "w", name: "Ancho", unit: "m", repeated: true, quantity: "longitud", section_id: section.id });
   await survives("Prácticas", "practices", "#practice-workspace h3", async () => {
     await page.click('[data-practice-open][data-practice-id="llega-tarde"]');
     await page.locator("#practice-file-form").waitFor({ state: "attached" });
     await revealFolds(page, "#practice-file-form");
     await page.setInputFiles('#practice-file-form [name="file"]', file("guia.pdf"));
+    await revealFolds(page, '[data-expansion-form] [name="mode"]');
+    await page.locator('[data-expansion-form] [name="mode"]').first().selectOption("t");
+    await revealFolds(page, '#new-result-form [name="section_id"]');
+    await page.selectOption('#new-result-form [name="section_id"]', section.id);
+    await page.selectOption('#new-result-form [name="compare_with"]', "w");
+    await last('#new-result-form [name="tails"]');
     await revealFolds(page, "#practice-info-form");
     await page.fill('#practice-info-form [name="description"]', "Descripción a medio escribir");
   });
@@ -384,6 +394,67 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
     await page.locator("#teacher-gradebook .grade-input").first().focus();
     await page.keyboard.type("4");
   }, { url: /\/api\/grades$/ });
+
+  step("ambos roles: la grilla de notas se actualiza al entrar aunque se esté guardando una nota");
+  await visit("Estudiantes", "students");
+  await page.locator(`#student-directory tr:has-text("Alumno 1") [data-student-open]`).click();
+  const studentGrade = page.locator("#student-grades-panel .grade-input").first();
+  await studentGrade.waitFor();
+  await page.waitForLoadState("networkidle");
+  const pendingGrade = await holdRoute(page, "**/api/grades/scores");
+  await studentGrade.fill("6");
+  await studentGrade.press("Tab");
+  await pendingGrade.arrived;
+  await page.locator("#teacher-gradebook > *").first().evaluate((el) => (el.dataset.old = "1"));
+  await visit("Cargar notas", "gradebook");
+  await page.waitForSelector("#teacher-gradebook > :not([data-old]) .grade-input");
+  await pendingGrade.release();
+  await page.waitForFunction(() => [...document.querySelectorAll("#teacher-gradebook .grade-input")].some((el) => el.value === "6"));
+  await page.unroute("**/api/grades/scores");
+
+  step("ambos roles: la recarga de fondo no cambia el curso ni rehace el borrador que se está probando");
+  const second = await apiPost(admin, "/api/academic/courses", { name: "Segundo curso que enseña", term: "2026", institute_id: institute });
+  await apiPost(admin, `/api/academic/courses/${second.id}/staff`, { user_id: person.id, manager: true });
+  await apiPost(admin, `/api/academic/courses/${second.id}/practices`, { practice_id: "para-habilitar-2" });
+  await apiPost(admin, "/api/instruments", { course_id: second.id, name: "Regla del segundo curso", kind: "analogico", quantity: "longitud", unit: "m" });
+  await page.reload();
+  await page.waitForSelector(DRAWN.submissions[0]);
+  await page.waitForLoadState("networkidle");
+  await visit("Mis entregas", "submissions");
+  await page.waitForLoadState("networkidle");
+  const lateDraft = await holdRoute(page, TEACH_CONTEXT);
+  await visit("Prácticas", "practices");
+  await lateDraft.arrived;
+  await page.click('[data-practice-open][data-practice-id="para-habilitar-2"]');
+  await page.click("[data-practice-try-draft]");
+  const reading = page.locator("#measurement-fields input[type=number], #measurement-fields input[type=text]").first();
+  await reading.fill("1.5");
+  const draftCourse = () => page.evaluate(() => [document.querySelector("#course-select").value, document.querySelector("#course-select").options[0].value]);
+  const [chosenCourse, firstCourse] = await draftCourse();
+  assert(chosenCourse === second.id && firstCourse !== second.id, `el borrador debía abrirse en el segundo curso, vi ${chosenCourse}`);
+  await reading.evaluate((el) => (el.dataset.old = "1"));
+  await lateDraft.release();
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+  assert((await draftCourse())[0] === second.id, "no debía cambiar el curso del borrador");
+  assert((await reading.getAttribute("data-old")) === "1" && (await reading.inputValue()) === "1.5", "no debía rehacer el formulario del borrador");
+  await page.unroute(TEACH_CONTEXT);
+
+  step("ambos roles: el error de un curso que ya no está elegido no borra los instrumentos");
+  await visit("Prácticas", "practices");
+  const failing = new RegExp(`/api/instruments\\?course_id=${TAUGHT}$`);
+  await page.waitForLoadState("networkidle");
+  const lateError = await holdRoute(page, failing, "Error del curso anterior");
+  await visit("Instrumentos", "instruments");
+  await lateError.arrived;
+  await page.selectOption("#instrument-course-filter", second.id);
+  const rule = page.locator("#instrument-catalog").getByText("Regla del segundo curso").first();
+  await rule.waitFor();
+  await lateError.release();
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+  assert(await rule.isVisible(), "debía seguir la lista del curso elegido");
+  assert(!(await page.locator("#instruments-view").textContent()).includes("Error del curso anterior"), "no debía mostrar el error del otro curso");
+  await page.unroute(failing);
 
   step("ambos roles: las listas que llegan después de cambiar de lado se guardan para la vuelta");
   for (const [url, tab, view, drawn] of [
@@ -423,10 +494,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await page.route("**/api/auth/me", withFlags);
   const saveProfile = async (name) => {
     await page.fill("#account-display-name", name);
-    const me = page.waitForResponse("**/api/auth/me").catch(() => null);
     await page.click('#account-profile-form button[type="submit"]');
     await page.waitForFunction(() => document.querySelector("#account-status").textContent === "Cambios guardados");
-    return me;
   };
   const menu = async (teaches, takes) => {
     await page.waitForFunction(
@@ -464,6 +533,19 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await menu(false, true);
   sessionFlags = {};
   await saveProfile("Volvió a enseñar");
+  await menu(true, true);
+
+  await visit("Entregas", "submissions");
+  await page.click(DRAWN.submissions[0]);
+  await page.waitForSelector(".review-form");
+  await visit("Mis entregas", "submissions");
+  sessionFlags = { takes: false };
+  await page.evaluate(() => import("/forms.js").then((m) => m.refreshOwnSubgroups()));
+  await page.waitForSelector(DRAWN.submissions[0]);
+  assert((await activeTabs()).join() === "Entregas", `debía pasar a Entregas, vi ${await activeTabs()}`);
+  sessionFlags = {};
+  await visit("Datos", "account");
+  await saveProfile("Ambos de nuevo");
   await menu(true, true);
 
   const lateMe = await holdRoute(page, "**/api/auth/me");

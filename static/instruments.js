@@ -28,8 +28,11 @@ async function loadInstruments() {
   const courseId = state.instrumentCourseId || managedCourses()[0]?.id;
   if (!courseId) { state.instruments = []; return; }
   state.instrumentCourseId = courseId;
-  const instruments = await fetchJson(`/api/instruments?course_id=${encodeURIComponent(courseId)}`);
-  if (courseId === state.instrumentCourseId) state.instruments = instruments;
+  const selected = () => courseId === state.instrumentCourseId;
+  const instruments = await fetchJson(`/api/instruments?course_id=${encodeURIComponent(courseId)}`).catch((error) => {
+    if (selected()) throw error;
+  });
+  if (selected()) state.instruments = instruments;
 }
 
 export async function refreshInstruments({ typed = true } = {}) {

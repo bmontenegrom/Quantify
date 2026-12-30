@@ -88,7 +88,9 @@ export async function replaceUser(user) {
   else if (!state.parked.academic) loadAcademic(other).catch(showError);
   renderPracticeNav();
   import("./invitations.js").then(({ loadInvitations }) => loadInvitations()).catch(showError);
-  if (moved) selectView(onAccount ? "account" : "submissions");
+  if (!moved) return;
+  if (!onAccount) (await import("./submissions.js")).closeSubmissionWorkspace();
+  selectView(onAccount ? "account" : "submissions");
 }
 
 export function selectView(view) {

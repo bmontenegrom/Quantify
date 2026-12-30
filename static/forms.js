@@ -101,6 +101,12 @@ function keepSelection(kept, arriving) {
 
 export function renderStudentSelectors() {
   const courses = openCourses(state.academic);
+  if (state.draftPreviewPracticeId) {
+    const chosen = courseSelect.value;
+    renderCourseOptions(courses);
+    if (hasOption(courseSelect, chosen)) courseSelect.value = chosen;
+    return;
+  }
   const arriving = drawnSide !== state.side;
   const kept = arriving ? leftSelection : currentSelection();
   drawnSide = state.side;

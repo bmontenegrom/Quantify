@@ -595,7 +595,7 @@ export function renderGradebookAdmin({ schema = true, typed = false, submitted =
     renderSchema(book, submitted ?? savedElsewhere);
     savedElsewhere = null;
   }
-  if (typed && teacherGradebook.dataset.courseId === book.course.id && !gradebookIdle()) return;
+  if (typed && teacherGradebook.dataset.courseId === book.course.id && typingInGrid()) return;
   teacherGradebook.dataset.courseId = book.course.id;
 
   const items = gradeItems(book);
@@ -785,8 +785,11 @@ export function refreshGradeTotals(courseId, studentId, saved, submitted) {
 
 const savingGrades = new Set();
 
+const typingInGrid = (active = document.activeElement) =>
+  Boolean(active?.matches?.("input, select, textarea")) && teacherGradebook.contains(active);
+
 export function gradebookIdle(active = document.activeElement) {
-  return savingGrades.size === 0 && !(active?.matches?.("input, select, textarea") && teacherGradebook.contains(active));
+  return savingGrades.size === 0 && !typingInGrid(active);
 }
 
 export function gradeSavesSettled() {
