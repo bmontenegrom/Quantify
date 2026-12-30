@@ -198,7 +198,13 @@ pub(super) async fn grades(
 ) -> Result<Json<Vec<db::CourseGradebook>>, AppError> {
     let user = current_user(&state, &headers).await?;
     let viewer = list_viewer(&user, &query)?;
-    Ok(Json(db::gradebook_for_user(&state.pool, &viewer).await?))
+    let mut books = db::gradebook_for_user(&state.pool, &viewer).await?;
+    if viewer.role != user.role {
+        for summary in books.iter_mut().flat_map(|book| &mut book.students) {
+            summary.student.role = user.role;
+        }
+    }
+    Ok(Json(books))
 }
 
 #[derive(serde::Deserialize)]

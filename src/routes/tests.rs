@@ -16781,6 +16781,10 @@ async fn the_student_side_of_a_teacher_is_what_a_student_account_gets() {
         assert!(!answer.to_string().contains(DRAFT_COMMENT));
     }
     assert!(!grades.to_string().contains(&mate_id));
+    assert_eq!(summaries[0]["student"]["role"], "docente");
+    let members = context["courses"][0]["members"].as_array().unwrap();
+    let listed = members.iter().find(|m| m["id"] == person.id.as_str());
+    assert_eq!(listed.unwrap()["role"], "docente");
 
     person.becomes(&app, "estudiante").await;
     for (uri, mut answer) in LISTS.into_iter().zip(answers) {
@@ -16897,6 +16901,22 @@ async fn the_session_says_whether_someone_teaches_and_takes_courses() {
     app.insert_course_manager(&person.teaches.course, &person.id)
         .await;
     assert_eq!(app.sides(&person.session).await, [true, false]);
+}
+
+#[tokio::test]
+async fn an_archived_enrolment_does_not_take_the_teacher_menu_away() {
+    let app = TestApp::new().await;
+    let person = app.both_roles().await;
+    app.run_for(&person.id, &[NO_STAFF]).await;
+    assert_eq!(app.sides(&person.session).await, [false, true]);
+    sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+        .bind(&person.studies.course)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(app.sides(&person.session).await, [true, true]);
+    app.insert_member(&person.teaches, &person.id).await;
+    assert_eq!(app.sides(&person.session).await, [false, true]);
 }
 
 #[tokio::test]

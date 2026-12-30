@@ -519,7 +519,9 @@ async fn me_row(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<MeUse
                u.role = 'estudiante' OR (u.role = 'docente'
                    AND EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id)) AS takes,
                u.role = 'admin' OR (u.role = 'docente' AND (
-                   NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id)
+                   NOT EXISTS (SELECT 1 FROM course_members cm
+                       JOIN courses c ON c.id = cm.course_id AND c.active = 1
+                       WHERE cm.user_id = u.id)
                    OR EXISTS (SELECT 1 FROM institute_staff i WHERE i.user_id = u.id AND i.manager = 1)
                    OR EXISTS (SELECT 1 FROM courses c WHERE "#,
         course_staff_sql!("c.id", "u.id"),
