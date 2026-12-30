@@ -364,7 +364,8 @@ pub(crate) async fn is_unenrolled_student(
     user_id: &str,
 ) -> anyhow::Result<bool> {
     Ok(sqlx::query_scalar(concat!(
-        "SELECT NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2) \
+        "SELECT EXISTS (SELECT 1 FROM courses WHERE id = ?1) \
+         AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2) \
          AND NOT ",
         super::course_staff_sql!("?1", "?2")
     ))

@@ -755,13 +755,17 @@ pub async fn practices_for_user(
 
 macro_rules! student_practice_ids_sql {
     () => {
-        "SELECT cp.practice_id FROM course_practices cp \
+        concat!(
+            "SELECT cp.practice_id FROM course_practices cp \
          JOIN course_members cm ON cm.course_id = cp.course_id \
          JOIN courses c ON c.id = cp.course_id AND c.active = 1 \
          WHERE cm.user_id = ?1 AND cp.enabled = TRUE \
          UNION SELECT s.practice_id FROM submissions s \
          JOIN report_members rm ON rm.submission_id = s.id \
-         WHERE rm.user_id = ?1 AND rm.status = 'accepted'"
+         LEFT JOIN lab_groups g ON g.id = s.group_id \
+         WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND ",
+            crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "?1")
+        )
     };
 }
 

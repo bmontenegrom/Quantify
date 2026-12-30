@@ -564,6 +564,18 @@ pub async fn invite_subgroup_members(
     Ok(())
 }
 
+macro_rules! invitee_shut_out_sql {
+    () => {
+        concat!(
+            "NOT (",
+            crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
+            " OR (SELECT role FROM users WHERE id = rm.user_id) <> 'admin' AND ",
+            crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
+            ")"
+        )
+    };
+}
+
 pub async fn pending_invitations_for(
     pool: &SqlitePool,
     user_id: &str,
@@ -604,10 +616,9 @@ pub async fn pending_invitations_for(
         r#"
         JOIN report_members rm_owner ON rm_owner.submission_id = s.id AND rm_owner.role = 'owner'
         JOIN users owner_u ON owner_u.id = rm_owner.user_id
-        JOIN users u ON u.id = rm.user_id AND u.role <> 'admin'
-        WHERE rm.user_id = ?1 AND rm.status = 'pending' AND COALESCE(c.active, 1) = 1
-        ORDER BY rm.invited_at DESC
-        "#
+        WHERE rm.user_id = ?1 AND rm.status = 'pending' AND COALESCE(c.active, 1) = 1 AND NOT "#,
+        invitee_shut_out_sql!(),
+        " ORDER BY rm.invited_at DESC"
     ))
     .bind(user_id)
     .fetch_all(pool)
@@ -664,12 +675,10 @@ pub async fn accept_report_invitation(
         SELECT rm.status, rm.invited_at,
                COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
                COALESCE(c.active, 1) AS course_active,
-               u.role = 'admin' OR (u.role = 'docente' AND NOT "#,
-        crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
-        r#" AND NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id
-                   AND cm.course_id = COALESCE(s.course_id, g.course_id))) AS shut_out
+               "#,
+        invitee_shut_out_sql!(),
+        r#" AS shut_out
         FROM report_members rm
-        JOIN users u ON u.id = rm.user_id
         JOIN submissions s ON s.id = rm.submission_id
         "#,
         submission_course_join!(),

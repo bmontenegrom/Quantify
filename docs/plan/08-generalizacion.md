@@ -527,7 +527,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
   3. cuenta `docente` en `course_staff`, o que administra el instituto del curso: personal;
   4. el resto no tiene rol en el curso. Una cuenta `estudiante` sigue abriendo las entregas que
      integra, con la vista de alumno. Una cuenta `docente` que dejó el personal y no está inscripta
-     no ve ni modifica ninguna, aunque la haya entregado.
+     no ve ni modifica ninguna, aunque la haya entregado, ni ve por ella la práctica.
 
   El admin es el único que habilita una cuenta como `docente`. La inscripción de una cuenta `docente`
   se sigue rechazando hasta la tercera PR; mientras tanto, las dos situaciones solo conviven si el
@@ -536,7 +536,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      usan los permisos de curso, las entregas, los archivos, la fecha de entrega y las prácticas.
      Los inscriptos, la libreta, la asistencia, las invitaciones y los cambios de integrantes
      cuentan a toda persona inscripta que no sea `admin`. Los listados de docente dejan afuera los
-     cursos que la persona cursa.
+     cursos que la persona cursa. La importación del ODS toma como inscripta a una cuenta
+     `docente` que ya está en el curso; si no está, avisa que la cédula es de personal y no la
+     inscribe, y a una cuenta `admin` nunca.
   2. **Menú, pantallas y listados.** Falta que esa persona vea en el front los cursos que cursa, con
      sus entregas, notas e invitaciones. También que «Editar» abra la ficha desde su fila del grupo:
      hoy no la abre porque el directorio Estudiantes solo lista cuentas `estudiante`.

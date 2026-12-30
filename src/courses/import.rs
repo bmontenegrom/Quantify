@@ -312,13 +312,17 @@ pub async fn import_members(
             continue;
         }
         let document = document.unwrap_or_default();
-        let existing: Option<(String, String)> =
-            sqlx::query_as("SELECT id, role FROM users WHERE document = ?1")
-                .bind(&document)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let existing: Option<(String, bool)> = sqlx::query_as(
+            "SELECT u.id, u.role = 'admin' OR (u.role = 'docente' AND NOT EXISTS \
+             (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id AND cm.course_id = ?2)) \
+             FROM users u WHERE u.document = ?1",
+        )
+        .bind(&document)
+        .bind(course_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         let user_id = match existing {
-            Some((_, role)) if role != "estudiante" => {
+            Some((_, true)) => {
                 out.status = "aviso";
                 out.message = Some("la cédula ya es de una cuenta de personal".to_string());
                 rows.push(out);
