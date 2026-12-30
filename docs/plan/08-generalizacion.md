@@ -525,8 +525,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
   2. inscripta en `course_members`: alumna, aunque también figure en `course_staff` o administre el
      instituto del curso (ante la duda, menos permisos);
   3. cuenta `docente` en `course_staff`, o que administra el instituto del curso: personal;
-  4. el resto no tiene rol en el curso. Una entrega solo la abre quien la integra, con la vista de
-     alumno.
+  4. el resto no tiene rol en el curso. Una cuenta `estudiante` sigue abriendo las entregas que
+     integra, con la vista de alumno. Una cuenta `docente` que dejó el personal y no está inscripta
+     no ve ni modifica ninguna, aunque la haya entregado.
 
   El admin es el único que habilita una cuenta como `docente`. La inscripción de una cuenta `docente`
   se sigue rechazando hasta la tercera PR; mientras tanto, las dos situaciones solo conviven si el

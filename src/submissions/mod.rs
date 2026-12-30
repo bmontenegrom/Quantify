@@ -656,7 +656,7 @@ pub async fn accept_report_invitation(
         invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
         course_active: bool,
-        is_admin: bool,
+        shut_out: bool,
     }
     let mut tx = crate::db::begin_write(pool).await?;
     let row: Option<Row> = sqlx::query_as(concat!(
@@ -664,7 +664,10 @@ pub async fn accept_report_invitation(
         SELECT rm.status, rm.invited_at,
                COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
                COALESCE(c.active, 1) AS course_active,
-               u.role = 'admin' AS is_admin
+               u.role = 'admin' OR (u.role = 'docente' AND NOT "#,
+        crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
+        r#" AND NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id
+                   AND cm.course_id = COALESCE(s.course_id, g.course_id))) AS shut_out
         FROM report_members rm
         JOIN users u ON u.id = rm.user_id
         JOIN submissions s ON s.id = rm.submission_id
@@ -681,7 +684,7 @@ pub async fn accept_report_invitation(
         return Ok(AcceptOutcome::NotInvited);
     };
 
-    if row.is_admin {
+    if row.shut_out {
         return Ok(AcceptOutcome::NotInvited);
     }
     if row.status == "accepted" {

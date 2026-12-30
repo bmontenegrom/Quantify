@@ -5,6 +5,18 @@ const TAKEN_NAME = "Curso que cursa";
 const PERSON = { email: "ambos@quantify.local", password: "clave-segura" };
 const PERSON_NAME = "Persona Con Ambos Roles";
 
+const DRAWN = {
+  submissions: ["#submission-list .submission-item"],
+  gradebook: [`#gradebook-course-filter option[value="${TAUGHT}"]`, "#teacher-gradebook > section"],
+  attendance: [`#attendance-course option[value="${TAUGHT}"]`, "#attendance-grid .attendance-cell"],
+  students: ["#student-directory [data-student-open]"],
+  groups: ["#group-directory [data-group-open]"],
+  courses: [`#course-catalog [data-course-open][data-course-id="${TAUGHT}"]`],
+  users: ["#user-list tbody tr"],
+  practices: ["#practice-catalog [data-table-box] tbody tr"],
+  instruments: [`#instrument-course-filter option[value="${TAUGHT}"]`, "#instrument-catalog [data-table-box] > *"],
+};
+
 const readJson = (page, url) => page.evaluate(async (u) => (await fetch(u)).json(), url);
 
 await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-curso.db" }, async ({ login }) => {
@@ -34,12 +46,14 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   }
   for (const view of views) {
     await page.click(`.tab[data-view="${view}"]:visible`);
-    await page.waitForLoadState("networkidle");
+    assert(DRAWN[view], `falta indicar qué dibuja la pantalla ${view}`);
+    await page.waitForSelector(`#${view}-view.active`);
+    for (const selector of DRAWN[view]) await page.waitForSelector(selector, { state: "attached" });
     const shown = await page.locator("#app-shell").textContent();
     assert(!shown.includes(TAKEN_NAME), `${view} no debía mostrar el curso que cursa`);
   }
   await page.click('.tab[data-view="courses"]:visible');
-  if (await page.locator("#course-workspace-back:visible").count()) await page.click("#course-workspace-back");
+  await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
   const open = await page.locator("#course-catalog [data-course-open]").evaluateAll((items) => [...new Set(items.map((i) => i.dataset.courseId))]);
   assert(open.length === 1 && open[0] === TAUGHT, `solo debía listar el curso donde enseña, vi ${open}`);
 

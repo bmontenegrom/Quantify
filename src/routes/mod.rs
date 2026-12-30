@@ -528,7 +528,12 @@ async fn submission_access(
             "entrega no encontrada",
         )?;
         if user.role != db::Role::Admin {
-            found(course, "entrega no encontrada")?;
+            let course = found(course, "entrega no encontrada")?;
+            if !db::is_course_staff(&state.pool, user, &course).await?
+                && !db::is_course_member(&state.pool, &course, &user.id).await?
+            {
+                return Ok(None);
+            }
         }
     }
     let role = submission_role(state, user, submission_id).await?;

@@ -15269,32 +15269,107 @@ impl BothRoles {
     }
 }
 
-const NOT_AVAILABLE: &str = "No podés cancelar esta entrega porque ya no tenés disponible el curso o la práctica, y perderías de vista tus datos. Consultá con tu docente.";
-
 #[tokio::test]
-async fn a_former_teacher_cannot_cancel_their_own_report() {
+async fn a_former_teacher_has_no_access_to_the_report_they_submitted() {
     let app = TestApp::new().await;
     let person = app.both_roles().await;
+    let teacher = app.login(TEACHER).await;
     let case = &person.teaches;
-    let own = app.submitted(&person.session, case, 3).await;
-    let uri = format!("/submissions/{}", own["id"].as_str().unwrap());
+    let session = &person.session;
+    let own = app.submitted(session, case, 3).await;
+    let id = own["id"].as_str().unwrap();
+    let uri = format!("/submissions/{id}");
+    let files = format!("{uri}/files");
+    app.insert_member(case, &person.id).await;
+    let (status, file) = app.upload_to(session, &files, "informe.pdf", b"x").await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let file_id = file["id"].as_str().unwrap();
+    for sql in [
+        "DELETE FROM course_members WHERE user_id = ?1 AND course_id = ?2",
+        "DELETE FROM group_members WHERE user_id = ?1 AND ?2 <> ''",
+    ] {
+        sqlx::query(sql)
+            .bind(&person.id)
+            .bind(&case.course)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
     person.leaves_the_staff(&app).await;
+    let (_, before) = app.get(&uri, Some(&teacher)).await;
 
-    let (status, detail) = app.get(&uri, Some(&person.session)).await;
+    let measurements = measurements_input(&own["measurements"]);
+    let preview = json!({ "measurements": measurements, "submission_id": id });
+    let no_access = "no tenes acceso a esta entrega";
+    let not_member = "Solo los integrantes de la entrega pueden modificar sus adjuntos.";
+    let get = |uri: String| (Method::GET, uri, None);
+    let post = |uri: String, body: Value| (Method::POST, uri, Some(body));
+    for ((method, uri, body), message) in [
+        (get(uri.clone()), no_access),
+        (get(format!("{uri}/definition")), no_access),
+        (get(files.clone()), no_access),
+        (
+            post(
+                "/practices/p1-partes/analyze-preview".into(),
+                preview.clone(),
+            ),
+            no_access,
+        ),
+        (
+            post("/practices/p1-partes/live-values".into(), preview),
+            no_access,
+        ),
+        (
+            post(format!("{uri}/student-results"), json!({ "results": [] })),
+            no_access,
+        ),
+        (
+            post(
+                format!("{uri}/edit"),
+                json!({ "measurements": measurements }),
+            ),
+            "Solo podés editar entregas de las que sos miembro.",
+        ),
+        (
+            (Method::DELETE, uri.clone(), None),
+            "Solo podés cancelar entregas de las que sos miembro.",
+        ),
+        (
+            (Method::DELETE, format!("{files}/{file_id}"), None),
+            not_member,
+        ),
+        (
+            post(format!("{uri}/accept"), json!({})),
+            "No tenés una invitación para este informe.",
+        ),
+    ] {
+        let (status, answer) = app.send(method.clone(), &uri, Some(session), body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
+        assert_eq!(text(&answer), message, "{method} {uri}");
+    }
+    let (status, answer) = app.upload_to(session, &files, "otro.pdf", b"y").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(text(&answer), not_member);
+    assert_eq!(
+        app.download(session, file_id).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (_, after) = app.get(&uri, Some(&teacher)).await;
+    assert_eq!(after, before);
+    let (_, listed) = app.get(&files, Some(&teacher)).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["id"], file_id);
+    assert!(app.stored(file_id).exists());
+
+    app.insert_member(case, &person.id).await;
+    let (status, detail) = app.get(&uri, Some(session)).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
-    let (status, answer) = app.delete(&uri, &person.session).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
-    assert_eq!(text(&answer), NOT_AVAILABLE);
-    let (_, after) = app.get(&uri, Some(&person.session)).await;
-    assert_eq!(after["measurements"], detail["measurements"]);
-
-    app.insert_course_manager(&case.course, &person.id).await;
-    let (status, answer) = app.delete(&uri, &person.session).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(detail["analysis"], json!(null));
 }
 
 #[tokio::test]
-async fn a_former_teacher_and_a_student_are_protected_when_either_cancels() {
+async fn a_report_shared_with_a_former_teacher_keeps_its_protections() {
     let app = TestApp::new().await;
     let person = app.both_roles().await;
     let teacher = app.login(TEACHER).await;
@@ -15314,8 +15389,7 @@ async fn a_former_teacher_and_a_student_are_protected_when_either_cancels() {
     person.leaves_the_staff(&app).await;
 
     let (status, answer) = app.delete(&uri, &person.session).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
-    assert_eq!(text(&answer), NOT_AVAILABLE);
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
     assert_eq!(
         app.member_status(id, &mate_id).await.as_deref(),
         Some("accepted")
@@ -15375,7 +15449,7 @@ async fn staff_move_a_report_that_has_a_former_teacher() {
 }
 
 #[tokio::test]
-async fn a_former_teacher_is_not_accepted_in_a_second_report() {
+async fn a_former_teacher_cannot_accept_an_old_invitation() {
     let app = TestApp::new().await;
     let person = app.both_roles().await;
     let case = &person.teaches;
@@ -15405,8 +15479,8 @@ async fn a_former_teacher_is_not_accepted_in_a_second_report() {
             json!({}),
         )
         .await;
-    assert!(status.is_client_error(), "{answer}");
-    assert!(text(&answer).contains("otro informe"), "{answer}");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(text(&answer), "No tenés una invitación para este informe.");
 }
 
 #[tokio::test]
