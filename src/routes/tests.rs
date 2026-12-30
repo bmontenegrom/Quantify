@@ -14498,3 +14498,86 @@ async fn a_submission_without_course_opens_only_for_its_students_and_the_admin()
         }
     }
 }
+
+#[tokio::test]
+async fn a_draft_preview_with_a_submission_uses_the_role_of_its_course() {
+    let app = TestApp::new().await;
+    let (person, teacher) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    app.compared_result(&teacher).await;
+    let own = app.submitted(&person.session, &person.studies, 2).await;
+    let measurements = measurements_input(&own["measurements"]);
+    let own = own["id"].as_str().unwrap();
+    let foreign = &person.studies.submission;
+    let taught = &person.teaches.submission;
+    let no_access = "no tenes acceso a esta entrega";
+    let missing = "entrega no encontrada";
+    for (session, submission, draft, refused) in [
+        (
+            &person.session,
+            own,
+            true,
+            Some((StatusCode::FORBIDDEN, "se requiere rol docente")),
+        ),
+        (&person.session, own, false, None),
+        (
+            &person.session,
+            foreign,
+            true,
+            Some((StatusCode::FORBIDDEN, no_access)),
+        ),
+        (
+            &person.session,
+            foreign,
+            false,
+            Some((StatusCode::FORBIDDEN, no_access)),
+        ),
+        (
+            &person.session,
+            "no-existe",
+            true,
+            Some((StatusCode::NOT_FOUND, missing)),
+        ),
+        (
+            &person.session,
+            "no-existe",
+            false,
+            Some((StatusCode::NOT_FOUND, missing)),
+        ),
+        (&person.session, taught, true, None),
+        (&teacher, foreign, true, None),
+    ] {
+        for end in ["analyze-preview", "live-values"] {
+            let (status, answer) = app
+                .post(
+                    &format!("/practices/p1-partes/{end}"),
+                    session,
+                    json!({ "measurements": measurements, "submission_id": submission, "draft": draft }),
+                )
+                .await;
+            match refused {
+                Some((expected, message)) => {
+                    assert_eq!(status, expected, "{end} {submission} {draft}: {answer}");
+                    assert_eq!(text(&answer), message);
+                }
+                None => {
+                    assert_eq!(
+                        status,
+                        StatusCode::OK,
+                        "{end} {submission} {draft}: {answer}"
+                    );
+                    if end == "analyze-preview" {
+                        assert_eq!(compatibility_sections(&answer), draft as usize, "{answer}");
+                    }
+                }
+            }
+        }
+    }
+    let (status, answer) = app
+        .post(
+            "/practices/p3-relajacion/analyze-preview",
+            &teacher,
+            json!({ "measurements": [], "submission_id": taught, "draft": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+}

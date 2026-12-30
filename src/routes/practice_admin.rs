@@ -1063,21 +1063,28 @@ async fn preview_definition(
     id: &str,
     body: &AnalyzePreviewBody,
 ) -> Result<(practices::PracticeDefinition, db::Role), AppError> {
-    let role = match &body.submission_id {
-        Some(submission_id) if !body.draft => {
-            ensure_submission_access(state, user, submission_id).await?
+    let needs_staff = |role: db::Role| {
+        if body.draft && !role.is_staff() {
+            return Err(AppError::forbidden("se requiere rol docente"));
         }
-        _ => ensure_student_can_see(state, user, id, &["publicada"]).await?,
+        Ok(role)
     };
-    if body.draft && !role.is_staff() {
-        return Err(AppError::forbidden("se requiere rol docente"));
+    let mut role = db::Role::Estudiante;
+    if body.draft || body.submission_id.is_none() {
+        role = needs_staff(ensure_student_can_see(state, user, id, &["publicada"]).await?)?;
     }
-    let definition = match &body.submission_id {
-        _ if body.draft => load_definition(state, id).await?,
-        Some(submission_id) => practices::submission_definition(&state.pool, submission_id)
+    let mut submitted = None;
+    if let Some(submission_id) = &body.submission_id {
+        role = needs_staff(ensure_submission_access(state, user, submission_id).await?)?;
+        let definition = practices::submission_definition(&state.pool, submission_id)
             .await?
             .filter(|d| d.practice_id == id)
-            .ok_or_else(|| AppError::not_found("entrega no encontrada"))?,
+            .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
+        submitted = Some(definition);
+    }
+    let definition = match submitted {
+        _ if body.draft => load_definition(state, id).await?,
+        Some(definition) => definition,
         None if body.practice_version.is_some() => {
             practices::version_for_form(&state.pool, id, body.practice_version)
                 .await
