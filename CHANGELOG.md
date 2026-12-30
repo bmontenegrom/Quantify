@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.1.0](https://github.com/bmontenegrom/Quantify/compare/v2.0.0...v2.1.0) (2026-12-30)
+
+
+### Funcionalidades
+
+* **entregas:** apreciación del operador por magnitud ([#239](https://github.com/bmontenegrom/Quantify/issues/239)) ([19cf17c](https://github.com/bmontenegrom/Quantify/commit/19cf17cd8f95f75133a3034898a9495e1ce73708))
+
+
+### Correcciones
+
+* **entregas:** comentario del docente oculto mientras la entrega está pendiente ([#235](https://github.com/bmontenegrom/Quantify/issues/235)) ([c5e9121](https://github.com/bmontenegrom/Quantify/commit/c5e9121b00927ef2141a03217fa3b170fac504ef))
+* **entregas:** conserva el cronómetro, los campos vacíos y el envío en curso al recargar ([#241](https://github.com/bmontenegrom/Quantify/issues/241)) ([a8a11f4](https://github.com/bmontenegrom/Quantify/commit/a8a11f4d488a3f5977e71ce1ef979770fd84a94f))
+* **entregas:** conserva el registro de lecturas descartadas al editar una entrega ([#244](https://github.com/bmontenegrom/Quantify/issues/244)) ([c338732](https://github.com/bmontenegrom/Quantify/commit/c338732b856c3cdd849f03c2ecc8facab0155702))
+* **entregas:** conserva la unidad de lo que escribió el alumno si el docente la cambia ([#243](https://github.com/bmontenegrom/Quantify/issues/243)) ([a069865](https://github.com/bmontenegrom/Quantify/commit/a069865914a8ae645945fe964558a8cbea48bdc6))
+* **entregas:** conserva lo escrito cuando se recarga el formulario ([#240](https://github.com/bmontenegrom/Quantify/issues/240)) ([b5dd31d](https://github.com/bmontenegrom/Quantify/commit/b5dd31d6e7c2e1ec6e42cf6ac63cc0762aac1a35))
+* **entregas:** no deja cancelar sin poder volver a entregar y muestra el valor por defecto corregido ([#242](https://github.com/bmontenegrom/Quantify/issues/242)) ([2d73a59](https://github.com/bmontenegrom/Quantify/commit/2d73a5975d477621d6e1022f8d1af94fe15bb581))
+* **entregas:** valida el instrumento y la escala de cada magnitud al guardar ([#236](https://github.com/bmontenegrom/Quantify/issues/236)) ([fd84cfd](https://github.com/bmontenegrom/Quantify/commit/fd84cfd6d92777a3ddff66fb6356704c797e0aae))
+* **frontend:** conserva lo escrito en la ficha del estudiante y el clic en «descartar» ([#247](https://github.com/bmontenegrom/Quantify/issues/247)) ([27aba03](https://github.com/bmontenegrom/Quantify/commit/27aba034777c8c3f9dde82ca5764a3eb27e22331))
+* **frontend:** el resultado de una acción queda en la ficha donde se hizo ([#248](https://github.com/bmontenegrom/Quantify/issues/248)) ([f28f967](https://github.com/bmontenegrom/Quantify/commit/f28f96701c6cd4fb668381839d6120fb5f3855e1))
+* **frontend:** espera los datos del curso antes de mostrar las vistas del docente ([#245](https://github.com/bmontenegrom/Quantify/issues/245)) ([548db21](https://github.com/bmontenegrom/Quantify/commit/548db2130633173a29c1220a094ebb44b1eddbb8))
+* **frontend:** limita los intervalos del histograma y conserva lo escrito en «Datos» al cargar ([#246](https://github.com/bmontenegrom/Quantify/issues/246)) ([c9eabf0](https://github.com/bmontenegrom/Quantify/commit/c9eabf0de0763f45509c76377424a1e8ae3f239f))
+
 ## [2.0.0](https://github.com/bmontenegrom/Quantify/compare/v1.1.0...v2.0.0) (2026-12-22)
 
 
