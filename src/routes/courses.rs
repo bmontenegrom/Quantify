@@ -268,6 +268,52 @@ fn check_grade_component(fields: &db::GradeComponentFields) -> Result<(), AppErr
     Ok(())
 }
 
+const MAX_SCHEME_ENTRIES: usize = 500;
+
+fn check_scheme_items(input: &db::SchemeItems) -> Result<(), AppError> {
+    let entries = input.add.len() + input.weights.len();
+    if entries == 0 {
+        return Err(AppError::bad_request("No hay cambios para guardar."));
+    }
+    if entries > MAX_SCHEME_ENTRIES {
+        return Err(AppError::bad_request(format!(
+            "Se pueden guardar hasta {MAX_SCHEME_ENTRIES} cambios por vez."
+        )));
+    }
+    for item in &input.add {
+        check_grade_category(&mut item.category_fields())
+            .and_then(|()| check_grade_component(&item.fields))
+            .map_err(|err| {
+                AppError::bad_request(format!(
+                    "\"{}\": {}",
+                    item.fields.name.trim(),
+                    err.message()
+                ))
+            })?;
+    }
+    let mut seen = std::collections::HashSet::new();
+    if !input.weights.iter().all(|item| seen.insert(&item.id)) {
+        return Err(AppError::bad_request(
+            "Hay un ítem repetido en los cambios.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn save_scheme_items(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Json(input): Json<db::SchemeItems>,
+) -> Result<Json<Health>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    check_scheme_items(&input)?;
+    db::save_scheme_items(&state.pool, &course_id, input)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    Ok(Json(Health { status: "ok" }))
+}
+
 async fn manage_grade_category(
     state: &SharedState,
     headers: &HeaderMap,

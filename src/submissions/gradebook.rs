@@ -135,6 +135,40 @@ pub struct GradeComponentFields {
     pub expected_scores: i64,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SchemeItems {
+    pub expected_items: i64,
+    pub add: Vec<NewSchemeItem>,
+    pub weights: Vec<SchemeItemWeight>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewSchemeItem {
+    pub kind: String,
+    pub category_name: String,
+    #[serde(flatten)]
+    pub fields: GradeComponentFields,
+}
+
+impl NewSchemeItem {
+    pub fn category_fields(&self) -> GradeCategoryFields {
+        GradeCategoryFields {
+            kind: self.kind.clone(),
+            name: self.category_name.clone(),
+            equal_items: false,
+            total_points: None,
+            min_pct: None,
+            expected_scores: 0,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SchemeItemWeight {
+    pub id: String,
+    pub weight_points: f64,
+}
+
 fn chosen_practice(requested: Option<Option<String>>, current: Option<String>) -> Option<String> {
     match requested {
         None => current,
@@ -171,9 +205,10 @@ pub const MIN_GRADE_POINTS: f64 = 0.01;
 /// ```
 /// use quantify::db::reaches_min_points;
 /// assert!(reaches_min_points(0.29 / 29.0) && !reaches_min_points(0.009));
+/// assert!(!reaches_min_points(f64::INFINITY));
 /// ```
 pub fn reaches_min_points(points: f64) -> bool {
-    points + 1e-9 >= MIN_GRADE_POINTS
+    points.is_finite() && points + 1e-9 >= MIN_GRADE_POINTS
 }
 
 const SHARE_TOO_SMALL: &str = "con items iguales cada item aportaria menos de 0,01";
@@ -276,17 +311,26 @@ pub async fn create_grade_category(
     pool: &SqlitePool,
     input: CreateGradeCategory,
 ) -> anyhow::Result<GradeCategory> {
-    let id = Uuid::new_v4().to_string();
     let mut tx = crate::db::begin_write(pool).await?;
-    let position =
-        next_position(&mut tx, "grade_categories", "course_id", &input.course_id).await?;
-    let fields = input.fields;
+    let id = insert_category(&mut tx, &input.course_id, input.fields).await?;
+    let category = category_by_id(&mut tx, &id).await?;
+    tx.commit().await?;
+    Ok(category.expect("categoria recien creada"))
+}
+
+async fn insert_category(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+    fields: GradeCategoryFields,
+) -> anyhow::Result<String> {
+    let id = Uuid::new_v4().to_string();
+    let position = next_position(&mut *conn, "grade_categories", "course_id", course_id).await?;
     sqlx::query(
         "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, position, created_at, min_pct) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )
     .bind(&id)
-    .bind(&input.course_id)
+    .bind(course_id)
     .bind(fields.kind)
     .bind(fields.name.trim())
     .bind(fields.equal_items)
@@ -294,11 +338,30 @@ pub async fn create_grade_category(
     .bind(position)
     .bind(Utc::now())
     .bind(fields.min_pct.flatten())
-    .execute(&mut *tx)
+    .execute(conn)
     .await?;
-    let category = category_by_id(&mut tx, &id).await?;
-    tx.commit().await?;
-    Ok(category.expect("categoria recien creada"))
+    Ok(id)
+}
+
+async fn make_items_individual(
+    conn: &mut sqlx::SqliteConnection,
+    category: &GradeCategory,
+) -> anyhow::Result<()> {
+    if !category.equal_items {
+        return Ok(());
+    }
+    for item in &category.items {
+        sqlx::query("UPDATE grade_components SET weight_points = ?2 WHERE id = ?1")
+            .bind(&item.id)
+            .bind(item.weight_points)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("UPDATE grade_categories SET equal_items = 0, total_points = NULL WHERE id = ?1")
+        .bind(&category.id)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 pub async fn update_grade_category(
@@ -317,15 +380,8 @@ pub async fn update_grade_category(
     {
         anyhow::bail!(SHARE_TOO_SMALL);
     }
-    if old.equal_items && !fields.equal_items {
-        sqlx::query(
-            "UPDATE grade_components SET weight_points = ?2 / \
-             (SELECT COUNT(*) FROM grade_components WHERE category_id = ?1) WHERE category_id = ?1",
-        )
-        .bind(id)
-        .bind(old.total_points.unwrap_or(0.0))
-        .execute(&mut *tx)
-        .await?;
+    if !fields.equal_items {
+        make_items_individual(&mut tx, &old).await?;
     }
     if old.kind == "informe" && fields.kind != "informe" {
         check_scores_seen(
@@ -550,47 +606,118 @@ pub async fn create_grade_component(
     pool: &SqlitePool,
     input: CreateGradeComponent,
 ) -> anyhow::Result<GradeComponent> {
-    let id = Uuid::new_v4().to_string();
     let mut tx = crate::db::begin_write(pool).await?;
-    let fields = input.fields;
-    require_weight(&mut tx, &input.category_id, fields.weight_points, 1.0).await?;
+    let id = insert_component(&mut tx, &input.category_id, input.fields).await?;
+    let component = effective_component(&mut tx, &id).await?;
+    tx.commit().await?;
+    Ok(component.expect("item recien creado"))
+}
+
+async fn insert_component(
+    conn: &mut sqlx::SqliteConnection,
+    category_id: &str,
+    fields: GradeComponentFields,
+) -> anyhow::Result<String> {
+    let id = Uuid::new_v4().to_string();
+    require_weight(&mut *conn, category_id, fields.weight_points, 1.0).await?;
     let practice_id = chosen_practice(fields.practice_id, None);
     check_report_link(
-        &mut tx,
-        &input.category_id,
+        &mut *conn,
+        category_id,
         &id,
         practice_id.as_deref(),
         false,
         fields.max_points,
     )
     .await?;
-    let position = next_position(
-        &mut tx,
-        "grade_components",
-        "category_id",
-        &input.category_id,
-    )
-    .await?;
+    let position =
+        next_position(&mut *conn, "grade_components", "category_id", category_id).await?;
     sqlx::query(
         "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, position, created_at, practice_id) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
     .bind(&id)
-    .bind(&input.category_id)
+    .bind(category_id)
     .bind(fields.name.trim())
     .bind(fields.max_points)
     .bind(fields.weight_points)
     .bind(position)
     .bind(Utc::now())
     .bind(&practice_id)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
     if let Some(practice_id) = &practice_id {
-        sync_practice_grades(&mut tx, practice_id, &input.category_id).await?;
+        sync_practice_grades(&mut *conn, practice_id, category_id).await?;
     }
-    let component = effective_component(&mut tx, &id).await?;
+    Ok(id)
+}
+
+fn name_item(name: &str, err: anyhow::Error) -> anyhow::Error {
+    if err.downcast_ref::<sqlx::Error>().is_some() {
+        return err;
+    }
+    anyhow::anyhow!("\"{}\": {err}", name.trim())
+}
+
+pub async fn save_scheme_items(
+    pool: &SqlitePool,
+    course_id: &str,
+    input: SchemeItems,
+) -> anyhow::Result<()> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let items: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM grade_components gc \
+         JOIN grade_categories cat ON cat.id = gc.category_id WHERE cat.course_id = ?1",
+    )
+    .bind(course_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if items != input.expected_items {
+        anyhow::bail!(
+            "El esquema cambió mientras lo editabas. Recargá la página y volvé a intentar."
+        );
+    }
+    for item in input.weights {
+        let category = match component_by_id(&mut tx, &item.id).await? {
+            Some(component) => category_by_id(&mut tx, &component.category_id).await?,
+            None => None,
+        };
+        let Some(category) = category.filter(|category| category.course_id == course_id) else {
+            anyhow::bail!("Uno de los ítems ya no existe en este curso.");
+        };
+        make_items_individual(&mut tx, &category).await?;
+        require_weight(&mut tx, &category.id, Some(item.weight_points), 0.0).await?;
+        sqlx::query("UPDATE grade_components SET weight_points = ?2 WHERE id = ?1")
+            .bind(&item.id)
+            .bind(item.weight_points)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for item in input.add {
+        let first: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM grade_categories WHERE course_id = ?1 AND kind = ?2 \
+             ORDER BY position, name LIMIT 1",
+        )
+        .bind(course_id)
+        .bind(&item.kind)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let category_id = match first {
+            Some(id) => {
+                if let Some(category) = category_by_id(&mut tx, &id).await? {
+                    make_items_individual(&mut tx, &category).await?;
+                }
+                id
+            }
+            None => insert_category(&mut tx, course_id, item.category_fields()).await?,
+        };
+        let name = item.fields.name.clone();
+        insert_component(&mut tx, &category_id, item.fields)
+            .await
+            .map_err(|err| name_item(&name, err))?;
+    }
     tx.commit().await?;
-    Ok(component.expect("item recien creado"))
+    Ok(())
 }
 
 pub async fn update_grade_component(
