@@ -723,15 +723,15 @@ async fn staff_course_summaries(
 }
 
 async fn staff_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Result<Vec<StaffMember>> {
-    Ok(sqlx::query_as::<_, StaffMember>(
+    Ok(sqlx::query_as::<_, StaffMember>(concat!(
         r#"
         SELECT u.id, u.email, u.display_name, cs.manager
         FROM users u
         JOIN course_staff cs ON cs.user_id = u.id
-        WHERE cs.course_id = ?1
-        ORDER BY u.display_name
-        "#,
-    )
+        WHERE cs.course_id = ?1 AND "#,
+        course_staff_sql!("?1", "u.id"),
+        " ORDER BY u.display_name"
+    ))
     .bind(course_id)
     .fetch_all(pool)
     .await?)

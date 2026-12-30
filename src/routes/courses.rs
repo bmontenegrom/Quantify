@@ -738,11 +738,19 @@ pub(super) async fn remove_course_member(
     Path(course_id): Path<String>,
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
-    let removed = db::unenroll_course_member(&state.pool, &course_id, &input.user_id)
-        .await
-        .map_err(AppError::from_domain_or_db)?;
+    let user = require_course_manager(&state, &headers, &course_id).await?;
+    let removed = if only_removes_plain_staff(&state, &user, &course_id).await? {
+        db::unenroll_plain_course_member(&state.pool, &course_id, &input.user_id).await
+    } else {
+        db::unenroll_course_member(&state.pool, &course_id, &input.user_id).await
+    }
+    .map_err(AppError::from_domain_or_db)?;
     if !removed {
+        if db::is_course_member(&state.pool, &course_id, &input.user_id).await?
+            && db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await? == Some(true)
+        {
+            return Err(AppError::forbidden(ONLY_ADMIN_REMOVES_MANAGERS));
+        }
         return Err(AppError::not_found(
             "el alumno no está inscripto en el curso",
         ));
@@ -1059,6 +1067,20 @@ pub(super) async fn add_course_staff(
     Ok(Json(Health { status: "ok" }))
 }
 
+const ONLY_ADMIN_REMOVES_MANAGERS: &str = "solo un admin quita a quien administra el curso";
+
+async fn only_removes_plain_staff(
+    state: &SharedState,
+    user: &db::AuthUser,
+    course_id: &str,
+) -> Result<bool, AppError> {
+    let institute = db::institute_of_course(&state.pool, course_id)
+        .await?
+        .unwrap_or_default();
+    Ok(user.role != db::Role::Admin
+        && !db::is_institute_manager(&state.pool, user, &institute).await?)
+}
+
 pub(super) async fn remove_course_staff(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -1066,18 +1088,12 @@ pub(super) async fn remove_course_staff(
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
-    let institute = db::institute_of_course(&state.pool, &course_id)
-        .await?
-        .unwrap_or_default();
-    let only_plain = user.role != crate::users::Role::Admin
-        && !db::is_institute_manager(&state.pool, &user, &institute).await?;
+    let only_plain = only_removes_plain_staff(&state, &user, &course_id).await?;
     if db::remove_course_staff(&state.pool, &course_id, &input.user_id, only_plain).await? {
         return Ok(Json(Health { status: "ok" }));
     }
     match db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await? {
-        Some(true) => Err(AppError::forbidden(
-            "solo un admin quita a quien administra el curso",
-        )),
+        Some(true) => Err(AppError::forbidden(ONLY_ADMIN_REMOVES_MANAGERS)),
         _ => Err(AppError::not_found(
             "el docente no es del personal del curso",
         )),

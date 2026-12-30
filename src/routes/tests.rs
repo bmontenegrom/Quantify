@@ -13829,39 +13829,107 @@ async fn managing_a_course_does_not_open_the_practices_of_the_institute_where_so
 #[tokio::test]
 async fn leaving_a_course_does_not_bring_back_an_old_staff_row() {
     let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
     let teacher = app.login(TEACHER).await;
+    let chief_id = app.new_user(&admin, "jefe@quantify.local", "docente").await;
+    sqlx::query("UPDATE institute_staff SET manager = 1 WHERE user_id = ?1")
+        .bind(&chief_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let chief = app.login(("jefe@quantify.local", "clave-segura")).await;
     let person = app.both_roles().await;
     let course = &person.studies.course;
+    let uri = format!("/academic/courses/{course}/members/remove");
+    let body = json!({ "user_id": person.id });
+    let flag = |course: &str| {
+        let (pool, course, id) = (app.pool.clone(), course.to_string(), person.id.clone());
+        async move { db::staff_manager_flag(&pool, &course, &id).await.unwrap() }
+    };
+
     app.insert_course_manager(course, &person.id).await;
-    let (status, answer) = app
-        .post(
-            &format!("/academic/courses/{course}/members/remove"),
-            &teacher,
-            json!({ "user_id": person.id }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    for (course, flag) in [(course, None), (&person.teaches.course, Some(true))] {
-        assert_eq!(
-            db::staff_manager_flag(&app.pool, course, &person.id)
-                .await
-                .unwrap(),
-            flag
-        );
+    let (status, answer) = app.post(&uri, &teacher, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(
+        answer["error"],
+        "solo un admin quita a quien administra el curso"
+    );
+    assert_eq!(flag(course).await, Some(true));
+    let kept: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM course_members WHERE course_id = ?1 AND user_id = ?3), \
+         (SELECT COUNT(*) FROM group_members WHERE group_id = ?2 AND user_id = ?3)",
+    )
+    .bind(course)
+    .bind(&person.studies.group)
+    .bind(&person.id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, (1, 1));
+
+    for (session, manager) in [(&admin, true), (&chief, true), (&teacher, false)] {
+        sqlx::query("DELETE FROM course_staff WHERE course_id = ?1 AND user_id = ?2")
+            .bind(course)
+            .bind(&person.id)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        app.insert_course_manager(course, &person.id).await;
+        sqlx::query("UPDATE course_staff SET manager = ?3 WHERE course_id = ?1 AND user_id = ?2")
+            .bind(course)
+            .bind(&person.id)
+            .bind(manager)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let (status, answer) = app.post(&uri, session, body.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(flag(course).await, None);
+        assert_eq!(flag(&person.teaches.course).await, Some(true));
+        let (status, _) = app
+            .get(
+                &format!("/academic/groups/{}/practice-dates", person.studies.group),
+                Some(&person.session),
+            )
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        app.insert_member(&person.studies, &person.id).await;
     }
-    let (status, _) = app
-        .post(
-            &format!("/academic/courses/{course}/groups"),
-            &person.session,
-            json!({ "name": "Grupo nuevo" }),
-        )
+
+    app.insert_course_manager(course, &person.id).await;
+    sqlx::query("DELETE FROM course_members WHERE user_id = ?1")
+        .bind(&person.id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (status, answer) = app.post(&uri, &teacher, body).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+}
+
+#[tokio::test]
+async fn the_staff_list_leaves_out_whoever_is_enrolled_in_the_course() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher_id = app.user_id(&admin, TEACHER.0).await;
+    let person = app.both_roles().await;
+    app.insert_course_manager(&person.studies.course, &person.id)
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = app
-        .get(
-            &format!("/academic/groups/{}/practice-dates", person.studies.group),
-            Some(&person.session),
-        )
-        .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, context) = app.get("/academic/context", Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK);
+    let staff = |course: &str| {
+        let courses = context["courses"].as_array().unwrap();
+        let listed = courses.iter().find(|c| c["id"] == course).unwrap();
+        let mut ids: Vec<_> = listed["staff"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|member| member["id"].as_str().unwrap().to_string())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut both = vec![teacher_id.clone(), person.id.clone()];
+    both.sort();
+    assert_eq!(staff(&person.teaches.course), both);
+    assert_eq!(staff(&person.studies.course), [teacher_id]);
 }

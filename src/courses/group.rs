@@ -271,14 +271,34 @@ pub async fn unenroll_course_member(
     course_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
+    unenroll(pool, course_id, user_id, false).await
+}
+
+pub async fn unenroll_plain_course_member(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    unenroll(pool, course_id, user_id, true).await
+}
+
+async fn unenroll(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+    only_plain: bool,
+) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     super::ensure_course_open(&mut tx, course_id).await?;
     let enrolled: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM course_members cm JOIN users u ON u.id = cm.user_id \
-         WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role <> 'admin')",
+         WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role <> 'admin' \
+         AND (?3 = 0 OR NOT EXISTS (SELECT 1 FROM course_staff cs \
+              WHERE cs.course_id = ?1 AND cs.user_id = ?2 AND cs.manager = 1)))",
     )
     .bind(course_id)
     .bind(user_id)
+    .bind(only_plain)
     .fetch_one(&mut *tx)
     .await?;
     if !enrolled {
