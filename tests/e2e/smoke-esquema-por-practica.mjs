@@ -266,6 +266,41 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
   assert(pending.length === 0, `no debían quedar cambios sin guardar: ${pending}`);
   assert((await field("general.informe").inputValue()) === "7" && (await field(`practice.${other.id}.informe`).inputValue()) === "", "la tabla debía partir del esquema guardado");
 
+  const reloadFailed = "Se guardó, pero no se pudieron actualizar los datos. Recargá la página.";
+  const failReload = () => page.route("**/api/grades", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Falló la recarga" }) }));
+  step("docente: si una categoría se guarda pero falla la recarga, el aviso dice que se guardó");
+  await failReload();
+  await page.fill('#grade-category-form input[name="name"]', "Sin recarga");
+  await page.click('#grade-category-form button[type="submit"]');
+  await page.waitForFunction(() => document.querySelector("#grade-status")?.textContent);
+  assert((await page.textContent("#grade-status")) === reloadFailed, `aviso inesperado: ${await page.textContent("#grade-status")}`);
+  await page.unroute("**/api/grades");
+  assert((await book()).categories.some((category) => category.name === "Sin recarga"), "la categoría debía haberse guardado");
+
+  step("docente: si la tabla se guarda pero falla la recarga, no se puede volver a enviar");
+  await reopen();
+  await field("concepto.points").fill("4");
+  await failReload();
+  const putsBefore = puts;
+  await saveButton.click();
+  await page.waitForFunction(() => document.querySelector("#grade-status")?.textContent);
+  assert((await page.textContent("#grade-status")) === reloadFailed, `aviso inesperado: ${await page.textContent("#grade-status")}`);
+  const resend = async (when) => {
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    assert(await saveButton.isDisabled(), `${when}, la tabla debía quedar bloqueada`);
+    await page.locator("#grade-table-form").evaluate((form) => form.dispatchEvent(new Event("submit", { cancelable: true })));
+    assert(puts === putsBefore + 1, `${when}, no debía salir otro pedido`);
+  };
+  await resend("sin datos actuales");
+  await page.locator("#gradebook-course-filter").dispatchEvent("change");
+  await resend("redibujada con los mismos datos");
+  await page.unroute("**/api/grades");
+  await reopen();
+  assert((await field("concepto.points").inputValue()) === "4", "el cambio debía haberse guardado");
+  await field("concepto.points").fill("5");
+  assert(await saveButton.isEnabled(), "con datos actuales se debía poder guardar");
+  await field("concepto.points").fill("4");
+
   const { page: admin } = await login(ADMIN, "admin");
   step("docente: con resultados publicados pide confirmar");
   await admin.evaluate(async (id) => {

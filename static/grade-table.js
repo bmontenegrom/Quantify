@@ -349,6 +349,15 @@ export function isSubmittedTable(form, submitted) {
 
 const drawnTables = new WeakMap();
 const saving = new Set();
+const outdated = new WeakSet();
+
+export function lockGradeTable(root, books) {
+  books.forEach((book) => outdated.add(book));
+  const form = root.querySelector("#grade-table-form");
+  if (!form) return;
+  form.dataset.outdated = "1";
+  form.querySelector("fieldset").disabled = true;
+}
 
 function readValues(form, state) {
   const values = { ...state.values };
@@ -365,7 +374,7 @@ export function drawGradeTable(root, book, practices, { folds, submitted }) {
   const state = gradeTableState(book, practices, typed ? drawnTables.get(old) : null);
   return {
     state,
-    html: gradeTableHtml(book, state, practices, { folds, open: redrawn ? old.closest("details").open : book.categories.length === 0, saving: saving.has(book.course.id) }),
+    html: gradeTableHtml(book, state, practices, { folds, open: redrawn ? old.closest("details").open : book.categories.length === 0, saving: saving.has(book.course.id) || outdated.has(book) }),
   };
 }
 
@@ -374,6 +383,7 @@ export function wireGradeTable(root, book, practices, state, save) {
   const preview = form.querySelector(".grade-table-preview");
   const button = form.querySelector('button[type="submit"]');
   drawnTables.set(form, state);
+  if (outdated.has(book)) form.dataset.outdated = "1";
   let shown = "";
   const refresh = () => {
     const values = readValues(form, state);
@@ -393,7 +403,7 @@ export function wireGradeTable(root, book, practices, state, save) {
     event.preventDefault();
     const courseId = book.course.id;
     const plan = refresh();
-    if (button.disabled || saving.has(courseId)) return;
+    if (button.matches(":disabled")) return;
     const fieldset = form.querySelector("fieldset");
     saving.add(courseId);
     fieldset.disabled = true;
@@ -403,9 +413,9 @@ export function wireGradeTable(root, book, practices, state, save) {
       saving.delete(courseId);
       const current = root.querySelector("#grade-table-form");
       if (current?.dataset.courseId === courseId) {
-        current.querySelector("fieldset").disabled = false;
+        current.querySelector("fieldset").disabled = "outdated" in current.dataset;
         const submit = current.querySelector('button[type="submit"]');
-        if (document.activeElement === document.body) (submit.disabled ? current.closest("details").querySelector("summary") : submit).focus();
+        if (document.activeElement === document.body) (submit.matches(":disabled") ? current.closest("details").querySelector("summary") : submit).focus();
       }
     }
   });
