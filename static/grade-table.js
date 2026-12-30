@@ -169,8 +169,8 @@ export function gradeTablePlan(book, practices, values) {
       if (points > 0 && countName && blank(countName)) {
         const missing = practiceId && !numbers[generalName("points")] ? `practice.${practiceId}.count` : countName;
         problems.add(`${labels[missing]}: falta indicar cuántos ítems son.`);
-      } else if (points > 0 && practiceId && countName === `practice.${practiceId}.count` && pointsName === `practice.${practiceId}.points`) {
-        problems.add(`${labels[countName]}: está en 0, pero la práctica tiene puntos propios. Poné la cantidad o vaciá los puntos.`);
+      } else if (points > 0 && practiceId && pointsName === `practice.${practiceId}.points`) {
+        problems.add(`${labels[`practice.${practiceId}.count`]}: está en 0, pero la práctica tiene puntos propios. Poné la cantidad o vaciá los puntos.`);
       }
       return;
     }

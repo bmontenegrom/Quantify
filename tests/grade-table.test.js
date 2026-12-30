@@ -246,6 +246,43 @@ test("un 0 escrito en los puntos de las preguntas quiere decir que la práctica 
   assert.match(existing.problems[0], /Para quitar ítems/);
 });
 
+test("cantidad y puntos de una práctica sin preguntas: crea, avisa o calla en cada combinación", () => {
+  const rows = [practices[0]];
+  const fields = {
+    "P-a: cantidad": "P-a: cantidad de preguntas", "General: cantidad": "General: cantidad de preguntas",
+    "P-a: puntos": "P-a: puntos de cada pregunta", "General: puntos": "General: puntos de cada pregunta",
+  };
+  const sources = [["propio", "0"], ["propio", "2"], ["heredado", ""], ["heredado", "0"], ["heredado", "2"]];
+  const matrix = {
+    "propio 0": ["calla", "P-a: cantidad", "calla", "calla", "calla"],
+    "propio 2": ["calla", "crea", "General: puntos", "P-a: puntos", "crea"],
+    "heredado ": ["calla", "P-a: cantidad", "calla", "calla", "General: cantidad"],
+    "heredado 0": ["calla", "P-a: cantidad", "calla", "calla", "calla"],
+    "heredado 2": ["calla", "crea", "General: puntos", "calla", "crea"],
+  };
+  const cells = (column, [source, value], hidden) => (source === "propio"
+    ? { [`practice.a.${column}`]: value, [`general.${column}`]: hidden }
+    : { [`practice.a.${column}`]: "", [`general.${column}`]: value });
+  for (const count of sources) {
+    sources.forEach((points, index) => {
+      for (const hiddenCount of count[0] === "propio" ? ["", "0", "3"] : [""]) {
+        for (const hiddenPoints of points[0] === "propio" ? ["", "0", "3"] : [""]) {
+          const plan = planWith(bookOf(), { ...cells("count", count, hiddenCount), ...cells("points", points, hiddenPoints) }, rows);
+          let expected = matrix[count.join(" ")][index];
+          if (count.join(" ") === "heredado " && points.join(" ") === "propio 2" && hiddenPoints === "3") expected = "General: cantidad";
+          const where = `cantidad ${count.join(" ")} (general ${hiddenCount}), puntos ${points.join(" ")} (general ${hiddenPoints})`;
+          assert.equal(plan.add.length, expected === "crea" ? 2 : 0, where);
+          assert.equal(plan.problems.length, expected in fields ? 1 : 0, where);
+          if (expected in fields) assert.ok(plan.problems[0].startsWith(`${fields[expected]}: `), `${where}: ${plan.problems[0]}`);
+        }
+      }
+    });
+  }
+  const existing = planWith(bookOf(category("pregunta", "Preguntas", [item(2, "a")])), { "general.count": "0", "practice.a.points": "3" }, rows);
+  assert.equal(existing.problems.length, 1);
+  assert.match(existing.problems[0], /Para quitar ítems/);
+});
+
 test("una pregunta nueva va a la categoría que ya tiene las de su práctica", () => {
   const equal = { equal_items: true, total_points: 10 };
   const book = bookOf(
