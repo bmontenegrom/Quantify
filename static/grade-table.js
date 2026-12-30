@@ -14,6 +14,7 @@ const COLUMNS = {
 };
 const MAX_POINTS = 100000;
 const MAX_ITEMS = 500;
+const MAX_COUNT = 50;
 const TOLERANCE = 1e-9;
 const REMOVE = "Para quitar ítems usá el esquema de abajo.";
 const MIXED = "Puntajes distintos: se editan abajo";
@@ -23,6 +24,8 @@ const same = (a, b) => Math.abs(a - b) <= TOLERANCE;
 const sum = (items) => items.reduce((acc, item) => acc + item.weight_points, 0);
 const isMixed = (items) => items.some((item) => !same(item.weight_points, items[0].weight_points));
 const pointsText = (items) => (items.length ? String(tidy(items[0].weight_points)) : "");
+const sharedScale = (items) =>
+  (items.some((item) => !same(item.weight_points, item.max_points)) && items.every((item) => same(item.max_points, items[0].max_points)) ? String(items[0].max_points) : "");
 const generalName = (column) => `general.${column}`;
 const cellName = (practice, column) => `practice.${practice.id}.${column}`;
 const overName = (kind) => `over.${kind}`;
@@ -71,7 +74,10 @@ export function gradeTableState(book, practices, drawn = null) {
   const parciales = groups.of("parcial");
   values["parcial.count"] = parciales.length ? String(parciales.length) : "";
   for (const kind of ["parcial", "examen", "concepto"]) values[`${kind}.points`] = pointsText(groups.of(kind));
-  for (const { kind } of KINDS) values[overName(kind)] = "";
+  for (const { kind } of KINDS) {
+    const shown = kind === "informe" || kind === "pregunta" ? practices.flatMap((practice) => groups.of(kind, practice)) : groups.of(kind);
+    values[overName(kind)] = sharedScale(shown);
+  }
   const mixed = new Set([
     ...practices.flatMap((practice) => ["informe", "pregunta"].filter((kind) => isMixed(groups.of(kind, practice))).map((kind) => `${kind}.${practice.id}`)),
     ...["parcial", "examen", "concepto"].filter((kind) => isMixed(groups.of(kind))),
@@ -95,8 +101,9 @@ function tableFields(practices) {
 }
 
 const inRange = (value) => value + TOLERANCE >= 0.01 && value <= MAX_POINTS;
+const COUNT_RULE = `tiene que ser un número entero entre 0 y ${MAX_COUNT}.`;
 const RULES = {
-  count: [(value) => Number.isInteger(value) && value >= 0 && value <= MAX_ITEMS, `tiene que ser un número entero entre 0 y ${MAX_ITEMS}.`],
+  count: [(value) => Number.isInteger(value) && value >= 0, COUNT_RULE],
   points: [(value) => value === 0 || inRange(value), "tiene que ser 0 o un número entre 0,01 y 100.000."],
   over: [inRange, "tiene que ser un número entre 0,01 y 100.000, o quedar vacío."],
 };
@@ -124,21 +131,28 @@ export function gradeTablePlan(book, practices, values) {
   const add = [];
   const weights = [];
   const touched = new Set();
+  const created = new Set();
+  let creates = 0;
   const subtotals = Object.fromEntries(KINDS.map(({ kind }) => [kind, 0]));
   const used = new Set(book.categories.flatMap((category) => category.items.map((item) => `${category.kind}:${item.name.trim().toLowerCase()}`)));
-  const freeName = (kind, itemName) => {
-    for (let number = 1; ; number += 1) {
-      const name = itemName(number);
-      const key = `${kind}:${name.trim().toLowerCase()}`;
-      if (used.has(key)) continue;
-      used.add(key);
-      return name;
-    }
+  const freeNames = (kind, itemName) => {
+    let number = 0;
+    return () => {
+      for (;;) {
+        const name = itemName((number += 1));
+        const key = `${kind}:${name.trim().toLowerCase()}`;
+        if (used.has(key)) continue;
+        used.add(key);
+        return name;
+      }
+    };
   };
   const settle = (kind, items, countName, pointsName, itemName, practiceId = null) => {
     const points = numbers[pointsName];
     const count = countName ? numbers[countName] : points === 0 ? 0 : Math.max(items.length, 1);
-    const invalid = count === null || points === null;
+    const tooMany = count > Math.max(MAX_COUNT, items.length) && !isMixed(items);
+    if (tooMany) problems.add(`${labels[countName]}: ${COUNT_RULE}`);
+    const invalid = count === null || points === null || tooMany;
     const removes = items.length > 0 && !invalid && (count < items.length || points === 0);
     if (isMixed(items) || invalid || removes) {
       if (!isMixed(items) && removes) problems.add(`${labels[count < items.length && countName ? countName : pointsName]}: ya hay ítems creados. ${REMOVE}`);
@@ -163,12 +177,16 @@ export function gradeTablePlan(book, practices, values) {
       weights.push({ id: item.id, weight_points: points });
       touched.add(item.category.id);
     }
-    for (let created = items.length; created < count; created += 1) {
-      subtotals[kind] += points;
+    if (count === items.length) return;
+    creates += count - items.length;
+    subtotals[kind] += (count - items.length) * points;
+    created.add(kind);
+    const nextName = freeNames(kind, itemName);
+    for (let index = items.length; index < count && add.length + weights.length <= MAX_ITEMS; index += 1) {
       add.push({
         kind,
         category_name: KINDS.find((entry) => entry.kind === kind).category,
-        name: freeName(kind, itemName),
+        name: nextName(),
         max_points: numbers[overName(kind)] || points,
         weight_points: points,
         practice_id: practiceId,
@@ -186,7 +204,7 @@ export function gradeTablePlan(book, practices, values) {
 
   const targets = [];
   for (const { kind, category: name } of KINDS) {
-    const category = add.some((item) => item.kind === kind) && book.categories.find((entry) => entry.kind === kind);
+    const category = created.has(kind) && book.categories.find((entry) => entry.kind === kind);
     if (!category) continue;
     touched.add(category.id);
     if (category.name !== name) targets.push({ kind, name: category.name });
@@ -195,6 +213,7 @@ export function gradeTablePlan(book, practices, values) {
   for (const kind of Object.keys(subtotals)) subtotals[kind] = tidy(subtotals[kind]);
   return {
     add,
+    creates,
     weights,
     subtotals,
     total,
@@ -215,11 +234,11 @@ export function gradeTableRequest(book, { add, weights }) {
   };
 }
 
-function planSummary({ add, weights }) {
-  if (add.length + weights.length === 0) return "No hay cambios para guardar.";
-  const created = add.length === 1 ? "Se crea 1 ítem" : `Se crean ${add.length} ítems`;
+function planSummary({ creates, weights }) {
+  if (creates + weights.length === 0) return "No hay cambios para guardar.";
+  const created = creates === 1 ? "Se crea 1 ítem" : `Se crean ${creates} ítems`;
   const changed = weights.length === 1 ? "cambia 1 puntaje" : `cambian ${weights.length} puntajes`;
-  if (add.length === 0) return `C${changed.slice(1)}.`;
+  if (creates === 0) return `C${changed.slice(1)}.`;
   return weights.length === 0 ? `${created}.` : `${created} y ${changed}.`;
 }
 

@@ -36,7 +36,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
     const { courses } = await (await fetch("/api/academic/context")).json();
     return courses.find((course) => course.id === id).practices.filter((practice) => practice.status === "publicada");
   }, COURSE);
-  assert(practices.length >= 2, "el curso sembrado debía tener al menos dos prácticas publicadas");
+  assert(practices.length >= 3, "el curso sembrado debía tener al menos tres prácticas publicadas");
   const [first, other] = practices;
   const count = practices.length;
 
@@ -124,6 +124,19 @@ await withE2E({ port: process.env.E2E_PORT ?? "8241", dbName: "quantify-esquema-
   await statusIs("Esquema guardado");
   assert((await cell.inputValue()) === "8", "la nota debía quedar");
   assert((await card.locator(".grade-total").textContent()).includes(`4,8 / ${total + count - 1}`), `total inesperado: ${await card.locator(".grade-total").textContent()}`);
+
+  step("docente: un informe agregado después se corrige sobre lo mismo que los demás");
+  const last = practices.at(-1);
+  await editor(`Informe – ${last.name}`).locator("[data-item-delete]").click();
+  await statusIs("Ítem borrado");
+  await reopen();
+  assert((await field("over.informe").inputValue()) === "10", "«Se corrige sobre» debía arrancar con la escala de los informes");
+  assert((await field(`practice.${last.id}.informe`).inputValue()) === "0" && (await saveButton.isDisabled()), "abrir no debía generar cambios");
+  await field(`practice.${last.id}.informe`).fill("");
+  await saveButton.click();
+  await statusIs("Esquema guardado");
+  const added = (await items()).find((item) => item.name === `Informe – ${last.name}`);
+  assert(added.max_points === 10 && added.weight_points === 6, `el informe nuevo debía corregirse sobre 10: ${JSON.stringify(added)}`);
 
   step("docente: bajar la cantidad no borra ítems");
   await reopen();

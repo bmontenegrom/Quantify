@@ -66,6 +66,42 @@ test("«Se corrige sobre» vacío usa los puntos; con valor va a todos los nuevo
   assert.deepEqual(scales("parcial"), [20, 20]);
 });
 
+test("«Se corrige sobre» arranca con la escala que comparten los ítems del tipo", () => {
+  const scaled = (weight, max_points, practiceId) => ({ ...item(weight, practiceId), max_points });
+  const book = bookOf(
+    category("informe", "Informes", [scaled(5, 10, "a"), scaled(10, 10, "b"), scaled(3, 7, "archivada")]),
+    category("pregunta", "Preguntas", [scaled(2, 2, "a"), scaled(2, 2, "b")]),
+    category("parcial", "Parciales", [scaled(20, 100), scaled(20, 50)]),
+    category("examen", "Examen", [scaled(15, 100)]),
+  );
+  const { values } = gradeTableState(book, practices);
+  assert.deepEqual(["informe", "pregunta", "parcial", "examen", "concepto"].map((kind) => values[`over.${kind}`]), ["10", "", "", "100", ""]);
+  isEmpty(planWith(book));
+  const maxOf = (changes) => planWith(book, changes).add.map((entry) => entry.max_points);
+  assert.deepEqual(maxOf({ "practice.c.informe": "5" }), [10]);
+  assert.deepEqual(maxOf({ "practice.c.informe": "5", "over.informe": "" }), [5]);
+});
+
+test("una cantidad de más de 50 se avisa, salvo que los ítems ya existan", () => {
+  assert.deepEqual(planWith(bookOf(), { "general.count": "51", "general.points": "1" }).problems, ["General: cantidad de preguntas: tiene que ser un número entero entre 0 y 50."]);
+  assert.equal(planWith(bookOf(), { "parcial.count": "50", "parcial.points": "1" }).add.length, 50);
+  const book = bookOf(category("parcial", "Parciales", Array.from({ length: 60 }, () => item(1))));
+  isEmpty(planWith(book));
+  assert.equal(planWith(book, { "parcial.count": "61" }).problems.length, 1);
+});
+
+test("pasado el límite de 500 deja de armar ítems, pero los totales quedan bien", () => {
+  const rows = Array.from({ length: 30 }, (_, index) => ({ id: `r${index}`, name: `R${index}` }));
+  const plan = planWith(bookOf(category("examen", "Final", [])), { "general.count": "50", "general.points": "0.1", "examen.points": "15" }, rows);
+  assert.equal(plan.add.length, 501);
+  assert.deepEqual([plan.subtotals.pregunta, plan.total], [150, 165]);
+  assert.deepEqual(plan.problems, ["Se pueden guardar hasta 500 cambios por vez."]);
+  assert.deepEqual(plan.targets, [{ kind: "examen", name: "Final" }]);
+  assert.match(gradePreviewHtml(plan, { count: 0 }), /Se crean 1501 ítems\./);
+  const fits = planWith(bookOf(), { "general.count": "50", "general.points": "1" }, rows.slice(0, 10));
+  assert.deepEqual([fits.add.length, fits.problems.length], [500, 0]);
+});
+
 test("las sumas no arrastran error de coma flotante", () => {
   const seven = Array.from({ length: 7 }, (_, index) => ({ id: `s${index}`, name: `S${index}` }));
   assert.equal(planWith(bookOf(), { "general.informe": "2.5" }, seven).total, 17.5);
@@ -167,8 +203,8 @@ test("bajar la cantidad o dejar en 0 un ítem existente es un problema", () => {
 test("valores fuera de rango, no numéricos o demasiados ítems se avisan antes de enviar", () => {
   for (const change of [
     { "general.informe": "-1" }, { "general.informe": "0.001" }, { "general.informe": "100001" }, { "general.informe": "no es un número" },
-    { "practice.a.count": "1.5" }, { "practice.a.count": "501" }, { "practice.a.count": "1e9" }, { "practice.a.count": "2" },
-    { "over.examen": "0" }, { "parcial.count": "2" }, { "general.count": "200", "general.points": "1" },
+    { "practice.a.count": "1.5" }, { "practice.a.count": "51" }, { "practice.a.count": "1e9" }, { "practice.a.count": "2" },
+    { "over.examen": "0" }, { "parcial.count": "2" }, { "general.count": "51", "general.points": "1" }, { "parcial.count": "51", "parcial.points": "1" },
   ]) assert.equal(planWith(bookOf(), change).problems.length, 1, JSON.stringify(change));
   assert.match(planWith(bookOf(), { "practice.a.informe": "-1" }).problems[0], /^P-a: puntos del informe: tiene que ser 0 o/);
 });
@@ -185,8 +221,8 @@ test("puntos sin cantidad se avisan una sola vez; una cantidad 0 es una decisió
 });
 
 test("el resumen omite lo que es 0", () => {
-  const summary = (add, weights) => {
-    const html = gradePreviewHtml({ ...planWith(bookOf()), add: Array(add).fill({}), weights: Array(weights).fill({}) }, { count: 0 });
+  const summary = (creates, weights) => {
+    const html = gradePreviewHtml({ ...planWith(bookOf()), creates, weights: Array(weights).fill({}) }, { count: 0 });
     return html.match(/data-grade-table-summary>([^<]*)</)[1];
   };
   assert.equal(summary(28, 0), "Se crean 28 ítems.");
