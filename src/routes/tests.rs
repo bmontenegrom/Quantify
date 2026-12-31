@@ -15757,6 +15757,37 @@ async fn whoever_runs_the_institute_is_enrolled_only_by_an_admin_or_by_an_equal(
 }
 
 #[tokio::test]
+async fn the_ods_marks_only_who_stops_managing_the_course() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let person = app.both_roles().await;
+    let course = &person.studies.course;
+    app.run_for(&person.id, &[NO_STAFF, WITH_DOCUMENT]).await;
+
+    let expect_mark = async |session, status: &str, marked: bool| {
+        for confirm in [false, true] {
+            let (code, report) = app.import_ods(session, course, confirm).await;
+            assert_eq!(code, StatusCode::OK, "{report}");
+            let rows = report["rows"].as_array().unwrap();
+            assert_eq!(rows[0]["status"], status, "{report}");
+            let mark = marked.then_some(&Value::Bool(true));
+            assert_eq!(rows[0].get("stops_managing"), mark, "{report}");
+            assert!(rows.len() > 1);
+            assert!(rows[1..].iter().all(|r| r.get("stops_managing").is_none()));
+        }
+    };
+
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    expect_mark(&admin, "inscribir", false).await;
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    app.run_for(&person.id, &[RUNS_INSTITUTE]).await;
+    expect_mark(&teacher, "aviso", false).await;
+    expect_mark(&admin, "inscribir", true).await;
+    expect_mark(&admin, "ya_inscripto", false).await;
+}
+
+#[tokio::test]
 async fn a_teacher_account_with_own_reports_is_enrolled_once_they_are_gone() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;

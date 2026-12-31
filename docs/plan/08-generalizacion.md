@@ -563,7 +563,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      las cuentas `docente`; quien enseña sin administrar ve solo a las inscriptas en sus cursos. La
      ficha no ofrece los cursos donde la persona es del personal ni aquellos donde quien mira no
      puede inscribirla. Inscribirse uno mismo, o inscribir a otra persona que administra el
-     instituto, pide confirmación. El ODS usa las mismas reglas: la fila dice que es una cuenta
+     instituto, pide confirmación, también al confirmar un ODS que las trae. El ODS usa las mismas reglas: la fila dice que es una cuenta
      docente, o avisa por qué no se inscribe, y no crea otra cuenta si el nombre coincide con una
      cuenta `docente` sin cédula. La clave inicial (la cédula) sigue valiendo solo para cuentas
      `estudiante`.
@@ -579,6 +579,7 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
   - las prácticas se comparten entre cursos, así que quien es docente del instituto sigue **viendo**
     la definición y las fórmulas de una práctica que también cursa; no puede editarla ni duplicarla
     mientras el curso está activo;
+  - quien cursa una práctica igual puede exportarla e importar la copia; la original no cambia;
   - una cuenta `docente` con entregas propias en un curso no se puede inscribir ahí mientras existan,
     y pasado el plazo de edición nadie puede borrarlas.
 - **`feat(cursos): dar de baja a un alumno del curso`.** Nunca hubo baja del curso: quitar de un

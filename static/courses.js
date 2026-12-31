@@ -2,7 +2,7 @@ import { sideData, state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
-import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, keepTyped, restoreSnapshot, markSaved, clearSent, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { availableCourseTeachers, importQuestion, importedText, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, keepTyped, restoreSnapshot, markSaved, clearSent, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { RELOAD_FAILED, afterSaving, showError, showToast, toastIfAway } from "./toast.js";
 import { refreshAcademic, refreshEnrollment, refreshSession } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -519,14 +519,17 @@ async function importMembers(course, form, confirm) {
       state.importReport = { courseId: course.id, report };
       await showEnrollment("Inscriptos importados");
       if (!sideData("teach").academic?.courses.some((item) => item.id === course.id)) {
-        showToast("Inscriptos importados", "success");
+        showToast(importedText(report), "success");
         await afterSaving(refreshSession());
       }
     } else {
       state.importReport = null;
       box = liveBox() ?? box;
       box.innerHTML = renderImportReport(report);
-      box.querySelector("#course-import-confirm")?.addEventListener("click", () => importMembers(course, form, true));
+      box.querySelector("#course-import-confirm")?.addEventListener("click", () => {
+        const question = importQuestion(report, course.name);
+        if (!question || window.confirm(question)) importMembers(course, form, true);
+      });
     }
   } catch (error) {
     box = liveBox() ?? box;

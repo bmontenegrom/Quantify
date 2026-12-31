@@ -722,6 +722,24 @@ export function availableCoursesForStudent(academic, studentId) {
   );
 }
 
+export function importQuestion(report, courseName) {
+  const names = report.rows.filter((row) => row.stops_managing).map((row) => row.name);
+  if (!names.length) return "";
+  const who = new Intl.ListFormat("es").format(names);
+  return names.length === 1
+    ? `${who} administra el instituto: mientras curse «${courseName}» deja de administrar ese curso y otra persona tiene que darle de baja. ¿Seguimos?`
+    : `${who} administran el instituto: mientras cursen «${courseName}» dejan de administrar ese curso y otra persona tiene que darles de baja. ¿Seguimos?`;
+}
+
+export function importedText(report) {
+  const count = (status) => report.rows.filter((row) => row.status === status).length;
+  const left = [[count("aviso"), "aviso"], [count("error"), "error"]].filter(([n]) => n);
+  if (!left.length) return "Inscriptos importados";
+  const total = left.reduce((sum, [n]) => sum + n, 0);
+  const parts = left.map(([n, kind], index) => `${n}${index ? "" : n === 1 ? " fila" : " filas"} con ${kind}`);
+  return `Inscriptos importados. ${total === 1 ? "Quedó" : "Quedaron"} ${parts.join(" y ")}.`;
+}
+
 export function availableGroupsForStudent(academic, studentId) {
   const currentGroups = new Set(studentGroups(academic, studentId).map((group) => group.id));
   return studentCourses(academic, studentId).filter((course) => course.active !== false).flatMap((course) =>

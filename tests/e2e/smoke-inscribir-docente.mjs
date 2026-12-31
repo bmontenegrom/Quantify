@@ -201,7 +201,21 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await own.waitForSelector("#course-import-confirm");
   const preview = await own.locator("#course-import-report").textContent();
   assert(preview.includes("es una cuenta docente: se inscribe como estudiante y deja de administrar este curso"), `la vista previa debía avisarlo: ${preview}`);
+  assert(preview.includes("Aviso: 6") && preview.includes("Error: 1"), `la vista previa debía traer 6 avisos y 1 error: ${preview}`);
   const IMPORT = /\/import\?confirm=true$/;
+  const imports = [];
+  own.on("request", (request) => IMPORT.test(request.url()) && imports.push(request.url()));
+  ownDialogs.asked.length = 0;
+  ownDialogs.accept = false;
+  await own.click("#course-import-confirm");
+  await own.waitForTimeout(300);
+  assert(imports.length === 0, "sin confirmar no debía mandar nada");
+  assert(
+    ownDialogs.asked.join("|") === `Pérez González, María administra el instituto: mientras curse «${IMPORTED_NAME}» deja de administrar ese curso y otra persona tiene que darle de baja. ¿Seguimos?`,
+    `debía pedir confirmación, preguntó ${ownDialogs.asked}`,
+  );
+  assert((await own.locator("#course-import-report").textContent()) === preview, "debía seguir la vista previa");
+  ownDialogs.accept = true;
   const heldImport = await holdRoute(own, IMPORT);
   await own.click("#course-import-confirm");
   await heldImport.arrived;
@@ -215,7 +229,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await practiceRow(own, byImport.name).getByText("La cursás").waitFor().catch(() => assert(false, "el catálogo abierto debía marcar la práctica al terminar la importación"));
   assert((await buttonsOf(own, byImport.name)) === "", "no debía tener botones");
   assert((await own.inputValue(newName)) === "Práctica a medio escribir", "debía seguir lo escrito en «Nueva práctica»");
-  await own.locator('.toast[data-kind="success"]:has-text("Inscriptos importados")').waitFor();
+  const notice = await own.locator('.toast[data-kind="success"]:has-text("Inscriptos importados")').textContent();
+  assert(notice.includes("Inscriptos importados. Quedaron 6 filas con aviso y 1 con error."), `debía decir cuántas filas quedaron sin importar, vi ${notice}`);
   await own.waitForFunction(async (id) => {
     const { sideData } = await import("/state.js");
     return sideData("take").academic?.courses.some((item) => item.id === id);

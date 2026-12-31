@@ -38,6 +38,8 @@ import {
   studentTotals,
   availableCoursesForStudent,
   managesInstituteOf,
+  importQuestion,
+  importedText,
   availableCourseTeachers,
   availableGroupsForStudent,
   allStudents,
@@ -1648,4 +1650,27 @@ test("managesInstituteOf mira quién administra el instituto del curso", () => {
   assert.equal(managesInstituteOf(academic, { institute_id: "i1" }, "ana"), true);
   assert.equal(managesInstituteOf(academic, { institute_id: "i1" }, "beto"), false);
   assert.equal(managesInstituteOf(academic, { institute_id: "i2" }, "ana"), false);
+});
+
+test("importQuestion pregunta una sola vez por quienes dejan de administrar el curso", () => {
+  const ask = (...rows) => importQuestion({ rows }, "Física");
+  const stops = (name) => ({ name, stops_managing: true });
+  assert.equal(ask({ name: "Dani" }), "");
+  assert.equal(
+    ask(stops("Ana"), { name: "Dani" }),
+    "Ana administra el instituto: mientras curse «Física» deja de administrar ese curso y otra persona tiene que darle de baja. ¿Seguimos?",
+  );
+  assert.equal(
+    ask(stops("Ana"), stops("Beto"), stops("Caro")),
+    "Ana, Beto y Caro administran el instituto: mientras cursen «Física» dejan de administrar ese curso y otra persona tiene que darles de baja. ¿Seguimos?",
+  );
+});
+
+test("importedText dice cuántas filas quedaron con aviso o con error", () => {
+  const text = (...statuses) => importedText({ rows: statuses.map((status) => ({ status })) });
+  assert.equal(text("nuevo", "inscribir", "ya_inscripto"), "Inscriptos importados");
+  assert.equal(text("aviso"), "Inscriptos importados. Quedó 1 fila con aviso.");
+  assert.equal(text("error", "error"), "Inscriptos importados. Quedaron 2 filas con error.");
+  assert.equal(text("aviso", "error"), "Inscriptos importados. Quedaron 1 fila con aviso y 1 con error.");
+  assert.equal(text("aviso", "nuevo", "aviso", "error"), "Inscriptos importados. Quedaron 2 filas con aviso y 1 con error.");
 });

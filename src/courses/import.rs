@@ -19,6 +19,8 @@ pub struct ImportRow {
     pub group: String,
     pub status: &'static str,
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stops_managing: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -304,6 +306,7 @@ pub async fn import_members(
             group: group.clone(),
             status: "error",
             message: None,
+            stops_managing: false,
         };
         let problem = match &document {
             None => Some("la cédula falta o no es válida".to_string()),
@@ -389,8 +392,9 @@ pub async fn import_members(
                 "inscribir"
             };
             if account.role == Role::Docente && !account.enrolled {
+                out.stops_managing = account.manages_institute;
                 out.message = Some(
-                    if account.manages_institute {
+                    if out.stops_managing {
                         "es una cuenta docente: se inscribe como estudiante y deja de administrar este curso"
                     } else {
                         "es una cuenta docente: se inscribe como estudiante"
