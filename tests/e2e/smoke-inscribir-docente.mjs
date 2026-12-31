@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ADMIN, ROOT, TEACHER, apiPost, assert, coursesLoaded, holdRoute, revealFolds, step, withE2E } from "./lib.mjs";
+import { ADMIN, ROOT, TEACHER, apiPost, askedFrom, assert, coursesLoaded, holdRoute, revealFolds, step, withE2E } from "./lib.mjs";
 
 const TAUGHT = "fisica-experimental-i-2026";
 const PASSWORD = "clave-segura";
@@ -115,6 +115,12 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await manager.click(ENROLL);
   await enrollMessage(manager, "Esa persona es docente de este curso: para inscribirla, primero quitala del personal.");
   assert((await manager.inputValue(COURSE_SELECT)) === choices[1], "debía quedar elegido el mismo curso");
+  assert(await manager.isEnabled(ENROLL), "después del rechazo debía poder reintentar");
+  await manager.route(MEMBERS, (route) => route.abort());
+  await manager.click(ENROLL);
+  await enrollMessage(manager, "No se pudo conectar con el servidor");
+  assert(await manager.isEnabled(ENROLL), "si falla la conexión debía poder reintentar");
+  await manager.unroute(MEMBERS);
 
   step("la cuenta docente inscripta ve las dos secciones, «La cursás» en el catálogo y entrega la práctica");
   const { page: pupil } = await login(creds("recien"), "recién llega");
@@ -166,7 +172,13 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
     assert(await own.locator("#practice-catalog .data-table-wrap").evaluate((el) => el.scrollWidth <= el.clientWidth), "la explicación debía verse entera");
   };
   ownDialogs.accept = true;
+  const CONTEXT = /\/api\/academic\/context$/;
+  const reload = await holdRoute(own, CONTEXT, null, askedFrom("teach"));
   await own.click(ENROLL);
+  await reload.arrived;
+  assert(await own.isDisabled(ENROLL), "no debía poder inscribirse otra vez mientras se actualizan los datos");
+  await reload.release();
+  await own.unroute(CONTEXT);
   await enrollMessage(own, `Ahora cursás «${COURSE_NAME}»`);
   await own.locator('.nav-side-title:text-is("Donde curso")').waitFor();
   assert((await sideTitles(own)) === "Donde enseño,Donde curso", `debía ver las dos secciones, vi ${await sideTitles(own)}`);
@@ -200,7 +212,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await own.click('#course-import-form button[type="submit"]');
   await own.waitForSelector("#course-import-confirm");
   const preview = await own.locator("#course-import-report").textContent();
-  assert(preview.includes("es una cuenta docente: se inscribe como estudiante y deja de administrar este curso"), `la vista previa debía avisarlo: ${preview}`);
+  assert(preview.includes("Pérez González, María") && preview.includes("Jefatura Uno es una cuenta docente: se inscribe como estudiante y deja de administrar este curso"), `la vista previa debía avisarlo: ${preview}`);
   assert(preview.includes("Aviso: 6") && preview.includes("Error: 1"), `la vista previa debía traer 6 avisos y 1 error: ${preview}`);
   const IMPORT = /\/import\?confirm=true$/;
   const imports = [];
@@ -211,7 +223,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await own.waitForTimeout(300);
   assert(imports.length === 0, "sin confirmar no debía mandar nada");
   assert(
-    ownDialogs.asked.join("|") === `Pérez González, María administra el instituto: mientras curse «${IMPORTED_NAME}» deja de administrar ese curso y otra persona tiene que darle de baja. ¿Seguimos?`,
+    ownDialogs.asked.join("|") === `Jefatura Uno administra el instituto: mientras curse «${IMPORTED_NAME}» deja de administrar ese curso y otra persona tiene que darle de baja. ¿Seguimos?`,
     `debía pedir confirmación, preguntó ${ownDialogs.asked}`,
   );
   assert((await own.locator("#course-import-report").textContent()) === preview, "debía seguir la vista previa");

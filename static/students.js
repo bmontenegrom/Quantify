@@ -5,7 +5,7 @@ import { showToast, trackPage } from "./toast.js";
 import {
   escapeHtml, format,
   studentCourses, studentGroups, studentTotals,
-  availableCoursesForStudent, availableGroupsForStudent, allStudents, managesInstituteOf, mountTable,
+  availableCoursesForStudent, availableGroupsForStudent, allStudents, managesInstituteOf, mountTable, whileDisabled,
   edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, clearSent, redrawSections,
 } from "./lib.js";
 import { refreshAcademic, refreshEnrollment, refreshSession } from "./academic.js";
@@ -430,6 +430,7 @@ function confirmEnrollment(course, studentId) {
 async function saveStudentEnrollment(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const button = event.currentTarget.querySelector('button[type="submit"]');
   if (!payload.course_id) return;
   const course = state.academic.courses.find((item) => item.id === payload.course_id);
   if (!confirmEnrollment(course, payload.student_id)) return;
@@ -438,11 +439,13 @@ async function saveStudentEnrollment(event) {
   const action = startAction();
   try {
     state.studentActionStatus = "";
-    await postJson(`/api/academic/courses/${payload.course_id}/members`, {
-      user_id: payload.student_id,
+    await whileDisabled(button, async () => {
+      await postJson(`/api/academic/courses/${payload.course_id}/members`, {
+        user_id: payload.student_id,
+      });
+      if (action.succeeded(message)) clearSent(studentWorkspace.querySelector("#student-course-form"));
+      await Promise.all([refreshEnrollment(message), own && refreshSession()]);
     });
-    if (action.succeeded(message)) clearSent(studentWorkspace.querySelector("#student-course-form"));
-    await Promise.all([refreshEnrollment(message), own && refreshSession()]);
   } catch (error) {
     action.failed(error);
   }

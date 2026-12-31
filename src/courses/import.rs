@@ -19,8 +19,8 @@ pub struct ImportRow {
     pub group: String,
     pub status: &'static str,
     pub message: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub stops_managing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stops_managing: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -306,7 +306,7 @@ pub async fn import_members(
             group: group.clone(),
             status: "error",
             message: None,
-            stops_managing: false,
+            stops_managing: None,
         };
         let problem = match &document {
             None => Some("la cédula falta o no es válida".to_string()),
@@ -340,9 +340,13 @@ pub async fn import_members(
             Some(id) => candidate(&mut tx, course_id, id).await?,
             None => None,
         };
+        let who = match &account {
+            Some(a) if a.role == Role::Docente => format!("{} ", a.display_name),
+            _ => String::new(),
+        };
         if let Some(block) = account.as_ref().and_then(|a| a.block(only_plain)) {
             out.status = "aviso";
-            out.message = Some(block_message(block).to_string());
+            out.message = Some(format!("{who}{}", block_message(block)));
             rows.push(out);
             continue;
         }
@@ -350,7 +354,7 @@ pub async fn import_members(
             Some(id) => {
                 if let Some(other) = other_group(&mut tx, course_id, &id, &group).await? {
                     out.status = "aviso";
-                    out.message = Some(format!("ya está en el grupo {other} del curso"));
+                    out.message = Some(format!("{who}ya está en el grupo {other} del curso"));
                     rows.push(out);
                     continue;
                 }
@@ -392,15 +396,15 @@ pub async fn import_members(
                 "inscribir"
             };
             if account.role == Role::Docente && !account.enrolled {
-                out.stops_managing = account.manages_institute;
-                out.message = Some(
-                    if out.stops_managing {
-                        "es una cuenta docente: se inscribe como estudiante y deja de administrar este curso"
-                    } else {
-                        "es una cuenta docente: se inscribe como estudiante"
-                    }
-                    .to_string(),
-                );
+                let also = if account.manages_institute {
+                    " y deja de administrar este curso"
+                } else {
+                    ""
+                };
+                out.message = Some(format!(
+                    "{who}es una cuenta docente: se inscribe como estudiante{also}"
+                ));
+                out.stops_managing = account.manages_institute.then_some(account.display_name);
             }
         }
         join_group(&mut tx, &group_id, &user_id).await?;

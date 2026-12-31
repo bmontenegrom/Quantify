@@ -15724,7 +15724,7 @@ async fn whoever_runs_the_institute_is_enrolled_only_by_an_admin_or_by_an_equal(
         app.ods_row(&teacher, course).await,
         (
             "aviso".into(),
-            json!("administra el instituto del curso: la inscribe un admin u otra persona que lo administre")
+            json!("ambos@quantify.local administra el instituto del curso: la inscribe un admin u otra persona que lo administre")
         )
     );
     app.is_out(course, &person.id).await;
@@ -15740,7 +15740,7 @@ async fn whoever_runs_the_institute_is_enrolled_only_by_an_admin_or_by_an_equal(
             app.ods_row(session, course).await,
             (
                 "inscribir".into(),
-                json!("es una cuenta docente: se inscribe como estudiante y deja de administrar este curso")
+                json!("ambos@quantify.local es una cuenta docente: se inscribe como estudiante y deja de administrar este curso")
             )
         );
         assert!(app.takes_course(course, &person.id).await);
@@ -15757,13 +15757,21 @@ async fn whoever_runs_the_institute_is_enrolled_only_by_an_admin_or_by_an_equal(
 }
 
 #[tokio::test]
-async fn the_ods_marks_only_who_stops_managing_the_course() {
+async fn the_ods_names_the_account_and_marks_only_who_stops_managing_the_course() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
     let teacher = app.login(TEACHER).await;
     let person = app.both_roles().await;
     let course = &person.studies.course;
-    app.run_for(&person.id, &[NO_STAFF, WITH_DOCUMENT]).await;
+    app.run_for(
+        &person.id,
+        &[
+            NO_STAFF,
+            WITH_DOCUMENT,
+            "UPDATE users SET display_name = 'Nombre De La Cuenta' WHERE id = ?1",
+        ],
+    )
+    .await;
 
     let expect_mark = async |session, status: &str, marked: bool| {
         for confirm in [false, true] {
@@ -15771,8 +15779,13 @@ async fn the_ods_marks_only_who_stops_managing_the_course() {
             assert_eq!(code, StatusCode::OK, "{report}");
             let rows = report["rows"].as_array().unwrap();
             assert_eq!(rows[0]["status"], status, "{report}");
-            let mark = marked.then_some(&Value::Bool(true));
-            assert_eq!(rows[0].get("stops_managing"), mark, "{report}");
+            assert_eq!(rows[0]["name"], "Pérez González, María", "{report}");
+            let mark = marked.then(|| json!("Nombre De La Cuenta"));
+            assert_eq!(rows[0].get("stops_managing"), mark.as_ref(), "{report}");
+            if status != "ya_inscripto" {
+                let message = rows[0]["message"].as_str().unwrap();
+                assert!(message.starts_with("Nombre De La Cuenta "), "{report}");
+            }
             assert!(rows.len() > 1);
             assert!(rows[1..].iter().all(|r| r.get("stops_managing").is_none()));
         }
@@ -15811,7 +15824,7 @@ async fn a_teacher_account_with_own_reports_is_enrolled_once_they_are_gone() {
                 app.ods_row(session, course).await,
                 (
                     "aviso".into(),
-                    json!("tiene entregas propias en este curso: no se puede inscribir mientras existan")
+                    json!("ambos@quantify.local tiene entregas propias en este curso: no se puede inscribir mientras existan")
                 )
             );
             app.is_out(course, &person.id).await;
@@ -15839,7 +15852,7 @@ async fn a_teacher_account_with_own_reports_is_enrolled_once_they_are_gone() {
         app.ods_row(&teacher, course).await,
         (
             "inscribir".into(),
-            json!("es una cuenta docente: se inscribe como estudiante")
+            json!("ambos@quantify.local es una cuenta docente: se inscribe como estudiante")
         )
     );
     assert_eq!(app.groups_in(course, &person.id).await, ["G1"]);
@@ -15989,11 +16002,11 @@ async fn the_ods_enrolls_teacher_accounts_as_its_preview_says() {
     for (row, (expected, message)) in [
         (
             "inscribir",
-            "es una cuenta docente: se inscribe como estudiante",
+            "María Pérez es una cuenta docente: se inscribe como estudiante",
         ),
         (
             "aviso",
-            "es docente de este curso: para inscribirla, primero hay que quitarla del personal",
+            "Juan Rodríguez es docente de este curso: para inscribirla, primero hay que quitarla del personal",
         ),
         ("aviso", "la cédula ya es de una cuenta de personal"),
         ("aviso", "puede ser la cuenta sin cédula de Pedro López"),
@@ -16060,7 +16073,10 @@ async fn the_ods_treats_an_enrolled_teacher_as_a_student() {
     let row = app.imported_row(&teacher, &case.course, "12345678").await;
     assert_eq!(row["status"], "aviso", "{row}");
     let message = row["message"].as_str().unwrap();
-    assert!(message.starts_with("ya está en el grupo"), "{row}");
+    assert!(
+        message.starts_with("ambos@quantify.local ya está en el grupo"),
+        "{row}"
+    );
 
     app.run_for(
         &person.id,

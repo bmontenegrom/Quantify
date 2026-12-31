@@ -299,6 +299,7 @@ impl std::error::Error for EnrollmentBlock {}
 
 #[derive(FromRow)]
 pub(super) struct Candidate {
+    pub display_name: String,
     pub role: Role,
     pub enrolled: bool,
     pub manages_institute: bool,
@@ -327,7 +328,7 @@ pub(super) async fn candidate(
     user_id: &str,
 ) -> anyhow::Result<Option<Candidate>> {
     Ok(sqlx::query_as(concat!(
-        "SELECT u.role, \
+        "SELECT u.display_name, u.role, \
          EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2) AS enrolled, \
          EXISTS (SELECT 1 FROM institute_staff ist JOIN courses c ON c.institute_id = ist.institute_id \
                  WHERE c.id = ?1 AND ist.user_id = ?2 AND ist.manager = 1) AS manages_institute, \

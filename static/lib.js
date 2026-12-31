@@ -723,7 +723,7 @@ export function availableCoursesForStudent(academic, studentId) {
 }
 
 export function importQuestion(report, courseName) {
-  const names = report.rows.filter((row) => row.stops_managing).map((row) => row.name);
+  const names = report.rows.filter((row) => row.stops_managing).map((row) => row.stops_managing);
   if (!names.length) return "";
   const who = new Intl.ListFormat("es").format(names);
   return names.length === 1
@@ -780,6 +780,8 @@ export function allStudents(academic) {
   if (direct.length > 0) return direct;
   return (academic?.users ?? []).filter((user) => user.role === "estudiante");
 }
+
+export const studentAccounts = (academic) => allStudents(academic).filter((person) => person.role === "estudiante");
 
 export function analysisKindLabel(kind) {
   switch (kind) {

@@ -43,6 +43,7 @@ import {
   availableCourseTeachers,
   availableGroupsForStudent,
   allStudents,
+  studentAccounts,
   allGroups,
   analysisKindLabel,
   compatibleInstruments,
@@ -369,6 +370,12 @@ test("allStudents usa academic.students si viene, si no filtra users por rol", (
   assert.deepEqual(allStudents(academicFixture()).map((u) => u.id), ["s1"]);
   const withStudents = { students: [{ id: "x" }, { id: "y" }], users: [] };
   assert.deepEqual(allStudents(withStudents).map((u) => u.id), ["x", "y"]);
+});
+
+test("studentAccounts deja afuera a las cuentas docentes del directorio", () => {
+  const students = [{ id: "x", role: "estudiante" }, { id: "y", role: "docente" }];
+  assert.deepEqual(studentAccounts({ students }).map((u) => u.id), ["x"]);
+  assert.deepEqual(studentAccounts(undefined), []);
 });
 
 test("allGroups aplana todos los grupos anotando el curso", () => {
@@ -1654,7 +1661,7 @@ test("managesInstituteOf mira quién administra el instituto del curso", () => {
 
 test("importQuestion pregunta una sola vez por quienes dejan de administrar el curso", () => {
   const ask = (...rows) => importQuestion({ rows }, "Física");
-  const stops = (name) => ({ name, stops_managing: true });
+  const stops = (account) => ({ name: "Nombre Del Archivo", stops_managing: account });
   assert.equal(ask({ name: "Dani" }), "");
   assert.equal(
     ask(stops("Ana"), { name: "Dani" }),

@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { postJson } from "./api.js";
 import { toastIfAway } from "./toast.js";
-import { escapeHtml, formatDate, allStudents, subgroupLabel } from "./lib.js";
+import { escapeHtml, formatDate, studentAccounts, subgroupLabel } from "./lib.js";
 import { reopenAfterSaving, trackWorkspaceTask } from "./submissions.js";
 
 export function membersEditorMarkup(submission) {
@@ -9,7 +9,7 @@ export function membersEditorMarkup(submission) {
   if (!members.length) return "";
   const course = state.academic?.courses.find((c) => c.id === submission.course_id);
   const group = course?.groups.find((g) => g.id === submission.group_id);
-  const students = group?.members ?? course?.members ?? allStudents(state.academic);
+  const students = group?.members ?? course?.members ?? studentAccounts(state.academic);
   const archived = submission.course_active === false;
   const memberIds = new Set(members.map((m) => m.user_id));
   const available = students.filter((s) => !memberIds.has(s.id));
