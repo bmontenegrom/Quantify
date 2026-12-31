@@ -6,7 +6,7 @@ import {
 } from "./dom.js";
 import { fetchJson, fetchList, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
 import { escapeHtml, format, teacherView, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
-import { showToast, showError } from "./toast.js";
+import { RELOAD_FAILED, showToast, showError, viewActive } from "./toast.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
@@ -362,6 +362,19 @@ async function reloadDefinition(id) {
 export async function openSubmissionWorkspace(id, side = state.side) {
   if (side !== state.side) return;
   return trackWorkspaceTask(id, loadSubmissionWorkspace(id));
+}
+
+export async function reopenAfterSaving(id, side, done) {
+  try {
+    if (side === state.side && state.activeSubmissionId === id && viewActive("submissions")) {
+      await openSubmissionWorkspace(id);
+      return;
+    }
+    showToast(done, "success");
+    await loadSubmissions();
+  } catch {
+    showToast(RELOAD_FAILED, "error");
+  }
 }
 
 async function loadSubmissionWorkspace(id) {

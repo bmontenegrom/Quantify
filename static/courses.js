@@ -3,7 +3,7 @@ import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
 import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
-import { RELOAD_FAILED, showError, showToast, toastIfAway } from "./toast.js";
+import { RELOAD_FAILED, afterSaving, showError, showToast, toastIfAway } from "./toast.js";
 import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { groupMembersHtml, openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
@@ -180,7 +180,7 @@ async function changeInstitute(url, body, done, form = null) {
     state.instituteStatus = "";
     await postJson(url, body);
     form?.reset();
-    await refreshAcademic(done);
+    await afterSaving(refreshAcademic(done));
   } catch (error) {
     state.instituteStatus = error.message;
     renderCoursesPage();
@@ -689,7 +689,7 @@ async function toggleCourseArchived(course) {
     await postJson(`/api/academic/courses/${course.id}`, { name: course.name, term: course.term, active: !archive });
     course.active = !archive;
     state.courseActionStatus = archive ? "Curso archivado" : "Curso reactivado";
-    await refreshAcademic(state.courseActionStatus);
+    await afterSaving(refreshAcademic(state.courseActionStatus));
   } catch (error) {
     courseActionFailed(error.message);
   }
@@ -884,7 +884,7 @@ async function changeCourseStaff(course, action, body, done, form = null) {
     await postJson(`/api/academic/courses/${course.id}/${action}`, body);
     form?.reset();
     state.courseStaffStatus = done;
-    await refreshAcademic(done);
+    await afterSaving(refreshAcademic(done));
   } catch (error) {
     state.courseStaffStatus = error.message;
     state.folds[`course:${course.id}:staff`] = true;
@@ -1030,7 +1030,7 @@ async function saveCoursePractice(event) {
     state.courseActionStatus = "";
     await postJson(`/api/academic/courses/${payload.course_id}/practices`, { practice_id: payload.practice_id });
     state.courseActionStatus = "Practica habilitada";
-    await refreshAcademic("Practica habilitada");
+    await afterSaving(refreshAcademic("Practica habilitada"));
   } catch (error) {
     courseActionFailed(error.message);
   }
@@ -1043,7 +1043,7 @@ async function disableCoursePractice(course, practiceId) {
     state.courseActionStatus = "";
     await postJson(`/api/academic/courses/${course.id}/practices/remove`, { practice_id: practiceId });
     state.courseActionStatus = "Practica deshabilitada";
-    await refreshAcademic("Practica deshabilitada");
+    await afterSaving(refreshAcademic("Practica deshabilitada"));
   } catch (error) {
     courseActionFailed(error.message);
   }

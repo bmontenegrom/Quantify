@@ -27,11 +27,14 @@ export function assert(condition, message) {
 
 export async function revealFolds(page, selector) {
   await page.waitForSelector(selector, { state: "attached" });
-  await page.locator(selector).first().evaluate((el) => {
+  const reveal = () => page.locator(selector).first().evaluate((el) => {
+    if (!el.isConnected) return false;
     const closed = [];
     for (let d = el.closest("details"); d; d = d.parentElement.closest("details")) closed.unshift(d);
     for (const d of closed) if (!d.open) d.querySelector(":scope > summary").click();
+    return true;
   });
+  while (!(await reveal()));
 }
 
 export async function openAddForm(page, formSelector) {

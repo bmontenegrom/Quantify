@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { postJson } from "./api.js";
 import { toastIfAway } from "./toast.js";
 import { escapeHtml, formatDate, allStudents, subgroupLabel } from "./lib.js";
-import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
+import { reopenAfterSaving, trackWorkspaceTask } from "./submissions.js";
 
 export function membersEditorMarkup(submission) {
   const members = submission.members ?? [];
@@ -108,11 +108,12 @@ export function wireMembersEditor(target, submissionId) {
       }
       try {
         const [{ loadAcademic }, { loadSubmissions }] = await Promise.all([import("./academic.js"), import("./submissions.js")]);
-        await Promise.all([loadAcademic(), loadSubmissions()]);
-        await openSubmissionWorkspace(submissionId, side);
+        await Promise.all([loadAcademic(state.side, { typed: true }), loadSubmissions()]);
       } catch {
         failed("Se movió el informe; recargá la página para ver los cambios.");
+        return;
       }
+      await reopenAfterSaving(submissionId, side, "Informe movido");
     })());
   });
 
@@ -123,11 +124,12 @@ export function wireMembersEditor(target, submissionId) {
       await trackWorkspaceTask(submissionId, (async () => {
         try {
           await postJson(`/api/submissions/${submissionId}/members/remove`, { user_id: btn.dataset.userId });
-          await openSubmissionWorkspace(submissionId, side);
         } catch (error) {
           failed(error.message);
           btn.disabled = false;
+          return;
         }
+        await reopenAfterSaving(submissionId, side, "Integrante quitado del informe");
       })());
     });
   });
@@ -140,10 +142,11 @@ export function wireMembersEditor(target, submissionId) {
     await trackWorkspaceTask(submissionId, (async () => {
       try {
         await postJson(`/api/submissions/${submissionId}/members`, { user_id: userId, force_accept: true });
-        await openSubmissionWorkspace(submissionId, side);
       } catch (error) {
         failed(error.message);
+        return;
       }
+      await reopenAfterSaving(submissionId, side, "Integrante agregado al informe");
     })());
   });
 }

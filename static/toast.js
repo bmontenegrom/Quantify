@@ -23,6 +23,14 @@ export function toastIfAway(view, message) {
 
 export const RELOAD_FAILED = "Se guardó, pero no se pudieron actualizar los datos. Recargá la página.";
 
+export async function afterSaving(reload) {
+  try {
+    await reload;
+  } catch {
+    throw new Error(RELOAD_FAILED);
+  }
+}
+
 export function trackPage(view, render) {
   let visit = 0;
   return {

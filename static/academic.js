@@ -28,13 +28,13 @@ export async function loadAcademic(side = state.side, { typed = false } = {}) {
   if (!academic || request < round.applied) return;
   if (saves !== state.academicSaves) return loadAcademic(side, { typed });
   round.applied = request;
+  document.documentElement.toggleAttribute("data-can-manage", Boolean(academic.can_manage));
   if (side !== state.side) {
     state.parked.academic = academic;
     if (side === "take") renderPracticeNav();
     return;
   }
   state.academic = academic;
-  document.documentElement.toggleAttribute("data-can-manage", Boolean(state.academic.can_manage));
   renderStudentSelectors();
   renderPracticeNav();
   if (!teacherView(state)) {

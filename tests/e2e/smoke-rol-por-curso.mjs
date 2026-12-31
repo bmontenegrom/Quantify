@@ -730,12 +730,16 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
 
   step("ambos roles: si no se guardan los resultados finales, se avisa aunque ya no esté esa entrega a la vista");
   const RESULTS = "**/api/submissions/*/student-results";
+  const openFirst = async (tab) => {
+    await visit(tab, "submissions");
+    await page.waitForFunction(() => import("/state.js").then(({ state }) => state.activeSubmissionId === null));
+    await page.click(DRAWN.submissions[0]);
+  };
   for (const [where, leave] of [
     ["del otro lado", () => visit("Entregas", "submissions")],
     ["con la entrega cerrada", () => page.click('.tab:text-is("Mis entregas")')],
   ]) {
-    await visit("Mis entregas", "submissions");
-    if (!(await page.locator(".student-results-form").count())) await page.click(DRAWN.submissions[0]);
+    await openFirst("Mis entregas");
     await page.locator(".student-results-form .student-value").first().fill("9.5");
     const unsaved = await holdRoute(page, RESULTS, `Falla ${where}`);
     await page.click('.student-results-form button[type="submit"]');
@@ -745,6 +749,141 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
     await unsaved.release();
     await page.locator(".toast").getByText(`No se guardaron los resultados: Falla ${where}`).waitFor().catch(() => assert(false, `no se avisó ${where}`));
     await page.unroute(RESULTS);
+  }
+
+  const holdAnswer = async (url, json = {}) => {
+    const gate = Promise.withResolvers();
+    const arrived = Promise.withResolvers();
+    await page.route(url, async (route) => {
+      arrived.resolve();
+      await gate.promise;
+      await route.fulfill({ json });
+    });
+    return { arrived: arrived.promise, release: gate.resolve };
+  };
+  const toastSays = (text, where) => page.locator(".toast").getByText(text).waitFor().catch(() => assert(false, `no se vio «${text}» ${where}`));
+
+  step("ambos roles: guardar en una entrega que ya se dejó avisa y no vuelve a abrirla");
+  const saveResults = async () => {
+    await openFirst("Mis entregas");
+    await page.locator(".student-results-form .student-value").first().fill("9.5");
+    await page.click('.student-results-form button[type="submit"]');
+  };
+  const inReport = async () => {
+    await openFirst("Entregas");
+    await page.waitForSelector(".members-editor");
+  };
+  const closeOwn = () => page.click('.tab:text-is("Mis entregas")');
+  for (const [url, act, leave, tab, done] of [
+    [RESULTS, saveResults, closeOwn, "Mis entregas", "Resultados guardados"],
+    [RESULTS, saveResults, () => visit("Notas", "grades"), "Notas", "Resultados guardados"],
+    [RESULTS, saveResults, () => visit("Entregas", "submissions"), "Entregas", "Resultados guardados"],
+    ["**/api/submissions/*/report", async () => {
+      await inReport();
+      await page.selectOption(".move-subgroup-select", "1");
+      await page.click(".move-report-btn");
+    }, () => visit("Cursos", "courses"), "Cursos", "Informe movido"],
+    ["**/api/submissions/*/members", async () => {
+      await inReport();
+      await page.locator(".add-member-select").evaluate((select) => select.append(new Option("Otra persona", "otra", true, true)));
+      await page.click(".add-member-btn");
+    }, () => visit("Cursos", "courses"), "Cursos", "Integrante agregado al informe"],
+    ["**/api/submissions/*/members/remove", async () => {
+      await inReport();
+      await page.locator(".remove-member-btn").first().click();
+    }, () => visit("Cursos", "courses"), "Cursos", "Integrante quitado del informe"],
+  ]) {
+    await clearToasts();
+    const slow = await holdAnswer(url);
+    await act();
+    await slow.arrived;
+    await leave();
+    await page.waitForFunction(() => ![...document.querySelectorAll(".student-results-form, .members-editor")].some((el) => el.checkVisibility()));
+    slow.release();
+    await toastSays(done, `en ${tab}`);
+    assert((await activeTabs()).join() === tab, `debía seguir en ${tab}, vi ${await activeTabs()}`);
+    await page.unroute(url);
+  }
+
+  step("ambos roles: si los resultados se guardaron y solo falla la recarga, no dice que no se guardaron");
+  const RELOAD_FAILED = "Se guardó, pero no se pudieron actualizar los datos. Recargá la página.";
+  await openFirst("Mis entregas");
+  await page.waitForSelector(".student-results-form");
+  const OWN_REPORT = /\/api\/submissions\/[^/]+$/;
+  await clearToasts();
+  await page.route(RESULTS, (route) => route.fulfill({ json: {} }));
+  await page.route(OWN_REPORT, (route) => route.fulfill({ json: { entry_mode: "form", members: { length: 1 } } }));
+  await page.click('.student-results-form button[type="submit"]');
+  await toastSays(RELOAD_FAILED, "al fallar la recarga");
+  assert((await page.locator('.toast:has-text("No se guardaron")').count()) === 0, "no debía decir que no se guardaron");
+  await page.unroute(RESULTS);
+  await page.unroute(OWN_REPORT);
+
+  step("docente: si un cambio se guarda y solo falla la recarga, el mensaje dice que se guardó");
+  await page.reload();
+  await page.waitForSelector(DRAWN.submissions[0]);
+  await page.waitForSelector(DRAWN.instruments[0], { state: "attached" });
+  const accept = () => page.once("dialog", (dialog) => dialog.accept());
+  const inInstrument = async () => {
+    await visit("Instrumentos", "instruments");
+    await page.locator("#instrument-catalog tr", { has: page.locator("[data-instrument-open]") }).filter({ hasNot: page.locator('td strong:text-is("0")') }).first().locator("[data-instrument-open]").click();
+  };
+  const failingReload = async (url, side) =>
+    page.route(url, (route) => (askedFrom(side)(route.request()) ? route.fulfill({ status: 500, json: { error: "Falla al recargar" } }) : route.fallback()));
+  const CONTEXT = [TEACH_CONTEXT.url, "teach", "#courses-view"];
+  const CATALOG = [/\/api\/instruments\?course_id=/, "teach", "#instruments-view"];
+  for (const [name, url, [reload, side, where], open, act] of [
+    ["editar instrumento", /\/api\/instruments\/[^/?]+$/, CATALOG, inInstrument, () => page.click('#instrument-profile-form button[type="submit"]')],
+    ["editar escala", /\/api\/instruments\/[^/]+\/scales\/[^/]+$/, CATALOG, inInstrument, async () => {
+      await page.locator("[data-edit-scale]").first().click();
+      await page.click('[data-edit-scale-form] button[type="submit"]');
+    }],
+    ["borrar escala", /\/api\/instruments\/[^/]+\/scales\/[^/]+$/, CATALOG, inInstrument, async () => {
+      accept();
+      await page.locator("[data-delete-scale]").first().click();
+    }],
+    ["borrar instrumento", /\/api\/instruments\/[^/?]+$/, CATALOG, () => visit("Instrumentos", "instruments"), async () => {
+      accept();
+      await page.locator("[data-instrument-delete]").first().click();
+    }],
+    ["instituto", "**/api/academic/institutes/*/staff", CONTEXT, () => visit("Cursos", "courses"), () => submitIn("[data-institute-add]")],
+    ["personal", `**/api/academic/courses/${TAUGHT}/staff`, CONTEXT, inCourse, () => submitIn("#course-staff-form")],
+    ["habilitar práctica", `**/api/academic/courses/${TAUGHT}/practices`, CONTEXT, inCourse, () => submitIn("#course-practice-form")],
+    ["deshabilitar práctica", `**/api/academic/courses/${TAUGHT}/practices/remove`, CONTEXT, inCourse, async () => {
+      accept();
+      await page.locator("[data-disable-practice]").first().click();
+    }],
+    ["archivar", `**/api/academic/courses/${TAUGHT}`, CONTEXT, inCourse, async () => {
+      accept();
+      await page.click("#course-archive-toggle");
+    }],
+  ]) {
+    await open();
+    await page.route(url, (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ json: {} })));
+    await failingReload(reload, side);
+    await act();
+    await page.waitForFunction(([view, text]) => [...document.querySelectorAll(`${view} .submission-meta`)].some((el) => el.textContent === text && el.checkVisibility()), [where, RELOAD_FAILED])
+      .catch(() => assert(false, `${name}: no se vio que se guardó`));
+    await page.unroute(url);
+    await page.unroute(reload);
+  }
+
+  step("ambos roles: el permiso de administrar se actualiza aunque la respuesta sea del otro lado");
+  await page.reload();
+  await page.waitForSelector(DRAWN.submissions[0]);
+  await page.waitForSelector(nav, { state: "attached" });
+  for (const allowed of [false, true]) {
+    await page.route(TAKE_CONTEXT.url, async (route) => {
+      if (!askedFrom("take")(route.request())) return route.fallback();
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), can_manage: allowed } });
+    });
+    const shown = await page.evaluate(async () => {
+      await (await import("/academic.js")).loadAcademic("take");
+      return document.documentElement.hasAttribute("data-can-manage");
+    });
+    assert(shown === allowed, `el permiso debía quedar en ${allowed}`);
+    await page.unroute(TAKE_CONTEXT.url);
   }
 
   step("ambos roles: si la opción elegida ya no existe, no se elige otra en su lugar");
@@ -892,6 +1031,28 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await page.evaluate(() => import("/forms.js").then((m) => m.refreshOwnSubgroups()));
   await page.waitForSelector(DRAWN.submissions[0]);
   assert((await activeTabs()).join() === "Entregas", `debía pasar a Entregas, vi ${await activeTabs()}`);
+  sessionFlags = {};
+  await visit("Datos", "account");
+  await saveProfile("Vuelve a enseñar");
+  await menu(true, true);
+  await visit("Grupos", "groups");
+  await page.click(`#group-directory [data-group-open][data-group-id="${taughtGroup}"]`);
+  const card = page.locator("#group-board [data-board-user]").first();
+  const from = await card.evaluate((el) => el.closest("[data-board-column]").dataset.boardColumn);
+  await card.dragTo(page.locator(`#group-board [data-board-column="${from === "2" ? 3 : 2}"]`));
+  await page.locator("#group-board .board-card.pending").first().waitFor();
+  const asked = [];
+  const refuse = (dialog) => {
+    asked.push(dialog.message());
+    return dialog.dismiss();
+  };
+  page.on("dialog", refuse);
+  sessionFlags = { teaches: false };
+  await page.evaluate(() => import("/forms.js").then((m) => m.refreshOwnSubgroups()));
+  await page.waitForFunction(() => document.querySelector("#submissions-view.active")).catch(() => assert(false, `debía salir del tablero, preguntó ${asked}`));
+  assert(asked.length === 0, `no debía preguntar por el tablero, preguntó ${asked}`);
+  assert((await activeTabs()).join() === "Mis entregas", `debía pasar a Mis entregas, vi ${await activeTabs()}`);
+  page.off("dialog", refuse);
   sessionFlags = {};
   await visit("Datos", "account");
   await saveProfile("Ambos de nuevo");

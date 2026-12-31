@@ -3,7 +3,7 @@ import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDis
 import { postJson } from "./api.js";
 import { showError, toastIfAway } from "./toast.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
-import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
+import { reopenAfterSaving, trackWorkspaceTask } from "./submissions.js";
 import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup, pointAppreciationsMarkup } from "./analysis-compare.js";
 import { membersEditorMarkup, wireMembersEditor } from "./analysis-members.js";
 import { regressionMarkup, scatterMarkup } from "./analysis-plots.js";
@@ -430,10 +430,11 @@ async function postStudentResults(form, submissionId) {
   });
   try {
     await postJson(`/api/submissions/${submissionId}/student-results`, { results });
-    await openSubmissionWorkspace(submissionId, side);
   } catch (error) {
     const message = `No se guardaron los resultados: ${error.message}`;
     form.querySelector(".student-results-status").textContent = message;
     toastIfAway("submissions", message);
+    return;
   }
+  await reopenAfterSaving(submissionId, side, "Resultados guardados");
 }

@@ -1,4 +1,4 @@
-import { showError, toastIfAway } from "./toast.js";
+import { afterSaving, showError, toastIfAway } from "./toast.js";
 import { canLeaveBoard } from "./group-board.js";
 import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
@@ -397,7 +397,7 @@ async function saveInstrumentEdit(event) {
       unit: payload.unit,
     });
     state.instrumentActionStatus = "Cambios guardados";
-    await loadInstruments();
+    await afterSaving(loadInstruments());
     renderInstrumentsPage();
   } catch (error) {
     instrumentActionFailed(error.message);
@@ -437,8 +437,8 @@ async function saveEditScale(event) {
   const scaleId = form.querySelector('[name="scale_id"]').value;
   try {
     await postJson(`/api/instruments/${instrumentId}/scales/${scaleId}`, scalePayloadFromForm(form));
-    await loadInstruments();
     state.editingScaleId = null;
+    await afterSaving(loadInstruments());
     state.instrumentActionStatus = "Escala actualizada";
     renderInstrumentsPage();
   } catch (error) {
@@ -450,8 +450,8 @@ async function deleteScale(scaleId, instrumentId) {
   if (!window.confirm("¿Eliminar esta escala? Esta accion no se puede deshacer.")) return;
   try {
     await deleteJson(`/api/instruments/${instrumentId}/scales/${scaleId}`);
-    await loadInstruments();
     state.editingScaleId = null;
+    await afterSaving(loadInstruments());
     state.instrumentActionStatus = "Escala eliminada";
     renderInstrumentsPage();
   } catch (error) {
@@ -466,7 +466,7 @@ async function deleteInstrument(instrumentId) {
   try {
     withInstrumentStatus("");
     await deleteJson(`/api/instruments/${instrumentId}`);
-    await loadInstruments();
+    await afterSaving(loadInstruments());
     renderInstrumentsPage();
     withInstrumentStatus("Instrumento eliminado");
   } catch (error) {
