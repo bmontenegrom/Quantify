@@ -17050,11 +17050,13 @@ fn same_answers(
             assert_eq!(status, expected, "{what}");
             let comparable = !row.is_list() || !(in_b || *single == "solo administra el instituto");
             if status.is_success() && row.is_read() && comparable {
-                assert_eq!(
-                    String::from_utf8_lossy(body),
-                    String::from_utf8_lossy(expected_body),
-                    "{what}"
-                );
+                let mut body = String::from_utf8_lossy(body).into_owned();
+                let expected_body = String::from_utf8_lossy(expected_body);
+                if row.uri == "/academic/context" {
+                    assert!(!expected_body.contains("\"taken\""), "{what}");
+                    body = body.replace(",\"taken\":true", "");
+                }
+                assert_eq!(body, expected_body, "{what}");
             }
         }
     }
@@ -17412,4 +17414,216 @@ async fn teacher_accounts_are_in_the_directory_of_managers_and_of_whoever_teache
     assert!(!listed.contains(&admin_id));
     assert!(sessions.iter().all(|(id, _)| listed.contains(id)));
     assert_eq!(app.listed(&admin, "/users").await, context["users"]);
+}
+
+const TAKING_IT: &str =
+    "Estás cursando esta práctica: la edita otra persona que administre el instituto o un admin.";
+
+fn practice_edits(practice: &str, file: &str) -> Vec<(Method, String)> {
+    let source = include_str!("mod.rs");
+    let (_, routes) = source.split_once("fn practice_edit_routes").unwrap();
+    let (routes, _) = routes.split_once(".route_layer(").unwrap();
+    let mut edits = Vec::new();
+    for route in routes.split(".route(").skip(1) {
+        let uri = route.split('"').nth(1).unwrap();
+        let uri = uri
+            .replace("/practices/{id}", &format!("/practices/{practice}"))
+            .replace(['{', '}'], "");
+        for (call, method) in [("post(", Method::POST), ("delete(", Method::DELETE)] {
+            if route.contains(call) {
+                edits.push((method, uri.clone()));
+            }
+        }
+    }
+    assert!(edits.len() >= 45, "{}", edits.len());
+    edits.push((
+        Method::DELETE,
+        format!("/practices/{practice}/files/{file}"),
+    ));
+    edits
+}
+
+impl TestApp {
+    async fn snapshot(&self) -> (Vec<u8>, usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copia.db");
+        sqlx::query("VACUUM INTO ?1")
+            .bind(copy.to_string_lossy().into_owned())
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        (std::fs::read(copy).unwrap(), self.stored_count())
+    }
+
+    async fn renames(&self, session: &Session, practice: &str) -> (StatusCode, String) {
+        let (status, answer) = self
+            .post(
+                &format!("/practices/{practice}"),
+                session,
+                json!({ "name": "Otro nombre" }),
+            )
+            .await;
+        (status, text(&answer))
+    }
+
+    async fn taken_practices(&self, session: &Session) -> Vec<String> {
+        let (_, context) = self.get("/academic/context", Some(session)).await;
+        let (_, listed) = self.get("/practices", Some(session)).await;
+        assert_eq!(context["practices"], listed);
+        assert!(!listed.as_array().unwrap().is_empty());
+        let marked = listed.as_array().unwrap().iter();
+        marked
+            .filter(|p| p.get("taken").is_some())
+            .map(|p| {
+                assert_eq!(p["taken"], true);
+                p["id"].as_str().unwrap().to_string()
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn nobody_edits_a_practice_they_take() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    let (status, file) = app.upload(&teacher, "p1-partes", "guia.pdf", b"x").await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let edits = practice_edits("p1-partes", file["id"].as_str().unwrap());
+    let manages_another_course: &[&str] = &[];
+    for changes in [manages_another_course, &[NO_STAFF, RUNS_INSTITUTE]] {
+        app.run_for(&person.id, changes).await;
+        let before = app.snapshot().await;
+        for (method, uri) in &edits {
+            let (status, answer) = app
+                .send(
+                    method.clone(),
+                    uri,
+                    Some(&person.session),
+                    Some(json!({ "name": "Otro nombre" })),
+                )
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
+            assert_eq!(text(&answer), TAKING_IT, "{method} {uri}");
+        }
+        let (status, answer) = app
+            .upload(&person.session, "p1-partes", "otra.pdf", b"x")
+            .await;
+        assert_eq!(
+            (status, text(&answer).as_str()),
+            (StatusCode::FORBIDDEN, TAKING_IT)
+        );
+        assert!(app.snapshot().await == before);
+        let (status, answer) = app.renames(&person.session, "p3-relajacion").await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    let chief = app
+        .new_user(&admin, "jefatura@quantify.local", "docente")
+        .await;
+    app.run_for(&chief, &[RUNS_INSTITUTE]).await;
+    let chief = app.login(("jefatura@quantify.local", "clave-segura")).await;
+    for session in [&chief, &admin] {
+        let (status, answer) = app.renames(session, "p1-partes").await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_practice_is_edited_again_once_it_is_no_longer_taken() {
+    let app = TestApp::new().await;
+    let (person, _) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    app.submitted(&person.session, &person.studies, 2).await;
+    let course = person.studies.course.as_str();
+    for (stops, resumes) in [
+        (
+            "UPDATE courses SET active = 0 WHERE id = ?1",
+            "UPDATE courses SET active = 1 WHERE id = ?1",
+        ),
+        (
+            "UPDATE course_practices SET enabled = 0 WHERE course_id = ?1",
+            "UPDATE course_practices SET enabled = 1 WHERE course_id = ?1",
+        ),
+    ] {
+        let (status, answer) = app.renames(&person.session, "p1-partes").await;
+        assert_eq!(
+            (status, answer.as_str()),
+            (StatusCode::FORBIDDEN, TAKING_IT)
+        );
+        assert_eq!(app.taken_practices(&person.session).await, ["p1-partes"]);
+        app.run_for(course, &[stops]).await;
+        let (status, answer) = app.renames(&person.session, "p1-partes").await;
+        assert_eq!(status, StatusCode::OK, "{stops}: {answer}");
+        assert!(app.taken_practices(&person.session).await.is_empty());
+        app.run_for(course, &[resumes]).await;
+    }
+    let (status, _) = app.renames(&person.session, "p1-partes").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    let reports: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM report_members WHERE user_id = ?1 AND status = 'accepted'",
+    )
+    .bind(&person.id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(reports, 1);
+    let (status, answer) = app.renames(&person.session, "p1-partes").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, file) = app
+        .upload(&person.session, "p1-partes", "guia.pdf", b"x")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let (status, answer) = app
+        .post("/practices/p1-partes/duplicate", &person.session, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn a_taken_practice_is_marked_only_in_the_lists_and_is_still_read() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let admin = app.login(ADMIN).await;
+    let student = app.login(STUDENT).await;
+    let person = app.both_roles().await;
+    let admin_id = app.user_id(&admin, ADMIN.0).await;
+    app.insert_member(&person.studies, &admin_id).await;
+    app.run_for(&person.id, &[NO_STAFF, RUNS_INSTITUTE]).await;
+    assert_eq!(app.taken_practices(&person.session).await, ["p1-partes"]);
+    for session in [&teacher, &admin, &student] {
+        assert!(app.taken_practices(session).await.is_empty());
+    }
+    let (status, answer) = app.renames(&admin, "p1-partes").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    for end in ["definition", "export", "problems", "draft-changes", "files"] {
+        let uri = format!("/practices/p1-partes/{end}");
+        let (status, seen) = app.get(&uri, Some(&person.session)).await;
+        assert_eq!(status, StatusCode::OK, "{end}: {seen}");
+        assert!(!seen.to_string().contains("\"taken\""), "{end}");
+        assert_eq!(seen, app.get(&uri, Some(&teacher)).await.1, "{end}");
+    }
+}
+
+#[tokio::test]
+async fn whoever_did_not_edit_a_practice_gets_the_same_answer_when_they_take_it() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    app.run_for(&person.id, &[PLAIN_STAFF]).await;
+    let (status, answer) = app.renames(&person.session, "p1-partes").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_ne!(answer, TAKING_IT);
+    app.run_for(&person.id, &[RUNS_INSTITUTE]).await;
+    let (_, other) = app
+        .post("/academic/institutes", &admin, json!({ "name": "Química" }))
+        .await;
+    app.run_for(
+        other["id"].as_str().unwrap(),
+        &["UPDATE practices SET institute_id = ?1 WHERE id = 'p1-partes'"],
+    )
+    .await;
+    let (status, _) = app.renames(&person.session, "p1-partes").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

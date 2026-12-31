@@ -737,6 +737,14 @@ async fn require_practice_editor(
                 .await?
                 .contains(&institute) =>
         {
+            if db::taken_practice_ids(&state.pool, &user.id)
+                .await?
+                .contains(practice_id)
+            {
+                return Err(AppError::forbidden(
+                    "Estás cursando esta práctica: la edita otra persona que administre el instituto o un admin.",
+                ));
+            }
             Ok(user)
         }
         Some(institute)

@@ -179,6 +179,9 @@ pub struct Practice {
     pub analysis_kind: Option<String>,
     pub status: String,
     pub institute_id: Option<String>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub taken: bool,
 }
 
 pub(crate) const PRACTICE_COLS: &str = "id, name, description, analysis_kind, status, institute_id";
@@ -749,18 +752,28 @@ pub async fn practices_for_user(
                 .as_ref()
                 .is_some_and(|id| visible.contains(id))
         });
+        let taken = taken_practice_ids(pool, &user.id).await?;
+        for practice in &mut all {
+            practice.taken = taken.contains(&practice.id);
+        }
     }
     Ok(all)
+}
+
+macro_rules! taken_practice_ids_sql {
+    () => {
+        "SELECT cp.practice_id FROM course_practices cp \
+         JOIN course_members cm ON cm.course_id = cp.course_id \
+         JOIN courses c ON c.id = cp.course_id AND c.active = 1 \
+         WHERE cm.user_id = ?1 AND cp.enabled = TRUE"
+    };
 }
 
 macro_rules! student_practice_ids_sql {
     () => {
         concat!(
-            "SELECT cp.practice_id FROM course_practices cp \
-         JOIN course_members cm ON cm.course_id = cp.course_id \
-         JOIN courses c ON c.id = cp.course_id AND c.active = 1 \
-         WHERE cm.user_id = ?1 AND cp.enabled = TRUE \
-         UNION SELECT s.practice_id FROM submissions s \
+            taken_practice_ids_sql!(),
+            " UNION SELECT s.practice_id FROM submissions s \
          JOIN report_members rm ON rm.submission_id = s.id \
          LEFT JOIN lab_groups g ON g.id = s.group_id \
          WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND ",
@@ -774,6 +787,17 @@ pub async fn student_practice_ids(
     user_id: &str,
 ) -> anyhow::Result<HashSet<String>> {
     let ids: Vec<String> = sqlx::query_scalar(student_practice_ids_sql!())
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
+    Ok(ids.into_iter().collect())
+}
+
+pub async fn taken_practice_ids(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> anyhow::Result<HashSet<String>> {
+    let ids: Vec<String> = sqlx::query_scalar(taken_practice_ids_sql!())
         .bind(user_id)
         .fetch_all(pool)
         .await?;
