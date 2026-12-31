@@ -1,6 +1,6 @@
 import { state } from "./state.js";
 import { postJson } from "./api.js";
-import { showToast } from "./toast.js";
+import { toastIfAway } from "./toast.js";
 import { escapeHtml, formatDate, allStudents, subgroupLabel } from "./lib.js";
 import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
 
@@ -82,7 +82,7 @@ export function wireMembersEditor(target, submissionId) {
   const setStatus = (msg) => { if (statusEl) statusEl.textContent = msg; };
   const failed = (msg) => {
     setStatus(msg);
-    if (state.activeSubmissionId !== submissionId) showToast(msg, "error");
+    toastIfAway("submissions", msg);
   };
   const groupSelect = editor.querySelector(".move-group-select");
   const subgroupSelect = editor.querySelector(".move-subgroup-select");

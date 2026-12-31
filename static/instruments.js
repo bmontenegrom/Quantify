@@ -420,7 +420,9 @@ async function saveNewScale(event) {
       state.instrumentActionStatus = "Escala agregada";
     } catch (error) {
       state.instrumentActionStatus = `Escala agregada, pero no se pudo actualizar la lista: ${error.message}`;
+      renderInstrumentsPage();
       toastIfAway("instruments", state.instrumentActionStatus);
+      return;
     }
     renderInstrumentsPage();
   } catch (error) {

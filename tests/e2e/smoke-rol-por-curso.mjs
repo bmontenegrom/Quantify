@@ -569,6 +569,32 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
     await page.unroute(TEACH_GRADES.url);
   }
 
+  step("ambos roles: dos guardados del esquema que terminan del otro lado dejan vacíos los dos formularios");
+  const newItem = "#grade-schema [data-item-create]";
+  await revealFolds(page, `${newItem} [name="name"]`);
+  await page.fill(newName, "Primera de dos");
+  await page.locator(newItem).first().evaluate((form) => {
+    for (const [name, value] of Object.entries({ name: "Segundo de dos", max_points: "10", weight_points: "5" })) if (form.elements[name]) form.elements[name].value = value;
+  });
+  const firstSave = await holdRoute(page, "**/api/grades/categories");
+  const secondSave = await holdRoute(page, "**/api/grades/components");
+  await page.click('#grade-category-form button[type="submit"]');
+  await firstSave.arrived;
+  await page.locator(`${newItem} button[type="submit"]`).first().click();
+  await secondSave.arrived;
+  await visit("Mis entregas", "submissions");
+  await firstSave.release();
+  await gradeSaid("Categoría creada");
+  await secondSave.release();
+  await gradeSaid("Ítem creado");
+  await page.unroute("**/api/grades/categories");
+  await page.unroute("**/api/grades/components");
+  await visit("Cargar notas", "gradebook");
+  await drawnCategory("Primera de dos");
+  assert((await page.inputValue(newName)) === "", "la categoría enviada no debía volver al formulario");
+  assert((await page.locator(`${newItem} [name="name"]`).first().inputValue()) === "", "el ítem enviado no debía volver al formulario");
+  await page.locator(halfNumber).first().press("-");
+
   step("docente: bajar la libreta en PDF no borra el número a medio escribir");
   await Promise.all([page.waitForEvent("download"), page.click("#gradebook-export-pdf")]);
   assert(await stillHalf(halfNumber), "el número a medio escribir debía seguir después de bajar el PDF");
@@ -671,6 +697,108 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
     await page.unroute(url);
   }
 
+  step("ambos roles: el error se ve aunque ya haya vuelto, si lo que mostraba el mensaje se cerró");
+  const reopened = {
+    "datos del curso": ["Cursos", "courses"],
+    personal: ["Cursos", "courses"],
+    grupo: ["Cursos", "courses"],
+    práctica: ["Cursos", "courses"],
+    instrumento: ["Instrumentos", "instruments"],
+    escala: ["Instrumentos", "instruments"],
+  };
+  const clearToasts = () => page.evaluate(() => document.querySelectorAll(".toast").forEach((toast) => toast.remove()));
+  for (const [name, url, act] of actions.filter(([name]) => reopened[name])) {
+    const message = `Falla de ${name} al volver`;
+    const failing = await holdRoute(page, url, message);
+    await act();
+    await failing.arrived;
+    await visit("Mis entregas", "submissions");
+    await visit(...reopened[name]);
+    await failing.release();
+    await page.locator(".toast").getByText(message).waitFor().catch(() => assert(false, `no se vio el error de ${name} al volver`));
+    await page.unroute(url);
+  }
+  await clearToasts();
+  const [, createUrl, createCourse] = actions.find(([name]) => name === "curso nuevo");
+  const visibleError = await holdRoute(page, createUrl, "Falla a la vista");
+  await createCourse();
+  await visibleError.arrived;
+  await visibleError.release();
+  await page.locator("#admin-status").getByText("Falla a la vista").waitFor();
+  assert((await page.locator(".toast").count()) === 0, "con el mensaje a la vista no debía repetirse en un aviso");
+  await page.unroute(createUrl);
+
+  step("ambos roles: si no se guardan los resultados finales, se avisa aunque ya no esté esa entrega a la vista");
+  const RESULTS = "**/api/submissions/*/student-results";
+  for (const [where, leave] of [
+    ["del otro lado", () => visit("Entregas", "submissions")],
+    ["con la entrega cerrada", () => page.click('.tab:text-is("Mis entregas")')],
+  ]) {
+    await visit("Mis entregas", "submissions");
+    if (!(await page.locator(".student-results-form").count())) await page.click(DRAWN.submissions[0]);
+    await page.locator(".student-results-form .student-value").first().fill("9.5");
+    const unsaved = await holdRoute(page, RESULTS, `Falla ${where}`);
+    await page.click('.student-results-form button[type="submit"]');
+    await unsaved.arrived;
+    await leave();
+    await page.waitForFunction(() => !document.querySelector(".student-results-form")?.checkVisibility());
+    await unsaved.release();
+    await page.locator(".toast").getByText(`No se guardaron los resultados: Falla ${where}`).waitFor().catch(() => assert(false, `no se avisó ${where}`));
+    await page.unroute(RESULTS);
+  }
+
+  step("ambos roles: si la opción elegida ya no existe, no se elige otra en su lugar");
+  const extraInstitutes = [];
+  for (const n of [1, 2]) {
+    const extra = await apiPost(admin, "/api/academic/institutes", { name: `Instituto extra ${n}` });
+    await apiPost(admin, `/api/academic/institutes/${extra.id}/staff`, { user_id: person.id, manager: true });
+    extraInstitutes.push(extra.id);
+  }
+  const leaves = await apiPost(admin, "/api/users", { email: "se-va@quantify.local", password: PERSON.password, display_name: "Docente que se va", role: "docente" });
+  await apiPost(admin, `/api/academic/institutes/${institute}/staff`, { user_id: leaves.id });
+  await page.reload();
+  await page.waitForSelector(DRAWN.submissions[0]);
+  const redrawnWith = async (type, change) => {
+    await visit("Mis entregas", "submissions");
+    const held = await holdList(page, TEACH_CONTEXT);
+    await visit("Cursos", "courses");
+    await held.arrived;
+    await type();
+    await change();
+    await held.release();
+    await page.unroute(TEACH_CONTEXT.url);
+  };
+  const staffSelect = '#course-staff-form [name="user_id"]';
+  const manages = '#course-staff-form [name="manager"]';
+  await redrawnWith(async () => {
+    await openCourse();
+    await revealFolds(page, staffSelect);
+    await page.selectOption(staffSelect, leaves.id);
+    await page.check(manages);
+  }, () => apiPost(admin, `/api/academic/institutes/${institute}/staff/remove`, { user_id: leaves.id }));
+  await page.waitForFunction(([selector, id]) => ![...document.querySelector(selector).options].some((option) => option.value === id), [staffSelect, leaves.id]);
+  assert((await page.inputValue(staffSelect)) === "", "no debía quedar elegido otro docente");
+  assert(!(await page.isChecked(manages)), "«Administra el curso» no debía pasar a otro docente");
+  assert(!(await page.locator("#course-staff-form").evaluate((form) => form.checkValidity())), "no debía poder agregar sin elegir docente");
+
+  const courseInstitute = '#course-create-form [name="institute_id"]';
+  const courseName = '#course-create-form [name="name"]';
+  const withoutInstitute = (id) => page.waitForFunction(([selector, gone]) => ![...document.querySelector(selector).options].some((option) => option.value === gone), [courseInstitute, id]);
+  await redrawnWith(async () => {
+    await revealFolds(page, courseInstitute);
+    await page.selectOption(courseInstitute, extraInstitutes[0]);
+    await page.fill(courseName, "Curso de otro instituto");
+  }, () => apiPost(admin, `/api/academic/institutes/${extraInstitutes[0]}/staff/remove`, { user_id: person.id }));
+  await withoutInstitute(extraInstitutes[0]);
+  assert((await page.inputValue(courseInstitute)) === "" && (await page.inputValue(courseName)) === "", "el curso nuevo no debía pasar a otro instituto");
+  await redrawnWith(() => page.fill(courseName, "Escrito después"), () => apiPost(admin, `/api/academic/institutes/${institute}`, { name: "Instituto renombrado" }));
+  await page.waitForFunction((selector) => [...document.querySelector(selector).options].some((option) => option.textContent === "Instituto renombrado"), courseInstitute);
+  assert((await page.inputValue(courseInstitute)) === "" && (await page.inputValue(courseName)) === "Escrito después", "otra recarga no debía elegir un instituto ni borrar lo escrito");
+  await page.fill(courseName, "");
+  await apiPost(admin, `/api/academic/institutes/${extraInstitutes[1]}/staff/remove`, { user_id: person.id });
+  await page.reload();
+  await page.waitForSelector(DRAWN.submissions[0]);
+
   step("ambos roles: la recarga de fondo no saca el foco del menú de prácticas");
   const reloadsMenu = async (change = async () => {}) => {
     await visit("Entregas", "submissions");
@@ -746,6 +874,15 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   sessionFlags = {};
   await saveProfile("Volvió a enseñar");
   await menu(true, true);
+
+  const session = () => page.evaluate(async () => {
+    await (await import("/forms.js")).refreshOwnSubgroups();
+    return [document.querySelector("#session-user").textContent, document.documentElement.hasAttribute("data-is-admin")].join("|");
+  });
+  sessionFlags = { role: "admin", display_name: "Nombre nuevo" };
+  assert((await session()) === "Nombre nuevo (admin)|true", "el nombre, el rol y los permisos debían seguir a la cuenta");
+  sessionFlags = {};
+  assert((await session()).endsWith("(docente)|false"), "al volver a docente debía dejar de verse como admin");
 
   await visit("Entregas", "submissions");
   await page.click(DRAWN.submissions[0]);

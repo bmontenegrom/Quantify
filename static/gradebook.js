@@ -6,7 +6,7 @@ import { fetchList, postJson, putJson, deleteJson, downloadFile } from "./api.js
 import { escapeHtml, format, teacherView, edited, keepTyped, studentTotals, courseExportUrl, whileDisabled, wireFolds } from "./lib.js";
 import { RELOAD_FAILED, showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections, attendanceSavesSettled } from "./attendance.js";
-import { drawGradeTable, isSubmittedTable, lockGradeTable, wireGradeTable } from "./grade-table.js";
+import { drawGradeTable, lockGradeTable, wireGradeTable } from "./grade-table.js";
 import { downloadGradebookPdf } from "./pdf-gradebook.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
@@ -343,10 +343,10 @@ export function schemaNumber(field) {
   return Number(field.dataset.exact && !edited(field) ? field.dataset.exact : field.value);
 }
 
-function schemaDrafts(submitted) {
+function schemaDrafts(sent) {
   return new Map(
     [...gradeSchema.querySelectorAll("form")]
-      .filter((form) => form !== submitted && !form.dataset.listForm && !isSubmittedTable(form, submitted))
+      .filter((form) => !sent.includes(form) && !form.dataset.listForm)
       .map((form) => [
         schemaFormKey(form),
         [...form.elements].filter((field) => field.name && !field.validity.badInput && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),
@@ -370,10 +370,10 @@ function currentBook(book) {
   return state.gradebooks.find((item) => item.course.id === book.course.id) ?? book;
 }
 
-function renderSchema(book, sent) {
-  const submitted = sent && [...gradeSchema.querySelectorAll("form")].find((form) => schemaFormKey(form) === schemaFormKey(sent));
-  const drafts = schemaDrafts(submitted);
-  const listDrafts = courseListDrafts(gradeSchema.querySelectorAll("form[data-dirty]"), book.course.id, submitted);
+function renderSchema(book, sentKeys) {
+  const sent = [...gradeSchema.querySelectorAll("form")].filter((form) => sentKeys.has(schemaFormKey(form)));
+  const drafts = schemaDrafts(sent);
+  const listDrafts = courseListDrafts([...gradeSchema.querySelectorAll("form[data-dirty]")].filter((form) => !sent.includes(form)), book.course.id);
   const course = state.academic.courses.find((item) => item.id === book.course.id);
   const reportItems = book.categories.filter((category) => category.kind === "informe").flatMap((category) => category.items);
   const schema = { course, linked: new Set(reportItems.map((item) => item.practice_id).filter(Boolean)) };
@@ -384,7 +384,7 @@ function renderSchema(book, sent) {
   }
   gradeSchema.classList.remove("hidden");
   const practices = course.practices.filter((practice) => practice.status === "publicada");
-  const table = drawGradeTable(gradeSchema, book, practices, { folds: state.folds, submitted });
+  const table = drawGradeTable(gradeSchema, book, practices, { folds: state.folds, submitted: sent.find((form) => form.id === "grade-table-form") });
   gradeSchema.innerHTML = `
     <h3>Esquema de calificación</h3>
     ${publishedNotice(book)}
@@ -568,7 +568,7 @@ gradebookExport.addEventListener("click", () =>
 const gradebookExportPdf = document.querySelector("#gradebook-export-pdf");
 gradebookExportPdf.addEventListener("click", () => downloadGradebookPdf(gradebookExportPdf, state.highlightedCourseId).catch(showError));
 
-let savedElsewhere = null;
+const savedElsewhere = new Set();
 
 export function redrawGradebookAdmin() {
   renderGradebookAdmin({ typed: true });
@@ -576,7 +576,7 @@ export function redrawGradebookAdmin() {
 
 export function renderGradebookAdmin({ typed = false, submitted = null } = {}) {
   if (state.side === "take") {
-    savedElsewhere = submitted ?? savedElsewhere;
+    if (submitted) savedElsewhere.add(schemaFormKey(submitted));
     return;
   }
   gradebookExport.classList.toggle("hidden", state.gradebooks.length === 0);
@@ -592,10 +592,11 @@ export function renderGradebookAdmin({ typed = false, submitted = null } = {}) {
   const book = state.gradebooks.find((item) => item.course.id === selectedId) ?? state.gradebooks[0];
   gradebookCourseFilter.value = book.course.id;
   state.highlightedCourseId = book.course.id;
-  const drawSchema = () => renderSchema(book, submitted ?? savedElsewhere);
+  if (submitted) savedElsewhere.add(schemaFormKey(submitted));
+  const drawSchema = () => renderSchema(book, savedElsewhere);
   if (typed) keepTyped(gradeSchema, drawSchema, teacherGradebook);
   else drawSchema();
-  savedElsewhere = null;
+  savedElsewhere.clear();
   if (typed && teacherGradebook.dataset.courseId === book.course.id && typingInGrid()) return;
   teacherGradebook.dataset.courseId = book.course.id;
 

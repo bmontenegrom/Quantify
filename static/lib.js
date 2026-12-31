@@ -261,6 +261,22 @@ export function restoreSnapshot(form, snapshot) {
   }
 }
 
+export function clearChoice(select) {
+  select.selectedIndex = -1;
+  select.required = true;
+}
+
+function restoreTyped(form, typed) {
+  const values = new Map(typed);
+  const gone = [...form.elements].filter(
+    (field) => field.tagName === "SELECT" && !field.disabled && values.has(field.name) && ![...field.options].some((option) => option.value === values.get(field.name)),
+  );
+  const restored = gone.every((select) => values.get(select.name) === "");
+  if (restored) restoreSnapshot(form, typed);
+  gone.forEach(clearChoice);
+  return restored;
+}
+
 export function edited(field) {
   if (field.type === "checkbox") return field.checked !== field.defaultChecked;
   if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
@@ -322,6 +338,7 @@ function withoutEditEvents(draw) {
 }
 
 export function keepTyped(root, draw, restorable = root) {
+  const reset = new Set();
   const forms = [...keyedForms(root)].map(([key, form]) => ({
     key,
     form,
@@ -344,7 +361,7 @@ export function keepTyped(root, draw, restorable = root) {
       if (whole) {
         const box = (el) => el.closest("[data-keep-whole]") ?? el;
         box(fresh).replaceWith(box(form));
-      } else restoreSnapshot(fresh, typed);
+      } else if (!restoreTyped(fresh, typed)) reset.add(key);
     }
     const fields = looseFields(root);
     for (const { key, field, chosen } of loose) {
@@ -356,7 +373,7 @@ export function keepTyped(root, draw, restorable = root) {
   });
   const drawn = keyedForms(root);
   for (const { key, form, typed } of forms) {
-    if (form.isConnected) continue;
+    if (form.isConnected || reset.has(key)) continue;
     for (const [name] of typed) {
       const field = drawn.get(key)?.elements[name];
       if (field?.tagName === "SELECT") field.dispatchEvent(new Event("change", { bubbles: true }));

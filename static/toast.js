@@ -14,8 +14,11 @@ export const showError = (error) => showToast(error?.message || "Ocurrió un err
 
 export const viewActive = (view) => document.querySelector(`#${view}-view`).classList.contains("active");
 
+const onScreen = (view, message) =>
+  [...document.querySelectorAll(`#${view}-view *`)].some((el) => !el.childElementCount && el.textContent.trim() === message.trim() && el.checkVisibility());
+
 export function toastIfAway(view, message) {
-  if (!viewActive(view)) showToast(message, "error");
+  if (!onScreen(view, message)) showToast(message, "error");
 }
 
 export const RELOAD_FAILED = "Se guardó, pero no se pudieron actualizar los datos. Recargá la página.";

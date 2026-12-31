@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { uLabel, definitionExpansion, symbolPart, escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, format, teacherView, cssEscape, hasUncertainty, analysisSections, determinationsFor, expandDeterminationResults, studentResultsLock, exactNumber } from "./lib.js";
 import { postJson } from "./api.js";
-import { showError } from "./toast.js";
+import { showError, toastIfAway } from "./toast.js";
 import { submissionHeader, teacherCommentMarkup, studentCommentMarkup, editBannerMarkup, renderReviewForm, wireReviewForm, renderSubmissionFiles } from "./submissions.js";
 import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
 import { measuredVsTheoreticalMarkup, comparisonMarkup, referenceMarkup, pointResultsComparisonMarkup, quantitiesTableMarkup, derivedBlockMarkup, pointResultsMarkup, aggregatesMarkup, pointAppreciationsMarkup } from "./analysis-compare.js";
@@ -432,7 +432,8 @@ async function postStudentResults(form, submissionId) {
     await postJson(`/api/submissions/${submissionId}/student-results`, { results });
     await openSubmissionWorkspace(submissionId, side);
   } catch (error) {
-    const note = form.querySelector(".student-results-status");
-    if (note) note.textContent = error.message;
+    const message = `No se guardaron los resultados: ${error.message}`;
+    form.querySelector(".student-results-status").textContent = message;
+    toastIfAway("submissions", message);
   }
 }

@@ -2,7 +2,7 @@ import { sideData, state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
-import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { RELOAD_FAILED, showError, showToast, toastIfAway } from "./toast.js";
 import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -62,6 +62,10 @@ function renderCourseCreate() {
   const current = select.value;
   select.innerHTML = instituteOptions(managed);
   if (managed.some((i) => i.id === current)) select.value = current;
+  else if (current || select.required) {
+    if (current) select.form.reset();
+    if (managed.length > 1) clearChoice(select);
+  }
   panel.querySelector("#course-institute-field").classList.toggle("hidden", managed.length < 2);
 }
 
@@ -670,9 +674,10 @@ async function duplicateCourse(event, course) {
       }
     }
   } catch (error) {
-    courseListFailed(`Curso duplicado, pero no se pudo actualizar la vista: ${error.message}`);
-    if (follow && state.activeCourseId === course.id) state.courseActionStatus = adminStatus.textContent;
+    const message = `Curso duplicado, pero no se pudo actualizar la vista: ${error.message}`;
+    if (follow && state.activeCourseId === course.id) state.courseActionStatus = message;
     renderCoursesPage();
+    courseListFailed(message);
   }
 }
 
@@ -1002,8 +1007,8 @@ async function saveCourseGroup(event) {
       await refreshAcademic("Grupo creado");
     } catch (error) {
       groupStatus = { courseId: payload.course_id, message: `Grupo creado, pero no se pudo actualizar la lista: ${error.message}` };
-      courseListFailed(groupStatus.message);
       renderCoursesPage();
+      courseListFailed(groupStatus.message);
       return;
     }
     resetTableSearch(state.tables, "groups", created.id, query);

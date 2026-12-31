@@ -17,6 +17,7 @@ const accountSubgroupName = () => document.querySelector("#account-subgroup-name
 
 export function renderSessionUser() {
   sessionUser.textContent = `${state.user.display_name} (${state.user.role})`;
+  document.documentElement.toggleAttribute("data-is-admin", state.user.role === "admin");
 }
 
 export function renderAccount() {
@@ -251,7 +252,6 @@ export function setupAuth(onLogin) {
           state.user.takes ? refreshOwnSubgroups() : updateSubgroupSelector(),
         )
         .catch(showError);
-      renderSessionUser();
       renderAccount();
       if (pendingName) {
         try {

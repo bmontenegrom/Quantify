@@ -2,7 +2,7 @@ import { showError, viewActive } from "./toast.js";
 import { sideState, state, swapSide } from "./state.js";
 import { sidebar, navToggle, practiceNavChildren, courseSelect, practiceSelect, studentGrades } from "./dom.js";
 import { escapeHtml, hasBothSides, teacherView } from "./lib.js";
-import { renderAccount } from "./auth.js";
+import { renderAccount, renderSessionUser } from "./auth.js";
 import { loadGrades, redrawGradebookAdmin, renderStudentGrades } from "./gradebook.js";
 import { renderStudentsPage, refreshStudentGrades } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
@@ -74,6 +74,7 @@ const SIDE_FLAG = { teach: "teaches", take: "takes" };
 export async function replaceUser(user) {
   const { teaches, takes } = state.user;
   state.user = user;
+  renderSessionUser();
   if (user.teaches === teaches && user.takes === takes) return;
   const onAccount = viewActive("account");
   const wanted = onAccount && user.takes ? "take" : state.side;

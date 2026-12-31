@@ -45,7 +45,6 @@ async function startApp() {
   renderSessionUser();
   renderAccount();
 
-  document.documentElement.toggleAttribute("data-is-admin", state.user?.role === "admin");
   drawSide();
 
   const both = hasBothSides(state.user);
