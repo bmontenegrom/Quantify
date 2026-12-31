@@ -66,7 +66,7 @@ export function renderStudentDirectory() {
     fields: (s) => [s.student.display_name, s.student.email, s.student.role, s.courses.length, ...s.courses.map((c) => c.name), s.groups.length, ...s.groups.map((g) => `${g.courseName} / ${g.name}`), s.totals ? `${format(s.totals.points)} / ${format(s.totals.possible)}` : ""],
     row,
     id: (s) => s.student.id,
-    noun: ["estudiante", "estudiantes"],
+    noun: ["persona", "personas"],
     empty: "No hay estudiantes cargados.",
     wire: (box) => {
       box.querySelectorAll("[data-student-open]").forEach((button) => {
@@ -422,9 +422,13 @@ function confirmEnrollment(course, studentId) {
       `Vas a cursar «${course.name}» como estudiante: dejás de administrarlo, no vas a poder editar sus prácticas mientras el curso esté activo y otra persona tiene que darte de baja. ¿Seguimos?`,
     );
   }
-  if (!managesInstituteOf(state.academic, course, studentId)) return true;
-  const { display_name: name } = allStudents(state.academic).find((item) => item.id === studentId);
-  return window.confirm(`${name} administra el instituto: mientras curse «${course.name}» deja de administrar ese curso. ¿Seguimos?`);
+  const { display_name: name, role } = allStudents(state.academic).find((item) => item.id === studentId);
+  if (role !== "docente") return true;
+  return window.confirm(
+    managesInstituteOf(state.academic, course, studentId)
+      ? `${name} administra el instituto: mientras curse «${course.name}» deja de administrar ese curso y no va a poder editar sus prácticas. ¿Seguimos?`
+      : `${name} tiene una cuenta docente: mientras curse «${course.name}» no va a poder editar las prácticas de este curso. ¿Seguimos?`,
+  );
 }
 
 async function saveStudentEnrollment(event) {

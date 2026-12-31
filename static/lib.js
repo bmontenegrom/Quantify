@@ -722,13 +722,32 @@ export function availableCoursesForStudent(academic, studentId) {
   );
 }
 
+export const enrolledTeachers = (report) => report.rows.flatMap((row) => row.teacher ?? []);
+
+const NAMES_SHOWN = 5;
+
+function nameList(people) {
+  const names = people.slice(0, NAMES_SHOWN).map((person) => person.name);
+  if (people.length > NAMES_SHOWN) names.push(`${people.length - NAMES_SHOWN} más`);
+  return new Intl.ListFormat("es").format(names);
+}
+
 export function importQuestion(report, courseName) {
-  const names = report.rows.filter((row) => row.stops_managing).map((row) => row.stops_managing);
-  if (!names.length) return "";
-  const who = new Intl.ListFormat("es").format(names);
-  return names.length === 1
-    ? `${who} administra el instituto: mientras curse «${courseName}» deja de administrar ese curso y otra persona tiene que darle de baja. ¿Seguimos?`
-    : `${who} administran el instituto: mientras cursen «${courseName}» dejan de administrar ese curso y otra persona tiene que darles de baja. ¿Seguimos?`;
+  const teachers = enrolledTeachers(report);
+  const managers = teachers.filter((teacher) => teacher.stops_managing);
+  const others = teachers.filter((teacher) => !teacher.stops_managing);
+  const parts = [];
+  if (managers.length === 1) {
+    parts.push(`${nameList(managers)} administra el instituto: mientras curse «${courseName}» deja de administrar ese curso y otra persona tiene que darle de baja.`);
+  } else if (managers.length) {
+    parts.push(`${nameList(managers)} administran el instituto: mientras cursen «${courseName}» dejan de administrar ese curso y otra persona tiene que darles de baja.`);
+  }
+  if (others.length === 1) {
+    parts.push(`${nameList(others)} tiene una cuenta docente: mientras curse «${courseName}» no va a poder editar las prácticas de este curso.`);
+  } else if (others.length) {
+    parts.push(`${nameList(others)} tienen cuentas docentes: mientras cursen «${courseName}» no van a poder editar las prácticas de este curso.`);
+  }
+  return parts.length ? `${parts.join("\n\n")} ¿Seguimos?` : "";
 }
 
 export function importedText(report) {

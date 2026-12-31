@@ -6185,6 +6185,38 @@ impl TestApp {
         course: &str,
         confirm: bool,
     ) -> (StatusCode, Value) {
+        self.send_ods(session, course, confirm, None).await
+    }
+
+    async fn confirm_ods(
+        &self,
+        session: &Session,
+        course: &str,
+        preview: &Value,
+    ) -> (StatusCode, Value) {
+        let accepted: serde_json::Map<String, Value> = preview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row.get("teacher"))
+            .map(|t| {
+                (
+                    t["id"].as_str().unwrap().into(),
+                    t["stops_managing"].clone(),
+                )
+            })
+            .collect();
+        self.send_ods(session, course, true, Some(json!(accepted).to_string()))
+            .await
+    }
+
+    async fn send_ods(
+        &self,
+        session: &Session,
+        course: &str,
+        confirm: bool,
+        accepted: Option<String>,
+    ) -> (StatusCode, Value) {
         let boundary = "quantify-boundary";
         let mut body = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"inscriptos.ods\"\r\n\
@@ -6192,6 +6224,12 @@ impl TestApp {
         )
         .into_bytes();
         body.extend_from_slice(include_bytes!("../../tests/fixtures/inscriptos.ods"));
+        if let Some(accepted) = accepted {
+            let part = format!(
+                "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"accepted\"\r\n\r\n{accepted}"
+            );
+            body.extend_from_slice(part.as_bytes());
+        }
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
         let request = axum::http::Request::post(format!(
             "/academic/courses/{course}/import?confirm={confirm}"
@@ -15676,14 +15714,19 @@ const MANAGES_THE_INSTITUTE: &str =
     "Esa persona administra el instituto: la inscribe un admin u otra persona que lo administre.";
 const OWN_REPORTS: &str =
     "Esa persona tiene entregas propias en este curso: no se puede inscribir mientras existan.";
+const CHANGED_SINCE_PREVIEW: &str =
+    "Cambió alguna cuenta desde la vista previa: volvé a leer el archivo con «Vista previa» antes de confirmar.";
 const WITH_DOCUMENT: &str = "UPDATE users SET document = '12345678' WHERE id = ?1";
 
 impl TestApp {
     async fn ods_row(&self, session: &Session, course: &str) -> (String, Value) {
         let mut rows = Vec::new();
-        for confirm in [false, true] {
-            let (status, report) = self.import_ods(session, course, confirm).await;
-            assert_eq!(status, StatusCode::OK, "{report}");
+        let (_, preview) = self.import_ods(session, course, false).await;
+        for report in [
+            &preview,
+            &self.confirm_ods(session, course, &preview).await.1,
+        ] {
+            assert!(report["rows"].is_array(), "{report}");
             rows.push(report["rows"][0].clone());
         }
         assert_eq!(rows[0], rows[1]);
@@ -15773,31 +15816,102 @@ async fn the_ods_names_the_account_and_marks_only_who_stops_managing_the_course(
     )
     .await;
 
-    let expect_mark = async |session, status: &str, marked: bool| {
-        for confirm in [false, true] {
-            let (code, report) = app.import_ods(session, course, confirm).await;
-            assert_eq!(code, StatusCode::OK, "{report}");
+    let expect_mark = async |session, status: &str, stops: Option<bool>| {
+        let (_, preview) = app.import_ods(session, course, false).await;
+        let (_, applied) = app.confirm_ods(session, course, &preview).await;
+        for report in [&preview, &applied] {
+            assert!(report["rows"].is_array(), "{report}");
             let rows = report["rows"].as_array().unwrap();
             assert_eq!(rows[0]["status"], status, "{report}");
             assert_eq!(rows[0]["name"], "Pérez González, María", "{report}");
-            let mark = marked.then(|| json!("Nombre De La Cuenta"));
-            assert_eq!(rows[0].get("stops_managing"), mark.as_ref(), "{report}");
+            let mark = stops.map(
+                |stops| json!({ "id": person.id, "name": "Nombre De La Cuenta", "stops_managing": stops }),
+            );
+            assert_eq!(rows[0].get("teacher"), mark.as_ref(), "{report}");
             if status != "ya_inscripto" {
                 let message = rows[0]["message"].as_str().unwrap();
                 assert!(message.starts_with("Nombre De La Cuenta "), "{report}");
             }
             assert!(rows.len() > 1);
-            assert!(rows[1..].iter().all(|r| r.get("stops_managing").is_none()));
+            assert!(rows[1..].iter().all(|r| r.get("teacher").is_none()));
         }
     };
 
     app.run_for(&person.id, &NOT_ENROLLED_YET).await;
-    expect_mark(&admin, "inscribir", false).await;
+    expect_mark(&admin, "inscribir", Some(false)).await;
     app.run_for(&person.id, &NOT_ENROLLED_YET).await;
     app.run_for(&person.id, &[RUNS_INSTITUTE]).await;
-    expect_mark(&teacher, "aviso", false).await;
-    expect_mark(&admin, "inscribir", true).await;
-    expect_mark(&admin, "ya_inscripto", false).await;
+    expect_mark(&teacher, "aviso", None).await;
+    expect_mark(&admin, "inscribir", Some(true)).await;
+    expect_mark(&admin, "ya_inscripto", None).await;
+}
+
+#[tokio::test]
+async fn the_ods_is_not_confirmed_when_a_teacher_account_was_not_accepted() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    let course = &person.studies.course;
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    app.run_for(&person.id, &[NO_STAFF, WITH_DOCUMENT]).await;
+    let written = || async {
+        let mut counts = Vec::new();
+        for table in ["users", "lab_groups", "group_members", "course_members"] {
+            let sql = format!("SELECT COUNT(*) FROM {table}");
+            let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+            counts.push(count);
+        }
+        counts
+    };
+    let before = written().await;
+    let rejected = async |preview: &Value| {
+        let (status, answer) = app.confirm_ods(&admin, course, preview).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(text(&answer), CHANGED_SINCE_PREVIEW);
+        assert_eq!(written().await, before);
+    };
+    let preview = async || app.import_ods(&admin, course, false).await.1;
+
+    let (status, answer) = app.import_ods(&admin, course, true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    for invalid in ["", "[]", r#"{"x": 1}"#] {
+        let (status, answer) = app
+            .send_ods(&admin, course, true, Some(invalid.into()))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}: {answer}");
+    }
+    let mut other = preview().await;
+    other["rows"][0]["teacher"]["id"] = json!("otra-cuenta");
+    rejected(&other).await;
+
+    let as_plain = preview().await;
+    app.run_for(&person.id, &[RUNS_INSTITUTE]).await;
+    rejected(&as_plain).await;
+
+    app.run_for(
+        &person.id,
+        &["UPDATE users SET document = NULL WHERE id = ?1"],
+    )
+    .await;
+    let without_document = preview().await;
+    assert_eq!(without_document["rows"][0]["status"], "nuevo");
+    app.run_for(&person.id, &[WITH_DOCUMENT]).await;
+    rejected(&without_document).await;
+
+    let as_manager = preview().await;
+    app.run_for(
+        &person.id,
+        &["UPDATE institute_staff SET manager = 0 WHERE user_id = ?1"],
+    )
+    .await;
+    let (status, applied) = app.confirm_ods(&admin, course, &as_manager).await;
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    assert!(app.takes_course(course, &person.id).await);
+    let (status, again) = app.import_ods(&admin, course, true).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
 }
 
 #[tokio::test]
@@ -15996,7 +16110,7 @@ async fn the_ods_enrolls_teacher_accounts_as_its_preview_says() {
     let (status, preview) = app.import_ods(&teacher, &course, false).await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert!(!app.takes_course(&course, &people[0]).await);
-    let (status, applied) = app.import_ods(&teacher, &course, true).await;
+    let (status, applied) = app.confirm_ods(&teacher, &course, &preview).await;
     assert_eq!(status, StatusCode::OK, "{applied}");
     assert_eq!(preview["rows"], applied["rows"]);
     for (row, (expected, message)) in [

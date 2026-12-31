@@ -562,11 +562,18 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      A mano se hace desde «Estudiantes», que para quien administra algún curso lista también todas
      las cuentas `docente`; quien enseña sin administrar ve solo a las inscriptas en sus cursos. La
      ficha no ofrece los cursos donde la persona es del personal ni aquellos donde quien mira no
-     puede inscribirla. Inscribirse uno mismo, o inscribir a otra persona que administra el
-     instituto, pide confirmación, también al confirmar un ODS que las trae. El ODS usa las mismas reglas: la fila dice que es una cuenta
-     docente, o avisa por qué no se inscribe, y no crea otra cuenta si el nombre coincide con una
-     cuenta `docente` sin cédula. La clave inicial (la cédula) sigue valiendo solo para cuentas
-     `estudiante`.
+     puede inscribirla. Inscribir una cuenta `docente` (también la propia) pide confirmación siempre:
+     mientras curse no edita las prácticas del curso y, si administra el instituto, deja de
+     administrarlo. No se intenta adivinar en el navegador si hoy las edita, porque quien inscribe no
+     siempre ve sus otros cursos.
+
+     El ODS usa las mismas reglas: la fila dice que es una cuenta docente, o avisa por qué no se
+     inscribe, y no crea otra cuenta si el nombre coincide con una cuenta `docente` sin cédula. Al
+     confirmar hace una sola pregunta por todas las cuentas `docente` que se inscriben. El pedido
+     lleva los ids aceptados en la vista previa y si cada persona deja de administrar el curso
+     (`accepted`); si al recalcular aparece una cuenta `docente` que no se aceptó, o que ahora además
+     deja de administrarlo, responde 409 y no escribe nada. La clave inicial (la cédula) sigue
+     valiendo solo para cuentas `estudiante`.
 
      Nadie edita una práctica habilitada en un curso activo que cursa, aunque administre el
      instituto u otro curso: `require_practice_editor` rechaza todas las rutas de edición, también

@@ -20,8 +20,30 @@ pub struct ImportRow {
     pub status: &'static str,
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stops_managing: Option<String>,
+    pub teacher: Option<EnrolledTeacher>,
 }
+
+#[derive(Debug, Serialize)]
+pub struct EnrolledTeacher {
+    pub id: String,
+    pub name: String,
+    pub stops_managing: bool,
+}
+
+pub type AcceptedTeachers = HashMap<String, bool>;
+
+#[derive(Debug)]
+pub struct ImportChanged;
+
+impl std::fmt::Display for ImportChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "Cambió alguna cuenta desde la vista previa: volvé a leer el archivo con «Vista previa» antes de confirmar.",
+        )
+    }
+}
+
+impl std::error::Error for ImportChanged {}
 
 #[derive(Debug, Serialize)]
 pub struct MissingMember {
@@ -264,7 +286,7 @@ pub async fn import_members(
     pool: &SqlitePool,
     course_id: &str,
     bytes: &[u8],
-    confirm: bool,
+    accepted: Option<&AcceptedTeachers>,
     only_plain: bool,
 ) -> anyhow::Result<ImportReport> {
     let sheet = read_sheet(bytes)?;
@@ -306,7 +328,7 @@ pub async fn import_members(
             group: group.clone(),
             status: "error",
             message: None,
-            stops_managing: None,
+            teacher: None,
         };
         let problem = match &document {
             None => Some("la cédula falta o no es válida".to_string()),
@@ -404,7 +426,11 @@ pub async fn import_members(
                 out.message = Some(format!(
                     "{who}es una cuenta docente: se inscribe como estudiante{also}"
                 ));
-                out.stops_managing = account.manages_institute.then_some(account.display_name);
+                out.teacher = Some(EnrolledTeacher {
+                    id: user_id.clone(),
+                    name: account.display_name,
+                    stops_managing: account.manages_institute,
+                });
             }
         }
         join_group(&mut tx, &group_id, &user_id).await?;
@@ -426,11 +452,19 @@ pub async fn import_members(
         .filter(|(_, _, document)| !document.as_deref().is_some_and(|d| in_file.contains(d)))
         .map(|(id, display_name, _)| MissingMember { id, display_name })
         .collect();
-    if confirm {
+    if let Some(accepted) = accepted {
+        let expected = |t: &EnrolledTeacher| {
+            accepted
+                .get(&t.id)
+                .is_some_and(|stops| *stops || !t.stops_managing)
+        };
+        if !rows.iter().filter_map(|r| r.teacher.as_ref()).all(expected) {
+            return Err(ImportChanged.into());
+        }
         tx.commit().await?;
     }
     Ok(ImportReport {
-        applied: confirm,
+        applied: accepted.is_some(),
         rows,
         groups_to_create: course.created,
         missing,

@@ -2,7 +2,7 @@ import { sideData, state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
-import { availableCourseTeachers, importQuestion, importedText, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, keepTyped, restoreSnapshot, markSaved, clearSent, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { availableCourseTeachers, enrolledTeachers, importQuestion, importedText, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, keepTyped, restoreSnapshot, markSaved, clearSent, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { RELOAD_FAILED, afterSaving, showError, showToast, toastIfAway } from "./toast.js";
 import { refreshAcademic, refreshEnrollment, refreshSession } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -352,7 +352,7 @@ export function renderCoursesPage() {
   });
   courseWorkspace.querySelector("#course-import-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    importMembers(course, event.currentTarget, false);
+    importMembers(course, event.currentTarget);
   });
   courseWorkspace.querySelector("#course-staff-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -508,12 +508,15 @@ async function showEnrollment(message) {
   }
 }
 
-async function importMembers(course, form, confirm) {
+async function importMembers(course, form, accepted = null) {
+  const confirm = accepted !== null;
   const liveBox = () => courseWorkspace.querySelector("#course-import-report");
   let box = liveBox();
   try {
     box.textContent = confirm ? "Importando..." : "Leyendo el archivo...";
-    const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, new FormData(form));
+    const data = new FormData(form);
+    if (confirm) data.append("accepted", JSON.stringify(accepted));
+    const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, data);
     if (confirm) {
       form.reset();
       state.importReport = { courseId: course.id, report };
@@ -528,7 +531,8 @@ async function importMembers(course, form, confirm) {
       box.innerHTML = renderImportReport(report);
       box.querySelector("#course-import-confirm")?.addEventListener("click", () => {
         const question = importQuestion(report, course.name);
-        if (!question || window.confirm(question)) importMembers(course, form, true);
+        if (question && !window.confirm(question)) return;
+        importMembers(course, form, Object.fromEntries(enrolledTeachers(report).map((teacher) => [teacher.id, teacher.stops_managing])));
       });
     }
   } catch (error) {

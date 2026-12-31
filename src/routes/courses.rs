@@ -1142,27 +1142,38 @@ pub(super) async fn import_course_members(
 ) -> Result<Json<db::ImportReport>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
     let only_plain = only_removes_plain_staff(&state, &user, &course_id).await?;
+    let invalid = || AppError::bad_request("el formulario enviado no es valido");
     let mut file = None;
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|_| AppError::bad_request("el formulario enviado no es valido"))?
-    {
-        if field.name() == Some("file") {
-            file = Some(
-                field
-                    .bytes()
-                    .await
-                    .map_err(|_| AppError::bad_request("no se pudo leer el archivo"))?,
-            );
+    let mut accepted = db::AcceptedTeachers::new();
+    while let Some(field) = multipart.next_field().await.map_err(|_| invalid())? {
+        match field.name() {
+            Some("file") => {
+                file = Some(
+                    field
+                        .bytes()
+                        .await
+                        .map_err(|_| AppError::bad_request("no se pudo leer el archivo"))?,
+                );
+            }
+            Some("accepted") => {
+                let sent = field.bytes().await.map_err(|_| invalid())?;
+                accepted = serde_json::from_slice(&sent).map_err(|_| invalid())?;
+            }
+            _ => {}
         }
     }
     let file = file.ok_or_else(|| AppError::bad_request("falta el archivo"))?;
-    Ok(Json(
-        db::import_members(&state.pool, &course_id, &file, query.confirm, only_plain)
-            .await
-            .map_err(AppError::from_domain_or_db)?,
-    ))
+    let accepted = query.confirm.then_some(&accepted);
+    let report = db::import_members(&state.pool, &course_id, &file, accepted, only_plain)
+        .await
+        .map_err(|err| {
+            if err.is::<db::ImportChanged>() {
+                AppError::conflict(err.to_string())
+            } else {
+                AppError::from_domain_or_db(err)
+            }
+        })?;
+    Ok(Json(report))
 }
 
 fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>

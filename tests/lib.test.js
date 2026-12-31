@@ -1659,18 +1659,25 @@ test("managesInstituteOf mira quién administra el instituto del curso", () => {
   assert.equal(managesInstituteOf(academic, { institute_id: "i2" }, "ana"), false);
 });
 
-test("importQuestion pregunta una sola vez por quienes dejan de administrar el curso", () => {
+test("importQuestion pregunta una sola vez por las cuentas docentes que se inscriben", () => {
   const ask = (...rows) => importQuestion({ rows }, "Física");
-  const stops = (account) => ({ name: "Nombre Del Archivo", stops_managing: account });
+  const row = (stops_managing) => (name) => ({ name: "Nombre Del Archivo", teacher: { id: name, name, stops_managing } });
+  const stops = row(true);
+  const plain = row(false);
+  const oneStops = "Ana administra el instituto: mientras curse «Física» deja de administrar ese curso y otra persona tiene que darle de baja.";
+  const onePlain = "Dani tiene una cuenta docente: mientras curse «Física» no va a poder editar las prácticas de este curso.";
   assert.equal(ask({ name: "Dani" }), "");
+  assert.equal(ask(stops("Ana"), { name: "Dani" }), `${oneStops} ¿Seguimos?`);
+  assert.equal(ask(plain("Dani")), `${onePlain} ¿Seguimos?`);
+  assert.deepEqual(ask(plain("Dani"), stops("Ana")).split("\n\n"), [oneStops, `${onePlain} ¿Seguimos?`]);
   assert.equal(
-    ask(stops("Ana"), { name: "Dani" }),
-    "Ana administra el instituto: mientras curse «Física» deja de administrar ese curso y otra persona tiene que darle de baja. ¿Seguimos?",
-  );
-  assert.equal(
-    ask(stops("Ana"), stops("Beto"), stops("Caro")),
+    ask(...["Ana", "Beto", "Caro"].map(stops)),
     "Ana, Beto y Caro administran el instituto: mientras cursen «Física» dejan de administrar ese curso y otra persona tiene que darles de baja. ¿Seguimos?",
   );
+  const five = ["Ana", "Beto", "Caro", "Dani", "Eva"];
+  const pluralPlain = "tienen cuentas docentes: mientras cursen «Física» no van a poder editar las prácticas de este curso. ¿Seguimos?";
+  assert.equal(ask(...five.map(plain)), `Ana, Beto, Caro, Dani y Eva ${pluralPlain}`);
+  assert.equal(ask(...five.map(plain), plain("Fede"), plain("Gabi")), `Ana, Beto, Caro, Dani, Eva y 2 más ${pluralPlain}`);
 });
 
 test("importedText dice cuántas filas quedaron con aviso o con error", () => {

@@ -93,14 +93,37 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await manager.fill("#student-directory [data-table-search]", "docente");
   const found = manager.locator('#student-directory tr:has-text("Recién Llega")');
   assert((await found.textContent()).includes("Sin cursos"), "debía figurar sin cursos");
+  const total = await manager.locator("#student-directory [data-table-count]").textContent();
+  assert(total.endsWith(" personas"), `el total cuenta también a las cuentas docentes, vi ${total}`);
   await found.locator("[data-student-open]").click();
   await manager.waitForSelector("#student-course-form");
   assert((await offered(manager)).join() === course.id, `no debía ofrecer el curso donde ya es docente, vi ${await offered(manager)}`);
+  const managerSent = [];
+  manager.on("request", (request) => request.method() === "POST" && MEMBERS.test(request.url()) && managerSent.push(request.url()));
+  managerDialogs.accept = false;
+  await manager.click(ENROLL);
+  assert(
+    managerDialogs.asked.join("|") === `Recién Llega tiene una cuenta docente: mientras curse «${COURSE_NAME}» no va a poder editar las prácticas de este curso. ¿Seguimos?`,
+    `debía pedir confirmación, preguntó ${managerDialogs.asked}`,
+  );
+  assert(managerSent.length === 0, "sin confirmar no debía mandar nada");
+  assert((await manager.inputValue(COURSE_SELECT)) === course.id, "debía quedar elegido el curso");
+  managerDialogs.accept = true;
   await manager.click(ENROLL);
   await enrollMessage(manager, "Estudiante inscrito");
   const panel = await manager.locator("#student-groups-panel").textContent();
   assert(panel.includes(COURSE_NAME) && panel.includes("General"), `la ficha debía mostrar el curso y General: ${panel}`);
-  assert(managerDialogs.asked.length === 0, `no debía pedir confirmación, preguntó ${managerDialogs.asked}`);
+
+  step("quien administra el curso: a una cuenta de estudiante la inscribe sin preguntar");
+  const pupilAccount = await post("/api/users", { ...creds("estudia"), display_name: "Solo Estudia", role: "estudiante" });
+  await manager.reload();
+  await coursesLoaded(manager);
+  await openRecord(manager, pupilAccount.id);
+  managerDialogs.asked.length = 0;
+  await manager.selectOption(COURSE_SELECT, course.id);
+  await manager.click(ENROLL);
+  await enrollMessage(manager, "Estudiante inscrito");
+  assert(managerDialogs.asked.length === 0, `no debía preguntar, preguntó ${managerDialogs.asked}`);
 
   step("quien solo administra el curso: no se le ofrece inscribir a quien administra el instituto");
   await openRecord(manager, otherBoss.id);
@@ -211,6 +234,11 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await own.setInputFiles('#course-import-form input[name="file"]', FIXTURE);
   await own.click('#course-import-form button[type="submit"]');
   await own.waitForSelector("#course-import-confirm");
+  await post(`/api/users/${late.id}`, { email: creds("tarde").email, display_name: "Llega Tarde", role: "docente", document: "23456789" });
+  await own.click("#course-import-confirm");
+  await own.locator("#course-import-report").getByText("Cambió alguna cuenta desde la vista previa: volvé a leer el archivo con «Vista previa» antes de confirmar.").waitFor();
+  await own.click('#course-import-form button[type="submit"]');
+  await own.waitForSelector("#course-import-confirm");
   const preview = await own.locator("#course-import-report").textContent();
   assert(preview.includes("Pérez González, María") && preview.includes("Jefatura Uno es una cuenta docente: se inscribe como estudiante y deja de administrar este curso"), `la vista previa debía avisarlo: ${preview}`);
   assert(preview.includes("Aviso: 6") && preview.includes("Error: 1"), `la vista previa debía traer 6 avisos y 1 error: ${preview}`);
@@ -223,7 +251,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await own.waitForTimeout(300);
   assert(imports.length === 0, "sin confirmar no debía mandar nada");
   assert(
-    ownDialogs.asked.join("|") === `Jefatura Uno administra el instituto: mientras curse «${IMPORTED_NAME}» deja de administrar ese curso y otra persona tiene que darle de baja. ¿Seguimos?`,
+    ownDialogs.asked.join("|") === `Jefatura Uno administra el instituto: mientras curse «${IMPORTED_NAME}» deja de administrar ese curso y otra persona tiene que darle de baja.\n\nLlega Tarde tiene una cuenta docente: mientras curse «${IMPORTED_NAME}» no va a poder editar las prácticas de este curso. ¿Seguimos?`,
     `debía pedir confirmación, preguntó ${ownDialogs.asked}`,
   );
   assert((await own.locator("#course-import-report").textContent()) === preview, "debía seguir la vista previa");
@@ -279,7 +307,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   adminDialogs.accept = false;
   await admin.click(ENROLL);
   assert(
-    adminDialogs.asked.join("|") === `Jefatura Dos administra el instituto: mientras curse «${SECOND_NAME}» deja de administrar ese curso. ¿Seguimos?`,
+    adminDialogs.asked.join("|") === `Jefatura Dos administra el instituto: mientras curse «${SECOND_NAME}» deja de administrar ese curso y no va a poder editar sus prácticas. ¿Seguimos?`,
     `debía pedir confirmación, preguntó ${adminDialogs.asked}`,
   );
   const membersOf = async (id) => (await readJson(admin, "/api/academic/context")).courses.find((c) => c.id === id).members.map((m) => m.id);
