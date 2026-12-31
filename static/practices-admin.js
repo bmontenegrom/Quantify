@@ -1011,7 +1011,12 @@ async function renderLibrary() {
 
 async function refreshPractices() {
   const { loadAcademic } = await import("./academic.js");
-  await loadAcademic();
+  await loadAcademic("teach", { typed: true });
+}
+
+async function fetchPractices() {
+  state.academicSaves += 1;
+  state.practices = await fetchJson("/api/practices");
 }
 
 async function createAndOpen(request, done, { guided = false } = {}) {
@@ -2000,7 +2005,7 @@ async function savePracticeKind(event) {
       analysis_kind: payload.analysis_kind,
     });
     await reloadDefinition(payload.practice_id);
-    state.practices = await fetchJson("/api/practices");
+    await fetchPractices();
   }, "Tipo de análisis guardado");
 }
 
@@ -2328,17 +2333,14 @@ async function deleteLayoutItem(list, id, practiceId) {
   if (!window.confirm(what)) return;
   await runPracticeAction(async () => {
     await deleteJson(`/api/practices/${practiceId}/${list}/${id}`);
-    [, state.practices] = await Promise.all([
-      reloadDefinition(practiceId),
-      list === "parts" ? fetchJson("/api/practices") : state.practices,
-    ]);
+    await Promise.all([reloadDefinition(practiceId), list === "parts" ? fetchPractices() : null]);
   }, list === "parts" ? "Parte eliminada" : "Sección eliminada");
 }
 
 async function setPartKind(partId, kind, practiceId) {
   await runPracticeAction(async () => {
     await postJson(`/api/practices/${practiceId}/parts/${partId}/analysis-kind`, { analysis_kind: kind });
-    [, state.practices] = await Promise.all([reloadDefinition(practiceId), fetchJson("/api/practices")]);
+    await Promise.all([reloadDefinition(practiceId), fetchPractices()]);
   }, "Análisis de la parte guardado");
 }
 

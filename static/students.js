@@ -1,4 +1,4 @@
-import { state } from "./state.js";
+import { sideData, state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
 import { showToast, trackPage } from "./toast.js";
@@ -6,7 +6,7 @@ import {
   escapeHtml, format,
   studentCourses, studentGroups, studentTotals,
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
-  edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, redrawSections,
+  edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, clearSent, redrawSections,
 } from "./lib.js";
 import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, refreshGradeTotals, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
@@ -381,7 +381,7 @@ export function closeStudentWorkspace() {
 }
 
 function closeIfGone(studentId, message) {
-  if (allStudents(state.academic).some((item) => item.id === studentId)) return;
+  if (allStudents(sideData("teach").academic).some((item) => item.id === studentId)) return;
   if (state.activeStudentId === studentId) closeStudentWorkspace();
   showToast(message, "success");
 }
@@ -425,7 +425,7 @@ async function saveStudentEnrollment(event) {
     await postJson(`/api/academic/courses/${payload.course_id}/members`, {
       user_id: payload.student_id,
     });
-    action.succeeded("Estudiante inscrito");
+    if (action.succeeded("Estudiante inscrito")) clearSent(studentWorkspace.querySelector("#student-course-form"));
     await refreshEnrollment("Estudiante inscrito");
   } catch (error) {
     action.failed(error);
@@ -442,7 +442,7 @@ async function saveStudentGroup(event) {
     await postJson(`/api/academic/groups/${payload.group_id}/members`, {
       user_id: payload.student_id,
     });
-    action.succeeded("Grupo asignado");
+    if (action.succeeded("Grupo asignado")) clearSent(studentWorkspace.querySelector("#student-group-form"));
     await refreshAcademic("Estudiante asignado a grupo");
   } catch (error) {
     action.failed(error);

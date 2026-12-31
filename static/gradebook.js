@@ -186,6 +186,7 @@ function wireListForm(book, form) {
     else if (button.hasAttribute("data-row-up")) row.previousElementSibling?.before(row);
     else if (button.hasAttribute("data-row-down")) row.nextElementSibling?.after(row);
     form.dataset.dirty = "1";
+    savedElsewhere.delete(schemaFormKey(form));
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -546,13 +547,14 @@ async function schemaAction(action, message, submitted = null) {
   const { side, parked } = state;
   await withGradeError(async () => {
     await action();
+    if (submitted) savedElsewhere.add(schemaFormKey(submitted));
     try {
       await loadGrades(side);
     } catch {
       lockGradeTable(gradeSchema, sideData(side).gradebooks);
       throw new Error(RELOAD_FAILED);
     }
-    renderGradebookAdmin({ submitted, typed: state.parked !== parked });
+    renderGradebookAdmin({ typed: state.parked !== parked });
     gradeStatus.textContent = message;
   });
 }
@@ -570,15 +572,14 @@ gradebookExportPdf.addEventListener("click", () => downloadGradebookPdf(gradeboo
 
 const savedElsewhere = new Set();
 
+gradeSchema.addEventListener("input", ({ target }) => target.form && savedElsewhere.delete(schemaFormKey(target.form)));
+
 export function redrawGradebookAdmin() {
   renderGradebookAdmin({ typed: true });
 }
 
-export function renderGradebookAdmin({ typed = false, submitted = null } = {}) {
-  if (state.side === "take") {
-    if (submitted) savedElsewhere.add(schemaFormKey(submitted));
-    return;
-  }
+export function renderGradebookAdmin({ typed = false } = {}) {
+  if (state.side === "take") return;
   gradebookExport.classList.toggle("hidden", state.gradebooks.length === 0);
   gradebookExportPdf.classList.toggle("hidden", state.gradebooks.length === 0);
   if (state.gradebooks.length === 0) {
@@ -592,7 +593,6 @@ export function renderGradebookAdmin({ typed = false, submitted = null } = {}) {
   const book = state.gradebooks.find((item) => item.course.id === selectedId) ?? state.gradebooks[0];
   gradebookCourseFilter.value = book.course.id;
   state.highlightedCourseId = book.course.id;
-  if (submitted) savedElsewhere.add(schemaFormKey(submitted));
   const drawSchema = () => renderSchema(book, savedElsewhere);
   if (typed) keepTyped(gradeSchema, drawSchema, teacherGradebook);
   else drawSchema();

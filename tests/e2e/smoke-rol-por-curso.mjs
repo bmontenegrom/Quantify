@@ -915,6 +915,112 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
     await page.unroute(reload);
   }
 
+  step("docente: si la categoría se creó y solo falla la recarga, el formulario enviado no vuelve lleno");
+  await page.reload();
+  await page.waitForSelector(DRAWN.submissions[0]);
+  const createWithoutReload = async (name) => {
+    await visit("Cargar notas", "gradebook");
+    await revealFolds(page, newName);
+    await page.fill(newName, name);
+    await failingReload(TEACH_GRADES.url, "teach");
+    await page.click('#grade-category-form button[type="submit"]');
+    await gradeSaid(RELOAD_FAILED);
+    await page.unroute(TEACH_GRADES.url);
+  };
+  const reenterGrades = async (name) => {
+    await visit("Entregas", "submissions");
+    await visit("Cargar notas", "gradebook");
+    await drawnCategory(name);
+  };
+  await createWithoutReload("Creada sin recarga");
+  await reenterGrades("Creada sin recarga");
+  assert((await page.inputValue(newName)) === "", `la categoría enviada no debía volver, vi ${await page.inputValue(newName)}`);
+  await createWithoutReload("Otra sin recarga");
+  await page.fill(newName, "Escrita después");
+  await reenterGrades("Otra sin recarga");
+  assert((await page.inputValue(newName)) === "Escrita después", "no debía perderse lo escrito después de guardar");
+
+  step("docente: guardar algo del curso no borra lo escrito en otro formulario ni devuelve el enviado");
+  const groupName = '#course-group-form [name="name"]';
+  const TOGGLED = "para-habilitar-1";
+  const disableToggled = `[data-disable-practice][data-practice-id="${TOGGLED}"]`;
+  const toggleOff = async () => {
+    accept();
+    await page.click(disableToggled);
+    await page.waitForSelector(disableToggled, { state: "detached" });
+  };
+  await inCourse();
+  await revealFolds(page, groupName);
+  await page.fill(groupName, "Grupo a medio escribir");
+  await page.selectOption('#course-practice-form [name="practice_id"]', TOGGLED);
+  await page.click('#course-practice-form button[type="submit"]');
+  await page.waitForSelector(disableToggled);
+  assert((await page.inputValue(groupName)) === "Grupo a medio escribir", "habilitar una práctica no debía borrar el grupo escrito");
+  assert((await page.inputValue('#course-practice-form [name="practice_id"]')) !== "", "debía quedar elegida otra práctica para habilitar");
+  const GROUPS = `**/api/academic/courses/${TAUGHT}/groups`;
+  const slowGroup = await holdAnswer(GROUPS, { id: "grupo-de-prueba" });
+  await page.click('#course-group-form button[type="submit"]');
+  await slowGroup.arrived;
+  await toggleOff();
+  slowGroup.release();
+  await page.locator("[data-group-status]").getByText("Grupo creado").waitFor();
+  await page.waitForLoadState("networkidle");
+  assert((await page.inputValue(groupName)) === "", `el grupo enviado no debía volver al formulario, vi ${await page.inputValue(groupName)}`);
+  await page.unroute(GROUPS);
+
+  step("docente: una recarga vieja no pisa el tipo de análisis recién guardado");
+  const { id: retyped } = await apiPost(admin, "/api/practices", { name: "Cambia de tipo", analysis_kind: "estadistico" });
+  await page.reload();
+  await visit("Prácticas", "practices");
+  await page.locator(`[data-practice-open][data-practice-id="${retyped}"]`).waitFor({ state: "attached" });
+  await visit("Mis entregas", "submissions");
+  await page.waitForLoadState("networkidle");
+  const oldContext = { gate: Promise.withResolvers(), ready: Promise.withResolvers(), held: false };
+  await page.route(TEACH_CONTEXT.url, async (route) => {
+    if (oldContext.held || !askedFrom("teach")(route.request())) return route.fallback();
+    oldContext.held = true;
+    const response = await route.fetch();
+    oldContext.ready.resolve();
+    await oldContext.gate.promise;
+    await route.fulfill({ response });
+  });
+  await visit("Prácticas", "practices");
+  await oldContext.ready.promise;
+  await page.click(`[data-practice-open][data-practice-id="${retyped}"]`);
+  await page.locator("#practice-kind-form").waitFor({ state: "attached" });
+  await revealFolds(page, "#practice-kind-form");
+  await page.selectOption('#practice-kind-form [name="analysis_kind"]', "curva");
+  const kindOf = () => page.evaluate((id) => import("/state.js").then(({ state }) => state.practices.find((p) => p.id === id).analysis_kind), retyped);
+  const before = await kindOf();
+  await page.click('#practice-kind-form button[type="submit"]');
+  await page.waitForFunction(() => document.querySelector("#practice-workspace").textContent.includes("Tipo de análisis guardado"));
+  const saved = await kindOf();
+  assert(saved !== before, `debía cambiar el tipo de análisis, sigue ${saved}`);
+  oldContext.gate.resolve();
+  await page.waitForLoadState("networkidle");
+  await settle();
+  assert((await kindOf()) === saved, `la recarga vieja no debía volver a ${before}`);
+  await page.unroute(TEACH_CONTEXT.url);
+
+  step("docente: si se va mientras da de baja, la ficha solo se cierra si la persona ya no está en sus cursos");
+  await visit("Estudiantes", "students");
+  await page.locator('#student-directory tr:has-text("Alumno 1") [data-student-open]').click();
+  const opened = () => page.evaluate(() => import("/state.js").then(({ state }) => state.activeStudentId));
+  const record = await opened();
+  const REMOVED = `**/api/academic/courses/${TAUGHT}/members/remove`;
+  const slowRemoval = await holdAnswer(REMOVED);
+  accept();
+  await page.click(`#student-workspace [data-unenroll][data-course-id="${TAUGHT}"]`);
+  await slowRemoval.arrived;
+  await visit("Mis entregas", "submissions");
+  await page.waitForLoadState("networkidle");
+  slowRemoval.release();
+  await page.waitForResponse((response) => TEACH_CONTEXT.url.test(response.url()));
+  await page.waitForLoadState("networkidle");
+  await settle();
+  assert((await opened()) === record, "la ficha debía seguir abierta: la persona sigue en el curso");
+  await page.unroute(REMOVED);
+
   step("ambos roles: el permiso de administrar se actualiza aunque la respuesta sea del otro lado");
   await page.reload();
   await page.waitForSelector(DRAWN.submissions[0]);

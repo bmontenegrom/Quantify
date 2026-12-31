@@ -284,7 +284,7 @@ export function edited(field) {
 }
 
 export function unsavedFields(form) {
-  const unsaved = new Set([...(form?.elements ?? [])].filter(edited).map((field) => field.name));
+  const unsaved = new Set([...(form?.elements ?? [])].filter((field) => edited(field) && !(field.tagName === "SELECT" && field.disabled)).map((field) => field.name));
   return formSnapshot(form).filter(([name]) => unsaved.has(name));
 }
 
@@ -337,12 +337,22 @@ function withoutEditEvents(draw) {
   }
 }
 
+const redrawn = new WeakMap();
+const saved = new WeakSet();
+const liveForm = (form) => (redrawn.has(form) ? liveForm(redrawn.get(form)) : form);
+
+export function clearSent(form) {
+  const live = liveForm(form);
+  live?.reset();
+  live?.querySelectorAll("option").forEach((option) => (option.defaultSelected = option.selected));
+}
+
 export function keepTyped(root, draw, restorable = root) {
   const reset = new Set();
   const forms = [...keyedForms(root)].map(([key, form]) => ({
     key,
     form,
-    whole: [...form.elements].some(notRestorable),
+    whole: !saved.has(form) && [...form.elements].some(notRestorable),
     typed: restorable.contains(form) ? unsavedFields(form) : [],
   }));
   const open = [...keyedPanels(root)].filter(([, panel]) => panel.open);
@@ -361,7 +371,10 @@ export function keepTyped(root, draw, restorable = root) {
       if (whole) {
         const box = (el) => el.closest("[data-keep-whole]") ?? el;
         box(fresh).replaceWith(box(form));
-      } else if (!restoreTyped(fresh, typed)) reset.add(key);
+        continue;
+      }
+      redrawn.set(form, fresh);
+      if (!restoreTyped(fresh, typed)) reset.add(key);
     }
     const fields = looseFields(root);
     for (const { key, field, chosen } of loose) {
@@ -388,7 +401,9 @@ export function keepTyped(root, draw, restorable = root) {
 }
 
 export function markSaved(form, submitted) {
-  for (const field of form?.elements ?? []) {
+  const live = liveForm(form);
+  if (live) saved.add(live);
+  for (const field of live?.elements ?? []) {
     if (!(field.name in submitted)) continue;
     const typed = field.value;
     const incomplete = field.validity?.badInput;

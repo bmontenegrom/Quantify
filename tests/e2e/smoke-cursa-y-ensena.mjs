@@ -1,4 +1,4 @@
-import { ADMIN, STUDENT, TEACHER, apiPost, assert, coursesLoaded, holdList, revealFolds, step, withE2E } from "./lib.mjs";
+import { ADMIN, STUDENT, TEACHER, apiPost, assert, coursesLoaded, holdList, holdRoute, revealFolds, step, withE2E } from "./lib.mjs";
 
 const TAUGHT = "fisica-experimental-i-2026";
 const TAKEN_NAME = "Curso que cursa";
@@ -7,6 +7,7 @@ const PASSWORD = "clave-segura";
 const PERSON = { email: "ambos@quantify.local", password: PASSWORD };
 const PERSON_NAME = "Persona Con Ambos Roles";
 const MATE = { email: "companera@quantify.local", password: PASSWORD };
+const CANCELS = { email: "cancela@quantify.local", password: PASSWORD };
 const ONLY_TAKES = { email: "solo-cursa@quantify.local", password: PASSWORD };
 const ONLY_TEACHES = { email: "solo-ensena@quantify.local", password: PASSWORD };
 
@@ -358,6 +359,65 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
   assert(await other.locator("#student-directory").isVisible(), "debía volver al listado");
   assert((await other.locator(`#student-directory [data-student-id="${onlyTakes.id}"]`).count()) === 0, "ya no debía estar en el listado");
   assert((await other.locator('.toast[data-kind="error"]').count()) === 0, "no debía mostrar ningún error");
+
+  step("estudiante: cancela una entrega y se va; el subgrupo queda libre y el formulario abierto recupera los valores");
+  const canceller = await newUser(CANCELS, "Cancela y se va");
+  await enroll(taken, canceller);
+  await apiPost(admin, `/api/academic/groups/${group.id}/members`, { user_id: canceller.id });
+  const { page: leaving } = await login(CANCELS, "cancela y se va");
+  leaving.setDefaultTimeout(15_000);
+  leaving.on("dialog", (dialog) => dialog.accept());
+  const ownPractice = `#practice-nav-children [data-practice-id="${own.id}"]`;
+  const cancelThen = async (readings, leave) => {
+    await apiPost(leaving, `/api/academic/groups/${group.id}/practice-subgroup`, { practice_id: own.id, subgroup_number: 3 });
+    const sent = await apiPost(leaving, "/api/submissions/form", {
+      course_id: taken.id,
+      group_id: group.id,
+      practice_id: own.id,
+      measurements: [{ quantity_id: own.quantity.id, instrument_id: null, scale_id: null, values: readings, operator_replicas: null, given_u: null }],
+    });
+    await apiPost(admin, `/api/submissions/${sent.id}/report`, { group_id: group.id, subgroup_number: 4 });
+    await leaving.reload();
+    await coursesLoaded(leaving);
+    await visit(leaving, "Mis entregas", "submissions");
+    await leaving.click(row(sent.id));
+    const url = `**/api/submissions/${sent.id}?attachments=*`;
+    const held = await holdRoute(leaving, url);
+    await leaving.click(".cancel-submission-btn");
+    await held.arrived;
+    await leave();
+    await held.release();
+    await leaving.locator('.toast:has-text("Entrega cancelada: tus valores quedaron en el borrador")').waitFor();
+    await leaving.waitForLoadState("networkidle");
+    await leaving.unroute(url);
+  };
+  const recovered = async (when, readings) => {
+    await leaving.waitForSelector(`#measurement-fields[data-practice-id="${own.id}"]`).catch(() => assert(false, `${when}: el formulario debía volver a cargarse`));
+    const seen = (await leaving.locator(READING).evaluateAll((inputs) => inputs.map((i) => i.value))).slice(0, readings.length);
+    assert(seen.join() === readings.join(), `${when}: debía recuperar ${readings}, vi ${seen}`);
+    assert(await leaving.isEnabled("#subgroup-select"), `${when}: debía poder elegir subgrupo`);
+  };
+  await cancelThen([1.1, 1.2, 1.3], () => visit(leaving, "Notas", "grades"));
+  await leaving.click(ownPractice);
+  await recovered("desde «Notas»", [1.1, 1.2, 1.3]);
+
+  await cancelThen([2.1, 2.2, 2.3], async () => {
+    await leaving.click(ownPractice);
+    await leaving.waitForSelector("#measurement-fields .view-existing-btn");
+  });
+  await recovered("con el aviso de informe existente", [2.1, 2.2, 2.3]);
+  assert((await leaving.locator(".view-existing-btn").count()) === 0, "no debía seguir ofreciendo la entrega borrada");
+
+  const EXISTING = "**/api/submissions/existing?*";
+  await cancelThen([3.1, 3.2, 3.3], async () => {
+    await leaving.route(EXISTING, (route) => route.fulfill({ json: {} }));
+    await leaving.click(ownPractice);
+    await leaving.waitForSelector(`#measurement-fields[data-practice-id="${own.id}"]`);
+    await leaving.unroute(EXISTING);
+  });
+  await recovered("con el formulario vacío abierto", [3.1, 3.2, 3.3]);
+  await leaving.fill("#student-comment", "Sigo escribiendo");
+  await leaving.waitForFunction(() => Object.keys(localStorage).some((key) => key.startsWith("quantify-draft:") && localStorage.getItem(key).includes("Sigo escribiendo") && localStorage.getItem(key).includes("3.1")));
 
   step("estudiante que pasa a docente con la página abierta: sigue viendo lo que cursa");
   await makeTeacher(mate, MATE, "Compañera de curso");

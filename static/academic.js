@@ -72,7 +72,7 @@ export async function academicReady() {
 }
 
 export async function refreshAcademic(message) {
-  await loadAcademic();
+  await loadAcademic("teach", { typed: true });
   adminStatus.textContent = message;
   userStatus.textContent = message;
   window.setTimeout(() => {
@@ -82,7 +82,7 @@ export async function refreshAcademic(message) {
 }
 
 export async function refreshEnrollment(message) {
-  const [grades] = await Promise.allSettled([loadGrades()]);
+  const [grades] = await Promise.allSettled([loadGrades("teach")]);
   await refreshAcademic(message);
   if (grades.status === "rejected") throw grades.reason;
 }

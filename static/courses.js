@@ -2,7 +2,7 @@ import { sideData, state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
-import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, clearSent, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { RELOAD_FAILED, afterSaving, showError, showToast, toastIfAway } from "./toast.js";
 import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -145,7 +145,8 @@ function renderInstitutePanel() {
   panel.querySelector("#institute-create-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const name = new FormData(event.currentTarget).get("name");
-    changeInstitute("/api/academic/institutes", { name }, "Instituto creado", event.currentTarget);
+    const form = event.currentTarget;
+    changeInstitute("/api/academic/institutes", { name }, "Instituto creado", () => clearSent(form));
   });
   panel.querySelectorAll("[data-institute-id]").forEach((box) => {
     const id = box.dataset.instituteId;
@@ -156,12 +157,15 @@ function renderInstitutePanel() {
     });
     box.querySelector("[data-institute-rename]")?.addEventListener("submit", (event) => {
       event.preventDefault();
-      changeInstitute(url, { name: new FormData(event.currentTarget).get("name") }, "Instituto renombrado");
+      const form = event.currentTarget;
+      const body = { name: new FormData(form).get("name") };
+      changeInstitute(url, body, "Instituto renombrado", () => markSaved(form, body));
     });
     box.querySelector("[data-institute-add]")?.addEventListener("submit", (event) => {
       event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      changeInstitute(`${url}/staff`, { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado al instituto", event.currentTarget);
+      const form = event.currentTarget;
+      const data = new FormData(form);
+      changeInstitute(`${url}/staff`, { user_id: data.get("user_id"), manager: data.get("manager") === "on" }, "Docente agregado al instituto", () => clearSent(form));
     });
     box.querySelectorAll("[data-institute-remove]").forEach((button) => {
       button.addEventListener("click", () => changeInstitute(`${url}/staff/remove`, { user_id: button.dataset.userId }, "Docente quitado del instituto"));
@@ -175,11 +179,11 @@ function renderInstitutePanel() {
   });
 }
 
-async function changeInstitute(url, body, done, form = null) {
+async function changeInstitute(url, body, done, settleForm = () => {}) {
   try {
     state.instituteStatus = "";
     await postJson(url, body);
-    form?.reset();
+    settleForm();
     await afterSaving(refreshAcademic(done));
   } catch (error) {
     state.instituteStatus = error.message;
@@ -641,10 +645,11 @@ async function duplicateCourse(event, course) {
     renderCoursesPage();
     return;
   }
-  const input = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const form = event.currentTarget;
+  const input = Object.fromEntries(new FormData(form).entries());
   state.courseDuplicate = { courseId: course.id, ...input };
   state.courseDuplicatePending = course.id;
-  event.currentTarget.querySelector('button[type="submit"]').disabled = true;
+  form.querySelector('button[type="submit"]').disabled = true;
   state.courseActionStatus = "";
   let copy;
   try {
@@ -660,6 +665,7 @@ async function duplicateCourse(event, course) {
     }
     return;
   }
+  clearSent(form);
   state.courseDuplicatePending = null;
   if (state.courseDuplicate?.courseId === course.id) state.courseDuplicate = null;
   delete state.folds[`course:${course.id}:duplicate`];
@@ -882,7 +888,7 @@ async function changeCourseStaff(course, action, body, done, form = null) {
   try {
     state.courseStaffStatus = "";
     await postJson(`/api/academic/courses/${course.id}/${action}`, body);
-    form?.reset();
+    clearSent(form);
     state.courseStaffStatus = done;
     await afterSaving(refreshAcademic(done));
   } catch (error) {
@@ -1001,7 +1007,7 @@ async function saveCourseGroup(event) {
       group_type: payload.group_type,
       ...groupSchedulePayload(payload),
     });
-    form.reset();
+    clearSent(form);
     groupStatus = { courseId: payload.course_id, message: "Grupo creado" };
     try {
       await refreshAcademic("Grupo creado");
@@ -1025,10 +1031,12 @@ async function saveCourseGroup(event) {
 
 async function saveCoursePractice(event) {
   event.preventDefault();
-  const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const form = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(form).entries());
   try {
     state.courseActionStatus = "";
     await postJson(`/api/academic/courses/${payload.course_id}/practices`, { practice_id: payload.practice_id });
+    clearSent(form);
     state.courseActionStatus = "Practica habilitada";
     await afterSaving(refreshAcademic("Practica habilitada"));
   } catch (error) {

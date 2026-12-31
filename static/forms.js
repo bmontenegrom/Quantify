@@ -1,4 +1,4 @@
-import { state, courseResultFormat } from "./state.js";
+import { sideData, state, courseResultFormat } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import {
   courseSelect, groupSelect, practiceSelect, subgroupSelect,
@@ -6,7 +6,7 @@ import {
   practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
 } from "./dom.js";
 import { fetchJson, fetchList, postJson, deleteJson, send, readJson, wireFileDownloads } from "./api.js";
-import { afterSaving, showToast, showError } from "./toast.js";
+import { afterSaving, showToast, showError, viewActive } from "./toast.js";
 import {
   uLabel, definitionExpansion, exactNumber, unitText,
   escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, teacherView,
@@ -1194,18 +1194,16 @@ function redrawSubgroups(picked) {
 }
 
 export async function refreshOwnSubgroups() {
-  const { side } = state;
   const [academic, me] = await Promise.all([
-    side === "take" ? fetchList("/api/academic/context", side).catch(() => null) : null,
+    state.user?.takes ? fetchList("/api/academic/context", "take").catch(() => null) : null,
     fetchJson("/api/auth/me").catch(() => null),
   ]);
   if (me) {
     const { replaceUser } = await import("./navigation.js");
     await replaceUser(me.user);
   }
-  if (side !== state.side) return;
   for (const fresh of academic?.courses ?? []) {
-    const course = state.academic?.courses.find((item) => item.id === fresh.id);
+    const course = sideData("take").academic?.courses.find((item) => item.id === fresh.id);
     if (!course) continue;
     course.subgroup_assignments = fresh.subgroup_assignments;
     for (const group of fresh.groups) {
@@ -1213,7 +1211,7 @@ export async function refreshOwnSubgroups() {
       if (current) current.member_subgroups = group.member_subgroups;
     }
   }
-  redrawSubgroups(pickedSubgroup());
+  if (state.side === "take") redrawSubgroups(pickedSubgroup());
 }
 
 let draftPreviewRequest = 0;
@@ -1461,11 +1459,20 @@ export async function cancelSubmission(submission, banner) {
     return;
   }
 
+  const refreshSubgroups = async () => {
+    await refreshOwnSubgroups();
+    const sameForm = groupSelect.value === submission.group_id && practiceSelect.value === submission.practice_id;
+    if (sameForm && submission.subgroup_number != null && !subgroupSelect.disabled && !subgroupSelect.value) {
+      subgroupSelect.value = String(submission.subgroup_number);
+    }
+  };
   const onScreen = [...document.querySelectorAll(".edit-banner")].some((el) => el.dataset.submissionId === submission.id && el.getClientRects().length);
   if (state.side !== "take" || !onScreen) {
     clearDraft(draftKey(target));
     storeDraft(draftKey(target), submissionDraft(submission, definition));
     showToast("Entrega cancelada: tus valores quedaron en el borrador de la práctica.", "success");
+    const sameForm = viewActive("practica") && state.side === "take" && !state.editingSubmissionId && draftKey({ group_id: groupSelect.value }) === draftKey(target);
+    await (sameForm ? loadSubmissionForm(refreshSubgroups) : refreshOwnSubgroups());
     await loadSubmissions();
     return;
   }
@@ -1484,13 +1491,7 @@ export async function cancelSubmission(submission, banner) {
   submitButton.textContent = "Entregar";
   syncDueState();
   updateSubgroupSelector();
-  await loadSubmissionForm(async () => {
-    await refreshOwnSubgroups();
-    const sameForm = groupSelect.value === submission.group_id && practiceSelect.value === submission.practice_id;
-    if (sameForm && submission.subgroup_number != null && !subgroupSelect.disabled && !subgroupSelect.value) {
-      subgroupSelect.value = String(submission.subgroup_number);
-    }
-  });
+  await loadSubmissionForm(refreshSubgroups);
   await loadSubmissions();
 }
 
