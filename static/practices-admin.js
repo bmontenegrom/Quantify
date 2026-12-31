@@ -367,6 +367,8 @@ async function deleteSymbolFormulaRow(kind, id, practiceId) {
   );
 }
 
+export const redrawPracticeCatalog = () => keepTyped(practiceCatalog, renderPracticeDirectory);
+
 export function redrawPracticesPage() {
   keepTyped(document.querySelector("#practices-view"), renderPracticesPage, practiceCatalog);
 }

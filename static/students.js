@@ -1,7 +1,7 @@
 import { sideData, state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
-import { showToast, trackPage, viewActive } from "./toast.js";
+import { showToast, trackPage } from "./toast.js";
 import {
   escapeHtml, format,
   studentCourses, studentGroups, studentTotals,
@@ -443,7 +443,6 @@ async function saveStudentEnrollment(event) {
     });
     if (action.succeeded(message)) clearSent(studentWorkspace.querySelector("#student-course-form"));
     await Promise.all([refreshEnrollment(message), own && refreshSession()]);
-    if (own && viewActive("practices")) (await import("./practices-admin.js")).redrawPracticesPage();
   } catch (error) {
     action.failed(error);
   }

@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { adminStatus, userStatus } from "./dom.js";
 import { fetchJson, fetchList } from "./api.js";
 import { keepTyped, teacherView } from "./lib.js";
-import { showError, toastIfAway } from "./toast.js";
+import { showError, toastIfAway, viewActive } from "./toast.js";
 import { loadGrades, renderGradeCourseOptions } from "./gradebook.js";
 import { renderStudentsPage } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
@@ -16,7 +16,7 @@ export async function loadAcademic(side = state.side, { typed = false } = {}) {
   const round = rounds[side];
   const request = ++round.requested;
   const saves = state.academicSaves;
-  const [academic, { renderStudentSelectors }, { renderPracticeNav }, { renderInstrumentCourseOptions }, { refreshDefaultGroupSelect }] = await Promise.all([
+  const [academic, { renderStudentSelectors }, { renderPracticeNav }, { renderInstrumentCourseOptions }, { refreshDefaultGroupSelect }, { redrawPracticeCatalog }] = await Promise.all([
     fetchList("/api/academic/context", side).catch((error) => {
       if ((parked || side === state.side) && request > round.applied) throw error;
     }),
@@ -24,6 +24,7 @@ export async function loadAcademic(side = state.side, { typed = false } = {}) {
     import("./navigation.js"),
     import("./instruments.js"),
     import("./auth.js"),
+    import("./practices-admin.js"),
   ]);
   if (!academic || request < round.applied) return;
   if (saves !== state.academicSaves) return loadAcademic(side, { typed });
@@ -52,6 +53,7 @@ export async function loadAcademic(side = state.side, { typed = false } = {}) {
   };
   if (typed) keepTyped(document.querySelector("main"), draw);
   else draw();
+  if (viewActive("practices")) redrawPracticeCatalog();
 }
 
 const pendingLoads = {};

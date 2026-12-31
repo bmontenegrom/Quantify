@@ -81,6 +81,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   };
   const taken = await newPractice("Largo que se cursa", course);
   const later = await newPractice("Ancho que se cursa después", second);
+  const byImport = await newPractice("Volumen que se cursa por ODS", imported);
   const free = await newPractice("Alto que nadie cursa", null);
 
   step("quien administra el curso: busca «docente», abre la ficha de una cuenta que no cursa nada y la inscribe");
@@ -200,13 +201,35 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await own.waitForSelector("#course-import-confirm");
   const preview = await own.locator("#course-import-report").textContent();
   assert(preview.includes("es una cuenta docente: se inscribe como estudiante y deja de administrar este curso"), `la vista previa debía avisarlo: ${preview}`);
+  const IMPORT = /\/import\?confirm=true$/;
+  const heldImport = await holdRoute(own, IMPORT);
   await own.click("#course-import-confirm");
+  await heldImport.arrived;
+  await visit(own, "Prácticas", "practices");
+  assert((await buttonsOf(own, byImport.name)) === "Editar,Duplicar", "antes de importar debía poder editarla");
+  const newName = '#new-practice-form [name="name"]';
+  await revealFolds(own, newName);
+  await own.fill(newName, "Práctica a medio escribir");
+  await heldImport.release();
+  await own.unroute(IMPORT);
+  await practiceRow(own, byImport.name).getByText("La cursás").waitFor().catch(() => assert(false, "el catálogo abierto debía marcar la práctica al terminar la importación"));
+  assert((await buttonsOf(own, byImport.name)) === "", "no debía tener botones");
+  assert((await own.inputValue(newName)) === "Práctica a medio escribir", "debía seguir lo escrito en «Nueva práctica»");
   await own.locator('.toast[data-kind="success"]:has-text("Inscriptos importados")').waitFor();
   await own.waitForFunction(async (id) => {
     const { sideData } = await import("/state.js");
     return sideData("take").academic?.courses.some((item) => item.id === id);
   }, imported.id);
   assert(!(await taughtIds()).includes(imported.id), "el curso importado debía salir de los que administra");
+
+  step("con una práctica abierta, los datos que llegan no borran lo escrito");
+  await own.click(`[data-practice-open][data-practice-id="${free.id}"]`);
+  const openDescription = '#practice-info-form [name="description"]';
+  await revealFolds(own, openDescription);
+  await own.fill(openDescription, "Descripción a medio escribir");
+  await own.evaluate(() => import("/academic.js").then((m) => m.refreshAcademic("")));
+  assert((await own.inputValue(openDescription)) === "Descripción a medio escribir", "debía seguir lo escrito en la práctica abierta");
+  assert(await own.locator(openDescription).evaluate((el) => el === document.activeElement), "debía seguir el foco");
   assert(await own.evaluate(() => window.sameLoad === true), "no debía recargarse la página");
 
   step("otra persona que administra el instituto sigue pudiendo editar");
