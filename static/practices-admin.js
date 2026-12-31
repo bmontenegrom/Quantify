@@ -42,7 +42,7 @@ import {
   keepTyped,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
-import { afterSaving, showToast, showError, toastIfAway } from "./toast.js";
+import { RELOAD_FAILED, afterSaving, showToast, showError, toastIfAway, viewActive } from "./toast.js";
 
 const importFile = document.querySelector("#practice-import-file");
 document.querySelector("#practice-import-btn")?.addEventListener("click", () => importFile.click());
@@ -287,11 +287,13 @@ function symbolFormulaPayloadFromForm(form, kind) {
   return payload;
 }
 
-async function reloadDefinition(practiceId) {
+async function loadDefinition(practiceId) {
   if (state.activePracticeId !== practiceId) return;
   const definition = await fetchJson(`/api/practices/${practiceId}/definition`);
   if (state.activePracticeId === practiceId) state.practiceDefinition = definition;
 }
+
+const reloadDefinition = (practiceId) => afterSaving(loadDefinition(practiceId));
 
 async function runPracticeAction(fn, successMsg, { resetEditing = false } = {}) {
   const form = submitted;
@@ -317,8 +319,9 @@ async function runPracticeAction(fn, successMsg, { resetEditing = false } = {}) 
     if (form) dropped.add(formKey(form));
   } catch (error) {
     if (state.activePracticeId !== practiceId) return elsewhere(error.message, "error");
-    if (state.side === "take") elsewhere(error.message, "error");
+    if (!viewActive("practices")) elsewhere(error.message, "error");
     state.practiceActionStatus = error.message;
+    if (error.message === RELOAD_FAILED && form?.id.startsWith("new-")) dropped.add(formKey(form));
   }
   renderPracticesPage();
 }
@@ -1016,14 +1019,14 @@ async function refreshPractices() {
 
 async function fetchPractices() {
   state.academicSaves += 1;
-  state.practices = await fetchJson("/api/practices");
+  await afterSaving(fetchJson("/api/practices").then((practices) => (state.practices = practices)));
 }
 
 async function createAndOpen(request, done, { guided = false } = {}) {
   const startedOn = state.activePracticeId;
   const stayed = () =>
     state.activePracticeId === startedOn && document.querySelector("#practices-view")?.classList.contains("active");
-  const notify = (message, kind) => (stayed() ? withPracticeStatus(message) : showToast(message, kind));
+  const notify = (message, kind) => (stayed() ? withPracticeStatus(message, { kind }) : showToast(message, kind));
   const query = tableQuery(state.tables, "practices");
   let created;
   try {
@@ -1386,7 +1389,7 @@ async function deletePractice(practiceId) {
   try {
     await deleteJson(`/api/practices/${practiceId}`);
     state.practices = state.practices.filter((p) => p.id !== practiceId);
-    closePracticeWorkspace();
+    if (state.activePracticeId === practiceId) closePracticeWorkspace();
     await afterSaving(refreshPractices());
     renderPracticeDirectory();
     withPracticeStatus("Borrador eliminado");
@@ -1972,7 +1975,7 @@ export async function openPracticeWorkspace(practiceId, { guided = false } = {})
   renderPracticesPage();
   selectView("practices");
   try {
-    await reloadDefinition(practiceId);
+    await loadDefinition(practiceId);
     renderPracticesPage();
     if (state.practiceGuide) openStepPanels(state.practiceGuide.step);
     return true;
@@ -2474,8 +2477,9 @@ async function deletePracticeResult(rid, practiceId) {
 
 let practiceStatusTimer;
 
-function withPracticeStatus(message, { keep = false } = {}) {
+function withPracticeStatus(message, { keep = false, kind = "success" } = {}) {
   if (practiceStatus) practiceStatus.textContent = message;
   window.clearTimeout(practiceStatusTimer);
+  if (message && !keep && !practiceStatus?.checkVisibility()) showToast(message, kind);
   if (message && !keep) practiceStatusTimer = window.setTimeout(() => { if (practiceStatus) practiceStatus.textContent = ""; }, 3000);
 }

@@ -1398,6 +1398,123 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   const untouched = await reviewOf();
   assert(untouched.comment === untouched.saved, `no debía pasar el comentario a otra entrega, vi «${untouched.comment}»`);
 
+  step("docente: en el editor de prácticas, si solo falla la recarga dice que se guardó y no invita a repetir");
+  const { id: unfinished } = await apiPost(admin, "/api/practices", { name: "Borrador del editor", analysis_kind: "estadistico" });
+  await apiPost(admin, `/api/practices/${unfinished}/quantities`, { symbol: "x", name: "Largo", unit: "m", repeated: true, quantity: "longitud" });
+  await page.reload();
+  await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
+  await visit("Prácticas", "practices");
+  await page.click(`[data-practice-open][data-practice-id="${unfinished}"]`);
+  await page.locator("#new-quantity-form").waitFor({ state: "attached" });
+  const DEFINITION = `**/api/practices/${unfinished}/definition`;
+  const QUANTITIES = `**/api/practices/${unfinished}/quantities`;
+  const ONE_QUANTITY = `${QUANTITIES}/*`;
+  const KIND = `**/api/practices/${unfinished}/analysis-kind`;
+  const PRACTICES = /\/api\/practices$/;
+  const description = '#practice-info-form [name="description"]';
+  const newQuantity = { '#new-quantity-form [name="symbol"]': "z", '#new-quantity-form [name="name"]': "Ancho" };
+  const editedQuantity = '[data-edit-quantity-form] [name="name"]';
+  const failingLoad = (route) => (route.request().method() === "GET" ? route.fulfill({ status: 500, json: { error: "Falla al recargar" } }) : route.fallback());
+  const editorSays = async (name, saveUrl, answer, reloadUrl, act, message) => {
+    await page.locator(".practice-status").evaluateAll((all) => all.forEach((el) => el.remove()));
+    await page.route(saveUrl, (route) => route.fulfill(answer));
+    await page.route(reloadUrl, failingLoad);
+    await act();
+    await page.locator(".practice-status").waitFor();
+    const said = await page.locator(".practice-status").textContent();
+    assert(said === message, `${name}: debía decir «${message}», dijo «${said}»`);
+    assert((await page.inputValue(description)) === "Descripción sin guardar", `${name}: se perdió lo escrito en otro formulario`);
+    await page.unroute(saveUrl);
+    await page.unroute(reloadUrl);
+  };
+  await fillAll({ [description]: "Descripción sin guardar", ...newQuantity });
+  await editorSays("agregar rechazado", QUANTITIES, { status: 409, json: { error: "Símbolo rechazado" } }, DEFINITION, () => send("#new-quantity-form"), "Símbolo rechazado");
+  for (const [selector, value] of Object.entries(newQuantity)) assert((await page.inputValue(selector)) === value, "lo rechazado debía seguir escrito");
+  await editorSays("agregar", QUANTITIES, { json: {} }, DEFINITION, () => send("#new-quantity-form"), RELOAD_FAILED);
+  for (const selector of Object.keys(newQuantity)) assert((await page.inputValue(selector)) === "", "la magnitud guardada no debía volver al formulario");
+  await revealFolds(page, "[data-edit-quantity]");
+  await page.locator("[data-edit-quantity]").first().click();
+  await page.fill(editedQuantity, "Largo corregido");
+  await editorSays("editar", ONE_QUANTITY, { json: {} }, DEFINITION, () => send("[data-edit-quantity-form]"), RELOAD_FAILED);
+  assert((await page.inputValue(editedQuantity)) === "Largo corregido", "no debía mostrar el nombre viejo como si no se hubiera guardado");
+  await editorSays("borrar", ONE_QUANTITY, { json: {} }, DEFINITION, async () => {
+    accept();
+    await page.locator("[data-delete-quantity]").first().click();
+  }, RELOAD_FAILED);
+  await revealFolds(page, "#practice-kind-form");
+  await editorSays("tipo de análisis", KIND, { json: {} }, PRACTICES, () => send("#practice-kind-form"), RELOAD_FAILED);
+
+  await clearToasts();
+  await fillAll(newQuantity);
+  const slowReject = await holdRoute(page, QUANTITIES, "Símbolo rechazado al irse");
+  await send("#new-quantity-form");
+  await slowReject.arrived;
+  await visit("Cursos", "courses");
+  await slowReject.release();
+  await toastSays("Símbolo rechazado al irse", "desde otra pantalla");
+  await page.unroute(QUANTITIES);
+
+  await page.reload();
+  await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
+  await visit("Prácticas", "practices");
+  await page.route(DEFINITION, failingLoad);
+  await page.click(`[data-practice-open][data-practice-id="${unfinished}"]`);
+  await page.locator("#practice-workspace").getByText("Falla al recargar", { exact: true }).waitFor().catch(() => assert(false, "abrir una práctica no debía decir que se guardó algo"));
+  await page.unroute(DEFINITION);
+
+  step("docente: borrar un borrador avisa que se borró aunque ya esté en otra pantalla");
+  const { id: kept } = await apiPost(admin, "/api/practices", { name: "Se borra a la vista", analysis_kind: "estadistico" });
+  for (const [id, away] of [[unfinished, true], [kept, false]]) {
+    await page.reload();
+    await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
+    await visit("Prácticas", "practices");
+    await page.click(`[data-practice-open][data-practice-id="${id}"]`);
+    const erasing = await holdRoute(page, `**/api/practices/${id}`);
+    accept();
+    await page.click("[data-practice-delete]");
+    await erasing.arrived;
+    if (away) await visit("Cursos", "courses");
+    await erasing.release();
+    if (away) await toastSays("Borrador eliminado", "desde otra pantalla");
+    else {
+      await page.locator("#practice-status").getByText("Borrador eliminado").waitFor();
+      assert((await page.locator(".toast").count()) === 0, "con el mensaje a la vista no debía repetirse en un aviso");
+    }
+    await page.unroute(`**/api/practices/${id}`);
+  }
+
+  step("docente: borrar un borrador no cierra la práctica que abrió mientras tanto ni borra lo escrito en ella");
+  const { id: goes } = await apiPost(admin, "/api/practices", { name: "Se borra despacio", analysis_kind: "estadistico" });
+  const { id: stays } = await apiPost(admin, "/api/practices", { name: "Se abre mientras tanto", analysis_kind: "estadistico" });
+  await page.reload();
+  await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
+  await visit("Prácticas", "practices");
+  await page.click(`[data-practice-open][data-practice-id="${goes}"]`);
+  const slowErase = await holdRoute(page, `**/api/practices/${goes}`);
+  accept();
+  await page.click("[data-practice-delete]");
+  await slowErase.arrived;
+  await page.click("#practice-workspace-back");
+  await page.click(`[data-practice-open][data-practice-id="${stays}"]`);
+  await fillAll({ [description]: "Escrita mientras se borra la otra" });
+  await slowErase.release();
+  await toastSays("Borrador eliminado", "con otra práctica abierta");
+  await settle();
+  assert(await page.locator('#practice-workspace h3:text-is("Se abre mientras tanto")').isVisible(), "la otra práctica debía seguir abierta");
+  assert((await page.inputValue(description)) === "Escrita mientras se borra la otra", "no debía perderse lo escrito en la otra práctica");
+  await page.unroute(`**/api/practices/${goes}`);
+
+  step("admin: si cambia el rol de alguien sin cursos, la ficha se cierra y avisa que se guardó");
+  await apiPost(admin, "/api/users", { email: "cambia-de-rol@quantify.local", password: PERSON.password, display_name: "Cambia De Rol", role: "estudiante" });
+  await admin.reload();
+  await admin.waitForSelector("#app-shell:not(.hidden)");
+  await admin.click('.tab[data-view="students"]:visible');
+  await admin.locator('#student-directory tr:has-text("Cambia De Rol") [data-student-open]').click();
+  await admin.selectOption('#student-profile-form [name="role"]', "docente");
+  await admin.click('#student-profile-form button[type="submit"]');
+  await admin.locator(".toast").getByText("Cambios guardados").waitFor({ timeout: 10_000 }).catch(() => assert(false, "debía avisar que se guardó el cambio de rol"));
+  assert(await admin.locator("#student-workspace").isHidden(), "la ficha debía cerrarse");
+
   step("ambos roles: el permiso de administrar se actualiza aunque la respuesta sea del otro lado");
   await page.reload();
   await page.waitForSelector(DRAWN.submissions[0]);

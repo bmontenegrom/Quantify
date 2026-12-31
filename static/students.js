@@ -410,6 +410,7 @@ async function saveStudentEdit(event) {
     });
     if (action.succeeded("Cambios guardados")) markSaved(studentWorkspace.querySelector("#student-profile-form"), payload);
     await refreshAcademic("Estudiante actualizado");
+    closeIfGone(payload.id, "Cambios guardados");
   } catch (error) {
     action.failed(error);
   }
