@@ -2,7 +2,7 @@ import { sideData, state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
-import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, clearSent, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, keepTyped, restoreSnapshot, markSaved, clearSent, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { RELOAD_FAILED, afterSaving, showError, showToast, toastIfAway } from "./toast.js";
 import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { selectView } from "./navigation.js";
@@ -24,7 +24,11 @@ document.querySelector("#course-create-form")?.addEventListener("submit", async 
     try {
       await refreshAcademic("Curso creado");
     } catch (error) {
-      renderCoursesPage();
+      if (state.activeCourseId === course.id) {
+        state.activeCourseId = null;
+        state.courseActionStatus = "";
+      }
+      redrawCourses();
       courseListFailed(`Curso creado, pero no se pudo actualizar la lista: ${error.message}`);
     }
   } catch (error) {
@@ -37,9 +41,11 @@ function courseListFailed(message) {
   toastIfAway("courses", message);
 }
 
+const redrawCourses = () => keepTyped(document.querySelector("#courses-view"), renderCoursesPage);
+
 function courseActionFailed(message) {
   state.courseActionStatus = message;
-  renderCoursesPage();
+  redrawCourses();
   toastIfAway("courses", message);
 }
 
@@ -189,7 +195,7 @@ async function changeInstitute(url, body, done, settleForm = () => {}) {
     await afterSaving(refreshAcademic(done));
   } catch (error) {
     state.instituteStatus = error.message;
-    renderCoursesPage();
+    redrawCourses();
     toastIfAway("courses", error.message);
     window.setTimeout(() => {
       if (state.instituteStatus !== error.message) return;
@@ -497,7 +503,7 @@ async function showEnrollment(message) {
   try {
     await refreshEnrollment(message);
   } catch {
-    renderCoursesPage();
+    redrawCourses();
     showToast(RELOAD_FAILED, "error");
   }
 }
@@ -644,7 +650,7 @@ async function duplicateCourse(event, course) {
   event.preventDefault();
   if (state.courseDuplicatePending) {
     state.courseActionStatus = "Ya hay una duplicación en curso";
-    renderCoursesPage();
+    redrawCourses();
     return;
   }
   const form = event.currentTarget;
@@ -684,7 +690,7 @@ async function duplicateCourse(event, course) {
   } catch (error) {
     const message = `Curso duplicado, pero no se pudo actualizar la vista: ${error.message}`;
     if (follow && state.activeCourseId === course.id) state.courseActionStatus = message;
-    renderCoursesPage();
+    redrawCourses();
     courseListFailed(message);
   }
 }
@@ -783,7 +789,7 @@ async function postPracticeWeek(course, practiceId, week) {
   } catch (error) {
     showError(error);
     typed = dirtyDates(courseWorkspace, weekKey);
-    renderCoursesPage();
+    redrawCourses();
   }
   restoreDirtyDates(courseWorkspace, typed, weekKey);
   if (focusSelector) courseWorkspace.querySelector(focusSelector)?.focus();
@@ -896,7 +902,7 @@ async function changeCourseStaff(course, action, body, done, form = null) {
   } catch (error) {
     state.courseStaffStatus = error.message;
     state.folds[`course:${course.id}:staff`] = true;
-    renderCoursesPage();
+    redrawCourses();
     toastIfAway("courses", error.message);
   }
 }
@@ -1015,7 +1021,7 @@ async function saveCourseGroup(event) {
       await refreshAcademic("Grupo creado");
     } catch (error) {
       groupStatus = { courseId: payload.course_id, message: `Grupo creado, pero no se pudo actualizar la lista: ${error.message}` };
-      renderCoursesPage();
+      redrawCourses();
       courseListFailed(groupStatus.message);
       return;
     }
@@ -1024,10 +1030,10 @@ async function saveCourseGroup(event) {
   } catch (error) {
     groupStatus = { courseId: payload.course_id, message: error.message };
     state.folds[`course:${payload.course_id}:group`] = true;
-    renderCoursesPage();
+    redrawCourses();
     toastIfAway("courses", error.message);
     const form = courseWorkspace.querySelector("#course-group-form");
-    for (const [name, value] of Object.entries(payload)) if (form?.elements[name]) form.elements[name].value = value;
+    if (form?.elements.course_id.value === payload.course_id && !unsavedFields(form).length) restoreSnapshot(form, Object.entries(payload));
   }
 }
 

@@ -256,6 +256,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
   const listed = () => page.locator("#submission-list .submission-item").evaluateAll((items) => items.map((i) => i.dataset.id).join());
   const taught = await listed();
   await accept.click();
+  await page.locator(".toast").getByText("El informe está en «Mis entregas»").waitFor({ timeout: 10_000 }).catch(() => assert(false, "debía avisar dónde quedó el informe aceptado"));
   await page.waitForSelector("#invitation-banner", { state: "hidden" });
   await page.waitForLoadState("networkidle");
   assert((await page.locator(".tab.active").textContent()) === "Entregas" && (await listed()) === taught, "debía seguir la lista de «Entregas»");

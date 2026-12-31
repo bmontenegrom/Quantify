@@ -1115,11 +1115,288 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   assert(await page.locator("#course-catalog").isVisible(), "si falla la recarga debía quedar el listado");
   await page.unroute(COURSES);
   await page.unroute(TEACH_CONTEXT.url);
+  await visit("Entregas", "submissions");
+  await visit("Cursos", "courses");
+  await failingReload(TEACH_CONTEXT.url, "teach");
+  await page.route(COURSES, (route) => route.fulfill({ json: { id: "sin-recarga" } }));
+  await page.locator("#admin-status").evaluate((el) => (el.textContent = ""));
+  await submitIn("#course-create-form", async () => {
+    await page.fill('#course-create-form [name="name"]', "Curso sin recarga");
+    await page.fill('#course-create-form [name="term"]', "2026");
+  });
+  await page.locator("#admin-status").getByText("Curso creado, pero no se pudo actualizar la lista").waitFor();
+  assert(await page.locator("#institute-panel").isVisible(), "si falla la recarga debía seguir el panel de institutos");
+  await page.unroute(COURSES);
+  await page.unroute(TEACH_CONTEXT.url);
   await createSlowly(() => holdRoute(page, COURSES));
   await page.locator('#course-workspace h3:text-is("Curso lento")').waitFor();
   const profileName = await page.inputValue('#course-profile-form [name="name"]');
   assert(profileName === "Curso lento", `el curso nuevo no debía recibir lo escrito en el otro, vi ${profileName}`);
   await page.unroute(COURSES);
+
+  step("docente: si el servidor rechaza un cambio, no se pierde nada de lo escrito y el error se ve");
+  const lost = [];
+  const rejects = async (name, url, act, kept) => {
+    await clearToasts();
+    const message = `Rechazo de ${name}`;
+    await page.route(url, (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ status: 409, json: { error: message } })));
+    await act();
+    await page.waitForFunction((text) => [...document.querySelectorAll("main .submission-meta, .toast span")].some((el) => el.textContent === text && el.checkVisibility()), message)
+      .catch(() => assert(false, `${name}: no se vio el error`));
+    await settle();
+    for (const [selector, value] of Object.entries(kept)) {
+      const now = await page.inputValue(selector);
+      if (now !== value) lost.push(`${name}: ${selector} quedó en «${now}»`);
+    }
+    await page.unroute(url);
+  };
+  const fillAll = async (fields) => {
+    for (const [selector, value] of Object.entries(fields)) {
+      await revealFolds(page, selector);
+      if (await page.locator(selector).evaluate((el) => el.tagName === "SELECT")) await page.selectOption(selector, value);
+      else await page.fill(selector, value);
+    }
+  };
+  const lastOption = async (selector) => {
+    const values = await page.locator(`${selector} option`).evaluateAll((options) => options.map((option) => option.value));
+    assert(values.length > 1, `${selector} debía tener varias opciones`);
+    return values.at(-1);
+  };
+  const send = (form) => page.click(`${form} button[type="submit"]`);
+  await page.reload();
+  await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
+  await inCourse();
+  const practiceChoice = '#course-practice-form [name="practice_id"]';
+  const staffChoice = '#course-staff-form [name="user_id"]';
+  const copyName = '#course-duplicate-form [name="name"]';
+  const written = {
+    [groupName]: "Grupo rechazado",
+    '#course-group-form [name="subgroup_count"]': "7",
+    [practiceChoice]: await lastOption(practiceChoice),
+    [staffChoice]: await lastOption(staffChoice),
+    [copyName]: "Copia rechazada",
+  };
+  await fillAll(written);
+  const COURSE = `**/api/academic/courses/${TAUGHT}`;
+  await rejects("habilitar práctica", `${COURSE}/practices`, () => send("#course-practice-form"), written);
+  await fillAll(written);
+  await rejects("deshabilitar práctica", `${COURSE}/practices/remove`, async () => {
+    accept();
+    await page.locator("[data-disable-practice]").first().click();
+  }, written);
+  await fillAll(written);
+  await rejects("agregar docente", `${COURSE}/staff`, () => send("#course-staff-form"), written);
+  await fillAll(written);
+  await rejects("crear grupo", `${COURSE}/groups`, () => send("#course-group-form"), written);
+  await fillAll(written);
+  await rejects("archivar", COURSE, async () => {
+    accept();
+    await page.click("#course-archive-toggle");
+  }, written);
+  await fillAll(written);
+  await rejects("semana", WEEK, async () => {
+    await page.locator("[data-practice-week]").first().fill("2026-08-10");
+    await page.locator("[data-practice-week]").first().press("Enter");
+  }, written);
+  await fillAll(written);
+  await rejects("duplicar", `${COURSE}/duplicate`, () => send("#course-duplicate-form"), written);
+  assert(await page.isEnabled('#course-duplicate-form button[type="submit"]'), "debía poder volver a duplicar");
+  await fillAll(written);
+  await page.route(`${COURSE}/groups`, (route) => route.abort());
+  await clearToasts();
+  await send("#course-group-form");
+  await page.locator("[data-group-status]").waitFor();
+  if ((await page.inputValue(groupName)) !== written[groupName]) lost.push("sin conexión: se perdió el grupo");
+  await page.unroute(`${COURSE}/groups`);
+  await page.route(`${COURSE}/groups`, (route) => route.fulfill({ json: { id: "grupo-de-prueba" } }));
+  await send("#course-group-form");
+  await page.locator("[data-group-status]").getByText("Grupo creado").waitFor();
+  await page.waitForLoadState("networkidle");
+  assert((await page.inputValue(groupName)) === "", "al guardarse, el formulario del grupo debía quedar vacío");
+  assert((await page.inputValue(copyName)) === written[copyName], "guardar el grupo no debía borrar el otro formulario");
+  await page.unroute(`${COURSE}/groups`);
+  assert(!lost.length, `se perdió lo escrito en el curso: ${lost.join("; ")}`);
+
+  const inInstitutes = async () => {
+    await admin.reload();
+    await admin.waitForSelector("#app-shell:not(.hidden)");
+    await admin.click('.tab[data-view="courses"]:visible');
+    await admin.waitForSelector("#institute-create-form");
+    await admin.waitForLoadState("networkidle");
+  };
+  await inInstitutes();
+  const newInstitute = '#institute-create-form [name="name"]';
+  const rename = '[data-institute-rename] [name="name"]';
+  await revealFolds(admin, rename);
+  await admin.locator(rename).first().fill("Nombre a medio cambiar");
+  await admin.fill(newInstitute, "Instituto rechazado");
+  const INSTITUTES = "**/api/academic/institutes";
+  await admin.route(INSTITUTES, (route) => route.fulfill({ status: 409, json: { error: "Instituto repetido" } }));
+  await admin.click('#institute-create-form button[type="submit"]');
+  await admin.locator("#institute-status").getByText("Instituto repetido").waitFor();
+  assert((await admin.inputValue(newInstitute)) === "Instituto rechazado", "no debía perderse el instituto rechazado");
+  assert((await admin.locator(rename).first().inputValue()) === "Nombre a medio cambiar", "no debía perderse el otro nombre escrito");
+  await admin.unroute(INSTITUTES);
+  await admin.route(INSTITUTES, (route) => route.fulfill({ json: {} }));
+  await admin.click('#institute-create-form button[type="submit"]');
+  await admin.waitForFunction((selector) => document.querySelector(selector).value === "", newInstitute, { timeout: 10_000 });
+  await admin.unroute(INSTITUTES);
+
+  step("docente: si el servidor rechaza un instrumento o una escala, lo escrito sigue");
+  await visit("Instrumentos", "instruments");
+  await page.selectOption("#instrument-course-filter", TAUGHT);
+  await inInstrument();
+  const scaleName = '#new-scale-form [name="label"]';
+  const instrumentName = '#instrument-profile-form [name="name"]';
+  const editedScale = '[data-edit-scale-form] [name="label"]';
+  await page.locator("[data-edit-scale]").first().click();
+  const instrument = {
+    [scaleName]: "Escala rechazada",
+    '#new-scale-form [name="unit"]': "m",
+    '#new-scale-form [name="b_model"]': "fabricante",
+    '#new-scale-form [name="step"]': "0.5",
+    '#new-scale-form [name="spec_fixed"]': "2",
+    [instrumentName]: "Instrumento rechazado",
+    [editedScale]: "Escala cambiada",
+  };
+  const ONE = /\/api\/instruments\/[^/?]+$/;
+  const SCALES = /\/api\/instruments\/[^/]+\/scales$/;
+  const ONE_SCALE = /\/api\/instruments\/[^/]+\/scales\/[^/]+$/;
+  await fillAll(instrument);
+  await rejects("instrumento", ONE, () => send("#instrument-profile-form"), instrument);
+  assert((await page.locator("#instrument-workspace h3").first().textContent()) !== instrument[instrumentName], "el nombre rechazado no debía aparecer como guardado");
+  await fillAll(instrument);
+  await rejects("escala nueva", SCALES, () => send("#new-scale-form"), instrument);
+  assert(await page.isVisible('#new-scale-form [name="spec_fixed"]'), "debían seguir a la vista los datos del fabricante");
+  await fillAll(instrument);
+  await rejects("escala", ONE_SCALE, () => send("[data-edit-scale-form]"), instrument);
+  await fillAll(instrument);
+  await rejects("borrar escala", ONE_SCALE, async () => {
+    accept();
+    await page.locator("[data-delete-scale]").first().click();
+  }, instrument);
+  assert(!lost.length, `se perdió lo escrito en el instrumento: ${lost.join("; ")}`);
+  await page.route(SCALES, (route) => route.fulfill({ json: {} }));
+  await failingReload(INSTRUMENTS, "teach");
+  await send("#new-scale-form");
+  await page.locator("#instrument-workspace").getByText("Escala agregada, pero no se pudo actualizar la lista").first().waitFor();
+  assert((await page.inputValue(scaleName)) === "", "la escala guardada no debía volver al formulario");
+  assert((await page.inputValue(instrumentName)) === instrument[instrumentName], "guardar la escala no debía borrar el nombre escrito");
+  await page.unroute(INSTRUMENTS);
+  await fillAll({ [scaleName]: "Escala guardada", '#new-scale-form [name="unit"]': "m", '#new-scale-form [name="step"]': "0.5" });
+  await send("#new-scale-form");
+  await page.locator("#instrument-workspace").getByText("Escala agregada", { exact: true }).first().waitFor();
+  assert((await page.inputValue(scaleName)) === "", "al guardarse, el formulario de la escala debía quedar vacío");
+  await page.unroute(SCALES);
+
+  step("docente: la recarga de fondo no mueve la página al campo donde estaba escribiendo");
+  await inCourse();
+  await page.waitForLoadState("networkidle");
+  await revealFolds(page, groupName);
+  await page.fill(groupName, "Sin saltos");
+  const topOf = () => page.locator("#course-group-form").evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await page.locator("#course-group-form").evaluate((el) => {
+    document.body.style.paddingBottom = "3000px";
+    window.scrollBy(0, el.getBoundingClientRect().bottom + 200);
+  });
+  const above = await topOf();
+  assert(above < 0, `el campo debía quedar fuera de la vista, está en ${above}`);
+  await page.locator(groupName).evaluate((el) => (el.dataset.old = "1"));
+  await page.evaluate(async () => (await import("/academic.js")).loadAcademic("teach", { typed: true }));
+  await settle();
+  assert((await page.locator(groupName).getAttribute("data-old")) === null, "debía redibujarse el formulario");
+  assert(await page.locator(groupName).evaluate((el) => el === document.activeElement), "el foco debía seguir en el campo");
+  assert((await topOf()) === above, `la página no debía moverse: ${above} → ${await topOf()}`);
+  await page.evaluate(() => (document.body.style.paddingBottom = ""));
+
+  step("docente: la corrección sin guardar sigue después de guardar otra cosa de la misma entrega");
+  const COMMENT = '.review-form [name="teacher_comment"]';
+  const reviewOf = () => page.locator(".review-form").evaluate((form) => ({
+    comment: form.elements.teacher_comment.value,
+    saved: form.elements.teacher_comment.defaultValue,
+    status: form.elements.status.value,
+  }));
+  const activeId = () => page.evaluate(() => import("/state.js").then(({ state }) => state.activeSubmissionId));
+  const MEMBERS = "**/api/submissions/*/members";
+  const REPORT = "**/api/submissions/*/report";
+  const removeMember = () => page.locator(".remove-member-btn").first().click();
+  const redrawnAfter = async (act) => {
+    await page.locator(".review-form").evaluate((form) => (form.dataset.old = "1"));
+    await act();
+    await page.waitForSelector(".review-form:not([data-old])");
+    await settle();
+  };
+  const reviewAs = (id, body) => apiPost(admin, `/api/submissions/${id}/review`, { score: null, results_visible: false, ...body });
+  for (const [name, url, act] of [
+    ["quitar", REMOVE_MEMBER, removeMember],
+    ["agregar", MEMBERS, async () => {
+      await page.locator(".add-member-select").evaluate((select) => select.append(new Option("Otra persona", "otra", true, true)));
+      await page.click(".add-member-btn");
+    }],
+    ["mover", REPORT, async () => {
+      await page.selectOption(".move-subgroup-select", "1");
+      await page.click(".move-report-btn");
+    }],
+    ["resultados", RESULTS, () => page.click('.student-results-form button[type="submit"]')],
+  ]) {
+    await inReport();
+    const id = await activeId();
+    await reviewAs(id, { status: "observada", teacher_comment: "Comentario guardado" });
+    await inReport();
+    await page.fill(COMMENT, `Sin guardar al ${name}`);
+    await reviewAs(id, { status: "aprobada", teacher_comment: "Comentario de otra persona" });
+    await page.route(url, (route) => route.fulfill({ json: {} }));
+    await redrawnAfter(act);
+    const review = await reviewOf();
+    assert(review.comment === `Sin guardar al ${name}`, `${name}: se perdió el comentario, quedó «${review.comment}»`);
+    assert(review.status === "aprobada", `${name}: lo que no se tocó debía quedar como se guardó, vi ${review.status}`);
+    await page.unroute(url);
+  }
+
+  await page.route(REMOVE_MEMBER, (route) => route.fulfill({ json: {} }));
+  await page.route(OWN_REPORT, (route) => route.fulfill({ status: 500, json: { error: "Falla al abrir" } }));
+  await removeMember();
+  await page.waitForSelector("#submission-load-error");
+  await page.unroute(OWN_REPORT);
+  await page.click("#submission-load-retry");
+  await page.waitForSelector(".review-form");
+  await settle();
+  assert((await reviewOf()).comment === "Sin guardar al resultados", "al reintentar debía seguir el comentario");
+
+  const reviewed4 = await activeId();
+  await page.fill(COMMENT, "Se guarda mientras tanto");
+  const slowReview = await holdRoute(page, REVIEW);
+  await page.click('.review-form button[type="submit"]');
+  await slowReview.arrived;
+  const oldReport = { gate: Promise.withResolvers(), ready: Promise.withResolvers(), held: false };
+  await page.route(OWN_REPORT, async (route) => {
+    if (oldReport.held) return route.fallback();
+    oldReport.held = true;
+    const response = await route.fetch();
+    oldReport.ready.resolve();
+    await oldReport.gate.promise;
+    await route.fulfill({ response });
+  });
+  await redrawnAfter(async () => {
+    await removeMember();
+    await oldReport.ready.promise;
+    await Promise.all([page.waitForResponse(REVIEW), slowReview.release()]);
+    await settle();
+    oldReport.gate.resolve();
+  });
+  const afterReview = await reviewOf();
+  assert(afterReview.comment === "Se guarda mientras tanto" && afterReview.saved === afterReview.comment, `debía verse la corrección guardada, vi ${JSON.stringify(afterReview)}`);
+  await page.unroute(OWN_REPORT);
+  await page.unroute(REVIEW);
+  await page.unroute(REMOVE_MEMBER);
+
+  const others = (await readJson(page, "/api/submissions")).filter((s) => s.course_id === TAUGHT && s.id !== reviewed4);
+  assert(others.length > 0, "debía haber otra entrega para comparar");
+  await page.fill(COMMENT, "Solo de esta entrega");
+  await page.evaluate((id) => import("/submissions.js").then(({ openSubmissionWorkspace }) => openSubmissionWorkspace(id)), others[0].id);
+  await page.waitForSelector(".review-form");
+  const untouched = await reviewOf();
+  assert(untouched.comment === untouched.saved, `no debía pasar el comentario a otra entrega, vi «${untouched.comment}»`);
 
   step("ambos roles: el permiso de administrar se actualiza aunque la respuesta sea del otro lado");
   await page.reload();

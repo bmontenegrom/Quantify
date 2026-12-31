@@ -396,7 +396,7 @@ export function keepTyped(root, draw, restorable = root) {
   for (const [key] of open) panels.get(key)?.setAttribute("open", "");
   const field = focused();
   if (!field || field === document.activeElement) return;
-  field.focus();
+  field.focus({ preventScroll: true });
   if (caret !== null && field.selectionStart !== null) field.setSelectionRange?.(caret, caret);
 }
 

@@ -4,7 +4,7 @@ import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
-import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, groupByBaseName, keepTyped, mountTable, resetTableSearch, tableQuery, tableView } from "./lib.js";
+import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, groupByBaseName, clearSent, keepTyped, mountTable, resetTableSearch, tableQuery, tableView } from "./lib.js";
 import { selectView } from "./navigation.js";
 
 const managedCourses = () => {
@@ -415,13 +415,14 @@ async function saveNewScale(event) {
   const instrumentId = form.querySelector('[name="instrument_id"]').value;
   try {
     await postJson(`/api/instruments/${instrumentId}/scales`, scalePayloadFromForm(form));
+    clearSent(form);
     state.editingScaleId = null;
     try {
       await loadInstruments();
       state.instrumentActionStatus = "Escala agregada";
     } catch (error) {
       state.instrumentActionStatus = `Escala agregada, pero no se pudo actualizar la lista: ${error.message}`;
-      renderInstrumentsPage();
+      redrawInstruments();
       toastIfAway("instruments", state.instrumentActionStatus);
       return;
     }
@@ -521,7 +522,7 @@ async function importInstruments(event) {
 
 function instrumentActionFailed(message) {
   state.instrumentActionStatus = message;
-  renderInstrumentsPage();
+  redrawInstruments();
   toastIfAway("instruments", message);
 }
 

@@ -5,7 +5,7 @@ import {
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
 import { fetchJson, fetchList, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
-import { escapeHtml, format, teacherView, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
+import { escapeHtml, format, teacherView, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, unsavedFields, wireFolds } from "./lib.js";
 import { RELOAD_FAILED, afterSaving, showToast, showError, viewActive } from "./toast.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
@@ -273,6 +273,12 @@ function reviewFormValues() {
     .map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]);
 }
 
+let heldReview = [];
+
+function holdReview() {
+  heldReview = [...heldReview, ...unsavedFields(submissionWorkspace.querySelector(".review-form"))];
+}
+
 function restoreReviewForm(values) {
   const form = submissionWorkspace.querySelector(".review-form");
   if (!form) return;
@@ -376,9 +382,12 @@ export async function reopenAfterSaving(id, side, done) {
 
 async function loadSubmissionWorkspace(id) {
   if (!canLeaveBoard(null)) return;
+  const reopening = state.activeSubmissionId === id;
+  if (!reopening) heldReview = [];
   state.activeSubmissionId = id;
   const [{ selectView }, { academicReady }] = await Promise.all([import("./navigation.js"), import("./academic.js")]);
   if (state.activeSubmissionId !== id) return;
+  if (reopening) holdReview();
   const courses = academicReady();
   selectView("submissions");
   renderSubmissionsPage();
@@ -388,6 +397,7 @@ async function loadSubmissionWorkspace(id) {
     <span class="skeleton skeleton-line" style="width: 80%"></span>
   `;
 
+  const previous = state.activeSubmission;
   let submission;
   try {
     submission = await fetchJson(`/api/submissions/${id}`);
@@ -398,6 +408,7 @@ async function loadSubmissionWorkspace(id) {
     return;
   }
   if (state.activeSubmissionId !== id) return;
+  if (state.activeSubmission !== previous) return loadSubmissionWorkspace(id);
   state.activeSubmission = submission;
 
   let definition = null;
@@ -410,7 +421,11 @@ async function loadSubmissionWorkspace(id) {
   }
   await courses;
   if (state.activeSubmissionId !== id) return;
-  await renderSubmission(id, submission, definition);
+  holdReview();
+  await renderSubmission(id, state.activeSubmission, definition);
+  if (state.activeSubmissionId !== id || !submissionWorkspace.querySelector(".review-form")) return;
+  restoreReviewForm(heldReview);
+  heldReview = [];
 }
 
 export function closeSubmissionWorkspace() {
@@ -592,6 +607,7 @@ async function postReview(form, id, payload, definition) {
   }
   if (state.activeSubmissionId === id) {
     state.activeSubmission = updated;
+    heldReview = [];
     const detailBody = submissionWorkspace?.querySelector("#submission-detail-body");
     if (detailBody) {
       const { renderAnalysis } = await import("./analysis.js");
