@@ -6,7 +6,7 @@ import {
   practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
 } from "./dom.js";
 import { fetchJson, fetchList, postJson, deleteJson, send, readJson, wireFileDownloads } from "./api.js";
-import { showToast, showError } from "./toast.js";
+import { afterSaving, showToast, showError } from "./toast.js";
 import {
   uLabel, definitionExpansion, exactNumber, unitText,
   escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, teacherView,
@@ -1128,13 +1128,10 @@ export async function submitFormSubmission() {
         student_comment: studentComment?.value.trim() || null,
       });
       showToast("Cambios guardados", "success");
-      if (!onScreen()) {
-        await loadSubmissions();
-        return;
-      }
-      submitStatus.textContent = "Cambios guardados";
+      if (onScreen()) submitStatus.textContent = "Cambios guardados";
+      await afterSaving(loadSubmissions());
+      if (!onScreen()) return;
       exitEditMode();
-      await loadSubmissions();
       openSubmissionWorkspace(editingId, side).catch(showError);
       return;
     }
@@ -1171,7 +1168,7 @@ export async function submitFormSubmission() {
       renderAnalysis(latestResult, submission, false, null, definition);
       latestResult.classList.remove("hidden");
     }
-    await loadSubmissions();
+    await afterSaving(loadSubmissions());
   } catch (error) {
     if (!editingId) error.message = lateDraftMessage(error.message);
     if (onScreen()) submitStatus.textContent = error.message;
@@ -1464,10 +1461,12 @@ export async function cancelSubmission(submission, banner) {
     return;
   }
 
-  if (state.side !== "take") {
+  const onScreen = [...document.querySelectorAll(".edit-banner")].some((el) => el.dataset.submissionId === submission.id && el.getClientRects().length);
+  if (state.side !== "take" || !onScreen) {
     clearDraft(draftKey(target));
     storeDraft(draftKey(target), submissionDraft(submission, definition));
     showToast("Entrega cancelada: tus valores quedaron en el borrador de la práctica.", "success");
+    await loadSubmissions();
     return;
   }
   exitEditMode();

@@ -816,8 +816,55 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await page.click('.student-results-form button[type="submit"]');
   await toastSays(RELOAD_FAILED, "al fallar la recarga");
   assert((await page.locator('.toast:has-text("No se guardaron")').count()) === 0, "no debía decir que no se guardaron");
-  await page.unroute(RESULTS);
   await page.unroute(OWN_REPORT);
+
+  step("ambos roles: si el cambio se guardó y la entrega no se puede volver a abrir, avisa que se guardó");
+  const REMOVE_MEMBER = "**/api/submissions/*/members/remove";
+  await page.route(REMOVE_MEMBER, (route) => route.fulfill({ json: {} }));
+  const savedButNotOpened = async (open, act, done) => {
+    await open();
+    await clearToasts();
+    await page.route(OWN_REPORT, (route) => route.fulfill({ status: 500, json: { error: "Falla al abrir" } }));
+    await act();
+    await page.locator("#submission-load-error").getByText("No se pudo abrir la entrega: Falla al abrir").waitFor();
+    await toastSays(done, "al no poder abrir la entrega");
+    await page.unroute(OWN_REPORT);
+  };
+  const openResults = async () => {
+    await openFirst("Mis entregas");
+    await page.waitForSelector(".student-results-form");
+  };
+  const submitResults = () => page.click('.student-results-form button[type="submit"]');
+  await savedButNotOpened(openResults, submitResults, "Resultados guardados");
+  await savedButNotOpened(inReport, () => page.locator(".remove-member-btn").first().click(), "Integrante quitado del informe");
+  await page.unroute(REMOVE_MEMBER);
+
+  step("ambos roles: si se va mientras se vuelve a abrir la entrega, igual avisa que se guardó");
+  await openResults();
+  await clearToasts();
+  const slowOpen = await holdRoute(page, OWN_REPORT);
+  await submitResults();
+  await slowOpen.arrived;
+  await visit("Notas", "grades");
+  await slowOpen.release();
+  await toastSays("Resultados guardados", "al irse durante la recarga");
+  assert((await activeTabs()).join() === "Notas", `debía seguir en Notas, vi ${await activeTabs()}`);
+  await page.unroute(OWN_REPORT);
+  await page.unroute(RESULTS);
+
+  step("docente: si la corrección se guardó y falla la recarga de la lista, el mensaje lo dice");
+  const REVIEW = "**/api/submissions/*/review";
+  const LIST = /\/api\/submissions$/;
+  await openFirst("Entregas");
+  await page.waitForSelector(".review-form");
+  await clearToasts();
+  const inReview = await page.evaluate(() => import("/state.js").then(({ state }) => state.activeSubmission));
+  await page.route(REVIEW, (route) => route.fulfill({ json: inReview }));
+  await page.route(LIST, (route) => route.fulfill({ status: 500, json: { error: "Falla al recargar" } }));
+  await page.click('.review-form button[type="submit"]');
+  await toastSays(RELOAD_FAILED, "al fallar la lista después de corregir");
+  await page.unroute(REVIEW);
+  await page.unroute(LIST);
 
   step("docente: si un cambio se guarda y solo falla la recarga, el mensaje dice que se guardó");
   await page.reload();

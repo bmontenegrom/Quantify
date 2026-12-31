@@ -6,7 +6,7 @@ import {
 } from "./dom.js";
 import { fetchJson, fetchList, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
 import { escapeHtml, format, teacherView, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
-import { RELOAD_FAILED, showToast, showError, viewActive } from "./toast.js";
+import { RELOAD_FAILED, afterSaving, showToast, showError, viewActive } from "./toast.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
 const filterGroupEl = () => document.querySelector("#submission-filter-group");
@@ -365,13 +365,10 @@ export async function openSubmissionWorkspace(id, side = state.side) {
 }
 
 export async function reopenAfterSaving(id, side, done) {
+  showToast(done, "success");
   try {
-    if (side === state.side && state.activeSubmissionId === id && viewActive("submissions")) {
-      await openSubmissionWorkspace(id);
-      return;
-    }
-    showToast(done, "success");
-    await loadSubmissions();
+    if (side === state.side && state.activeSubmissionId === id && viewActive("submissions")) await openSubmissionWorkspace(id);
+    else await loadSubmissions();
   } catch {
     showToast(RELOAD_FAILED, "error");
   }
@@ -593,17 +590,15 @@ async function postReview(form, id, payload, definition) {
     showToast(`No se guardó la revisión: ${error.message}`, "error");
     return;
   }
-  if (state.activeSubmissionId !== id) {
-    await loadSubmissions();
-    return;
+  if (state.activeSubmissionId === id) {
+    state.activeSubmission = updated;
+    const detailBody = submissionWorkspace?.querySelector("#submission-detail-body");
+    if (detailBody) {
+      const { renderAnalysis } = await import("./analysis.js");
+      renderAnalysis(detailBody, updated, true, definition);
+    }
   }
-  state.activeSubmission = updated;
-  const detailBody = submissionWorkspace?.querySelector("#submission-detail-body");
-  if (detailBody) {
-    const { renderAnalysis } = await import("./analysis.js");
-    renderAnalysis(detailBody, updated, true, definition);
-  }
-  await loadSubmissions();
+  await afterSaving(loadSubmissions()).catch(showError);
 }
 
 const uploadingAttachments = new Set();

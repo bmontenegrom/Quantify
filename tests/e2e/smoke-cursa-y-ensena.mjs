@@ -155,6 +155,57 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
   await page.waitForLoadState("networkidle");
   assert((await page.locator(row(submission.id)).count()) === 0, "la entrega propia no debía estar en «Entregas»");
 
+  step("ambos roles: guardar los cambios de una entrega no vuelve a ella si se fue durante la recarga");
+  const OWN_LIST = { url: /\/api\/submissions$/, side: "take" };
+  const startEdit = async () => {
+    await visit(page, "Mis entregas", "submissions");
+    await page.click(row(submission.id));
+    await page.click(".edit-submission-btn");
+    await page.waitForSelector(`#measurement-fields[data-practice-id="${own.id}"]`);
+    await page.waitForSelector('#submit-button:has-text("Guardar cambios")');
+  };
+  const settled = async () => {
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  };
+  const activeTab = () => page.locator(".tab.active").allTextContents().then((tabs) => tabs.join());
+  await startEdit();
+  const heldList = await holdList(page, OWN_LIST);
+  await page.click("#submit-button");
+  await heldList.arrived;
+  await visit(page, "Notas", "grades");
+  await heldList.release();
+  await settled();
+  assert((await activeTab()) === "Notas" && (await page.locator("#grades-view.active").count()) === 1, `debía seguir en «Notas», vi ${await activeTab()}`);
+  await page.unroute(OWN_LIST.url);
+
+  step("ambos roles: si los cambios se guardaron y falla la lista, el mensaje dice que se guardaron");
+  await startEdit();
+  await page.route(OWN_LIST.url, (route) => route.fulfill({ status: 500, json: { error: "Falla al recargar" } }));
+  await page.click("#submit-button");
+  await page.waitForSelector('#submit-status:has-text("Se guardó, pero no se pudieron actualizar los datos")');
+  await page.unroute(OWN_LIST.url);
+  await page.click("#submit-button");
+  await page.waitForSelector("#submissions-view.active .edit-submission-btn");
+
+  step("ambos roles: cancelar una entrega no lleva al formulario si ya se fue");
+  const cancelled = Promise.withResolvers();
+  const cancelling = Promise.withResolvers();
+  const CANCEL = `**/api/submissions/${submission.id}?attachments=*`;
+  await page.route(CANCEL, async (route) => {
+    cancelling.resolve();
+    await cancelled.promise;
+    await route.fulfill({ json: {} });
+  });
+  await page.click(".cancel-submission-btn");
+  await cancelling.promise;
+  await visit(page, "Notas", "grades");
+  cancelled.resolve();
+  await page.locator('.toast:has-text("Entrega cancelada: tus valores quedaron en el borrador")').waitFor();
+  await settled();
+  assert((await activeTab()) === "Notas", `debía seguir en «Notas», vi ${await activeTab()}`);
+  await page.unroute(CANCEL);
+
   step("ambos roles: en «Notas» ve solo lo suyo, y la nota del informe recién cuando se aprueba");
   const { page: other } = await login(TEACHER, "docente");
   other.setDefaultTimeout(15_000);
