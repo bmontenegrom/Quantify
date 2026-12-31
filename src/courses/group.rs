@@ -254,43 +254,126 @@ pub async fn update_group(
     ))
 }
 
+macro_rules! own_reports_sql {
+    ($course:literal, $user:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM submissions s \
+             LEFT JOIN lab_groups g ON g.id = s.group_id \
+             LEFT JOIN report_members rm ON rm.submission_id = s.id AND rm.user_id = ",
+            $user,
+            " WHERE COALESCE(s.course_id, g.course_id) = ",
+            $course,
+            " AND (s.submitted_by_user_id = ",
+            $user,
+            " OR rm.status <> 'pending'))"
+        )
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EnrollmentBlock {
+    Admin,
+    ManagesInstitute,
+    CourseStaff,
+    OwnReports,
+}
+
+impl std::fmt::Display for EnrollmentBlock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Admin => "Una cuenta admin no se puede inscribir como estudiante.",
+            Self::ManagesInstitute => {
+                "Esa persona administra el instituto: la inscribe un admin u otra persona que lo administre."
+            }
+            Self::CourseStaff => {
+                "Esa persona es docente de este curso: para inscribirla, primero quitala del personal."
+            }
+            Self::OwnReports => {
+                "Esa persona tiene entregas propias en este curso: no se puede inscribir mientras existan."
+            }
+        })
+    }
+}
+
+impl std::error::Error for EnrollmentBlock {}
+
+#[derive(FromRow)]
+pub(super) struct Candidate {
+    pub role: Role,
+    pub enrolled: bool,
+    pub manages_institute: bool,
+    course_staff: bool,
+    own_reports: bool,
+}
+
+impl Candidate {
+    pub fn block(&self, only_plain: bool) -> Option<EnrollmentBlock> {
+        match self.role {
+            Role::Admin => Some(EnrollmentBlock::Admin),
+            Role::Docente if self.enrolled => None,
+            Role::Docente if self.manages_institute && only_plain => {
+                Some(EnrollmentBlock::ManagesInstitute)
+            }
+            Role::Docente if self.course_staff => Some(EnrollmentBlock::CourseStaff),
+            Role::Docente if self.own_reports => Some(EnrollmentBlock::OwnReports),
+            _ => None,
+        }
+    }
+}
+
+pub(super) async fn candidate(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<Option<Candidate>> {
+    Ok(sqlx::query_as(concat!(
+        "SELECT u.role, \
+         EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2) AS enrolled, \
+         EXISTS (SELECT 1 FROM institute_staff ist JOIN courses c ON c.institute_id = ist.institute_id \
+                 WHERE c.id = ?1 AND ist.user_id = ?2 AND ist.manager = 1) AS manages_institute, \
+         EXISTS (SELECT 1 FROM course_staff WHERE course_id = ?1 AND user_id = ?2) AS course_staff, ",
+        own_reports_sql!("?1", "?2"),
+        " AS own_reports FROM users u WHERE u.id = ?2"
+    ))
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?)
+}
+
 pub async fn enroll_course_member(
     pool: &SqlitePool,
     course_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
+    enroll(pool, course_id, user_id, false).await
+}
+
+pub async fn enroll_plain_course_member(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    enroll(pool, course_id, user_id, true).await
+}
+
+async fn enroll(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+    only_plain: bool,
+) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     super::ensure_course_open(&mut tx, course_id).await?;
-    match role_and_staff(&mut tx, course_id, user_id).await? {
-        None => return Ok(false),
-        Some((Role::Admin, _)) => {
-            anyhow::bail!("Una cuenta admin no se puede inscribir como estudiante.")
-        }
-        Some((Role::Docente, true)) => anyhow::bail!(
-            "Esa persona es docente de este curso: para inscribirla, primero quitala del personal."
-        ),
-        Some(_) => {}
+    let Some(person) = candidate(&mut tx, course_id, user_id).await? else {
+        return Ok(false);
+    };
+    if let Some(block) = person.block(only_plain) {
+        return Err(block.into());
     }
     enroll_in_course(&mut tx, course_id, user_id).await?;
     tx.commit().await?;
     Ok(true)
-}
-
-pub(super) async fn role_and_staff(
-    conn: &mut sqlx::SqliteConnection,
-    course_id: &str,
-    user_id: &str,
-) -> anyhow::Result<Option<(Role, bool)>> {
-    Ok(sqlx::query_as(
-        "SELECT u.role, \
-         EXISTS (SELECT 1 FROM course_staff WHERE course_id = ?1 AND user_id = u.id) \
-         AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = u.id) \
-         FROM users u WHERE u.id = ?2",
-    )
-    .bind(course_id)
-    .bind(user_id)
-    .fetch_optional(&mut *conn)
-    .await?)
 }
 
 pub async fn unenroll_course_member(
@@ -331,16 +414,13 @@ async fn unenroll(
     if !enrolled {
         return Ok(false);
     }
-    let (has_work,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM submissions s \
-                        LEFT JOIN lab_groups g ON g.id = s.group_id \
-                        LEFT JOIN report_members rm ON rm.submission_id = s.id AND rm.user_id = ?2 \
-                        WHERE COALESCE(s.course_id, g.course_id) = ?1 \
-                        AND (s.submitted_by_user_id = ?2 OR rm.status <> 'pending')) \
-             OR EXISTS (SELECT 1 FROM grade_scores gs JOIN grade_components gc ON gc.id = gs.component_id \
+    let (has_work,): (bool,) = sqlx::query_as(concat!(
+        "SELECT ",
+        own_reports_sql!("?1", "?2"),
+        " OR EXISTS (SELECT 1 FROM grade_scores gs JOIN grade_components gc ON gc.id = gs.component_id \
                         JOIN grade_categories cat ON cat.id = gc.category_id \
-                        WHERE cat.course_id = ?1 AND gs.student_id = ?2)",
-    )
+                        WHERE cat.course_id = ?1 AND gs.student_id = ?2)"
+    ))
     .bind(course_id)
     .bind(user_id)
     .fetch_one(&mut *tx)

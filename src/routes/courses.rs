@@ -742,11 +742,19 @@ pub(super) async fn add_course_member(
     Path(course_id): Path<String>,
     Json(input): Json<db::EnrollCourseMember>,
 ) -> Result<Json<Health>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
-    db::add_course_member(&state.pool, &course_id, input)
-        .await
-        .map_err(AppError::from_domain_or_db)?
-        .ok_or_else(|| AppError::not_found("estudiante no encontrado"))?;
+    let user = require_course_manager(&state, &headers, &course_id).await?;
+    let enrolled = if only_removes_plain_staff(&state, &user, &course_id).await? {
+        db::enroll_plain_course_member(&state.pool, &course_id, &input.user_id).await
+    } else {
+        db::enroll_course_member(&state.pool, &course_id, &input.user_id).await
+    }
+    .map_err(|err| match err.downcast_ref::<db::EnrollmentBlock>() {
+        Some(db::EnrollmentBlock::ManagesInstitute) => AppError::forbidden(err.to_string()),
+        _ => AppError::from_domain_or_db(err),
+    })?;
+    if !enrolled {
+        return Err(AppError::not_found("estudiante no encontrado"));
+    }
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -1132,7 +1140,8 @@ pub(super) async fn import_course_members(
     Query(query): Query<ImportQuery>,
     mut multipart: Multipart,
 ) -> Result<Json<db::ImportReport>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
+    let user = require_course_manager(&state, &headers, &course_id).await?;
+    let only_plain = only_removes_plain_staff(&state, &user, &course_id).await?;
     let mut file = None;
     while let Some(field) = multipart
         .next_field()
@@ -1150,7 +1159,7 @@ pub(super) async fn import_course_members(
     }
     let file = file.ok_or_else(|| AppError::bad_request("falta el archivo"))?;
     Ok(Json(
-        db::import_members(&state.pool, &course_id, &file, query.confirm)
+        db::import_members(&state.pool, &course_id, &file, query.confirm, only_plain)
             .await
             .map_err(AppError::from_domain_or_db)?,
     ))

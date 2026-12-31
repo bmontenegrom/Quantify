@@ -257,16 +257,6 @@ pub async fn update_course(
     course_by_id(pool, course_id).await
 }
 
-pub async fn add_course_member(
-    pool: &SqlitePool,
-    course_id: &str,
-    input: EnrollCourseMember,
-) -> anyhow::Result<Option<()>> {
-    Ok(enroll_course_member(pool, course_id, &input.user_id)
-        .await?
-        .then_some(()))
-}
-
 pub(crate) const ARCHIVED_COURSE: &str = "El curso está archivado: reactivalo para hacer cambios.";
 
 pub(crate) async fn course_archived(
@@ -1401,25 +1391,12 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(add_course_member(
-            &pool,
-            COURSE,
-            EnrollCourseMember {
-                user_id: new_student.id
-            }
-        )
-        .await
-        .unwrap()
-        .is_some());
-        let error = add_course_member(
-            &pool,
-            COURSE,
-            EnrollCourseMember {
-                user_id: teacher.id.clone(),
-            },
-        )
-        .await
-        .unwrap_err();
+        assert!(enroll_course_member(&pool, COURSE, &new_student.id)
+            .await
+            .unwrap());
+        let error = enroll_course_member(&pool, COURSE, &teacher.id)
+            .await
+            .unwrap_err();
         assert_eq!(
             error.to_string(),
             "Esa persona es docente de este curso: para inscribirla, primero quitala del personal."

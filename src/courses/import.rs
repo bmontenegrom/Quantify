@@ -8,7 +8,7 @@ use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use super::{enroll_in_course, insert_group, join_group, role_and_staff, CreateGroup};
+use super::{candidate, enroll_in_course, insert_group, join_group, CreateGroup, EnrollmentBlock};
 use crate::users::{normalize_document, title_case, Role};
 
 #[derive(Debug, Serialize)]
@@ -222,6 +222,21 @@ async fn undocumented_accounts(conn: &mut SqliteConnection) -> anyhow::Result<Ve
         .collect())
 }
 
+fn block_message(block: EnrollmentBlock) -> &'static str {
+    match block {
+        EnrollmentBlock::Admin => "la cédula ya es de una cuenta de personal",
+        EnrollmentBlock::ManagesInstitute => {
+            "administra el instituto del curso: la inscribe un admin u otra persona que lo administre"
+        }
+        EnrollmentBlock::CourseStaff => {
+            "es docente de este curso: para inscribirla, primero hay que quitarla del personal"
+        }
+        EnrollmentBlock::OwnReports => {
+            "tiene entregas propias en este curso: no se puede inscribir mientras existan"
+        }
+    }
+}
+
 async fn create_student(
     conn: &mut SqliteConnection,
     document: &str,
@@ -248,6 +263,7 @@ pub async fn import_members(
     course_id: &str,
     bytes: &[u8],
     confirm: bool,
+    only_plain: bool,
 ) -> anyhow::Result<ImportReport> {
     let sheet = read_sheet(bytes)?;
     let mut variants: HashMap<String, HashSet<(String, String)>> = HashMap::new();
@@ -318,19 +334,12 @@ pub async fn import_members(
                 .fetch_optional(&mut *tx)
                 .await?;
         let account = match &existing {
-            Some(id) => role_and_staff(&mut tx, course_id, id).await?,
+            Some(id) => candidate(&mut tx, course_id, id).await?,
             None => None,
         };
-        let blocked = match account {
-            Some((Role::Admin, _)) => Some("la cédula ya es de una cuenta de personal"),
-            Some((Role::Docente, true)) => Some(
-                "es docente de este curso: para inscribirla, primero hay que quitarla del personal",
-            ),
-            _ => None,
-        };
-        if let Some(message) = blocked {
+        if let Some(block) = account.as_ref().and_then(|a| a.block(only_plain)) {
             out.status = "aviso";
-            out.message = Some(message.to_string());
+            out.message = Some(block_message(block).to_string());
             rows.push(out);
             continue;
         }
@@ -373,23 +382,22 @@ pub async fn import_members(
             }
         };
         let group_id = course.group_id(&mut tx, &group).await?;
-        let enrolled: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2)",
-        )
-        .bind(course_id)
-        .bind(&user_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        if out.status != "nuevo" {
-            out.status = if enrolled && in_group(&mut tx, &group_id, &user_id).await? {
+        if let Some(account) = account {
+            out.status = if account.enrolled && in_group(&mut tx, &group_id, &user_id).await? {
                 "ya_inscripto"
             } else {
-                if matches!(account, Some((Role::Docente, _))) {
-                    out.message =
-                        Some("es una cuenta docente: se inscribe como estudiante".to_string());
-                }
                 "inscribir"
             };
+            if account.role == Role::Docente && !account.enrolled {
+                out.message = Some(
+                    if account.manages_institute {
+                        "es una cuenta docente: se inscribe como estudiante y deja de administrar este curso"
+                    } else {
+                        "es una cuenta docente: se inscribe como estudiante"
+                    }
+                    .to_string(),
+                );
+            }
         }
         join_group(&mut tx, &group_id, &user_id).await?;
         enroll_in_course(&mut tx, course_id, &user_id).await?;
