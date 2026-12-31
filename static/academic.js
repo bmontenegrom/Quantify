@@ -1,63 +1,78 @@
 import { state } from "./state.js";
 import { adminStatus, userStatus } from "./dom.js";
-import { fetchJson } from "./api.js";
-import { canReview } from "./lib.js";
-import { showError } from "./toast.js";
+import { fetchList } from "./api.js";
+import { keepTyped, teacherView } from "./lib.js";
+import { showError, toastIfAway } from "./toast.js";
 import { loadGrades, renderGradeCourseOptions } from "./gradebook.js";
 import { renderStudentsPage } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
 import { renderCoursesPage, renderCourseDirectory } from "./courses.js";
 import { renderUsers } from "./users.js";
 
-let requested = 0;
-let applied = 0;
+const rounds = { teach: { requested: 0, applied: 0 }, take: { requested: 0, applied: 0 } };
 
-export async function loadAcademic() {
-  const request = ++requested;
+export async function loadAcademic(side = state.side, { typed = false } = {}) {
+  const parked = side !== state.side;
+  const round = rounds[side];
+  const request = ++round.requested;
   const saves = state.academicSaves;
-  const academic = await fetchJson("/api/academic/context").catch((error) => {
-    if (request > applied) throw error;
-  });
-  if (request < applied) return;
-  if (saves !== state.academicSaves) return loadAcademic();
-  applied = request;
+  const [academic, { renderStudentSelectors }, { renderPracticeNav }, { renderInstrumentCourseOptions }, { refreshDefaultGroupSelect }] = await Promise.all([
+    fetchList("/api/academic/context", side).catch((error) => {
+      if ((parked || side === state.side) && request > round.applied) throw error;
+    }),
+    import("./forms.js"),
+    import("./navigation.js"),
+    import("./instruments.js"),
+    import("./auth.js"),
+  ]);
+  if (!academic || request < round.applied) return;
+  if (saves !== state.academicSaves) return loadAcademic(side, { typed });
+  round.applied = request;
+  document.documentElement.toggleAttribute("data-can-manage", Boolean(academic.can_manage));
+  if (side === "teach") state.practices = academic.practices;
+  if (side !== state.side) {
+    state.parked.academic = academic;
+    if (side === "take") renderPracticeNav();
+    return;
+  }
   state.academic = academic;
-  document.documentElement.toggleAttribute("data-can-manage", Boolean(state.academic.can_manage));
-  state.practices = state.academic.practices;
-
-  const { renderStudentSelectors } = await import("./forms.js");
-  const { renderPracticeNav } = await import("./navigation.js");
-  const { renderInstrumentCourseOptions } = await import("./instruments.js");
-
   renderStudentSelectors();
   renderPracticeNav();
-  if (canReview(state.user)) {
+  if (!teacherView(state)) {
+    refreshDefaultGroupSelect();
+    return;
+  }
+  const draw = () => {
     renderAdmin();
     renderStudentsPage();
     renderGroupsPage();
     renderCoursesPage();
-  }
-  if (canReview(state.user)) renderGradeCourseOptions();
-  if (canReview(state.user)) renderInstrumentCourseOptions();
+    renderGradeCourseOptions();
+    renderInstrumentCourseOptions();
+  };
+  if (typed) keepTyped(document.querySelector("main"), draw);
+  else draw();
 }
 
-let pendingLoad = null;
+const pendingLoads = {};
 
 export async function academicReady() {
   if (state.academic) return true;
-  pendingLoad ??= loadAcademic()
+  const { side } = state;
+  pendingLoads[side] ??= loadAcademic()
     .then(() => true, (error) => {
       showError(error);
       return false;
     })
     .finally(() => {
-      pendingLoad = null;
+      delete pendingLoads[side];
     });
-  return pendingLoad;
+  const loaded = await pendingLoads[side];
+  return loaded && side === state.side && Boolean(state.academic);
 }
 
 export async function refreshAcademic(message) {
-  await loadAcademic();
+  await loadAcademic("teach", { typed: true });
   adminStatus.textContent = message;
   userStatus.textContent = message;
   window.setTimeout(() => {
@@ -67,7 +82,7 @@ export async function refreshAcademic(message) {
 }
 
 export async function refreshEnrollment(message) {
-  const [grades] = await Promise.allSettled([loadGrades()]);
+  const [grades] = await Promise.allSettled([loadGrades("teach")]);
   await refreshAcademic(message);
   if (grades.status === "rejected") throw grades.reason;
 }
@@ -80,6 +95,7 @@ export async function withAdminError(action) {
   } catch (error) {
     adminStatus.textContent = error.message;
     userStatus.textContent = error.message;
+    toastIfAway("users", error.message);
   }
 }
 

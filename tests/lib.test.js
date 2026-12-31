@@ -37,6 +37,7 @@ import {
   studentGradebooks,
   studentTotals,
   availableCoursesForStudent,
+  availableCourseTeachers,
   availableGroupsForStudent,
   allStudents,
   allGroups,
@@ -1612,4 +1613,13 @@ test("whileDisabled deshabilita el botón mientras dura la tarea, también si fa
   assert.equal(button.disabled, false);
   await assert.rejects(whileDisabled(button, async () => { throw new Error("falló"); }), /falló/);
   assert.equal(button.disabled, false);
+});
+
+test("availableCourseTeachers deja afuera al personal y a las personas inscriptas en el curso", () => {
+  const people = (...ids) => ids.map((id) => ({ id }));
+  const institute = { staff: people("ana", "beto", "caro") };
+  const ids = (course) => availableCourseTeachers(institute, course).map((teacher) => teacher.id);
+  assert.deepEqual(ids({ staff: people("ana"), members: people("caro", "dani") }), ["beto"]);
+  assert.deepEqual(ids({ staff: people("ana", "beto"), members: people("caro") }), []);
+  assert.deepEqual(availableCourseTeachers(undefined, { staff: [], members: [] }), []);
 });

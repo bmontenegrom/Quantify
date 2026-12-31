@@ -1,8 +1,8 @@
 import { state } from "./state.js";
-import { canReview, nuText, nuEffHtml, hasUncertainty, inlineMathHtml, uLabel, escapeHtml, symbolHtml, unitHtml, measureText, measureParts, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
+import { teacherView, nuText, nuEffHtml, hasUncertainty, inlineMathHtml, uLabel, escapeHtml, symbolHtml, unitHtml, measureText, measureParts, plainMeasureText, format, num, pct, compareResults, compareMeasuredVsTheoretical } from "./lib.js";
 
 export const nuEff = (nu, expansion) =>
-  expansion?.confidence != null ? nuEffHtml(nu, "ν") : canReview(state.user) ? nuEffHtml(nu) : "";
+  expansion?.confidence != null ? nuEffHtml(nu, "ν") : teacherView(state) ? nuEffHtml(nu) : "";
 
 const TAILS_TEXT = { dos: "dos colas", mayor: "una cola (medido mayor)", menor: "una cola (medido menor)" };
 
@@ -19,7 +19,7 @@ function compatibilityNote(tests) {
 }
 
 export function measuredVsTheoreticalMarkup(quantities, derived, pairs, expansion, compatibility = {}, suffix = "") {
-  const rows = compareMeasuredVsTheoretical(quantities, derived, pairs, canReview(state.user) ? compatibility : {}, suffix);
+  const rows = compareMeasuredVsTheoretical(quantities, derived, pairs, teacherView(state) ? compatibility : {}, suffix);
   if (!rows.length) return "";
   const tests = rows.map((r) => r.compatibility).filter(Boolean);
   const critical = (c) => (c.tails === "menor" ? -c.critical : c.critical);
@@ -195,7 +195,7 @@ export function pointAppreciationsMarkup(appreciations) {
 
 export function quantitiesTableMarkup(quantities, expansion) {
   if (!quantities.length) return `<p class="submission-meta">Sin magnitudes cargadas.</p>`;
-  const showNu = (expansion?.confidence != null || canReview(state.user)) && quantities.some((q) => q.result && "nu" in q.result);
+  const showNu = (expansion?.confidence != null || teacherView(state)) && quantities.some((q) => q.result && "nu" in q.result);
   return `
     <div class="data-table-wrap">
       <table class="data-table">

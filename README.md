@@ -90,7 +90,8 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   semana en el curso; de ahí salen la clase y la fecha máxima de entrega (una semana después),
   que el docente puede cambiar para un grupo (p. ej. una clase recuperada otro día). Pasado ese
   día (hora de Uruguay) el alumno ya no entrega ni edita; el docente sí.
-- Roles admin, docente y estudiante.
+- Roles admin, docente y estudiante. Una cuenta docente inscripta en un curso ve en un mismo menú
+  «Donde enseño» y «Donde curso», cada sección con sus cursos.
 - Importación de inscriptos desde el ODS de bedelía: vista previa (cuentas nuevas, alumnos que ya
   tienen cuenta, avisos y errores) y confirmación; cada horario es un grupo y reimportar no duplica.
   Los alumnos nuevos entran con su cédula como usuario y clave, y en el primer ingreso eligen su
@@ -101,8 +102,8 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   (las plantillas de la biblioteca y exportar/importar sirven para compartirlas).
 - Personal docente por curso: cada curso tiene sus docentes, elegidos entre los del instituto, y en
   cada uno el admin o quien administra el instituto marca quién lo administra (estructura del curso
-  y prácticas) y quién es docente común (revisión, notas y grupos). Un docente solo ve los cursos
-  donde está asignado, y puede administrar uno y ser docente común en otro.
+  y prácticas) y quién es docente común (revisión, notas y grupos). Como docente, cada persona ve
+  solo los cursos donde está asignada, y puede administrar uno y ser docente común en otro.
 - Duplicar un curso (el admin o quien administra su instituto), incluso archivado, con otro nombre
   y periodo: copia grupos, prácticas, instrumentos, personal y valores de referencia (salvo los de
   resultados borrados) y el esquema de calificación (categorías e ítems), sin alumnos, entregas

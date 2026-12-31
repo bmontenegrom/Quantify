@@ -1,6 +1,6 @@
 use super::{
-    chosen_institute, current_user, email_taken, found, group_course, is_valid_email, not_blank,
-    require_admin, require_course_manager, require_course_staff, require_manager,
+    chosen_institute, current_user, email_taken, found, group_course, is_valid_email, list_viewer,
+    not_blank, require_admin, require_course_manager, require_course_staff, require_manager,
     require_open_group, require_staff, unique_name, validate_password, Health, SharedState,
 };
 use crate::{db, error::AppError};
@@ -18,7 +18,7 @@ pub(super) async fn users(
     Ok(Json(if user.role == crate::users::Role::Admin {
         db::users(&state.pool).await?
     } else {
-        db::students_for_staff(&state.pool, &user, true).await?
+        db::students_for_staff(&state.pool, &user).await?
     }))
 }
 
@@ -195,7 +195,14 @@ pub(super) async fn grades(
     headers: HeaderMap,
 ) -> Result<Json<Vec<db::CourseGradebook>>, AppError> {
     let user = current_user(&state, &headers).await?;
-    Ok(Json(db::gradebook_for_user(&state.pool, &user).await?))
+    let viewer = list_viewer(&user, &headers)?;
+    let mut books = db::gradebook_for_user(&state.pool, &viewer).await?;
+    if viewer.role != user.role {
+        for summary in books.iter_mut().flat_map(|book| &mut book.students) {
+            summary.student.role = user.role;
+        }
+    }
+    Ok(Json(books))
 }
 
 #[derive(serde::Deserialize)]
@@ -459,7 +466,12 @@ pub(super) async fn academic_context(
     headers: HeaderMap,
 ) -> Result<Json<db::AcademicContext>, AppError> {
     let user = current_user(&state, &headers).await?;
-    Ok(Json(db::academic_context(&state.pool, &user).await?))
+    let viewer = list_viewer(&user, &headers)?;
+    let mut context = db::academic_context(&state.pool, &viewer).await?;
+    if viewer.role != user.role {
+        context.can_manage = db::manages_any_course(&state.pool, &user).await?;
+    }
+    Ok(Json(context))
 }
 
 pub(super) async fn create_course(

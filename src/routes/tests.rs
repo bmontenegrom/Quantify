@@ -50,7 +50,16 @@ impl TestApp {
         session: Option<&Session>,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let mut builder = axum::http::Request::builder().method(method).uri(uri);
+        let builder = axum::http::Request::builder().method(method).uri(uri);
+        self.send_request(builder, session, body).await
+    }
+
+    async fn send_request(
+        &self,
+        mut builder: axum::http::request::Builder,
+        session: Option<&Session>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         if let Some(session) = session {
             builder = builder
                 .header(header::COOKIE, &session.cookie)
@@ -16662,4 +16671,325 @@ async fn whoever_has_both_roles_gets_the_answers_of_a_student_where_they_study()
             ],
         )
         .await;
+}
+
+const LISTS: [&str; 3] = ["/academic/context", "/submissions", "/grades"];
+
+impl TestApp {
+    async fn listed(&self, session: &Session, uri: &str) -> Value {
+        let (status, body) = self.get(uri, Some(session)).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        body
+    }
+
+    async fn get_as(
+        &self,
+        side: &[u8],
+        session: Option<&Session>,
+        uri: &str,
+    ) -> (StatusCode, Value) {
+        let builder = axum::http::Request::builder()
+            .uri(uri)
+            .header("x-list-as", side);
+        self.send_request(builder, session, None).await
+    }
+
+    async fn listed_as_student(&self, session: &Session, uri: &str) -> Value {
+        let (status, body) = self.get_as(b"student", Some(session), uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        body
+    }
+
+    async fn sides(&self, session: &Session) -> [bool; 2] {
+        let me = self.listed(session, "/auth/me").await;
+        ["teaches", "takes"].map(|side| me["user"][side].as_bool().unwrap())
+    }
+
+    async fn accepted_in(&self, submission: &str, user_id: &str) {
+        sqlx::query(
+            "INSERT INTO report_members (submission_id, user_id, role, status, invited_at, accepted_at) \
+             VALUES (?1, ?2, 'member', 'accepted', ?3, ?3)",
+        )
+        .bind(submission)
+        .bind(user_id)
+        .bind(chrono::Utc::now())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+}
+
+fn ids(list: &Value) -> Vec<String> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn courses_in(uri: &str, body: &Value) -> Vec<String> {
+    let (list, pointer) = match uri {
+        "/academic/context" => (&body["courses"], "/id"),
+        "/submissions" => (body, "/course_id"),
+        _ => (body, "/course/id"),
+    };
+    let mut found: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.pointer(pointer).unwrap().as_str().unwrap().to_string())
+        .collect();
+    found.dedup();
+    found
+}
+
+#[tokio::test]
+async fn each_side_lists_only_its_own_courses() {
+    let app = TestApp::new().await;
+    let (person, _) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    app.submitted(&person.session, &person.studies, 2).await;
+    for uri in LISTS {
+        let body = app.listed(&person.session, uri).await;
+        assert_eq!(courses_in(uri, &body), [person.teaches.course.as_str()]);
+        let body = app.listed_as_student(&person.session, uri).await;
+        assert_eq!(courses_in(uri, &body), [person.studies.course.as_str()]);
+    }
+}
+
+#[tokio::test]
+async fn the_student_side_of_a_teacher_is_what_a_student_account_gets() {
+    let app = TestApp::new().await;
+    let (person, teacher) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let case = &person.studies;
+    let (mate, mate_id) = app
+        .classmate(&teacher, case, "socio@quantify.local", 3)
+        .await;
+    let own = app.submitted(&person.session, case, 2).await;
+    let other = app.submitted(&mate, case, 3).await;
+    for report in [&own, &other] {
+        app.reviewed(&teacher, report["id"].as_str().unwrap(), "pendiente", false)
+            .await;
+    }
+    for (student, points) in [(&person.id, 4.0), (&mate_id, 9.0)] {
+        let (status, answer) = app
+            .post(
+                "/grades/scores",
+                &teacher,
+                json!({ "component_id": case.component, "student_id": student, "raw_points": points }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    let mut answers = Vec::new();
+    for uri in LISTS {
+        answers.push(app.listed_as_student(&person.session, uri).await);
+    }
+    let [context, submissions, grades] = &answers[..] else {
+        unreachable!()
+    };
+    assert_eq!(context["can_manage"], true);
+    for empty in ["students", "users", "teachers", "institutes"] {
+        assert_eq!(context[empty], json!([]), "{empty}");
+    }
+    assert_eq!(context["courses"][0]["can_manage"], false);
+    assert_eq!(context["courses"][0]["staff"], json!([]));
+    assert_eq!(ids(submissions), [own["id"].as_str().unwrap()]);
+    assert_eq!(submissions[0]["score"], json!(null));
+    let summaries = grades[0]["students"].as_array().unwrap();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0]["student"]["id"], person.id.as_str());
+    for answer in &answers {
+        assert!(!answer.to_string().contains(DRAFT_COMMENT));
+    }
+    assert!(!grades.to_string().contains(&mate_id));
+    assert_eq!(summaries[0]["student"]["role"], "docente");
+    let members = context["courses"][0]["members"].as_array().unwrap();
+    let listed = members.iter().find(|m| m["id"] == person.id.as_str());
+    assert_eq!(listed.unwrap()["role"], "docente");
+
+    person.becomes(&app, "estudiante").await;
+    for (uri, mut answer) in LISTS.into_iter().zip(answers) {
+        if uri == "/academic/context" {
+            answer["can_manage"] = json!(false);
+        }
+        let answer = answer.to_string().replace("\"docente\"", "\"estudiante\"");
+        let expected = app.listed(&person.session, uri).await;
+        assert_eq!(answer, expected.to_string(), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn the_side_changes_nothing_for_students_and_admins() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    let admin_id = app.user_id(&admin, ADMIN.0).await;
+    app.insert_member(&person.studies, &admin_id).await;
+    let student = app.login(STUDENT).await;
+    for uri in LISTS {
+        for session in [&admin, &student] {
+            assert_eq!(
+                app.listed(session, uri).await,
+                app.listed_as_student(session, uri).await,
+                "{uri}"
+            );
+        }
+        for session in [&admin, &student, &person.session] {
+            for side in [&b"otro"[..], b"", b"\xff"] {
+                let (status, answer) = app.get_as(side, Some(session), uri).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+                assert_eq!(
+                    text(&answer),
+                    "No se reconoce qué cursos querés ver: recargá la página."
+                );
+            }
+        }
+        let (status, _) = app.get_as(b"otro", None, uri).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn the_student_side_leaves_out_reports_of_courses_not_taken() {
+    let app = TestApp::new().await;
+    let (person, teacher) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    let foreign = app.role_course(&teacher).await;
+    for case in [&foreign, &person.teaches, &person.studies] {
+        app.accepted_in(&case.submission, &person.id).await;
+    }
+    let session = &person.session;
+    for (list, expected) in [
+        (app.listed(session, "/submissions").await, &person.teaches),
+        (
+            app.listed_as_student(session, "/submissions").await,
+            &person.studies,
+        ),
+    ] {
+        let listed = ids(&list);
+        assert_eq!(listed, [expected.submission.as_str()]);
+        for id in listed {
+            app.listed(&person.session, &format!("/submissions/{id}"))
+                .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_session_says_whether_someone_teaches_and_takes_courses() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    let admin_id = app.user_id(&admin, ADMIN.0).await;
+    app.insert_member(&person.studies, &admin_id).await;
+    assert_eq!(app.sides(&admin).await, [true, false]);
+    let student = app.login(STUDENT).await;
+    assert_eq!(app.sides(&student).await, [false, true]);
+
+    app.new_user(&admin, "nuevo@quantify.local", "docente")
+        .await;
+    let newcomer = app.login(("nuevo@quantify.local", "clave-segura")).await;
+    assert_eq!(app.sides(&newcomer).await, [true, false]);
+
+    assert_eq!(app.sides(&person.session).await, [true, true]);
+    let (status, me) = app
+        .post(
+            "/auth/profile",
+            &person.session,
+            json!({ "display_name": "Ambos", "email": "ambos@quantify.local" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(
+        (&me["teaches"], &me["takes"]),
+        (&json!(true), &json!(true)),
+        "{me}"
+    );
+    let (_, _, login) = app
+        .try_login(("ambos@quantify.local", "clave-segura"))
+        .await;
+    assert_eq!(login["user"]["takes"], true);
+
+    app.run_for(&person.id, &[NO_STAFF]).await;
+    assert_eq!(app.sides(&person.session).await, [false, true]);
+    app.run_for(&person.id, &[OLD_STAFF_ROW]).await;
+    assert_eq!(app.sides(&person.session).await, [false, true]);
+    app.run_for(&person.id, &[NO_STAFF, RUNS_INSTITUTE]).await;
+    assert_eq!(app.sides(&person.session).await, [true, true]);
+    app.run_for(
+        &person.id,
+        &[
+            NO_INSTITUTE,
+            "DELETE FROM course_members WHERE user_id = ?1",
+        ],
+    )
+    .await;
+    app.insert_course_manager(&person.teaches.course, &person.id)
+        .await;
+    assert_eq!(app.sides(&person.session).await, [true, false]);
+}
+
+#[tokio::test]
+async fn an_archived_enrolment_does_not_take_the_teacher_menu_away() {
+    let app = TestApp::new().await;
+    let person = app.both_roles().await;
+    app.run_for(&person.id, &[NO_STAFF]).await;
+    assert_eq!(app.sides(&person.session).await, [false, true]);
+    sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+        .bind(&person.studies.course)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(app.sides(&person.session).await, [true, true]);
+    app.insert_member(&person.teaches, &person.id).await;
+    assert_eq!(app.sides(&person.session).await, [false, true]);
+}
+
+#[tokio::test]
+async fn an_enrolled_teacher_is_in_the_directory_of_whoever_teaches_that_course() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    let admin_id = app.user_id(&admin, ADMIN.0).await;
+    app.insert_member(&person.studies, &admin_id).await;
+    app.run_for(
+        &person.id,
+        &["UPDATE users SET document = '12345678' WHERE id = ?1"],
+    )
+    .await;
+    let mut sessions = Vec::new();
+    for (email, course) in [
+        ("aca@quantify.local", &person.studies.course),
+        ("alla@quantify.local", &person.teaches.course),
+    ] {
+        let id = app.new_user(&admin, email, "docente").await;
+        app.insert_course_manager(course, &id).await;
+        sessions.push((id, app.login((email, "clave-segura")).await));
+    }
+    for manager in [true, false] {
+        for ((id, session), here) in sessions.iter().zip([true, false]) {
+            if !manager {
+                app.run_for(id, &[PLAIN_STAFF]).await;
+            }
+            let context = app.listed(session, "/academic/context").await;
+            let students = context["students"].as_array().unwrap();
+            let found = students.iter().find(|s| s["id"] == person.id.as_str());
+            assert_eq!(found.is_some(), here, "administra: {manager}");
+            assert!(students.iter().all(|s| s.get("document").is_none()));
+            assert!(!ids(&context["students"]).contains(&admin_id));
+            assert!(!ids(&context["users"]).contains(&person.id));
+            if manager {
+                let users = app.listed(session, "/users").await;
+                assert_eq!(users, context["users"]);
+            }
+        }
+    }
+    let context = app.listed(&admin, "/academic/context").await;
+    let students = context["students"].as_array().unwrap();
+    let found = students.iter().find(|s| s["id"] == person.id.as_str());
+    assert_eq!(found.unwrap()["document"], "12345678");
+    let listed = ids(&context["students"]);
+    assert!(!listed.contains(&admin_id));
+    assert!(!listed.contains(&sessions[0].0));
+    assert_eq!(app.listed(&admin, "/users").await, context["users"]);
 }

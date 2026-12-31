@@ -588,6 +588,16 @@ async fn current_user(state: &SharedState, headers: &HeaderMap) -> Result<db::Au
     }
 }
 
+fn list_viewer(user: &db::AuthUser, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
+    match headers.get("x-list-as").map(|value| value.as_bytes()) {
+        None => Ok(user.clone()),
+        Some(b"student") => Ok(user.as_student()),
+        Some(_) => Err(AppError::bad_request(
+            "No se reconoce qué cursos querés ver: recargá la página.",
+        )),
+    }
+}
+
 async fn pending_user(state: &SharedState, headers: &HeaderMap) -> Result<db::AuthUser, AppError> {
     Ok(session_user(state, headers).await?.0)
 }

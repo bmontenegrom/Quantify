@@ -360,6 +360,8 @@ pub async fn submission_list_for_user(
     let is_teacher = user.role.is_staff();
     let course_join = submission_course_join!();
     let as_staff = crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "?1");
+    let as_student =
+        crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "?1");
 
     let query = if is_teacher {
         format!(
@@ -399,6 +401,7 @@ pub async fn submission_list_for_user(
             {course_join}
             JOIN report_members rm_me ON rm_me.submission_id = s.id
                 AND rm_me.user_id = ?1 AND rm_me.status = 'accepted'
+            WHERE {as_student}
             ORDER BY s.course, s.group_name, s.submitted_at DESC
             "#
         )

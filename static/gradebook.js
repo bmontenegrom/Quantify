@@ -1,29 +1,29 @@
-import { state } from "./state.js";
+import { sideData, state } from "./state.js";
 import {
   gradebookCourseFilter, teacherGradebook, gradeStatus, gradeSchema, studentGrades,
 } from "./dom.js";
-import { fetchJson, postJson, putJson, deleteJson, downloadFile } from "./api.js";
-import { escapeHtml, format, canReview, edited, studentTotals, courseExportUrl, whileDisabled, wireFolds } from "./lib.js";
+import { fetchList, postJson, putJson, deleteJson, downloadFile } from "./api.js";
+import { escapeHtml, format, teacherView, edited, keepTyped, studentTotals, courseExportUrl, whileDisabled, wireFolds } from "./lib.js";
 import { RELOAD_FAILED, showError, showToast } from "./toast.js";
 import { studentAttendanceHtml, correctionMark, reapplyCorrections, attendanceSavesSettled } from "./attendance.js";
-import { drawGradeTable, isSubmittedTable, lockGradeTable, wireGradeTable } from "./grade-table.js";
+import { drawGradeTable, lockGradeTable, wireGradeTable } from "./grade-table.js";
 import { downloadGradebookPdf } from "./pdf-gradebook.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
 const KINDS = ["pregunta", "informe", "parcial", "examen", "concepto", "otro"];
 
-let gradesRequested = 0;
-let gradesApplied = 0;
+const gradeRounds = { teach: { requested: 0, applied: 0 }, take: { requested: 0, applied: 0 } };
 
-export async function loadGrades() {
-  const request = ++gradesRequested;
+export async function loadGrades(side = state.side) {
+  const round = gradeRounds[side];
+  const request = ++round.requested;
   const since = correctionMark();
-  const books = await fetchJson("/api/grades");
-  if (request < gradesApplied) return books;
-  gradesApplied = request;
+  const books = await fetchList("/api/grades", side);
+  if (request < round.applied) return books;
+  round.applied = request;
   reapplyCorrections(books, since);
-  state.gradebooks = books;
-  if (canReview(state.user)) renderGradeCourseOptions();
+  sideData(side).gradebooks = books;
+  if (side === state.side && teacherView(state)) renderGradeCourseOptions();
   return books;
 }
 
@@ -186,6 +186,7 @@ function wireListForm(book, form) {
     else if (button.hasAttribute("data-row-up")) row.previousElementSibling?.before(row);
     else if (button.hasAttribute("data-row-down")) row.nextElementSibling?.after(row);
     form.dataset.dirty = "1";
+    savedElsewhere.delete(schemaFormKey(form));
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -325,6 +326,7 @@ function renderSchemaCategory(category, schema) {
 }
 
 function schemaFormKey(form) {
+  if (form.dataset.listForm) return `list:${form.dataset.listForm}:${form.dataset.courseId}`;
   if (form.dataset.categoryEdit) return `category:${form.dataset.categoryEdit}`;
   if (form.dataset.itemEdit) return `item:${form.dataset.itemEdit}`;
   if (form.hasAttribute("data-item-create")) return `new-item:${form.dataset.categoryId}`;
@@ -342,10 +344,10 @@ export function schemaNumber(field) {
   return Number(field.dataset.exact && !edited(field) ? field.dataset.exact : field.value);
 }
 
-function schemaDrafts(submitted) {
+function schemaDrafts(sent) {
   return new Map(
     [...gradeSchema.querySelectorAll("form")]
-      .filter((form) => form !== submitted && !form.dataset.listForm && !isSubmittedTable(form, submitted))
+      .filter((form) => !sent.includes(form) && !form.dataset.listForm)
       .map((form) => [
         schemaFormKey(form),
         [...form.elements].filter((field) => field.name && !field.validity.badInput && edited(field)).map((field) => [field.name, field.type === "checkbox" ? field.checked : field.value]),
@@ -369,9 +371,10 @@ function currentBook(book) {
   return state.gradebooks.find((item) => item.course.id === book.course.id) ?? book;
 }
 
-function renderSchema(book, submitted) {
-  const drafts = schemaDrafts(submitted);
-  const listDrafts = courseListDrafts(gradeSchema.querySelectorAll("form[data-dirty]"), book.course.id, submitted);
+function renderSchema(book, sentKeys) {
+  const sent = [...gradeSchema.querySelectorAll("form")].filter((form) => sentKeys.has(schemaFormKey(form)));
+  const drafts = schemaDrafts(sent);
+  const listDrafts = courseListDrafts([...gradeSchema.querySelectorAll("form[data-dirty]")].filter((form) => !sent.includes(form)), book.course.id);
   const course = state.academic.courses.find((item) => item.id === book.course.id);
   const reportItems = book.categories.filter((category) => category.kind === "informe").flatMap((category) => category.items);
   const schema = { course, linked: new Set(reportItems.map((item) => item.practice_id).filter(Boolean)) };
@@ -382,7 +385,7 @@ function renderSchema(book, submitted) {
   }
   gradeSchema.classList.remove("hidden");
   const practices = course.practices.filter((practice) => practice.status === "publicada");
-  const table = drawGradeTable(gradeSchema, book, practices, { folds: state.folds, submitted });
+  const table = drawGradeTable(gradeSchema, book, practices, { folds: state.folds, submitted: sent.find((form) => form.id === "grade-table-form") });
   gradeSchema.innerHTML = `
     <h3>Esquema de calificación</h3>
     ${publishedNotice(book)}
@@ -531,24 +534,27 @@ export function affectsAttendance(book, items) {
 }
 
 async function reloadIfRejected(write) {
+  const { side, parked } = state;
   try {
     await write();
   } catch (error) {
-    await loadGrades().then(() => renderGradebookAdmin()).catch(() => {});
+    await loadGrades(side).then(() => renderGradebookAdmin({ typed: state.parked !== parked })).catch(() => {});
     throw error;
   }
 }
 
 async function schemaAction(action, message, submitted = null) {
+  const { side, parked } = state;
   await withGradeError(async () => {
     await action();
+    if (submitted) savedElsewhere.add(schemaFormKey(submitted));
     try {
-      await loadGrades();
+      await loadGrades(side);
     } catch {
-      lockGradeTable(gradeSchema, state.gradebooks);
+      lockGradeTable(gradeSchema, sideData(side).gradebooks);
       throw new Error(RELOAD_FAILED);
     }
-    renderGradebookAdmin({ submitted });
+    renderGradebookAdmin({ typed: state.parked !== parked });
     gradeStatus.textContent = message;
   });
 }
@@ -564,12 +570,22 @@ gradebookExport.addEventListener("click", () =>
 const gradebookExportPdf = document.querySelector("#gradebook-export-pdf");
 gradebookExportPdf.addEventListener("click", () => downloadGradebookPdf(gradebookExportPdf, state.highlightedCourseId).catch(showError));
 
-export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
+const savedElsewhere = new Set();
+
+gradeSchema.addEventListener("input", ({ target }) => target.form && savedElsewhere.delete(schemaFormKey(target.form)));
+
+export function redrawGradebookAdmin() {
+  renderGradebookAdmin({ typed: true });
+}
+
+export function renderGradebookAdmin({ typed = false } = {}) {
+  if (state.side === "take") return;
   gradebookExport.classList.toggle("hidden", state.gradebooks.length === 0);
   gradebookExportPdf.classList.toggle("hidden", state.gradebooks.length === 0);
   if (state.gradebooks.length === 0) {
     gradeSchema.classList.add("hidden");
     teacherGradebook.innerHTML = `<section class="detail-empty">No hay cursos cargados.</section>`;
+    delete teacherGradebook.dataset.courseId;
     return;
   }
 
@@ -577,7 +593,12 @@ export function renderGradebookAdmin({ schema = true, submitted = null } = {}) {
   const book = state.gradebooks.find((item) => item.course.id === selectedId) ?? state.gradebooks[0];
   gradebookCourseFilter.value = book.course.id;
   state.highlightedCourseId = book.course.id;
-  if (schema) renderSchema(book, submitted);
+  const drawSchema = () => renderSchema(book, savedElsewhere);
+  if (typed) keepTyped(gradeSchema, drawSchema, teacherGradebook);
+  else drawSchema();
+  savedElsewhere.clear();
+  if (typed && teacherGradebook.dataset.courseId === book.course.id && typingInGrid()) return;
+  teacherGradebook.dataset.courseId = book.course.id;
 
   const items = gradeItems(book);
   if (items.length === 0) {
@@ -766,8 +787,11 @@ export function refreshGradeTotals(courseId, studentId, saved, submitted) {
 
 const savingGrades = new Set();
 
+const typingInGrid = (active = document.activeElement) =>
+  Boolean(active?.matches?.("input, select, textarea")) && teacherGradebook.contains(active);
+
 export function gradebookIdle(active = document.activeElement) {
-  return savingGrades.size === 0 && !(active?.matches?.("input, select, textarea") && teacherGradebook.contains(active));
+  return savingGrades.size === 0 && !typingInGrid(active);
 }
 
 export function gradeSavesSettled() {
@@ -792,6 +816,7 @@ async function saveGrade(input) {
     input.addEventListener("input", () => input.setCustomValidity(""), { once: true });
     return;
   }
+  const { side } = state;
   const submitted = input.value;
   const cleared = submitted === "";
   const courseId = state.gradebooks.find((book) => gradeItems(book).some((item) => item.id === input.dataset.componentId))?.course.id;
@@ -809,9 +834,9 @@ async function saveGrade(input) {
       throw error;
     }
     input.defaultValue = submitted;
-    await loadGrades();
+    const books = await loadGrades(side);
     refreshGradeTotals(courseId, input.dataset.studentId, input, submitted);
-    const restored = cleared && state.gradebooks
+    const restored = cleared && books
       .find((book) => book.course.id === courseId)
       ?.students.find((summary) => summary.student.id === input.dataset.studentId)
       ?.scores.find((score) => score.component_id === input.dataset.componentId)?.source === "informe";
@@ -838,6 +863,7 @@ export function studentSheetContent(section, user) {
 }
 
 export function renderStudentGrades() {
+  if (teacherView(state)) return;
   const books = state.gradebooks.filter((book) => book.students.length > 0);
   studentGrades.innerHTML = books.length
     ? books

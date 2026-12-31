@@ -3,10 +3,11 @@ import { fetchJson, postJson } from "./api.js";
 import { escapeHtml, invitationActionsHtml, subgroupLabel } from "./lib.js";
 import { invitationBanner } from "./dom.js";
 import { loadSubmissions } from "./submissions.js";
+import { showToast } from "./toast.js";
 
 export async function loadInvitations() {
   if (!invitationBanner) return;
-  if (state.user?.role !== "estudiante") {
+  if (!state.user?.takes) {
     invitationBanner.classList.add("hidden");
     return;
   }
@@ -63,7 +64,8 @@ function cardHtml(inv) {
 export async function acceptInvitation(submissionId) {
   try {
     await postJson(`/api/submissions/${encodeURIComponent(submissionId)}/accept`, {});
-    await Promise.all([loadInvitations(), loadSubmissions()]);
+    if (state.side === "teach") showToast("Aceptaste la invitación. El informe está en «Mis entregas».", "success");
+    await Promise.all([loadInvitations(), state.side === "take" ? loadSubmissions() : null]);
   } catch (error) {
     const banner = document.createElement("p");
     banner.className = "submission-meta";

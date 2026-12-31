@@ -170,21 +170,15 @@ pub async fn academic_context(
         institutes: institute_summaries(pool, user).await?,
         courses,
         practices: crate::db::practices_for_user(pool, user).await?,
-        students: if user.role == Role::Admin {
-            crate::users::students(pool).await?
-        } else if can_manage {
-            let mut students = crate::users::students(pool).await?;
-            students.iter_mut().for_each(|s| s.document = None);
-            students
-        } else if user.role.is_staff() {
-            crate::users::students_for_staff(pool, user, false).await?
+        students: if user.role.is_staff() {
+            crate::users::student_directory(pool, user, can_manage).await?
         } else {
             Vec::new()
         },
         users: if user.role == crate::users::Role::Admin {
             crate::users::users(pool).await?
         } else if can_manage {
-            crate::users::students_for_staff(pool, user, true).await?
+            crate::users::students_for_staff(pool, user).await?
         } else {
             Vec::new()
         },

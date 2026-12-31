@@ -1,12 +1,12 @@
-import { state } from "./state.js";
+import { sideData, state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
-import { trackPage } from "./toast.js";
+import { showToast, trackPage } from "./toast.js";
 import {
-  escapeHtml, format, canReview,
+  escapeHtml, format,
   studentCourses, studentGroups, studentTotals,
   availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
-  edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, redrawSections,
+  edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, clearSent, redrawSections,
 } from "./lib.js";
 import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, refreshGradeTotals, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
@@ -23,7 +23,7 @@ export function renderStudentPoints(totals) {
 }
 
 export function renderStudentDirectory() {
-  if (!studentDirectory || !state.academic) return;
+  if (state.side === "take" || !studentDirectory || !state.academic) return;
 
   const students = allStudents(state.academic).map((student) => ({
     student,
@@ -123,7 +123,7 @@ export function renderStudentEnrollmentPanel(student) {
         </div>
       </div>
 
-      <form id="student-course-form" class="detail-form compact manager-only">
+      ${student.role === "estudiante" ? `<form id="student-course-form" class="detail-form compact manager-only">
         <input name="student_id" type="hidden" value="${escapeHtml(student.id)}" />
         <label>
           Inscribir en curso
@@ -138,7 +138,7 @@ export function renderStudentEnrollmentPanel(student) {
         <div class="detail-actions">
           <button type="submit" ${availableCourses.length ? "" : "disabled"}>Inscribir</button>
         </div>
-      </form>
+      </form>` : ""}
 
       <div>
         <strong>Grupos actuales</strong>
@@ -251,6 +251,7 @@ function typingGrade(panel) {
 }
 
 export function refreshStudentGrades() {
+  if (state.side === "take") return;
   const student = allStudents(state.academic).find((item) => item.id === state.activeStudentId);
   const panel = studentWorkspace?.querySelector("#student-grades-panel");
   if (!student || !panel) {
@@ -270,6 +271,7 @@ export function refreshStudentGrades() {
 const STUDENT_FORMS = ["#student-profile-form", "#student-course-form", "#student-group-form"];
 
 export function renderStudentsPage(snapshot = unsavedFields) {
+  if (state.side === "take") return;
   renderStudentDirectory();
   if (!studentWorkspace) return;
 
@@ -346,8 +348,9 @@ export function renderStudentsPage(snapshot = unsavedFields) {
       const action = startAction();
       try {
         if (!(await unenrollStudent(button.dataset.courseId, student.id, student.display_name))) return;
-        action.succeeded("Estudiante dado de baja del curso");
-        await refreshEnrollment("Estudiante dado de baja del curso");
+        const message = "Estudiante dado de baja del curso";
+        action.succeeded(message);
+        await refreshEnrollment(message).finally(() => closeIfGone(student.id, message));
       } catch (error) {
         action.failed(error);
       }
@@ -377,6 +380,12 @@ export function closeStudentWorkspace() {
   renderStudentsPage();
 }
 
+function closeIfGone(studentId, message) {
+  if (allStudents(sideData("teach").academic).some((item) => item.id === studentId)) return;
+  if (state.activeStudentId === studentId) closeStudentWorkspace();
+  showToast(message, "success");
+}
+
 function focusStudentSection() {
   const map = {
     overview: "#student-profile-panel",
@@ -401,6 +410,7 @@ async function saveStudentEdit(event) {
     });
     if (action.succeeded("Cambios guardados")) markSaved(studentWorkspace.querySelector("#student-profile-form"), payload);
     await refreshAcademic("Estudiante actualizado");
+    closeIfGone(payload.id, "Cambios guardados");
   } catch (error) {
     action.failed(error);
   }
@@ -416,7 +426,7 @@ async function saveStudentEnrollment(event) {
     await postJson(`/api/academic/courses/${payload.course_id}/members`, {
       user_id: payload.student_id,
     });
-    action.succeeded("Estudiante inscrito");
+    if (action.succeeded("Estudiante inscrito")) clearSent(studentWorkspace.querySelector("#student-course-form"));
     await refreshEnrollment("Estudiante inscrito");
   } catch (error) {
     action.failed(error);
@@ -433,7 +443,7 @@ async function saveStudentGroup(event) {
     await postJson(`/api/academic/groups/${payload.group_id}/members`, {
       user_id: payload.student_id,
     });
-    action.succeeded("Grupo asignado");
+    if (action.succeeded("Grupo asignado")) clearSent(studentWorkspace.querySelector("#student-group-form"));
     await refreshAcademic("Estudiante asignado a grupo");
   } catch (error) {
     action.failed(error);
