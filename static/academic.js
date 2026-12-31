@@ -29,6 +29,7 @@ export async function loadAcademic(side = state.side, { typed = false } = {}) {
   if (saves !== state.academicSaves) return loadAcademic(side, { typed });
   round.applied = request;
   document.documentElement.toggleAttribute("data-can-manage", Boolean(academic.can_manage));
+  if (side === "teach") state.practices = academic.practices;
   if (side !== state.side) {
     state.parked.academic = academic;
     if (side === "take") renderPracticeNav();
@@ -41,7 +42,6 @@ export async function loadAcademic(side = state.side, { typed = false } = {}) {
     refreshDefaultGroupSelect();
     return;
   }
-  state.practices = academic.practices;
   const draw = () => {
     renderAdmin();
     renderStudentsPage();

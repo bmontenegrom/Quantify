@@ -19,10 +19,12 @@ document.querySelector("#course-create-form")?.addEventListener("submit", async 
     form.reset();
     form.closest("details")?.removeAttribute("open");
     state.activeCourseId = course.id;
+    courseWorkspace.innerHTML = "";
     state.courseActionStatus = "Curso creado";
     try {
       await refreshAcademic("Curso creado");
     } catch (error) {
+      renderCoursesPage();
       courseListFailed(`Curso creado, pero no se pudo actualizar la lista: ${error.message}`);
     }
   } catch (error) {
@@ -777,7 +779,7 @@ async function postPracticeWeek(course, practiceId, week) {
   try {
     await postJson(`/api/academic/courses/${encodeURIComponent(course.id)}/practices/${encodeURIComponent(practiceId)}/week`, { week });
     typed = dirtyDates(courseWorkspace, weekKey);
-    await refreshAcademic(week ? "Semana guardada" : "Semana quitada");
+    await afterSaving(refreshAcademic(week ? "Semana guardada" : "Semana quitada"));
   } catch (error) {
     showError(error);
     typed = dirtyDates(courseWorkspace, weekKey);

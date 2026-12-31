@@ -52,6 +52,7 @@ export async function refreshInstruments({ typed = true } = {}) {
   } catch (error) {
     if (listedCourseId !== state.instrumentCourseId) {
       state.instruments = [];
+      listedCourseId = null;
       draw();
     }
     withInstrumentError(error.message);

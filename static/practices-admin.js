@@ -42,7 +42,7 @@ import {
   keepTyped,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
-import { showToast, showError, toastIfAway } from "./toast.js";
+import { afterSaving, showToast, showError, toastIfAway } from "./toast.js";
 
 const importFile = document.querySelector("#practice-import-file");
 document.querySelector("#practice-import-btn")?.addEventListener("click", () => importFile.click());
@@ -1357,8 +1357,7 @@ const STATUS_DONE = { publicada: "Práctica publicada", archivada: "Práctica ar
 async function setPracticeStatus(practiceId, status) {
   await runPracticeAction(async () => {
     await postJson(`/api/practices/${practiceId}/status`, { status });
-    await refreshPractices();
-    await reloadDefinition(practiceId);
+    await afterSaving(refreshPractices().then(() => reloadDefinition(practiceId)));
   }, STATUS_DONE[status] ?? "Estado actualizado");
 }
 
@@ -1378,7 +1377,7 @@ async function savePracticeInfo(event) {
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   await runPracticeAction(async () => {
     await postJson(`/api/practices/${payload.practice_id}`, { name: payload.name, description: payload.description });
-    await refreshPractices();
+    await afterSaving(refreshPractices());
   }, "Datos de la práctica guardados");
 }
 
@@ -1386,8 +1385,10 @@ async function deletePractice(practiceId) {
   if (!window.confirm("¿Eliminar este borrador con toda su definición? Esta accion no se puede deshacer.")) return;
   try {
     await deleteJson(`/api/practices/${practiceId}`);
-    await refreshPractices();
+    state.practices = state.practices.filter((p) => p.id !== practiceId);
     closePracticeWorkspace();
+    await afterSaving(refreshPractices());
+    renderPracticeDirectory();
     withPracticeStatus("Borrador eliminado");
   } catch (error) {
     state.practiceActionStatus = error.message;

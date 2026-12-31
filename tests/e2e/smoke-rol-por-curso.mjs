@@ -971,6 +971,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   step("docente: una recarga vieja no pisa el tipo de análisis recién guardado");
   const { id: retyped } = await apiPost(admin, "/api/practices", { name: "Cambia de tipo", analysis_kind: "estadistico" });
   await page.reload();
+  await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
   await visit("Prácticas", "practices");
   await page.locator(`[data-practice-open][data-practice-id="${retyped}"]`).waitFor({ state: "attached" });
   await visit("Mis entregas", "submissions");
@@ -1020,6 +1021,105 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await settle();
   assert((await opened()) === record, "la ficha debía seguir abierta: la persona sigue en el curso");
   await page.unroute(REMOVED);
+
+  step("docente: si fallan los instrumentos de dos cursos seguidos, el formulario queda en el curso elegido");
+  await page.reload();
+  await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
+  await visit("Instrumentos", "instruments");
+  await page.selectOption("#instrument-course-filter", TAUGHT);
+  await page.waitForSelector("[data-instrument-open]");
+  await page.waitForLoadState("networkidle");
+  await page.route(INSTRUMENTS, (route) => route.fulfill({ status: 500, json: { error: "Falla de los instrumentos" } }));
+  for (const course of [second.id, TAUGHT]) {
+    await Promise.all([page.waitForResponse(INSTRUMENTS), page.selectOption("#instrument-course-filter", course)]);
+    await settle();
+    const target = await page.inputValue('#new-instrument-form [name="course_id"]');
+    assert(target === course, `el instrumento debía crearse en ${course}, iba a ${target}`);
+  }
+  await page.unroute(INSTRUMENTS);
+
+  step("ambos roles: el catálogo de prácticas que llega del otro lado se ve al volver aunque falle la recarga");
+  await visit("Mis entregas", "submissions");
+  await page.waitForLoadState("networkidle");
+  const { id: parkedPractice } = await apiPost(admin, "/api/practices", { name: "Llega del otro lado", analysis_kind: "estadistico" });
+  const parkedLoad = await holdList(page, TEACH_CONTEXT);
+  await visit("Entregas", "submissions");
+  await parkedLoad.arrived;
+  await visit("Mis entregas", "submissions");
+  await parkedLoad.release();
+  await page.unroute(TEACH_CONTEXT.url);
+  await settle();
+  await failingReload(TEACH_CONTEXT.url, "teach");
+  await visit("Prácticas", "practices");
+  await page.waitForLoadState("networkidle");
+  assert((await page.locator(`[data-practice-open][data-practice-id="${parkedPractice}"]`).count()) === 1, "debía verse la práctica nueva");
+  await page.unroute(TEACH_CONTEXT.url);
+
+  step("docente: si solo falla la recarga, los datos de la práctica, su borrado y la semana dicen que se guardó");
+  await page.click(`[data-practice-open][data-practice-id="${parkedPractice}"]`);
+  await page.locator("#practice-info-form").waitFor({ state: "attached" });
+  await revealFolds(page, "#practice-info-form");
+  await failingReload(TEACH_CONTEXT.url, "teach");
+  await page.click('#practice-info-form button[type="submit"]');
+  await page.locator(".practice-status").getByText(RELOAD_FAILED).waitFor().catch(() => assert(false, "los datos de la práctica debían decir que se guardaron"));
+  await page.locator(".practice-status").evaluate((el) => el.remove());
+  const STATUS = `**/api/practices/${parkedPractice}/status`;
+  await page.route(STATUS, (route) => route.fulfill({ json: {} }));
+  await page.click('#practice-workspace [data-practice-status="publicada"]');
+  await page.locator(".practice-status").getByText(RELOAD_FAILED).waitFor().catch(() => assert(false, "publicar debía decir que se guardó"));
+  await page.unroute(STATUS);
+  await clearToasts();
+  accept();
+  await page.click("[data-practice-delete]");
+  await toastSays(RELOAD_FAILED, "al borrar la práctica");
+  assert(await page.locator("#practice-workspace").isHidden(), "la práctica borrada debía cerrarse");
+  assert(await page.locator("#practice-catalog").isVisible(), "debía volver al catálogo");
+  assert((await page.locator(`[data-practice-open][data-practice-id="${parkedPractice}"]`).count()) === 0, "la práctica borrada no debía seguir en el catálogo");
+  await page.unroute(TEACH_CONTEXT.url);
+  const { id: erased } = await apiPost(admin, "/api/practices", { name: "Se borra bien", analysis_kind: "estadistico" });
+  await page.reload();
+  await page.waitForSelector(DRAWN.courses[0], { state: "attached" });
+  await visit("Prácticas", "practices");
+  await page.click(`[data-practice-open][data-practice-id="${erased}"]`);
+  accept();
+  await page.click("[data-practice-delete]");
+  await page.waitForSelector(`[data-practice-open][data-practice-id="${erased}"]`, { state: "detached" });
+  await inCourse();
+  const WEEK = `**/api/academic/courses/${TAUGHT}/practices/*/week`;
+  await page.route(WEEK, (route) => route.fulfill({ json: {} }));
+  await failingReload(TEACH_CONTEXT.url, "teach");
+  await clearToasts();
+  await page.locator("[data-practice-week]").first().fill("2026-08-03");
+  await page.locator("[data-practice-week]").first().press("Enter");
+  await toastSays(RELOAD_FAILED, "al guardar la semana");
+  await page.unroute(WEEK);
+
+  step("docente: lo que escribe en un curso mientras se crea otro no pasa al nuevo");
+  const COURSES = "**/api/academic/courses";
+  const createSlowly = async (hold) => {
+    await visit("Entregas", "submissions");
+    await visit("Cursos", "courses");
+    if (await page.locator("#course-workspace-back").isVisible()) await page.click("#course-workspace-back");
+    const creating = await hold();
+    await submitIn("#course-create-form", async () => {
+      await page.fill('#course-create-form [name="name"]', "Curso lento");
+      await page.fill('#course-create-form [name="term"]', "2026");
+    });
+    await creating.arrived;
+    await openCourse();
+    await page.fill('#course-profile-form [name="name"]', "Texto del otro curso");
+    await creating.release();
+  };
+  await createSlowly(() => holdAnswer(COURSES, { id: "sin-recarga" }));
+  await page.locator("#admin-status").getByText("Curso creado, pero no se pudo actualizar la lista").waitFor();
+  assert(await page.locator("#course-catalog").isVisible(), "si falla la recarga debía quedar el listado");
+  await page.unroute(COURSES);
+  await page.unroute(TEACH_CONTEXT.url);
+  await createSlowly(() => holdRoute(page, COURSES));
+  await page.locator('#course-workspace h3:text-is("Curso lento")').waitFor();
+  const profileName = await page.inputValue('#course-profile-form [name="name"]');
+  assert(profileName === "Curso lento", `el curso nuevo no debía recibir lo escrito en el otro, vi ${profileName}`);
+  await page.unroute(COURSES);
 
   step("ambos roles: el permiso de administrar se actualiza aunque la respuesta sea del otro lado");
   await page.reload();
