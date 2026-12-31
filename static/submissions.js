@@ -4,8 +4,8 @@ import {
   submissionList, submissionWorkspace, submissionsTitle,
   submissionsSubtitle, submissionsListTitle,
 } from "./dom.js";
-import { fetchJson, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
-import { escapeHtml, format, teacherView, listUrl, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
+import { fetchJson, fetchList, postJson, postForm, deleteJson, errorText, wireFileDownloads } from "./api.js";
+import { escapeHtml, format, teacherView, cssEscape, foldHtml, revealFold, formatDate, groupBy, subgroupLabel, submissionFilesHtml, tableView, wireFolds } from "./lib.js";
 import { showToast, showError } from "./toast.js";
 import { domToPdf, downloadPdf, insertAfterTitle, pdfDocument, pdfFileName, pdfText } from "./pdf.js";
 
@@ -19,7 +19,7 @@ export async function loadSubmissions() {
   const { side } = state;
   const round = rounds[side];
   const request = ++round.requested;
-  const submissions = await fetchJson(listUrl("/api/submissions", state));
+  const submissions = await fetchList("/api/submissions", side);
   if (request < round.applied) return;
   round.applied = request;
   sideData(side).submissions = submissions;

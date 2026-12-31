@@ -98,11 +98,16 @@ export async function apiPost(page, url, body) {
   );
 }
 
-export async function holdRoute(page, url, error = null) {
+export const askedFrom = (side) => (request) => (request.headers()["x-list-as"] === "student") === (side === "take");
+
+export const holdList = (page, { url, side }) => holdRoute(page, url, null, askedFrom(side));
+
+export async function holdRoute(page, url, error = null, matches = null) {
   const gate = Promise.withResolvers();
   const arrived = Promise.withResolvers();
   let rejects = Boolean(error);
   await page.route(url, async (route) => {
+    if (matches && !matches(route.request())) return route.fallback();
     arrived.resolve();
     await gate.promise;
     if (!rejects) return route.continue();
@@ -113,7 +118,7 @@ export async function holdRoute(page, url, error = null) {
     arrived: arrived.promise,
     open: () => gate.resolve(),
     release: async () => {
-      const answered = page.waitForResponse(url);
+      const answered = page.waitForResponse(matches ? (response) => url.test(response.url()) && matches(response.request()) : url);
       gate.resolve();
       await (await answered).finished();
     },

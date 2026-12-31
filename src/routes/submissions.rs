@@ -1,6 +1,6 @@
 use super::{
     current_user, ensure_submission_access, ensure_submission_member, list_viewer, read_text,
-    require_submission_staff, required, submission_role, Health, ListQuery, SharedState,
+    require_submission_staff, required, submission_role, Health, SharedState,
 };
 use crate::{
     analysis,
@@ -19,10 +19,9 @@ use serde::Deserialize;
 pub(super) async fn submissions(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    query: ListQuery,
 ) -> Result<Json<Vec<db::SubmissionListItem>>, AppError> {
     let user = current_user(&state, &headers).await?;
-    let viewer = list_viewer(&user, &query)?;
+    let viewer = list_viewer(&user, &headers)?;
     Ok(Json(
         db::submission_list_for_user(&state.pool, &viewer).await?,
     ))

@@ -1,8 +1,8 @@
 import { state } from "./state.js";
 import { adminStatus, userStatus } from "./dom.js";
-import { fetchJson } from "./api.js";
-import { keepTyped, listUrl, teacherView } from "./lib.js";
-import { showError } from "./toast.js";
+import { fetchList } from "./api.js";
+import { keepTyped, teacherView } from "./lib.js";
+import { showError, toastIfAway } from "./toast.js";
 import { loadGrades, renderGradeCourseOptions } from "./gradebook.js";
 import { renderStudentsPage } from "./students.js";
 import { renderGroupsPage } from "./groups.js";
@@ -17,7 +17,7 @@ export async function loadAcademic(side = state.side, { typed = false } = {}) {
   const request = ++round.requested;
   const saves = state.academicSaves;
   const [academic, { renderStudentSelectors }, { renderPracticeNav }, { renderInstrumentCourseOptions }, { refreshDefaultGroupSelect }] = await Promise.all([
-    fetchJson(listUrl("/api/academic/context", { user: state.user, side })).catch((error) => {
+    fetchList("/api/academic/context", side).catch((error) => {
       if ((parked || side === state.side) && request > round.applied) throw error;
     }),
     import("./forms.js"),
@@ -95,6 +95,7 @@ export async function withAdminError(action) {
   } catch (error) {
     adminStatus.textContent = error.message;
     userStatus.textContent = error.message;
+    toastIfAway("users", error.message);
   }
 }
 

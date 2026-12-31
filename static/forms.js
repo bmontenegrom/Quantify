@@ -5,11 +5,11 @@ import {
   measurementFields, practiceFilesBox, latestResult, submitStatus, submitButton,
   practicaTitle, practicaSubtitle, practicePartTabs, submissionForm, studentComment,
 } from "./dom.js";
-import { fetchJson, postJson, deleteJson, send, readJson, wireFileDownloads } from "./api.js";
+import { fetchJson, fetchList, postJson, deleteJson, send, readJson, wireFileDownloads } from "./api.js";
 import { showToast, showError } from "./toast.js";
 import {
   uLabel, definitionExpansion, exactNumber, unitText,
-  escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, teacherView, listUrl,
+  escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, teacherView,
   validateMeasurements,
   draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
@@ -1199,7 +1199,7 @@ function redrawSubgroups(picked) {
 export async function refreshOwnSubgroups() {
   const { side } = state;
   const [academic, me] = await Promise.all([
-    side === "take" ? fetchJson(listUrl("/api/academic/context", state)).catch(() => null) : null,
+    side === "take" ? fetchList("/api/academic/context", side).catch(() => null) : null,
     fetchJson("/api/auth/me").catch(() => null),
   ]);
   if (me) {
@@ -1350,7 +1350,7 @@ const ACCESS_UNKNOWN = "No se pudo comprobar si seguís teniendo el curso y la p
 
 async function refreshAccess(submission) {
   if (state.side !== "take") return { left: true };
-  const fresh = await fetchJson(listUrl("/api/academic/context", state)).catch(() => null);
+  const fresh = await fetchList("/api/academic/context", state.side).catch(() => null);
   if (state.side !== "take") return { left: true };
   if (fresh) {
     state.academic = fresh;

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasBothSides, initialSide, listUrl, teacherView } from "../static/lib.js";
+import { hasBothSides, initialSide, teacherView } from "../static/lib.js";
+import { fetchList } from "../static/api.js";
 import { startSession, state, swapSide } from "../static/state.js";
 
 const USERS = {
@@ -28,13 +29,20 @@ test("teacherView: la versión docente se dibuja solo del lado donde enseña", (
   assert.equal(teacherView({ user: null, side: "teach" }), false);
 });
 
-test("listUrl: solo una cuenta docente del lado donde cursa pide como estudiante", () => {
+test("fetchList: solo del lado donde cursa pide como estudiante, sin importar el rol de la cuenta", async (t) => {
   const url = "/api/submissions";
-  const expected = { estudiante: url, admin: url, enseña: url, cursa: `${url}?as=student`, ambos: url };
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    sent.push([path, options?.headers?.["x-list-as"]]);
+    return Response.json([]);
+  });
+  const expected = { estudiante: "student", admin: undefined, enseña: undefined, cursa: "student", ambos: undefined };
   for (const [kind, user] of Object.entries(USERS)) {
-    assert.equal(listUrl(url, { user, side: initialSide(user) }), expected[kind], kind);
+    await fetchList(url, initialSide(user));
+    assert.deepEqual(sent.pop(), [url, expected[kind]], kind);
   }
-  assert.equal(listUrl(url, { user: USERS.ambos, side: "take" }), `${url}?as=student`);
+  await fetchList(url, "take");
+  assert.deepEqual(sent.pop(), [url, "student"]);
 });
 
 test("swapSide: lo de un lado no aparece en el otro y vuelve intacto", () => {

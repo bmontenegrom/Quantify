@@ -42,7 +42,7 @@ import {
   keepTyped,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
-import { showToast, showError } from "./toast.js";
+import { showToast, showError, toastIfAway } from "./toast.js";
 
 const importFile = document.querySelector("#practice-import-file");
 document.querySelector("#practice-import-btn")?.addEventListener("click", () => importFile.click());
@@ -1387,6 +1387,7 @@ async function deletePractice(practiceId) {
   } catch (error) {
     state.practiceActionStatus = error.message;
     renderPracticesPage();
+    toastIfAway("practices", error.message);
   }
 }
 

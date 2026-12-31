@@ -1,6 +1,7 @@
 import { state } from "./state.js";
 import { userList, userStatus, userForm, adminStatus } from "./dom.js";
 import { postJson } from "./api.js";
+import { toastIfAway } from "./toast.js";
 import { escapeHtml, format, studentCourses, studentGroups, studentTotals, mountTable, resetTableSearch, tableQuery } from "./lib.js";
 import { refreshAcademic, withAdminError } from "./academic.js";
 import { renderStudentDirectory } from "./students.js";
@@ -121,6 +122,7 @@ export async function saveUserReset(event) {
   } catch (error) {
     state.userActionStatus = error.message;
     renderUsers();
+    toastIfAway("users", error.message);
     return;
   }
   if (state.editingUserId === payload.id) state.editingUserId = null;
@@ -136,6 +138,7 @@ function reloadFailed(done, error) {
   const message = `${done}, pero no se pudo actualizar la lista: ${error.message}`;
   userStatus.textContent = message;
   adminStatus.textContent = message;
+  toastIfAway("users", message);
 }
 
 userForm.addEventListener("submit", async (event) => {

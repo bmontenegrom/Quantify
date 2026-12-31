@@ -1,4 +1,4 @@
-import { ADMIN, TEACHER, apiPost, assert, coursesLoaded, holdRoute, revealFolds, step, withE2E } from "./lib.mjs";
+import { ADMIN, TEACHER, apiPost, askedFrom, assert, coursesLoaded, holdList, holdRoute, revealFolds, step, withE2E } from "./lib.mjs";
 
 const TAUGHT = "fisica-experimental-i-2026";
 const TAKEN_NAME = "Curso que cursa";
@@ -115,8 +115,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   assert(reviewed.ok(), `la corrección debía guardarse: ${await reviewed.text()}`);
 
   step("ambos roles: lo que llega tarde se dibuja en la pantalla abierta, sin perder lo escrito");
-  const TEACH_CONTEXT = /\/api\/academic\/context$/;
-  const TAKE_CONTEXT = /\/api\/academic\/context\?as=student$/;
+  const TEACH_CONTEXT = { url: /\/api\/academic\/context$/, side: "teach" };
+  const TAKE_CONTEXT = { url: /\/api\/academic\/context$/, side: "take" };
   const dialogs = [];
   page.on("dialog", (dialog) => dialogs.push(dialog.message()));
   const visit = async (tab, view) => {
@@ -126,7 +126,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
       [tab, view],
     );
   };
-  const late = await holdRoute(page, TEACH_CONTEXT);
+  const late = await holdList(page, TEACH_CONTEXT);
   await visit("Mis entregas", "submissions");
   await apiPost(admin, "/api/practices", { name: "Llega tarde", analysis_kind: "estadistico" });
   await visit("Prácticas", "practices");
@@ -139,10 +139,10 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   assert((await page.inputValue('#new-practice-form [name="name"]')) === "A medio escribir", "no debía perderse el nombre escrito");
   assert(await page.isVisible("#new-practice-form"), "el panel debía seguir abierto");
   assert(await page.evaluate(() => document.activeElement?.closest("#new-practice-form") !== null), "el foco debía seguir en el formulario");
-  await page.unroute(TEACH_CONTEXT);
+  await page.unroute(TEACH_CONTEXT.url);
 
   await visit("Mis entregas", "submissions");
-  const lateAgain = await holdRoute(page, TEACH_CONTEXT);
+  const lateAgain = await holdList(page, TEACH_CONTEXT);
   const catalogLoaded = () => page.waitForResponse((r) => new URL(r.url()).pathname === "/api/instruments");
   await Promise.all([catalogLoaded(), visit("Instrumentos", "instruments")]);
   await lateAgain.arrived;
@@ -151,7 +151,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await catalog.finished();
   await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   assert((await page.inputValue('#new-instrument-form [name="name"]')) === "Tester a medio cargar", "no debía perderse el instrumento escrito");
-  await page.unroute(TEACH_CONTEXT);
+  await page.unroute(TEACH_CONTEXT.url);
 
   step("ambos roles: cambiar de lado no pregunta y conserva el formulario de la práctica");
   await visit("Prácticas", "practices");
@@ -172,9 +172,10 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await input.waitFor();
   const cell = await input.evaluate((el) => ({ component_id: el.dataset.componentId, student_id: el.dataset.studentId }));
   await input.fill("1");
-  await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/grades")), input.press("Tab")]);
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/grades") && askedFrom("teach")(r.request())), input.press("Tab")]);
   const GRADES = /\/api\/grades$/;
   await page.route(GRADES, async (route) => {
+    if (!askedFrom("teach")(route.request())) return route.fallback();
     const response = await route.fetch();
     const books = await response.json();
     for (const student of books.flatMap((book) => book.students)) {
@@ -194,7 +195,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
 
   step("ambos roles: las prácticas que cursa aparecen aunque el pedido tarde o falle");
   const nav = `#practice-nav-children [data-practice-id="${PRACTICE}"]`;
-  const slow = await holdRoute(page, TAKE_CONTEXT);
+  const slow = await holdList(page, TAKE_CONTEXT);
   await page.reload();
   await slow.arrived;
   await page.waitForSelector("#app-shell:not(.hidden)");
@@ -203,11 +204,12 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   assert((await page.locator(nav).count()) === 0, "las prácticas todavía no debían estar");
   slow.open();
   await page.waitForSelector(nav, { state: "attached" });
-  await page.unroute(TAKE_CONTEXT);
+  await page.unroute(TAKE_CONTEXT.url);
 
   let failures = 0;
   let broken = true;
-  await page.route(TAKE_CONTEXT, (route) => {
+  await page.route(TAKE_CONTEXT.url, (route) => {
+    if (!askedFrom("take")(route.request())) return route.fallback();
     if (!broken) return route.continue();
     failures += 1;
     return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "No se pudo cargar" }) });
@@ -221,7 +223,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   broken = false;
   await visit("Entregas", "submissions");
   await page.waitForSelector(nav, { state: "attached" });
-  await page.unroute(TAKE_CONTEXT);
+  await page.unroute(TAKE_CONTEXT.url);
 
   step("ambos roles: la recarga de fondo no borra nada escrito, elegido ni marcado en ninguna pantalla");
   await apiPost(admin, `/api/academic/institutes/${institute}/staff`, { user_id: person.id, manager: true });
@@ -252,10 +254,10 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
         [el.form?.getAttribute("id"), el.name || JSON.stringify({ ...el.dataset }), el.value, el.checked, el.files?.length, el.validity.badInput, el.disabled, el.closest("[hidden]") !== null, [...(el.selectedOptions ?? [])].map((o) => o.value).join("+")].join("|"),
       ),
     }));
-  const survives = async (tab, view, redrawn, type, { from = "Mis entregas", fromView = "submissions", url = TEACH_CONTEXT } = {}) => {
+  const survives = async (tab, view, redrawn, type, { from = "Mis entregas", fromView = "submissions", list = TEACH_CONTEXT } = {}) => {
     await visit(from, fromView);
     await page.waitForLoadState("networkidle");
-    const held = await holdRoute(page, url);
+    const held = await holdList(page, list);
     await visit(tab, view);
     await held.arrived;
     await type();
@@ -269,7 +271,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
     for (const key of ["open", "focus"]) assert(JSON.stringify(after[key]) === JSON.stringify(before[key]), `${tab}: cambió ${key}: ${JSON.stringify(before[key])} → ${JSON.stringify(after[key])}`);
     const lost = before.fields.filter((field, i) => field !== after.fields[i]);
     assert(!lost.length && before.fields.length === after.fields.length, `${tab}: se perdió ${lost}, quedó ${after.fields.filter((field, i) => field !== before.fields[i])}`);
-    await page.unroute(url);
+    await page.unroute(list.url);
   };
   const file = (name) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from("contenido") });
   const last = async (selector) => {
@@ -376,7 +378,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await survives("Datos", "account", null, async () => {
     await page.fill("#account-display-name", "Nombre a medio cambiar");
     await last("#account-default-group");
-  }, { from: "Entregas", url: TAKE_CONTEXT });
+  }, { from: "Entregas", list: TAKE_CONTEXT });
 
   await survives("Cargar notas", "gradebook", "#grade-schema h3", async () => {
     await page.waitForSelector("#teacher-gradebook .grade-input");
@@ -393,7 +395,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await survives("Cargar notas", "gradebook", null, async () => {
     await page.locator("#teacher-gradebook .grade-input").first().focus();
     await page.keyboard.type("4");
-  }, { url: /\/api\/grades$/ });
+  }, { list: { url: /\/api\/grades$/, side: "teach" } });
 
   step("ambos roles: la grilla de notas se actualiza al entrar aunque se esté guardando una nota");
   await visit("Estudiantes", "students");
@@ -422,7 +424,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await page.waitForLoadState("networkidle");
   await visit("Mis entregas", "submissions");
   await page.waitForLoadState("networkidle");
-  const lateDraft = await holdRoute(page, TEACH_CONTEXT);
+  const lateDraft = await holdList(page, TEACH_CONTEXT);
   await visit("Prácticas", "practices");
   await lateDraft.arrived;
   await page.click('[data-practice-open][data-practice-id="para-habilitar-2"]');
@@ -438,7 +440,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   assert((await draftCourse())[0] === second.id, "no debía cambiar el curso del borrador");
   assert((await reading.getAttribute("data-old")) === "1" && (await reading.inputValue()) === "1.5", "no debía rehacer el formulario del borrador");
-  await page.unroute(TEACH_CONTEXT);
+  await page.unroute(TEACH_CONTEXT.url);
 
   step("ambos roles: el error de un curso que ya no está elegido no borra los instrumentos");
   await visit("Prácticas", "practices");
@@ -457,28 +459,238 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await page.unroute(failing);
 
   step("ambos roles: las listas que llegan después de cambiar de lado se guardan para la vuelta");
-  for (const [url, tab, view, drawn] of [
-    [/\/api\/submissions$/, "Entregas", "submissions", DRAWN.submissions[0]],
-    [/\/api\/grades$/, "Cargar notas", "gradebook", "#teacher-gradebook .grade-input"],
+  for (const [list, tab, view, drawn] of [
+    [{ url: /\/api\/submissions$/, side: "teach" }, "Entregas", "submissions", DRAWN.submissions[0]],
+    [{ url: /\/api\/grades$/, side: "teach" }, "Cargar notas", "gradebook", "#teacher-gradebook .grade-input"],
   ]) {
     if (view === "gradebook") {
       await page.reload();
       await page.waitForLoadState("networkidle");
     }
-    const first = await holdRoute(page, url);
+    const first = await holdList(page, list);
     if (view === "gradebook") await visit(tab, view);
     else await page.reload();
     await first.arrived;
     await visit("Mis entregas", "submissions");
     await first.release();
-    await page.unroute(url);
-    const second = await holdRoute(page, url);
+    await page.unroute(list.url);
+    const second = await holdList(page, list);
     await visit(tab, view);
     await second.arrived;
     await page.waitForSelector(drawn);
     await second.release();
+    await page.unroute(list.url);
+  }
+
+  step("ambos roles: si falla la recarga de fondo, el instrumento abierto y lo escrito siguen");
+  const INSTRUMENTS = /\/api\/instruments\?course_id=/;
+  const settle = () => page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+  await visit("Mis entregas", "submissions");
+  await page.waitForLoadState("networkidle");
+  const lateCourses = await holdList(page, TEACH_CONTEXT);
+  await Promise.all([page.waitForResponse(INSTRUMENTS), visit("Instrumentos", "instruments")]);
+  await lateCourses.arrived;
+  await page.click("[data-instrument-open]");
+  await page.fill('#new-scale-form [name="label"]', "Escala a medio escribir");
+  await page.route(INSTRUMENTS, (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Falla de los instrumentos" }) }));
+  await lateCourses.release();
+  await page.waitForFunction(() => document.querySelector("#instruments-view").textContent.includes("Falla de los instrumentos"));
+  assert((await page.locator("#new-scale-form").count()) === 1, "debía seguir abierto el instrumento");
+  assert((await page.inputValue('#new-scale-form [name="label"]')) === "Escala a medio escribir", "no debía perderse la escala escrita");
+  await page.unroute(INSTRUMENTS);
+  await page.unroute(TEACH_CONTEXT.url);
+
+  step("ambos roles: una lista de instrumentos vieja no pisa la que se pidió después de guardar");
+  await visit("Prácticas", "practices");
+  await page.waitForLoadState("networkidle");
+  const oldList = { gate: Promise.withResolvers(), ready: Promise.withResolvers(), held: false };
+  await page.route(INSTRUMENTS, async (route) => {
+    if (oldList.held) return route.continue();
+    oldList.held = true;
+    const response = await route.fetch();
+    oldList.ready.resolve();
+    await oldList.gate.promise;
+    await route.fulfill({ response });
+  });
+  await visit("Instrumentos", "instruments");
+  await oldList.ready.promise;
+  await page.evaluate(() => document.querySelector("#new-instrument-form").closest("details")?.setAttribute("open", ""));
+  for (const [name, value] of Object.entries({ name: "Calibre recién creado", quantity: "longitud", unit: "m" })) await page.fill(`#new-instrument-form [name="${name}"]`, value);
+  await page.click('#new-instrument-form button[type="submit"]');
+  const created = page.locator("#instrument-catalog").getByText("Calibre recién creado").first();
+  await created.waitFor();
+  const oldAnswer = page.waitForResponse(INSTRUMENTS);
+  oldList.gate.resolve();
+  await (await oldAnswer).finished();
+  await settle();
+  assert((await created.count()) === 1, "el instrumento nuevo debía seguir en la lista");
+  await page.unroute(INSTRUMENTS);
+
+  const TEACH_GRADES = { url: /\/api\/grades$/, side: "teach" };
+  const halfNumber = "#grade-schema [data-category-edit] [name=min_pct]";
+  const newName = '#grade-category-form [name="name"]';
+  const drawnCategory = (name) =>
+    page.waitForFunction((wanted) => [...document.querySelectorAll("#grade-schema [data-category-edit] [name=name]")].some((el) => el.value === wanted), name);
+  const gradeSaid = (text) => page.waitForFunction((wanted) => document.querySelector("#grade-status").textContent === wanted, text);
+  const stillHalf = (selector) => page.locator(selector).first().evaluate((el) => el.validity.badInput);
+  await visit("Cargar notas", "gradebook");
+  await page.selectOption("#gradebook-course-filter", TAUGHT);
+  for (const [when, name, back] of [
+    ["del otro lado", "Creada desde el otro lado", false],
+    ["ya de vuelta en «Cargar notas»", "Creada con la recarga lenta", true],
+  ]) {
+    step(`ambos roles: si la recarga de la categoría creada termina ${when}, se ve y sigue el número a medio escribir`);
+    await revealFolds(page, halfNumber);
+    await page.locator(halfNumber).first().press("-");
+    await revealFolds(page, newName);
+    await page.fill(newName, name);
+    const creating = await holdRoute(page, "**/api/grades/categories");
+    await page.click('#grade-category-form button[type="submit"]');
+    await creating.arrived;
+    await visit("Mis entregas", "submissions");
+    let first;
+    const reloading = await holdRoute(page, TEACH_GRADES.url, null, (request) => askedFrom(TEACH_GRADES.side)(request) && (first ??= request) === request);
+    await creating.release();
+    await page.unroute("**/api/grades/categories");
+    await reloading.arrived;
+    if (!back) {
+      await reloading.release();
+      await gradeSaid("Categoría creada");
+    }
+    await visit("Cargar notas", "gradebook");
+    await drawnCategory(name);
+    assert(await stillHalf(halfNumber), "el número a medio escribir debía seguir al volver");
+    if (back) {
+      await reloading.release();
+      await gradeSaid("Categoría creada");
+    }
+    assert((await page.inputValue(newName)) === "", "el formulario enviado debía quedar vacío");
+    assert(await stillHalf(halfNumber), "el número a medio escribir debía seguir");
+    await page.unroute(TEACH_GRADES.url);
+  }
+
+  step("docente: bajar la libreta en PDF no borra el número a medio escribir");
+  await Promise.all([page.waitForEvent("download"), page.click("#gradebook-export-pdf")]);
+  assert(await stillHalf(halfNumber), "el número a medio escribir debía seguir después de bajar el PDF");
+
+  step("ambos roles: el error de una acción de docente se ve aunque ya esté del otro lado");
+  const inCourse = async () => {
+    await visit("Cursos", "courses");
+    await openCourse();
+  };
+  const submitIn = async (selector, fill = async () => {}) => {
+    await revealFolds(page, `${selector} button[type="submit"]`);
+    await fill();
+    await page.click(`${selector} button[type="submit"]`);
+  };
+  const actions = [
+    ["instituto", "**/api/academic/institutes/*/staff", async () => {
+      await visit("Cursos", "courses");
+      await submitIn("[data-institute-add]");
+    }],
+    ["curso nuevo", "**/api/academic/courses", async () => {
+      await visit("Cursos", "courses");
+      await submitIn("#course-create-form", async () => {
+        await page.fill('#course-create-form [name="name"]', "No se crea");
+        await page.fill('#course-create-form [name="term"]', "2026");
+      });
+    }],
+    ["datos del curso", `**/api/academic/courses/${TAUGHT}`, async () => {
+      await inCourse();
+      await submitIn("#course-profile-form");
+    }],
+    ["personal", `**/api/academic/courses/${TAUGHT}/staff`, async () => {
+      await inCourse();
+      await submitIn("#course-staff-form");
+    }],
+    ["grupo", `**/api/academic/courses/${TAUGHT}/groups`, async () => {
+      await inCourse();
+      await submitIn("#course-group-form", () => page.fill('#course-group-form [name="name"]', "No se crea"));
+    }],
+    ["práctica", `**/api/academic/courses/${TAUGHT}/practices`, async () => {
+      await inCourse();
+      await submitIn("#course-practice-form");
+    }],
+    ["usuario", "**/api/users", async () => {
+      await visit("Usuarios", "users");
+      await submitIn("#user-form", async () => {
+        await page.fill('#user-form [name="display_name"]', "No se crea");
+        await page.fill('#user-form [name="email"]', "no-se-crea@quantify.local");
+        await page.fill('#user-form [name="password"]', PERSON.password);
+      });
+    }],
+    ["instrumento", "**/api/instruments", async () => {
+      await visit("Instrumentos", "instruments");
+      await submitIn("#new-instrument-form", async () => {
+        for (const [name, value] of Object.entries({ name: "No se crea", quantity: "longitud", unit: "m" })) await page.fill(`#new-instrument-form [name="${name}"]`, value);
+      });
+    }],
+    ["escala", "**/api/instruments/*/scales", async () => {
+      await visit("Instrumentos", "instruments");
+      await page.click("[data-instrument-open]");
+      await submitIn("#new-scale-form", async () => {
+        for (const [name, value] of Object.entries({ label: "No se crea", unit: "m", step: "1" })) await page.fill(`#new-scale-form [name="${name}"]`, value);
+      });
+    }],
+    ["grupo existente", `**/api/academic/groups/${taughtGroup}`, async () => {
+      await visit("Grupos", "groups");
+      await page.click(`#group-directory [data-group-open][data-group-id="${taughtGroup}"]`);
+      await submitIn("#group-profile-form");
+    }],
+    ["ficha", "**/api/academic/groups/*/members", async () => {
+      await visit("Estudiantes", "students");
+      await page.locator(`#student-directory tr:has-text("Alumno 1") [data-student-open]`).click();
+      await submitIn("#student-group-form");
+    }],
+    ["esquema de notas", "**/api/grades/categories", async () => {
+      await visit("Cargar notas", "gradebook");
+      await submitIn("#grade-category-form", () => page.fill('#grade-category-form [name="name"]', "No se crea"));
+    }],
+    ["mover informe", "**/api/submissions/*/report", async () => {
+      await visit("Entregas", "submissions");
+      await page.click(DRAWN.submissions[0]);
+      await page.selectOption(".move-subgroup-select", "1");
+      await page.click(".move-report-btn");
+    }],
+    ["borrador", "**/api/practices/llega-tarde", async () => {
+      await visit("Prácticas", "practices");
+      await page.click('[data-practice-open][data-practice-id="llega-tarde"]');
+      page.once("dialog", (dialog) => dialog.accept());
+      await page.click("[data-practice-delete]");
+    }],
+  ];
+  for (const [name, url, act] of actions) {
+    const message = `Falla de ${name}`;
+    await page.waitForLoadState("networkidle");
+    const failing = await holdRoute(page, url, message);
+    await act();
+    await failing.arrived;
+    await visit("Mis entregas", "submissions");
+    await failing.release();
+    await page.locator(".toast").getByText(message).waitFor().catch(() => assert(false, `no se vio el error de ${name}`));
     await page.unroute(url);
   }
+
+  step("ambos roles: la recarga de fondo no saca el foco del menú de prácticas");
+  const reloadsMenu = async (change = async () => {}) => {
+    await visit("Entregas", "submissions");
+    await page.waitForLoadState("networkidle");
+    const held = await holdList(page, TAKE_CONTEXT);
+    await visit("Mis entregas", "submissions");
+    await held.arrived;
+    await change();
+    await page.locator(nav).evaluate((el) => (el.dataset.old = "1"));
+    await page.focus(nav);
+    await held.release();
+    await page.waitForLoadState("networkidle");
+    await page.unroute(TAKE_CONTEXT.url);
+    const focused = await page.evaluate(() => document.activeElement?.dataset.practiceId);
+    assert(focused === PRACTICE, `el foco debía seguir en la práctica, vi ${focused}`);
+  };
+  await reloadsMenu();
+  assert((await page.locator(nav).getAttribute("data-old")) === "1", "sin cambios no debía rehacer el menú");
+  await reloadsMenu(() => apiPost(admin, `/api/academic/courses/${taken.id}/practices`, { practice_id: "para-habilitar-1" }));
+  await page.waitForSelector('#practice-nav-children [data-practice-id="para-habilitar-1"]', { state: "attached" });
 
   step("ambos roles: si cambian los permisos, el menú y el lado los siguen");
   let flags = {};

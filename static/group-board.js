@@ -1,7 +1,7 @@
 import { sideData, state } from "./state.js";
-import { fetchJson, postJson } from "./api.js";
+import { fetchList, postJson } from "./api.js";
 import { showToast } from "./toast.js";
-import { escapeHtml, subgroupLabel, distribute, listUrl } from "./lib.js";
+import { escapeHtml, subgroupLabel, distribute } from "./lib.js";
 
 const freshBoard = (groupId) => ({ groupId, practiceId: "", moves: new Map(), selected: new Set(), status: "" });
 let board = freshBoard(null);
@@ -294,7 +294,7 @@ export function wireGroupBoard(container, group, rerender, rerenderMembers) {
     if (b === board) rerender();
     try {
       if (!practiceId && current.course) {
-        const { courses } = await fetchJson(listUrl("/api/academic/context", { user: state.user, side: "teach" }));
+        const { courses } = await fetchList("/api/academic/context", "teach");
         const live = sourceGroup(group).course;
         const fresh = courses.find((c) => c.id === live?.id);
         if (fresh) live.subgroup_assignments = fresh.subgroup_assignments;

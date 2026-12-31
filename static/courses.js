@@ -3,7 +3,7 @@ import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
 import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, restoreSnapshot, markSaved, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
-import { RELOAD_FAILED, showError, showToast } from "./toast.js";
+import { RELOAD_FAILED, showError, showToast, toastIfAway } from "./toast.js";
 import { refreshAcademic, refreshEnrollment } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { groupMembersHtml, openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
@@ -23,12 +23,23 @@ document.querySelector("#course-create-form")?.addEventListener("submit", async 
     try {
       await refreshAcademic("Curso creado");
     } catch (error) {
-      adminStatus.textContent = `Curso creado, pero no se pudo actualizar la lista: ${error.message}`;
+      courseListFailed(`Curso creado, pero no se pudo actualizar la lista: ${error.message}`);
     }
   } catch (error) {
-    adminStatus.textContent = error.message;
+    courseListFailed(error.message);
   }
 });
+
+function courseListFailed(message) {
+  adminStatus.textContent = message;
+  toastIfAway("courses", message);
+}
+
+function courseActionFailed(message) {
+  state.courseActionStatus = message;
+  renderCoursesPage();
+  toastIfAway("courses", message);
+}
 
 function institutes() {
   return state.academic?.institutes ?? [];
@@ -169,6 +180,7 @@ async function changeInstitute(url, body, done, form = null) {
   } catch (error) {
     state.instituteStatus = error.message;
     renderCoursesPage();
+    toastIfAway("courses", error.message);
     window.setTimeout(() => {
       if (state.instituteStatus !== error.message) return;
       state.instituteStatus = "";
@@ -311,6 +323,7 @@ export function renderCoursesPage() {
       if (!(await unenrollStudent(course.id, studentId, studentName))) return;
     } catch (error) {
       button.replaceWith(Object.assign(document.createElement("span"), { className: "submission-meta", textContent: error.message }));
+      toastIfAway("courses", error.message);
       return;
     }
     const report = state.importReport?.report;
@@ -499,6 +512,7 @@ async function importMembers(course, form, confirm) {
     box = liveBox() ?? box;
     box.textContent = error.message;
     revealFold(box, state.folds);
+    toastIfAway("courses", error.message);
   }
 }
 
@@ -634,11 +648,11 @@ async function duplicateCourse(event, course) {
   } catch (error) {
     state.courseDuplicatePending = null;
     if (state.activeCourseId === course.id) {
-      state.courseActionStatus = duplicateError = error.message;
+      duplicateError = error.message;
       state.folds[`course:${course.id}:duplicate`] = true;
-      renderCoursesPage();
+      courseActionFailed(error.message);
     } else {
-      adminStatus.textContent = `No se pudo duplicar "${course.name}": ${error.message}`;
+      courseListFailed(`No se pudo duplicar "${course.name}": ${error.message}`);
     }
     return;
   }
@@ -656,7 +670,7 @@ async function duplicateCourse(event, course) {
       }
     }
   } catch (error) {
-    adminStatus.textContent = `Curso duplicado, pero no se pudo actualizar la vista: ${error.message}`;
+    courseListFailed(`Curso duplicado, pero no se pudo actualizar la vista: ${error.message}`);
     if (follow && state.activeCourseId === course.id) state.courseActionStatus = adminStatus.textContent;
     renderCoursesPage();
   }
@@ -672,8 +686,7 @@ async function toggleCourseArchived(course) {
     state.courseActionStatus = archive ? "Curso archivado" : "Curso reactivado";
     await refreshAcademic(state.courseActionStatus);
   } catch (error) {
-    state.courseActionStatus = error.message;
-    renderCoursesPage();
+    courseActionFailed(error.message);
   }
 }
 
@@ -871,6 +884,7 @@ async function changeCourseStaff(course, action, body, done, form = null) {
     state.courseStaffStatus = error.message;
     state.folds[`course:${course.id}:staff`] = true;
     renderCoursesPage();
+    toastIfAway("courses", error.message);
   }
 }
 
@@ -952,6 +966,7 @@ async function saveCourseEdit(event) {
   } catch (error) {
     state.courseActionStatus = error.message;
     status.textContent = error.message;
+    toastIfAway("courses", error.message);
     return;
   }
   markSaved(form, payload);
@@ -963,7 +978,7 @@ async function saveCourseEdit(event) {
   try {
     await refreshAcademic("Curso actualizado");
   } catch (error) {
-    adminStatus.textContent = `Cambios guardados, pero no se pudo actualizar la vista: ${error.message}`;
+    courseListFailed(`Cambios guardados, pero no se pudo actualizar la vista: ${error.message}`);
   }
 }
 
@@ -987,7 +1002,7 @@ async function saveCourseGroup(event) {
       await refreshAcademic("Grupo creado");
     } catch (error) {
       groupStatus = { courseId: payload.course_id, message: `Grupo creado, pero no se pudo actualizar la lista: ${error.message}` };
-      adminStatus.textContent = groupStatus.message;
+      courseListFailed(groupStatus.message);
       renderCoursesPage();
       return;
     }
@@ -997,6 +1012,7 @@ async function saveCourseGroup(event) {
     groupStatus = { courseId: payload.course_id, message: error.message };
     state.folds[`course:${payload.course_id}:group`] = true;
     renderCoursesPage();
+    toastIfAway("courses", error.message);
     const form = courseWorkspace.querySelector("#course-group-form");
     for (const [name, value] of Object.entries(payload)) if (form?.elements[name]) form.elements[name].value = value;
   }
@@ -1011,8 +1027,7 @@ async function saveCoursePractice(event) {
     state.courseActionStatus = "Practica habilitada";
     await refreshAcademic("Practica habilitada");
   } catch (error) {
-    state.courseActionStatus = error.message;
-    renderCoursesPage();
+    courseActionFailed(error.message);
   }
 }
 
@@ -1025,8 +1040,7 @@ async function disableCoursePractice(course, practiceId) {
     state.courseActionStatus = "Practica deshabilitada";
     await refreshAcademic("Practica deshabilitada");
   } catch (error) {
-    state.courseActionStatus = error.message;
-    renderCoursesPage();
+    courseActionFailed(error.message);
   }
 }
 

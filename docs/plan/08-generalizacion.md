@@ -543,10 +543,13 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      (las pantallas de docente) y «Donde curso» (prácticas, Mis entregas y Notas); con uno solo, el
      menú no cambia. La sección que se toca fija el lado (`state.side`: `teach` o `take`): cada lado
      guarda sus propias listas y toda la pantalla es de docente o de estudiante, nunca una mezcla.
-     `/auth/me` dice qué lados tiene la persona (`teaches`, `takes`). `GET /academic/context`,
-     `/submissions` y `/grades` aceptan `?as=student`, que a una cuenta `docente` le devuelve lo que
-     vería como estudiante en los cursos que cursa; solo elige cuál de sus listas viene, no da
-     permisos. Las invitaciones se ven en los dos lados y «Datos» usa los grupos donde cursa.
+     `/auth/me` dice qué lados tiene la persona (`teaches`, `takes`). El front manda el
+     encabezado `x-list-as: student` en todo pedido de `GET /academic/context`, `/submissions` y
+     `/grades` del lado `take`. A una cuenta `docente` le devuelve lo que vería como estudiante en
+     los cursos que cursa; a las demás no les cambia nada. Solo elige cuál de sus listas viene, no
+     da permisos. Va siempre, sin mirar el rol, para que una cuenta que pasa a `docente` con la
+     página abierta siga viendo sus cursos. Las invitaciones se ven en los dos lados y «Datos» usa
+     los grupos donde cursa.
      «Estudiantes» incluye a las cuentas `docente` inscriptas y «Editar» abre su ficha, sin
      «Inscribir en curso» hasta la tercera PR. «Agregar docente» no ofrece a quien está inscripto en
      el curso.

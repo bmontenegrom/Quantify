@@ -1,4 +1,4 @@
-import { showError } from "./toast.js";
+import { showError, viewActive } from "./toast.js";
 import { sideState, state, swapSide } from "./state.js";
 import { sidebar, navToggle, practiceNavChildren, courseSelect, practiceSelect, studentGrades } from "./dom.js";
 import { escapeHtml, hasBothSides, teacherView } from "./lib.js";
@@ -14,8 +14,6 @@ import { closeCourseWorkspace } from "./courses.js";
 import { academicReady, loadAcademic } from "./academic.js";
 
 const ACADEMIC_VIEWS = new Set(["gradebook", "attendance", "students", "groups", "courses"]);
-
-const viewActive = (view) => document.querySelector(`#${view}-view`).classList.contains("active");
 
 export function drawSide() {
   const { teaches, takes } = state.user;
@@ -119,7 +117,7 @@ function drawView(view) {
   }
   if (view === "groups") renderGroupsPage();
   if (view === "courses") renderCoursesPage();
-  if (view === "instruments") import("./instruments.js").then(({ renderInstrumentsPage, refreshInstruments }) => { renderInstrumentsPage(); return refreshInstruments(); }).catch(showError);
+  if (view === "instruments") import("./instruments.js").then(({ redrawInstruments, refreshInstruments }) => { redrawInstruments(); return refreshInstruments(); }).catch(showError);
   if (view === "practices") import("./practices-admin.js").then(({ renderPracticesPage }) => renderPracticesPage()).catch(showError);
   if (view === "practica") highlightPracticeNav();
   if (view === "account") renderAccount();
@@ -130,13 +128,11 @@ export function closeSidebarOnMobile() {
   navToggle?.setAttribute("aria-expanded", "false");
 }
 
-export function renderPracticeNav() {
-  if (!practiceNavChildren) return;
+let drawnPractices = "";
+
+function practiceNavHtml() {
   const taken = state.side === "take" ? state.academic : state.parked.academic;
-  if (!state.user?.takes || !taken) {
-    practiceNavChildren.innerHTML = "";
-    return;
-  }
+  if (!state.user?.takes || !taken) return "";
   const seen = new Map();
   for (const course of taken.courses) {
     for (const practice of course.practices ?? []) {
@@ -145,7 +141,7 @@ export function renderPracticeNav() {
   }
   const items = [...seen.values()];
 
-  practiceNavChildren.innerHTML = items.length
+  return items.length
     ? items
         .map(
           (p) =>
@@ -153,6 +149,16 @@ export function renderPracticeNav() {
         )
         .join("")
     : `<p class="nav-empty submission-meta">Sin practicas habilitadas</p>`;
+}
+
+export function renderPracticeNav() {
+  if (!practiceNavChildren) return;
+  const html = practiceNavHtml();
+  if (html === drawnPractices) return;
+  drawnPractices = html;
+  const focused = practiceNavChildren.contains(document.activeElement) ? document.activeElement.dataset.practiceId : null;
+  practiceNavChildren.innerHTML = html;
+  if (focused) practiceNavChildren.querySelector(`[data-practice-id="${CSS.escape(focused)}"]`)?.focus();
 
   if (viewActive("practica")) highlightPracticeNav();
 

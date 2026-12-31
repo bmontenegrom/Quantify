@@ -50,7 +50,16 @@ impl TestApp {
         session: Option<&Session>,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let mut builder = axum::http::Request::builder().method(method).uri(uri);
+        let builder = axum::http::Request::builder().method(method).uri(uri);
+        self.send_request(builder, session, body).await
+    }
+
+    async fn send_request(
+        &self,
+        mut builder: axum::http::request::Builder,
+        session: Option<&Session>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         if let Some(session) = session {
             builder = builder
                 .header(header::COOKIE, &session.cookie)
@@ -16673,6 +16682,24 @@ impl TestApp {
         body
     }
 
+    async fn get_as(
+        &self,
+        side: &[u8],
+        session: Option<&Session>,
+        uri: &str,
+    ) -> (StatusCode, Value) {
+        let builder = axum::http::Request::builder()
+            .uri(uri)
+            .header("x-list-as", side);
+        self.send_request(builder, session, None).await
+    }
+
+    async fn listed_as_student(&self, session: &Session, uri: &str) -> Value {
+        let (status, body) = self.get_as(b"student", Some(session), uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        body
+    }
+
     async fn sides(&self, session: &Session) -> [bool; 2] {
         let me = self.listed(session, "/auth/me").await;
         ["teaches", "takes"].map(|side| me["user"][side].as_bool().unwrap())
@@ -16724,9 +16751,7 @@ async fn each_side_lists_only_its_own_courses() {
     for uri in LISTS {
         let body = app.listed(&person.session, uri).await;
         assert_eq!(courses_in(uri, &body), [person.teaches.course.as_str()]);
-        let body = app
-            .listed(&person.session, &format!("{uri}?as=student"))
-            .await;
+        let body = app.listed_as_student(&person.session, uri).await;
         assert_eq!(courses_in(uri, &body), [person.studies.course.as_str()]);
     }
 }
@@ -16758,10 +16783,7 @@ async fn the_student_side_of_a_teacher_is_what_a_student_account_gets() {
 
     let mut answers = Vec::new();
     for uri in LISTS {
-        answers.push(
-            app.listed(&person.session, &format!("{uri}?as=student"))
-                .await,
-        );
+        answers.push(app.listed_as_student(&person.session, uri).await);
     }
     let [context, submissions, grades] = &answers[..] else {
         unreachable!()
@@ -16809,13 +16831,13 @@ async fn the_side_changes_nothing_for_students_and_admins() {
         for session in [&admin, &student] {
             assert_eq!(
                 app.listed(session, uri).await,
-                app.listed(session, &format!("{uri}?as=student")).await,
+                app.listed_as_student(session, uri).await,
                 "{uri}"
             );
         }
         for session in [&admin, &student, &person.session] {
-            for side in ["otro", ""] {
-                let (status, answer) = app.get(&format!("{uri}?as={side}"), Some(session)).await;
+            for side in [&b"otro"[..], b"", b"\xff"] {
+                let (status, answer) = app.get_as(side, Some(session), uri).await;
                 assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
                 assert_eq!(
                     text(&answer),
@@ -16823,7 +16845,7 @@ async fn the_side_changes_nothing_for_students_and_admins() {
                 );
             }
         }
-        let (status, _) = app.get(&format!("{uri}?as=otro"), None).await;
+        let (status, _) = app.get_as(b"otro", None, uri).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 }
@@ -16836,12 +16858,16 @@ async fn the_student_side_leaves_out_reports_of_courses_not_taken() {
     for case in [&foreign, &person.teaches, &person.studies] {
         app.accepted_in(&case.submission, &person.id).await;
     }
-    for (uri, expected) in [
-        ("/submissions", &person.teaches),
-        ("/submissions?as=student", &person.studies),
+    let session = &person.session;
+    for (list, expected) in [
+        (app.listed(session, "/submissions").await, &person.teaches),
+        (
+            app.listed_as_student(session, "/submissions").await,
+            &person.studies,
+        ),
     ] {
-        let listed = ids(&app.listed(&person.session, uri).await);
-        assert_eq!(listed, [expected.submission.as_str()], "{uri}");
+        let listed = ids(&list);
+        assert_eq!(listed, [expected.submission.as_str()]);
         for id in listed {
             app.listed(&person.session, &format!("/submissions/{id}"))
                 .await;

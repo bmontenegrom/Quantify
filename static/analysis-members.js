@@ -1,5 +1,6 @@
 import { state } from "./state.js";
 import { postJson } from "./api.js";
+import { showToast } from "./toast.js";
 import { escapeHtml, formatDate, allStudents, subgroupLabel } from "./lib.js";
 import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
 
@@ -79,6 +80,10 @@ export function wireMembersEditor(target, submissionId) {
   const { side } = state;
   const statusEl = editor.querySelector(".members-status");
   const setStatus = (msg) => { if (statusEl) statusEl.textContent = msg; };
+  const failed = (msg) => {
+    setStatus(msg);
+    if (state.activeSubmissionId !== submissionId) showToast(msg, "error");
+  };
   const groupSelect = editor.querySelector(".move-group-select");
   const subgroupSelect = editor.querySelector(".move-subgroup-select");
   const groupOf = (id) => state.academic?.courses.flatMap((c) => c.groups).find((g) => g.id === id);
@@ -97,7 +102,7 @@ export function wireMembersEditor(target, submissionId) {
       try {
         await postJson(`/api/submissions/${submissionId}/report`, target);
       } catch (error) {
-        setStatus(error.message);
+        failed(error.message);
         button.disabled = false;
         return;
       }
@@ -106,7 +111,7 @@ export function wireMembersEditor(target, submissionId) {
         await Promise.all([loadAcademic(), loadSubmissions()]);
         await openSubmissionWorkspace(submissionId, side);
       } catch {
-        setStatus("Se movió el informe; recargá la página para ver los cambios.");
+        failed("Se movió el informe; recargá la página para ver los cambios.");
       }
     })());
   });
@@ -120,7 +125,7 @@ export function wireMembersEditor(target, submissionId) {
           await postJson(`/api/submissions/${submissionId}/members/remove`, { user_id: btn.dataset.userId });
           await openSubmissionWorkspace(submissionId, side);
         } catch (error) {
-          setStatus(error.message);
+          failed(error.message);
           btn.disabled = false;
         }
       })());
@@ -137,7 +142,7 @@ export function wireMembersEditor(target, submissionId) {
         await postJson(`/api/submissions/${submissionId}/members`, { user_id: userId, force_accept: true });
         await openSubmissionWorkspace(submissionId, side);
       } catch (error) {
-        setStatus(error.message);
+        failed(error.message);
       }
     })());
   });

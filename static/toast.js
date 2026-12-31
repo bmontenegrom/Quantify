@@ -12,6 +12,12 @@ function getRegion() {
 
 export const showError = (error) => showToast(error?.message || "Ocurrió un error inesperado.", "error");
 
+export const viewActive = (view) => document.querySelector(`#${view}-view`).classList.contains("active");
+
+export function toastIfAway(view, message) {
+  if (!viewActive(view)) showToast(message, "error");
+}
+
 export const RELOAD_FAILED = "Se guardó, pero no se pudieron actualizar los datos. Recargá la página.";
 
 export function trackPage(view, render) {
@@ -33,7 +39,7 @@ export function trackPage(view, render) {
         failed(error) {
           const message = saved ? RELOAD_FAILED : error.message;
           const left = started !== visit;
-          if (left || !document.querySelector(`#${view}-view`).classList.contains("active")) showError({ message });
+          if (left || !viewActive(view)) showError({ message });
           if (left) return false;
           setStatus(message);
           render();

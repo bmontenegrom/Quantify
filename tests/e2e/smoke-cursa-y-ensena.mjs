@@ -1,4 +1,4 @@
-import { ADMIN, STUDENT, TEACHER, apiPost, assert, coursesLoaded, holdRoute, revealFolds, step, withE2E } from "./lib.mjs";
+import { ADMIN, STUDENT, TEACHER, apiPost, assert, coursesLoaded, holdList, revealFolds, step, withE2E } from "./lib.mjs";
 
 const TAUGHT = "fisica-experimental-i-2026";
 const TAKEN_NAME = "Curso que cursa";
@@ -229,17 +229,17 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
     },
     { teach: [taughtCourse.name], take: [TAKEN_NAME, FOREIGN_NAME] },
   );
-  const backAndForth = async (url, [tab, view], [otherTab, otherView], drawn) => {
+  const backAndForth = async (list, [tab, view], [otherTab, otherView], drawn) => {
     await visit(page, otherTab, otherView);
     await page.waitForSelector(drawn, { state: "attached" });
     await page.waitForLoadState("networkidle");
-    const held = await holdRoute(page, url);
+    const held = await holdList(page, list);
     await visit(page, tab, view);
     await held.arrived;
     await visit(page, otherTab, otherView);
     await page.waitForSelector(drawn, { state: "attached" });
     await held.release();
-    await page.unroute(url);
+    await page.unroute(list.url);
     await page.waitForLoadState("networkidle");
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   };
@@ -248,12 +248,12 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
   const MIS_ENTREGAS = ["Mis entregas", "submissions"];
   const CARGAR = ["Cargar notas", "gradebook"];
   const NOTAS = ["Notas", "grades"];
-  await backAndForth(/\/api\/submissions\?as=student$/, MIS_ENTREGAS, ENTREGAS, TAUGHT_LIST);
-  await backAndForth(/\/api\/submissions$/, ENTREGAS, MIS_ENTREGAS, row(report.id));
-  await backAndForth(/\/api\/grades\?as=student$/, NOTAS, CARGAR, "#teacher-gradebook .grade-input, #teacher-gradebook > section");
-  await backAndForth(/\/api\/grades$/, CARGAR, NOTAS, "#student-grades .grade-course");
-  await backAndForth(/\/api\/academic\/context\?as=student$/, NOTAS, ["Cursos", "courses"], `#course-catalog [data-course-id="${TAUGHT}"]`);
-  await backAndForth(/\/api\/academic\/context$/, ["Grupos", "groups"], MIS_ENTREGAS, row(report.id));
+  await backAndForth({ url: /\/api\/submissions$/, side: "take" }, MIS_ENTREGAS, ENTREGAS, TAUGHT_LIST);
+  await backAndForth({ url: /\/api\/submissions$/, side: "teach" }, ENTREGAS, MIS_ENTREGAS, row(report.id));
+  await backAndForth({ url: /\/api\/grades$/, side: "take" }, NOTAS, CARGAR, "#teacher-gradebook .grade-input, #teacher-gradebook > section");
+  await backAndForth({ url: /\/api\/grades$/, side: "teach" }, CARGAR, NOTAS, "#student-grades .grade-course");
+  await backAndForth({ url: /\/api\/academic\/context$/, side: "take" }, NOTAS, ["Cursos", "courses"], `#course-catalog [data-course-id="${TAUGHT}"]`);
+  await backAndForth({ url: /\/api\/academic\/context$/, side: "teach" }, ["Grupos", "groups"], MIS_ENTREGAS, row(report.id));
   const { mixed, framesSeen } = await page.evaluate(() => ({ mixed: window.mixed, framesSeen: window.framesSeen }));
   assert(framesSeen.teach > 0 && framesSeen.take > 0, `debía mirar los dos lados: ${JSON.stringify(framesSeen)}`);
   assert(mixed.length === 0, `se vieron cursos de la otra sección: ${[...new Set(mixed)]}`);
@@ -307,4 +307,13 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
   assert(await other.locator("#student-directory").isVisible(), "debía volver al listado");
   assert((await other.locator(`#student-directory [data-student-id="${onlyTakes.id}"]`).count()) === 0, "ya no debía estar en el listado");
   assert((await other.locator('.toast[data-kind="error"]').count()) === 0, "no debía mostrar ningún error");
+
+  step("estudiante que pasa a docente con la página abierta: sigue viendo lo que cursa");
+  await makeTeacher(mate, MATE, "Compañera de curso");
+  await visit(matePage, "Notas", "grades");
+  await matePage.locator("#student-grades .grade-course").getByText(TAKEN_NAME).waitFor({ timeout: 10_000 });
+  await visit(matePage, "Mis entregas", "submissions");
+  await matePage.waitForSelector(row(report.id), { state: "attached", timeout: 10_000 });
+  await matePage.evaluate(() => import("/academic.js").then((m) => m.loadAcademic()));
+  assert((await matePage.locator("#practice-nav-children [data-practice-id]").count()) === practices.length, "debía seguir viendo sus prácticas");
 });

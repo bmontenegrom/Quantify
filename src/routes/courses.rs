@@ -1,8 +1,7 @@
 use super::{
     chosen_institute, current_user, email_taken, found, group_course, is_valid_email, list_viewer,
     not_blank, require_admin, require_course_manager, require_course_staff, require_manager,
-    require_open_group, require_staff, unique_name, validate_password, Health, ListQuery,
-    SharedState,
+    require_open_group, require_staff, unique_name, validate_password, Health, SharedState,
 };
 use crate::{db, error::AppError};
 use axum::{
@@ -194,10 +193,9 @@ fn only_students_unless_admin(user: &db::AuthUser, role: db::Role) -> Result<(),
 pub(super) async fn grades(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    query: ListQuery,
 ) -> Result<Json<Vec<db::CourseGradebook>>, AppError> {
     let user = current_user(&state, &headers).await?;
-    let viewer = list_viewer(&user, &query)?;
+    let viewer = list_viewer(&user, &headers)?;
     let mut books = db::gradebook_for_user(&state.pool, &viewer).await?;
     if viewer.role != user.role {
         for summary in books.iter_mut().flat_map(|book| &mut book.students) {
@@ -466,10 +464,9 @@ pub(super) async fn upsert_grade_score(
 pub(super) async fn academic_context(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    query: ListQuery,
 ) -> Result<Json<db::AcademicContext>, AppError> {
     let user = current_user(&state, &headers).await?;
-    let viewer = list_viewer(&user, &query)?;
+    let viewer = list_viewer(&user, &headers)?;
     let mut context = db::academic_context(&state.pool, &viewer).await?;
     if viewer.role != user.role {
         context.can_manage = db::manages_any_course(&state.pool, &user).await?;
