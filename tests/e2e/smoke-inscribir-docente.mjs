@@ -201,8 +201,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await reload.arrived;
   assert(await own.isDisabled(ENROLL), "no debía poder inscribirse otra vez mientras se actualizan los datos");
   await reload.release();
-  await own.unroute(CONTEXT);
   await enrollMessage(own, `Ahora cursás «${COURSE_NAME}»`);
+  await own.unroute(CONTEXT);
   await own.locator('.nav-side-title:text-is("Donde curso")').waitFor();
   assert((await sideTitles(own)) === "Donde enseño,Donde curso", `debía ver las dos secciones, vi ${await sideTitles(own)}`);
   await own.waitForSelector(`#practice-nav-children [data-practice-id="${taken.id}"]`, { state: "attached" });
@@ -265,8 +265,8 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await revealFolds(own, newName);
   await own.fill(newName, "Práctica a medio escribir");
   await heldImport.release();
-  await own.unroute(IMPORT);
   await practiceRow(own, byImport.name).getByText("La cursás").waitFor().catch(() => assert(false, "el catálogo abierto debía marcar la práctica al terminar la importación"));
+  await own.unroute(IMPORT);
   assert((await buttonsOf(own, byImport.name)) === "", "no debía tener botones");
   assert((await own.inputValue(newName)) === "Práctica a medio escribir", "debía seguir lo escrito en «Nueva práctica»");
   const notice = await own.locator('.toast[data-kind="success"]:has-text("Inscriptos importados")').textContent();
