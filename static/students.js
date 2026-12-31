@@ -1,7 +1,7 @@
 import { state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
-import { trackPage } from "./toast.js";
+import { showToast, trackPage } from "./toast.js";
 import {
   escapeHtml, format,
   studentCourses, studentGroups, studentTotals,
@@ -123,7 +123,7 @@ export function renderStudentEnrollmentPanel(student) {
         </div>
       </div>
 
-      <form id="student-course-form" class="detail-form compact manager-only">
+      ${student.role === "estudiante" ? `<form id="student-course-form" class="detail-form compact manager-only">
         <input name="student_id" type="hidden" value="${escapeHtml(student.id)}" />
         <label>
           Inscribir en curso
@@ -138,7 +138,7 @@ export function renderStudentEnrollmentPanel(student) {
         <div class="detail-actions">
           <button type="submit" ${availableCourses.length ? "" : "disabled"}>Inscribir</button>
         </div>
-      </form>
+      </form>` : ""}
 
       <div>
         <strong>Grupos actuales</strong>
@@ -348,8 +348,9 @@ export function renderStudentsPage(snapshot = unsavedFields) {
       const action = startAction();
       try {
         if (!(await unenrollStudent(button.dataset.courseId, student.id, student.display_name))) return;
-        action.succeeded("Estudiante dado de baja del curso");
-        await refreshEnrollment("Estudiante dado de baja del curso");
+        const message = "Estudiante dado de baja del curso";
+        action.succeeded(message);
+        await refreshEnrollment(message).finally(() => closeIfGone(student.id, message));
       } catch (error) {
         action.failed(error);
       }
@@ -377,6 +378,12 @@ export function closeStudentWorkspace() {
   state.studentDetailSection = "overview";
   state.studentActionStatus = "";
   renderStudentsPage();
+}
+
+function closeIfGone(studentId, message) {
+  if (allStudents(state.academic).some((item) => item.id === studentId)) return;
+  if (state.activeStudentId === studentId) closeStudentWorkspace();
+  showToast(message, "success");
 }
 
 function focusStudentSection() {

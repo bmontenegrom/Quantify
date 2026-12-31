@@ -2497,6 +2497,10 @@ button.back-link {
   gap: 8px;
 }
 
+.invitation-banner.hidden {
+  display: none;
+}
+
 .invitation-banner-title {
   font-weight: 650;
   margin: 0 0 4px;

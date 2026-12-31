@@ -689,6 +689,11 @@ export function availableGroupsForStudent(academic, studentId) {
   );
 }
 
+export function availableCourseTeachers(institute, course) {
+  const taken = new Set([...course.staff, ...course.members].map((person) => person.id));
+  return (institute?.staff ?? []).filter((teacher) => !taken.has(teacher.id));
+}
+
 export function studentGradebooks(gradebooks, studentId) {
   return gradebooks
     .map((book) => ({
