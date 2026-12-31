@@ -1,6 +1,6 @@
 import { state } from "./state.js";
 import { adminStatus, userStatus } from "./dom.js";
-import { fetchList } from "./api.js";
+import { fetchJson, fetchList } from "./api.js";
 import { keepTyped, teacherView } from "./lib.js";
 import { showError, toastIfAway } from "./toast.js";
 import { loadGrades, renderGradeCourseOptions } from "./gradebook.js";
@@ -85,6 +85,13 @@ export async function refreshEnrollment(message) {
   const [grades] = await Promise.allSettled([loadGrades("teach")]);
   await refreshAcademic(message);
   if (grades.status === "rejected") throw grades.reason;
+}
+
+export async function refreshSession() {
+  const { takes } = state.user;
+  const [{ user }, { replaceUser }] = await Promise.all([fetchJson("/api/auth/me"), import("./navigation.js")]);
+  await replaceUser(user);
+  if (takes && user.takes) await loadAcademic("take");
 }
 
 export async function withAdminError(action) {

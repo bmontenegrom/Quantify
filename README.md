@@ -90,10 +90,18 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   semana en el curso; de ahí salen la clase y la fecha máxima de entrega (una semana después),
   que el docente puede cambiar para un grupo (p. ej. una clase recuperada otro día). Pasado ese
   día (hora de Uruguay) el alumno ya no entrega ni edita; el docente sí.
-- Roles admin, docente y estudiante. Una cuenta docente inscripta en un curso ve en un mismo menú
-  «Donde enseño» y «Donde curso», cada sección con sus cursos.
+- Roles admin, docente y estudiante. Una cuenta docente también puede cursar: quien administra un
+  curso la inscribe desde «Estudiantes», salvo que sea del personal de ese curso (primero hay que
+  quitarla) o que tenga entregas propias ahí. A quien administra el instituto del curso lo inscribe
+  un admin u otra persona que administre ese instituto (o se inscribe por su cuenta), y mientras lo
+  cursa deja de administrar ese curso. Las cuentas admin no se inscriben.
+- Quien enseña y cursa ve en un mismo menú «Donde enseño» y «Donde curso», cada sección con sus
+  cursos. Mientras el curso está activo no puede editar ni duplicar las prácticas habilitadas en él
+  («La cursás» en el catálogo): las edita otra persona que administre el instituto o un admin.
 - Importación de inscriptos desde el ODS de bedelía: vista previa (cuentas nuevas, alumnos que ya
   tienen cuenta, avisos y errores) y confirmación; cada horario es un grupo y reimportar no duplica.
+  Una cuenta docente se inscribe como estudiante con las mismas reglas que a mano; si no se puede,
+  la fila lleva un aviso.
   Los alumnos nuevos entran con su cédula como usuario y clave, y en el primer ingreso eligen su
   clave y cargan su email. Se puede entrar con email o con cédula.
 - Institutos o cátedras: cada curso y cada práctica pertenecen a un instituto. El admin crea los

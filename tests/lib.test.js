@@ -37,6 +37,7 @@ import {
   studentGradebooks,
   studentTotals,
   availableCoursesForStudent,
+  managesInstituteOf,
   availableCourseTeachers,
   availableGroupsForStudent,
   allStudents,
@@ -1622,4 +1623,29 @@ test("availableCourseTeachers deja afuera al personal y a las personas inscripta
   assert.deepEqual(ids({ staff: people("ana"), members: people("caro", "dani") }), ["beto"]);
   assert.deepEqual(ids({ staff: people("ana", "beto"), members: people("caro") }), []);
   assert.deepEqual(availableCourseTeachers(undefined, { staff: [], members: [] }), []);
+});
+
+test("availableCoursesForStudent deja afuera archivados, los que ya cursa, los que integra como personal y los que no puedo inscribirle", () => {
+  const course = (id, extra = {}) => ({ id, institute_id: "i1", can_manage: true, members: [], staff: [], ...extra });
+  const institute = (id, can_manage) => ({ id, can_manage, staff: [{ id: "ana", manager: true }, { id: "beto", manager: false }] });
+  const academic = {
+    courses: [
+      course("libre"),
+      course("archivado", { active: false }),
+      course("cursa", { members: [{ id: "ana" }, { id: "beto" }] }),
+      course("ensena", { staff: [{ id: "ana", manager: false }, { id: "beto", manager: true }] }),
+      course("ajeno", { institute_id: "i2" }),
+    ],
+    institutes: [institute("i1", true), institute("i2", false)],
+  };
+  const ids = (person) => availableCoursesForStudent(academic, person).map((c) => c.id);
+  assert.deepEqual(ids("ana"), ["libre"]);
+  assert.deepEqual(ids("beto"), ["libre", "ajeno"]);
+});
+
+test("managesInstituteOf mira quién administra el instituto del curso", () => {
+  const academic = { institutes: [{ id: "i1", staff: [{ id: "ana", manager: true }, { id: "beto", manager: false }] }] };
+  assert.equal(managesInstituteOf(academic, { institute_id: "i1" }, "ana"), true);
+  assert.equal(managesInstituteOf(academic, { institute_id: "i1" }, "beto"), false);
+  assert.equal(managesInstituteOf(academic, { institute_id: "i2" }, "ana"), false);
 });

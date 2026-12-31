@@ -529,16 +529,14 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      integra, con la vista de alumno. Una cuenta `docente` que dejó el personal y no está inscripta
      no ve ni modifica ninguna, aunque la haya entregado, ni ve por ella la práctica.
 
-  El admin es el único que habilita una cuenta como `docente`. La inscripción de una cuenta `docente`
-  se sigue rechazando hasta la tercera PR; mientras tanto, las dos situaciones solo conviven si el
-  admin pasa a `docente` una cuenta de estudiante ya inscripta. Son tres PRs:
+  El admin es el único que habilita una cuenta como `docente`. Una cuenta `docente` se inscribe como
+  cualquier estudiante, con las reglas del punto 3. Son tres PRs:
   1. **Permisos del servidor (hecho, #253).** La regla está escrita una vez (`course_staff_sql!`) y la
      usan los permisos de curso, las entregas, los archivos, la fecha de entrega y las prácticas.
      Los inscriptos, la libreta, la asistencia, las invitaciones y los cambios de integrantes
      cuentan a toda persona inscripta que no sea `admin`. Los listados de docente dejan afuera los
      cursos que la persona cursa. La importación del ODS toma como inscripta a una cuenta
-     `docente` que ya está en el curso; si no está, avisa que la cédula es de personal y no la
-     inscribe, y a una cuenta `admin` nunca.
+     `docente` que ya está en el curso, y a una cuenta `admin` nunca.
   2. **Menú, pantallas y listados (hecho).** Quien tiene los dos roles ve en el menú «Donde enseño»
      (las pantallas de docente) y «Donde curso» (prácticas, Mis entregas y Notas); con uno solo, el
      menú no cambia. La sección que se toca fija el lado (`state.side`: `teach` o `take`): cada lado
@@ -550,20 +548,39 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      da permisos. Va siempre, sin mirar el rol, para que una cuenta que pasa a `docente` con la
      página abierta siga viendo sus cursos. Las invitaciones se ven en los dos lados y «Datos» usa
      los grupos donde cursa.
-     «Estudiantes» incluye a las cuentas `docente` inscriptas y «Editar» abre su ficha, sin
-     «Inscribir en curso» hasta la tercera PR. «Agregar docente» no ofrece a quien está inscripto en
-     el curso.
-  3. **Inscribir cuentas `docente`,** a mano y desde el ODS de bedelía. Tiene que rechazar a quien ya
-     es personal del mismo curso. La importación también tiene que avisar de las cuentas `docente`
-     inscriptas sin cédula, para no crearles una segunda cuenta. Al agregar a un grupo o a un
-     informe una cuenta `docente` no inscripta, tiene que decir que no está inscripta en el curso
-     (hoy dice «estudiante no encontrado»). La clave inicial (la cédula) sigue valiendo solo para
-     cuentas `estudiante`. Ya está decidido que una persona no puede editar las prácticas habilitadas
-     en un curso que cursa, aunque administre el instituto u otro de sus cursos.
+     «Estudiantes» incluye a las cuentas `docente` inscriptas y «Editar» abre su ficha.
+     «Agregar docente» no ofrece a quien está inscripto en el curso.
+  3. **Inscribir cuentas `docente` (hecho),** a mano y desde el ODS de bedelía. Inscribe quien
+     administra el curso, con el curso activo. Los rechazos se deciden dentro de la transacción que
+     inscribe:
+     - una cuenta `admin`, nunca;
+     - quien está en `course_staff` de ese curso: primero hay que quitarlo del personal;
+     - quien administra el instituto del curso, si lo pide alguien que solo administra el curso: lo
+       inscribe un admin u otra persona que administre ese instituto (o se inscribe por su cuenta);
+     - una cuenta `docente` con entregas propias en ese curso.
 
-  Límite conocido: las prácticas se comparten entre cursos, así que quien es docente del instituto ve
-  la definición y las fórmulas de una práctica que también cursa. Hasta la tercera PR, si además
-  administra el instituto u otro de sus cursos, puede editarla.
+     A mano se hace desde «Estudiantes», que para quien administra algún curso lista también todas
+     las cuentas `docente`; quien enseña sin administrar ve solo a las inscriptas en sus cursos. La
+     ficha no ofrece los cursos donde la persona es del personal ni aquellos donde quien mira no
+     puede inscribirla. Inscribirse uno mismo, o inscribir a otra persona que administra el
+     instituto, pide confirmación. El ODS usa las mismas reglas: la fila dice que es una cuenta
+     docente, o avisa por qué no se inscribe, y no crea otra cuenta si el nombre coincide con una
+     cuenta `docente` sin cédula. La clave inicial (la cédula) sigue valiendo solo para cuentas
+     `estudiante`.
+
+     Nadie edita una práctica habilitada en un curso activo que cursa, aunque administre el
+     instituto u otro curso: `require_practice_editor` rechaza todas las rutas de edición, también
+     duplicar, publicar, archivar, borrar y las guías. La edita otra persona que administre el
+     instituto o un admin. En el catálogo la práctica queda a la vista con «La cursás», sin «Editar»
+     ni «Duplicar» (`taken` en `/academic/context` y `/practices`). Se vuelve a poder editar si el
+     curso se archiva, la práctica se deshabilita ahí o la persona se da de baja.
+
+  Límites conocidos:
+  - las prácticas se comparten entre cursos, así que quien es docente del instituto sigue **viendo**
+    la definición y las fórmulas de una práctica que también cursa; no puede editarla ni duplicarla
+    mientras el curso está activo;
+  - una cuenta `docente` con entregas propias en un curso no se puede inscribir ahí mientras existan,
+    y pasado el plazo de edición nadie puede borrarlas.
 - **`feat(cursos): dar de baja a un alumno del curso`.** Nunca hubo baja del curso: quitar de un
   grupo no borra `course_members`. Con la regla de General, quien queda sin grupo vuelve a
   General y General no se puede vaciar a mano, así que un ODS importado en el curso equivocado no

@@ -314,6 +314,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
   step("docente del curso: «Editar» abre la ficha de esa persona desde el grupo y desde «Estudiantes»");
   await other.reload();
   await coursesLoaded(other);
+  const offeredCourses = (on) => on.locator("#student-course-form option").allTextContents();
   const recordShown = async () => {
     await other.waitForSelector(`#student-workspace h3:text-is("${PERSON_NAME}")`);
     await other.waitForSelector("#student-grades-panel .grade-input");
@@ -322,7 +323,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
     assert(!text.includes(FOREIGN_NAME) && !text.includes(taughtCourse.name), "la ficha solo debía mostrar cursos donde enseña quien la abre y cursa la persona");
     const grades = await other.locator("#student-grades-panel .grade-input").evaluateAll((inputs) => inputs.map((i) => i.value));
     assert(grades.includes("6.5") && grades.includes("8.25"), `la ficha debía mostrar sus notas, vi ${grades}`);
-    assert((await other.locator("#student-course-form").count()) === 0, "no debía ofrecer inscribir a una cuenta docente");
+    assert((await offeredCourses(other)).join() === "Sin cursos disponibles", `no debía ofrecer el curso que cursa ni el que enseña, vi ${await offeredCourses(other)}`);
     assert((await other.locator("#student-group-form").count()) === 1, "debía poder asignarle un grupo");
   };
   await visit(other, "Grupos", "groups");
@@ -332,6 +333,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
   await visit(other, "Estudiantes", "students");
   await other.click(`#student-directory [data-student-open][data-student-id="${mate.id}"]`);
   await other.locator("#student-course-form").waitFor({ state: "attached" });
+  assert((await offeredCourses(other)).join() === `${taughtCourse.name} (${taughtCourse.term})`, `a quien no enseña ahí sí debía ofrecerle el curso, vi ${await offeredCourses(other)}`);
   await visit(other, "Estudiantes", "students");
   await other.click(`#student-directory [data-student-open][data-student-id="${person.id}"]`);
   await recordShown();
@@ -351,14 +353,15 @@ await withE2E({ port: process.env.E2E_PORT ?? "8243", dbName: "quantify-cursa-y-
   const none = await staffOptions();
   assert(none.join() === "Sin docentes disponibles", `no debía quedar nadie para agregar, vi ${none}`);
 
-  step("docente del curso: al dar de baja de su último curso visible la ficha se cierra y avisa");
+  step("docente del curso: al dar de baja de su último curso visible la ficha sigue abierta y avisa");
   await visit(other, "Estudiantes", "students");
   await other.click(`#student-directory [data-student-open][data-student-id="${onlyTakes.id}"]`);
   await other.click(`#student-workspace [data-unenroll][data-course-id="${taken.id}"]`);
-  await other.locator('.toast[data-kind="success"]:has-text("Estudiante dado de baja del curso")').waitFor();
-  assert(await other.locator("#student-workspace").isHidden(), "la ficha debía cerrarse");
-  assert(await other.locator("#student-directory").isVisible(), "debía volver al listado");
-  assert((await other.locator(`#student-directory [data-student-id="${onlyTakes.id}"]`).count()) === 0, "ya no debía estar en el listado");
+  const removed = other.locator("#student-groups-panel").getByText("Estudiante dado de baja del curso");
+  await removed.waitFor();
+  assert(await removed.evaluate((el) => { const box = el.getBoundingClientRect(); return box.top >= 0 && box.bottom <= window.innerHeight; }), "el aviso debía quedar a la vista, sin desplazarse");
+  assert((await other.locator("#student-groups-panel").textContent()).includes("Sin cursos"), "la ficha debía mostrar que ya no cursa");
+  assert((await other.locator(`#student-directory [data-student-id="${onlyTakes.id}"]`).count()) === 1, "la cuenta docente debía seguir en el listado");
   assert((await other.locator('.toast[data-kind="error"]').count()) === 0, "no debía mostrar ningún error");
 
   step("estudiante: cancela una entrega y se va; el subgrupo queda libre y el formulario abierto recupera los valores");

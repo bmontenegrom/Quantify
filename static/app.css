@@ -1414,6 +1414,11 @@ button.back-link {
   padding: 0 10px;
 }
 
+.directory-actions .taken-note {
+  min-width: 26ch;
+  white-space: normal;
+}
+
 .directory-actions button + button {
   margin-left: 6px;
 }

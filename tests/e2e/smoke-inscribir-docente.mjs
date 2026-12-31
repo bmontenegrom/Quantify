@@ -1,0 +1,244 @@
+import { join } from "node:path";
+import { ADMIN, ROOT, TEACHER, apiPost, assert, coursesLoaded, holdRoute, revealFolds, step, withE2E } from "./lib.mjs";
+
+const TAUGHT = "fisica-experimental-i-2026";
+const PASSWORD = "clave-segura";
+const COURSE_NAME = "Curso con prácticas";
+const SECOND_NAME = "Segundo curso";
+const IMPORTED_NAME = "Curso importado";
+const FIXTURE = join(ROOT, "tests", "fixtures", "inscriptos.ods");
+const READING = "#measurement-fields input[type=number], #measurement-fields input[type=text]";
+const MEMBERS = /\/api\/academic\/courses\/[^/]+\/members$/;
+
+const readJson = (page, url) => page.evaluate(async (u) => (await fetch(u)).json(), url);
+
+const visit = async (page, tab, view) => {
+  await page.click(`.tab:text-is("${tab}"):visible`);
+  await page.waitForSelector(`#${view}-view.active`);
+};
+const openRecord = async (page, id) => {
+  await visit(page, "Estudiantes", "students");
+  await page.click(`#student-directory [data-student-open][data-student-id="${id}"]`);
+  await page.waitForSelector("#student-course-form", { state: "attached" });
+};
+const COURSE_SELECT = '#student-course-form [name="course_id"]';
+const ENROLL = '#student-course-form button[type="submit"]';
+const offered = (page) => page.locator(`${COURSE_SELECT} option`).evaluateAll((options) => options.map((option) => option.value));
+const enrollMessage = (page, text) => page.locator("#student-group-form .submission-meta").getByText(text).waitFor({ timeout: 10_000 });
+const practiceRow = (page, name) => page.locator(`#practice-catalog tbody tr:has(strong:text-is("${name}"))`);
+const buttonsOf = async (page, name) => {
+  await practiceRow(page, name).waitFor();
+  return (await practiceRow(page, name).locator("button").allTextContents()).join();
+};
+const sideTitles = (page) => page.locator(".nav-side-title:visible").allTextContents().then((titles) => titles.join());
+
+function dialogs(page) {
+  const asked = [];
+  const answers = { accept: true, asked };
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    return answers.accept ? dialog.accept() : dialog.dismiss();
+  });
+  return answers;
+}
+
+await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribir-docente.db" }, async ({ login }) => {
+  step("admin: prepara los cursos, las prácticas y las cuentas docentes");
+  const { page: admin } = await login(ADMIN, "admin");
+  const context = await readJson(admin, "/api/academic/context");
+  const taught = context.courses.find((c) => c.id === TAUGHT);
+  const institute = taught.institute_id;
+  const teacher = context.teachers.find((t) => t.email === TEACHER.email);
+  const post = (url, body) => apiPost(admin, url, body);
+  const newCourse = (name, institute_id = institute) => post("/api/academic/courses", { name, term: "2026", institute_id });
+  const creds = (key) => ({ email: `${key}@quantify.local`, password: PASSWORD });
+  const newTeacher = (key, display_name) => post("/api/users", { ...creds(key), display_name, role: "docente" });
+  const joinInstitute = (user, manager = false, id = institute) => post(`/api/academic/institutes/${id}/staff`, { user_id: user.id, manager });
+  const joinCourse = (course, user, manager = false) => post(`/api/academic/courses/${course.id}/staff`, { user_id: user.id, manager });
+
+  const course = await newCourse(COURSE_NAME);
+  const second = await newCourse(SECOND_NAME);
+  const imported = await newCourse(IMPORTED_NAME);
+  await joinCourse(course, teacher, true);
+  const newbie = await newTeacher("recien", "Recién Llega");
+  const late = await newTeacher("tarde", "Llega Tarde");
+  const boss = await newTeacher("jefatura", "Jefatura Uno");
+  const otherBoss = await newTeacher("jefatura2", "Jefatura Dos");
+  for (const user of [newbie, late]) await joinInstitute(user);
+  for (const user of [boss, otherBoss]) await joinInstitute(user, true);
+  await joinCourse(taught, newbie);
+  const elsewhere = await post("/api/academic/institutes", { name: "Otra cátedra" });
+  const foreign = await newCourse("Curso de otra cátedra", elsewhere.id);
+  await joinInstitute(newbie, false, elsewhere.id);
+  await joinCourse(foreign, newbie, true);
+  const newPractice = async (name, where) => {
+    const { id } = await post(`/api/practices?institute_id=${institute}`, { name, analysis_kind: "estadistico" });
+    await post(`/api/practices/${id}/quantities`, { symbol: "x", name: "Largo", unit: "m", repeated: true, quantity: "longitud" });
+    await post(`/api/practices/${id}/results`, { symbol: "y", name: "Doble", unit: "m", formula: "2*x", is_final: true });
+    await post(`/api/practices/${id}/status`, { status: "publicada" });
+    if (where) await post(`/api/academic/courses/${where.id}/practices`, { practice_id: id });
+    return { id, name };
+  };
+  const taken = await newPractice("Largo que se cursa", course);
+  const later = await newPractice("Ancho que se cursa después", second);
+  const free = await newPractice("Alto que nadie cursa", null);
+
+  step("quien administra el curso: busca «docente», abre la ficha de una cuenta que no cursa nada y la inscribe");
+  const { page: manager } = await login(TEACHER, "docente");
+  manager.setDefaultTimeout(15_000);
+  const managerDialogs = dialogs(manager);
+  await coursesLoaded(manager);
+  await visit(manager, "Estudiantes", "students");
+  await manager.fill("#student-directory [data-table-search]", "docente");
+  const found = manager.locator('#student-directory tr:has-text("Recién Llega")');
+  assert((await found.textContent()).includes("Sin cursos"), "debía figurar sin cursos");
+  await found.locator("[data-student-open]").click();
+  await manager.waitForSelector("#student-course-form");
+  assert((await offered(manager)).join() === course.id, `no debía ofrecer el curso donde ya es docente, vi ${await offered(manager)}`);
+  await manager.click(ENROLL);
+  await enrollMessage(manager, "Estudiante inscrito");
+  const panel = await manager.locator("#student-groups-panel").textContent();
+  assert(panel.includes(COURSE_NAME) && panel.includes("General"), `la ficha debía mostrar el curso y General: ${panel}`);
+  assert(managerDialogs.asked.length === 0, `no debía pedir confirmación, preguntó ${managerDialogs.asked}`);
+
+  step("quien solo administra el curso: no se le ofrece inscribir a quien administra el instituto");
+  await openRecord(manager, otherBoss.id);
+  assert((await offered(manager)).join() === "", `no debía ofrecer ningún curso, vi ${await offered(manager)}`);
+
+  step("quien administra el curso: si el servidor rechaza la inscripción, la ficha dice por qué y conserva el curso elegido");
+  await openRecord(manager, late.id);
+  const choices = await offered(manager);
+  assert(choices.length === 2, `debía haber dos cursos, vi ${choices}`);
+  await manager.selectOption(COURSE_SELECT, choices[1]);
+  await joinCourse({ id: choices[1] }, late);
+  await manager.click(ENROLL);
+  await enrollMessage(manager, "Esa persona es docente de este curso: para inscribirla, primero quitala del personal.");
+  assert((await manager.inputValue(COURSE_SELECT)) === choices[1], "debía quedar elegido el mismo curso");
+
+  step("la cuenta docente inscripta ve las dos secciones, «La cursás» en el catálogo y entrega la práctica");
+  const { page: pupil } = await login(creds("recien"), "recién llega");
+  pupil.setDefaultTimeout(15_000);
+  await coursesLoaded(pupil);
+  assert((await sideTitles(pupil)) === "Donde enseño,Donde curso", `debía ver las dos secciones, vi ${await sideTitles(pupil)}`);
+  await visit(pupil, "Prácticas", "practices");
+  const plain = await practiceRow(pupil, taken.name).textContent();
+  assert(plain.includes("La cursás") && plain.includes("Sin permiso de edición") && !plain.includes("Mientras"), `no debía sugerir que podría editarla: ${plain}`);
+  assert((await buttonsOf(pupil, taken.name)) === "", "no debía tener botones");
+  await pupil.click(`#practice-nav-children [data-practice-id="${taken.id}"]`);
+  await pupil.waitForSelector(`#measurement-fields[data-practice-id="${taken.id}"]`);
+  await pupil.selectOption("#subgroup-select", "1");
+  await pupil.locator(READING).first().fill("1.25");
+  const [answer] = await Promise.all([
+    pupil.waitForResponse((r) => r.url().endsWith("/api/submissions/form")),
+    pupil.click("#submit-button"),
+  ]);
+  assert(answer.ok(), `la entrega debía guardarse: ${await answer.text()}`);
+  await pupil.waitForSelector('#submit-status:has-text("Entrega guardada")');
+
+  step("quien administra el instituto: si no confirma su propia inscripción, no se manda nada");
+  const { page: own } = await login(creds("jefatura"), "jefatura uno");
+  own.setDefaultTimeout(15_000);
+  const ownDialogs = dialogs(own);
+  await coursesLoaded(own);
+  await own.evaluate(() => (window.sameLoad = true));
+  assert((await sideTitles(own)) === "", "todavía no debía ver secciones");
+  await visit(own, "Prácticas", "practices");
+  for (const { name } of [taken, later, free]) assert((await buttonsOf(own, name)) === "Editar,Duplicar", `${name}: debía poder editarla`);
+  const sent = [];
+  own.on("request", (request) => request.method() === "POST" && MEMBERS.test(request.url()) && sent.push(request.url()));
+  await openRecord(own, boss.id);
+  await own.selectOption(COURSE_SELECT, course.id);
+  ownDialogs.accept = false;
+  await own.click(ENROLL);
+  const question = `Vas a cursar «${COURSE_NAME}» como estudiante: dejás de administrarlo, no vas a poder editar sus prácticas mientras el curso esté activo y otra persona tiene que darte de baja. ¿Seguimos?`;
+  assert(ownDialogs.asked.join("|") === question, `debía pedir confirmación, preguntó ${ownDialogs.asked}`);
+  assert(sent.length === 0, `no debía mandar nada, vi ${sent}`);
+  assert((await own.inputValue(COURSE_SELECT)) === course.id, "debía quedar elegido el curso");
+
+  step("quien administra el instituto: al confirmar, el menú, los cursos y el catálogo cambian sin recargar");
+  const expectTaken = async (name) => {
+    await visit(own, "Prácticas", "practices");
+    await practiceRow(own, name).getByText("La cursás").waitFor();
+    const text = await practiceRow(own, name).textContent();
+    assert(text.includes("la edita otra persona que administre el instituto o un admin"), `debía decir quién la edita: ${text}`);
+    assert((await buttonsOf(own, name)) === "", `${name}: no debía tener botones`);
+    assert(await own.locator("#practice-catalog .data-table-wrap").evaluate((el) => el.scrollWidth <= el.clientWidth), "la explicación debía verse entera");
+  };
+  ownDialogs.accept = true;
+  await own.click(ENROLL);
+  await enrollMessage(own, `Ahora cursás «${COURSE_NAME}»`);
+  await own.locator('.nav-side-title:text-is("Donde curso")').waitFor();
+  assert((await sideTitles(own)) === "Donde enseño,Donde curso", `debía ver las dos secciones, vi ${await sideTitles(own)}`);
+  await own.waitForSelector(`#practice-nav-children [data-practice-id="${taken.id}"]`, { state: "attached" });
+  await visit(own, "Cursos", "courses");
+  const taughtIds = () => own.locator("#course-catalog [data-course-open]").evaluateAll((items) => items.map((item) => item.dataset.courseId));
+  assert(!(await taughtIds()).includes(course.id) && (await taughtIds()).includes(second.id), `el curso debía salir de los que administra, vi ${await taughtIds()}`);
+  await expectTaken(taken.name);
+  for (const { name } of [later, free]) assert((await buttonsOf(own, name)) === "Editar,Duplicar", `${name}: debía seguir pudiendo editarla`);
+
+  step("quien ya cursa: al inscribirse en otro curso, sus prácticas aparecen aunque se vaya al catálogo mientras tanto");
+  await openRecord(own, boss.id);
+  await own.selectOption(COURSE_SELECT, second.id);
+  const held = await holdRoute(own, MEMBERS);
+  await own.click(ENROLL);
+  await held.arrived;
+  await visit(own, "Prácticas", "practices");
+  await held.release();
+  await practiceRow(own, later.name).getByText("La cursás").waitFor();
+  await own.waitForSelector(`#practice-nav-children [data-practice-id="${later.id}"]`, { state: "attached" });
+  await expectTaken(later.name);
+  await own.unroute(MEMBERS);
+
+  step("quien administra el instituto: si el ODS trae su cédula, el menú también cambia sin recargar");
+  await post(`/api/users/${boss.id}`, { email: creds("jefatura").email, display_name: "Jefatura Uno", role: "docente", document: "1.234.567-8" });
+  await visit(own, "Cursos", "courses");
+  await own.click(`#course-catalog [data-course-open][data-course-id="${imported.id}"]`);
+  await revealFolds(own, "#course-import-form");
+  assert((await own.locator("#course-workspace").textContent()).includes("se inscribe como estudiante"), "la ayuda debía hablar de las cuentas docentes");
+  await own.setInputFiles('#course-import-form input[name="file"]', FIXTURE);
+  await own.click('#course-import-form button[type="submit"]');
+  await own.waitForSelector("#course-import-confirm");
+  const preview = await own.locator("#course-import-report").textContent();
+  assert(preview.includes("es una cuenta docente: se inscribe como estudiante y deja de administrar este curso"), `la vista previa debía avisarlo: ${preview}`);
+  await own.click("#course-import-confirm");
+  await own.locator('.toast[data-kind="success"]:has-text("Inscriptos importados")').waitFor();
+  await own.waitForFunction(async (id) => {
+    const { sideData } = await import("/state.js");
+    return sideData("take").academic?.courses.some((item) => item.id === id);
+  }, imported.id);
+  assert(!(await taughtIds()).includes(imported.id), "el curso importado debía salir de los que administra");
+  assert(await own.evaluate(() => window.sameLoad === true), "no debía recargarse la página");
+
+  step("otra persona que administra el instituto sigue pudiendo editar");
+  const { page: open } = await login(creds("jefatura2"), "jefatura dos");
+  open.setDefaultTimeout(15_000);
+  await coursesLoaded(open);
+  await visit(open, "Prácticas", "practices");
+  for (const { name } of [taken, later]) assert((await buttonsOf(open, name)) === "Editar,Duplicar", `${name}: debía poder editarla`);
+
+  step("con el editor abierto, la inscriben: el guardado siguiente dice por qué no y conserva lo escrito");
+  await open.click(`[data-practice-open][data-practice-id="${later.id}"]`);
+  const description = '#practice-info-form [name="description"]';
+  await revealFolds(open, description);
+  await open.fill(description, "Escrita antes de la inscripción");
+  const adminDialogs = dialogs(admin);
+  await admin.reload();
+  await coursesLoaded(admin);
+  await openRecord(admin, otherBoss.id);
+  await admin.selectOption(COURSE_SELECT, second.id);
+  adminDialogs.accept = false;
+  await admin.click(ENROLL);
+  assert(
+    adminDialogs.asked.join("|") === `Jefatura Dos administra el instituto: mientras curse «${SECOND_NAME}» deja de administrar ese curso. ¿Seguimos?`,
+    `debía pedir confirmación, preguntó ${adminDialogs.asked}`,
+  );
+  const membersOf = async (id) => (await readJson(admin, "/api/academic/context")).courses.find((c) => c.id === id).members.map((m) => m.id);
+  assert(!(await membersOf(second.id)).includes(otherBoss.id), "sin confirmar no debía inscribir");
+  assert((await admin.inputValue(COURSE_SELECT)) === second.id, "debía quedar elegido el curso");
+  adminDialogs.accept = true;
+  await admin.click(ENROLL);
+  await enrollMessage(admin, "Estudiante inscrito");
+  await open.click('#practice-info-form button[type="submit"]');
+  await open.locator("#practice-workspace .practice-status").getByText("Estás cursando esta práctica: la edita otra persona que administre el instituto o un admin.").waitFor();
+  assert((await open.inputValue(description)) === "Escrita antes de la inscripción", "debía quedar lo escrito");
+});

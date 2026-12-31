@@ -890,20 +890,23 @@ function renderPracticeDirectory() {
   const editable = new Set(editableInstitutes().map((i) => i.id));
   const canEdit = (p) => state.user?.role === "admin" || editable.has(p.institute_id);
 
+  const actions = (p) => {
+    if (canEdit(p) && !p.taken) {
+      return `<button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
+        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>`;
+    }
+    if (!p.taken) return `<span class="submission-meta">Sin permiso de edición</span>`;
+    const why = canEdit(p) ? "Mientras el curso esté activo, la edita otra persona que administre el instituto o un admin." : "Sin permiso de edición";
+    return `<span class="status-chip">La cursás</span><div class="submission-meta taken-note">${why}</div>`;
+  };
+
   const row = (p) => `
     <tr>
       <td class="directory-primary"><strong>${escapeHtml(p.name)}</strong>${instituteName(p.institute_id)}</td>
       <td>${practiceStatusChip(p.status)}</td>
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(p.analysis_kind))}</span></td>
       <td><span class="line-clamp" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span></td>
-      <td class="directory-actions">
-        ${
-          canEdit(p)
-            ? `<button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
-        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>`
-            : `<span class="submission-meta">Sin permiso de edición</span>`
-        }
-      </td>
+      <td class="directory-actions">${actions(p)}</td>
     </tr>
   `;
 

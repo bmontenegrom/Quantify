@@ -705,9 +705,21 @@ export function studentGroups(academic, studentId) {
   );
 }
 
+const instituteOfCourse = (academic, course) => academic.institutes?.find((institute) => institute.id === course.institute_id);
+
+export function managesInstituteOf(academic, course, userId) {
+  return Boolean(instituteOfCourse(academic, course)?.staff.some((person) => person.id === userId && person.manager));
+}
+
 export function availableCoursesForStudent(academic, studentId) {
   const currentCourses = new Set(studentCourses(academic, studentId).map((course) => course.id));
-  return openCourses(academic).filter((course) => course.can_manage && !currentCourses.has(course.id));
+  return openCourses(academic).filter(
+    (course) =>
+      course.can_manage &&
+      !currentCourses.has(course.id) &&
+      !course.staff?.some((person) => person.id === studentId) &&
+      (instituteOfCourse(academic, course)?.can_manage || !managesInstituteOf(academic, course, studentId)),
+  );
 }
 
 export function availableGroupsForStudent(academic, studentId) {

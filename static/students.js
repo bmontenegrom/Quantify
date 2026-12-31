@@ -1,14 +1,14 @@
 import { sideData, state } from "./state.js";
 import { studentDirectory, studentWorkspace } from "./dom.js";
 import { postJson } from "./api.js";
-import { showToast, trackPage } from "./toast.js";
+import { showToast, trackPage, viewActive } from "./toast.js";
 import {
   escapeHtml, format,
   studentCourses, studentGroups, studentTotals,
-  availableCoursesForStudent, availableGroupsForStudent, allStudents, mountTable,
+  availableCoursesForStudent, availableGroupsForStudent, allStudents, managesInstituteOf, mountTable,
   edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, clearSent, redrawSections,
 } from "./lib.js";
-import { refreshAcademic, refreshEnrollment } from "./academic.js";
+import { refreshAcademic, refreshEnrollment, refreshSession } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, refreshGradeTotals, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
@@ -123,7 +123,7 @@ export function renderStudentEnrollmentPanel(student) {
         </div>
       </div>
 
-      ${student.role === "estudiante" ? `<form id="student-course-form" class="detail-form compact manager-only">
+      ${["estudiante", "docente"].includes(student.role) ? `<form id="student-course-form" class="detail-form compact manager-only">
         <input name="student_id" type="hidden" value="${escapeHtml(student.id)}" />
         <label>
           Inscribir en curso
@@ -189,7 +189,7 @@ export function renderStudentEnrollmentPanel(student) {
 export function renderStudentGradeEditor(student) {
   const courses = studentCourses(state.academic, student.id);
   if (courses.length === 0) {
-    return `<p class="submission-meta">El estudiante no esta inscrito en ningun curso.</p>`;
+    return `<p class="submission-meta">Sin cursos para mostrar.</p>`;
   }
 
   return courses
@@ -416,18 +416,34 @@ async function saveStudentEdit(event) {
   }
 }
 
+function confirmEnrollment(course, studentId) {
+  if (studentId === state.user.id) {
+    return window.confirm(
+      `Vas a cursar «${course.name}» como estudiante: dejás de administrarlo, no vas a poder editar sus prácticas mientras el curso esté activo y otra persona tiene que darte de baja. ¿Seguimos?`,
+    );
+  }
+  if (!managesInstituteOf(state.academic, course, studentId)) return true;
+  const { display_name: name } = allStudents(state.academic).find((item) => item.id === studentId);
+  return window.confirm(`${name} administra el instituto: mientras curse «${course.name}» deja de administrar ese curso. ¿Seguimos?`);
+}
+
 async function saveStudentEnrollment(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   if (!payload.course_id) return;
+  const course = state.academic.courses.find((item) => item.id === payload.course_id);
+  if (!confirmEnrollment(course, payload.student_id)) return;
+  const own = payload.student_id === state.user.id;
+  const message = own ? `Ahora cursás «${course.name}»` : "Estudiante inscrito";
   const action = startAction();
   try {
     state.studentActionStatus = "";
     await postJson(`/api/academic/courses/${payload.course_id}/members`, {
       user_id: payload.student_id,
     });
-    if (action.succeeded("Estudiante inscrito")) clearSent(studentWorkspace.querySelector("#student-course-form"));
-    await refreshEnrollment("Estudiante inscrito");
+    if (action.succeeded(message)) clearSent(studentWorkspace.querySelector("#student-course-form"));
+    await Promise.all([refreshEnrollment(message), own && refreshSession()]);
+    if (own && viewActive("practices")) (await import("./practices-admin.js")).redrawPracticesPage();
   } catch (error) {
     action.failed(error);
   }
