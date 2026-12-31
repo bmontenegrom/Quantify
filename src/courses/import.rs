@@ -8,8 +8,8 @@ use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use super::{enroll_in_course, insert_group, join_group, CreateGroup};
-use crate::users::{normalize_document, title_case};
+use super::{enroll_in_course, insert_group, join_group, role_and_staff, CreateGroup};
+use crate::users::{normalize_document, title_case, Role};
 
 #[derive(Debug, Serialize)]
 pub struct ImportRow {
@@ -207,7 +207,7 @@ struct Undocumented {
 
 async fn undocumented_accounts(conn: &mut SqliteConnection) -> anyhow::Result<Vec<Undocumented>> {
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT display_name, email FROM users WHERE document IS NULL AND role = 'estudiante'",
+        "SELECT display_name, email FROM users WHERE document IS NULL AND role <> 'admin'",
     )
     .fetch_all(&mut *conn)
     .await?;
@@ -312,23 +312,30 @@ pub async fn import_members(
             continue;
         }
         let document = document.unwrap_or_default();
-        let existing: Option<(String, bool)> = sqlx::query_as(concat!(
-            "SELECT u.id, NOT ",
-            super::course_student_sql!("?2", "u.id"),
-            " FROM users u WHERE u.document = ?1"
-        ))
-        .bind(&document)
-        .bind(course_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT id FROM users WHERE document = ?1")
+                .bind(&document)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let account = match &existing {
+            Some(id) => role_and_staff(&mut tx, course_id, id).await?,
+            None => None,
+        };
+        let blocked = match account {
+            Some((Role::Admin, _)) => Some("la cédula ya es de una cuenta de personal"),
+            Some((Role::Docente, true)) => Some(
+                "es docente de este curso: para inscribirla, primero hay que quitarla del personal",
+            ),
+            _ => None,
+        };
+        if let Some(message) = blocked {
+            out.status = "aviso";
+            out.message = Some(message.to_string());
+            rows.push(out);
+            continue;
+        }
         let user_id = match existing {
-            Some((_, true)) => {
-                out.status = "aviso";
-                out.message = Some("la cédula ya es de una cuenta de personal".to_string());
-                rows.push(out);
-                continue;
-            }
-            Some((id, _)) => {
+            Some(id) => {
                 if let Some(other) = other_group(&mut tx, course_id, &id, &group).await? {
                     out.status = "aviso";
                     out.message = Some(format!("ya está en el grupo {other} del curso"));
@@ -377,6 +384,10 @@ pub async fn import_members(
             out.status = if enrolled && in_group(&mut tx, &group_id, &user_id).await? {
                 "ya_inscripto"
             } else {
+                if matches!(account, Some((Role::Docente, _))) {
+                    out.message =
+                        Some("es una cuenta docente: se inscribe como estudiante".to_string());
+                }
                 "inscribir"
             };
         }

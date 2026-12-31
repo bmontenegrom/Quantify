@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
-use crate::users::AuthUser;
+use crate::users::{AuthUser, Role};
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct LabGroup {
@@ -258,12 +258,39 @@ pub async fn enroll_course_member(
     pool: &SqlitePool,
     course_id: &str,
     user_id: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     super::ensure_course_open(&mut tx, course_id).await?;
+    match role_and_staff(&mut tx, course_id, user_id).await? {
+        None => return Ok(false),
+        Some((Role::Admin, _)) => {
+            anyhow::bail!("Una cuenta admin no se puede inscribir como estudiante.")
+        }
+        Some((Role::Docente, true)) => anyhow::bail!(
+            "Esa persona es docente de este curso: para inscribirla, primero quitala del personal."
+        ),
+        Some(_) => {}
+    }
     enroll_in_course(&mut tx, course_id, user_id).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(true)
+}
+
+pub(super) async fn role_and_staff(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<Option<(Role, bool)>> {
+    Ok(sqlx::query_as(
+        "SELECT u.role, \
+         EXISTS (SELECT 1 FROM course_staff WHERE course_id = ?1 AND user_id = u.id) \
+         AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = u.id) \
+         FROM users u WHERE u.id = ?2",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?)
 }
 
 pub async fn unenroll_course_member(

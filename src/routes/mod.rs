@@ -611,6 +611,9 @@ async fn student_not_added(state: &SharedState, user_id: &str) -> AppError {
         Ok(Some(db::Role::Estudiante)) => {
             AppError::bad_request("el estudiante no esta inscripto en el curso")
         }
+        Ok(Some(db::Role::Docente)) => {
+            AppError::bad_request("la persona no está inscripta en el curso")
+        }
         Ok(_) => AppError::not_found("estudiante no encontrado"),
         Err(err) => AppError::from(err),
     }

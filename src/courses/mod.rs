@@ -262,19 +262,9 @@ pub async fn add_course_member(
     course_id: &str,
     input: EnrollCourseMember,
 ) -> anyhow::Result<Option<()>> {
-    let user = sqlx::query_as::<_, (String,)>(
-        "SELECT id FROM users WHERE id = ?1 AND role = 'estudiante'",
-    )
-    .bind(input.user_id)
-    .fetch_optional(pool)
-    .await?;
-
-    let Some((user_id,)) = user else {
-        return Ok(None);
-    };
-
-    enroll_course_member(pool, course_id, &user_id).await?;
-    Ok(Some(()))
+    Ok(enroll_course_member(pool, course_id, &input.user_id)
+        .await?
+        .then_some(()))
 }
 
 pub(crate) const ARCHIVED_COURSE: &str = "El curso está archivado: reactivalo para hacer cambios.";
@@ -1421,16 +1411,20 @@ mod tests {
         .await
         .unwrap()
         .is_some());
-        assert!(add_course_member(
+        let error = add_course_member(
             &pool,
             COURSE,
             EnrollCourseMember {
-                user_id: teacher.id
-            }
+                user_id: teacher.id.clone(),
+            },
         )
         .await
-        .unwrap()
-        .is_none());
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Esa persona es docente de este curso: para inscribirla, primero quitala del personal."
+        );
+        assert!(!is_course_member(&pool, COURSE, &teacher.id).await.unwrap());
     }
 
     #[tokio::test]
