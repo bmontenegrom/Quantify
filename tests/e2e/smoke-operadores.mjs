@@ -232,6 +232,48 @@ await withE2E({ port: PORT, dbName: "quantify-operadores.db" }, async ({ login }
   await rejectsZero();
   assert(!(await field(0).isVisible()), "el formulario debía pasar a la pestaña del operador 2");
 
+  step("estudiante: el aviso de la apreciación perdida del operador 2 sigue al recargar, aunque su pestaña no se vea");
+  const setFine = (unit, appreciation) =>
+    apiPost(page, `/api/instruments/${clock.id}/scales/${fine.id}`, { label: "Aguja", step: appreciation, appreciation, b_model: "apreciacion", unit });
+  const ownDraft = (i, key, value) =>
+    sPage.waitForFunction(
+      ([id, i, key, value]) =>
+        Object.keys(localStorage).some((k) => {
+          if (!k.startsWith("quantify-draft:")) return false;
+          const m = JSON.parse(localStorage.getItem(k)).measurements?.find((x) => x.quantity_id === id);
+          return String(key === "reading" ? m?.operator_replicas?.[i]?.[0] : m?.operator_instruments?.[i]?.[key]) === value;
+        }),
+      [own.id, i, key, value],
+    );
+  const lost = sPage.locator("#measurement-fields .warnings", { hasText: "Tu apreciación anterior (0,5 s) no se recuperó" });
+  const secondTab = () => sPage.locator("#measurement-fields [data-det-tabs] .part-tab").nth(1).click();
+  await setFine("ms", 300);
+  await reopen();
+  assert((await lost.count()) === 1 && !(await lost.isVisible()), "el aviso debía quedar en la pestaña del operador 2");
+  for (const reading of ["1.25", "1.2"]) {
+    await block(0).locator(".measure-value").first().fill(reading);
+    await ownDraft(0, "reading", reading);
+    await reopen();
+    assert((await lost.count()) === 1, "el aviso debía seguir después de guardar el borrador y recargar");
+  }
+  const toSend = await sPage.evaluate(() => import("/forms.js").then((m) => m.collectMeasurements()));
+  assert(!JSON.stringify(toSend).includes("lost_appreciation"), `lo que se entrega no debía cambiar, vi ${JSON.stringify(toSend)}`);
+  await secondTab();
+  assert(await block(1).locator(".warnings").isVisible(), "el aviso debía verse en el bloque del operador 2");
+  await field(1).fill("400");
+  await field(1).blur();
+  assert((await lost.count()) === 0, "al cambiar la apreciación debía irse el aviso");
+  await ownDraft(1, "appreciation", "400");
+  await reopen();
+  assert((await lost.count()) === 0, "después de cambiarla el aviso no debía volver");
+  assert((await shown(1)) === "400", `debía volver 400, vi "${await shown(1)}"`);
+  await setFine("s", 0.2);
+  await reopen();
+  await secondTab();
+  await field(1).fill("0.5");
+  await sPage.selectOption("#subgroup-select", "1");
+  await sPage.waitForLoadState("networkidle");
+
   step("estudiante: entrega, y la apreciación ingresada va solo en el operador 2");
   const [request] = await Promise.all([
     sPage.waitForRequest((r) => r.url().endsWith("/api/submissions/form")),
@@ -243,6 +285,7 @@ await withE2E({ port: PORT, dbName: "quantify-operadores.db" }, async ({ login }
     JSON.stringify(sent.map((o) => [o.appreciation, o.appreciation_unit])) === '[[null,null],[0.5,"s"]]',
     `solo el operador 2 debía mandar apreciación: ${JSON.stringify(sent)}`,
   );
+  assert(!request.postData().includes("lost_appreciation"), "la entrega no debía llevar el aviso");
   const [ownSubmission] = await ownSubmissions();
   const ownDetail = () => getJson(page, `/api/submissions/${ownSubmission.id}`);
   const before = await ownDetail();

@@ -119,6 +119,44 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await sPage.waitForLoadState("networkidle");
   assert((await field.inputValue()) === "0.002", `con la unidad original debía volver 0.002, vi "${await field.inputValue()}"`);
   assert((await lost.count()) === 0, "sin cambios en la escala no debía haber aviso");
+
+  step("estudiante: el aviso de la apreciación perdida sigue al guardar y recargar hasta que la cambia");
+  const drafted = (key, value) =>
+    sPage.waitForFunction(
+      ([id, key, value]) =>
+        Object.keys(localStorage).some((k) =>
+          k.startsWith("quantify-draft:") &&
+          JSON.parse(localStorage.getItem(k)).measurements?.some((m) => m.quantity_id === id && String(m[key]) === value),
+        ),
+      [rho.id, key, value],
+    );
+  await setScale("kg/m3", 0.003);
+  await reopen();
+  await lost.waitFor();
+  await sPage.waitForLoadState("networkidle");
+  for (const reading of ["1.014", "1.015"]) {
+    await row.locator(".measure-value").first().fill(reading);
+    await drafted("values", reading);
+    await reopen();
+    await field.waitFor();
+    await sPage.waitForLoadState("networkidle");
+    assert((await lost.count()) === 1, "el aviso debía seguir después de guardar el borrador y recargar");
+  }
+  const toSend = await sPage.evaluate(() => import("/forms.js").then((m) => m.collectMeasurements()));
+  assert(toSend.every((m) => !("lost_appreciation" in m)), `lo que se entrega no debía cambiar, vi ${JSON.stringify(toSend)}`);
+  await field.fill("0.004");
+  await field.blur();
+  assert((await lost.count()) === 0, "al cambiar la apreciación debía irse el aviso");
+  await drafted("appreciation", "0.004");
+  await reopen();
+  await field.waitFor();
+  await sPage.waitForLoadState("networkidle");
+  assert((await field.inputValue()) === "0.004", `debía volver 0.004, vi "${await field.inputValue()}"`);
+  assert((await lost.count()) === 0, "después de cambiarla el aviso no debía volver");
+  await setScale("g/cm3", 0.001);
+  await reopen();
+  await field.waitFor();
+  await sPage.waitForLoadState("networkidle");
   await sPage.selectOption("#subgroup-select", "1");
   await sPage.waitForLoadState("networkidle");
 
@@ -203,6 +241,7 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await sPage.waitForTimeout(500);
   await reloadForm();
   assert((await gone.count()) === 1, "el aviso debía seguir después de recargar");
+  assert((await lost.count()) === 1, "el aviso de la apreciación también debía seguir después de recargar");
   assert((await sPage.inputValue("#student-comment")) === "sigo editando", "debía volver el borrador ya guardado");
   const payload = await sPage.evaluate(() => import("/forms.js").then((m) => m.collectMeasurements()));
   assert(payload.every((m) => m.instrument_id === null && !("retired" in m)), `lo que se entrega no debía cambiar, vi ${JSON.stringify(payload)}`);
@@ -211,6 +250,7 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await sPage.waitForTimeout(500);
   await reloadForm();
   assert((await gone.count()) === 0, "con otro instrumento el aviso no debía volver");
+  assert((await lost.count()) === 0, "con otro instrumento tampoco debía volver el de la apreciación");
   await sPage.unroute("**/api/instruments?*");
 
   step("docente: los datos de ejemplo conservan la apreciación sin pedir confirmación");

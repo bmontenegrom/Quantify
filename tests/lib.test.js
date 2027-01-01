@@ -719,6 +719,17 @@ test("draftMeasurementsByQuantity conserva el instrumento retirado para el aviso
   assert.deepEqual(draftMeasurementsByQuantity([{ quantity_id: "q1", values: [1], retired }]).get("q1").retired, retired);
 });
 
+test("draftMeasurementsByQuantity conserva la apreciación perdida para el aviso, por magnitud y por determinación", () => {
+  const lost_appreciation = { appreciation: 0.5, appreciation_unit: "mm" };
+  const e = draftMeasurementsByQuantity([
+    { quantity_id: "q1", values: [1], lost_appreciation },
+    { quantity_id: "q2", operator_replicas: [[1], [2]], operator_instruments: [{}, { lost_appreciation }] },
+  ]);
+  assert.deepEqual(e.get("q1").lost_appreciation, lost_appreciation);
+  assert.deepEqual(e.get("q2").operatorInstruments.map((o) => o.lost_appreciation), [undefined, lost_appreciation]);
+  assert.ok(!("lost_appreciation" in e.get("q2")));
+});
+
 test("draftMeasurementsByQuantity: columna con réplicas por punto", () => {
   const map = draftMeasurementsByQuantity([
     {

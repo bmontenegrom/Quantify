@@ -949,7 +949,7 @@ function collectGroupsAndStandalone({ incomplete }) {
       values: [],
       given_u: sharedGivenU(container),
       operator_replicas: rows.map(rowSeriesValues),
-      operator_instruments: own.every(Boolean) ? own.map((el, i) => ({ ...selectedInstrument(el), ...rowAppreciation(rows[i]), ...(incomplete && retiredChoice(rows[i])) })) : null,
+      operator_instruments: own.every(Boolean) ? own.map((el, i) => ({ ...selectedInstrument(el), ...rowAppreciation(rows[i]), ...(incomplete && pickerNotes(rows[i])) })) : null,
     };
   });
 
@@ -957,7 +957,7 @@ function collectGroupsAndStandalone({ incomplete }) {
     (row) => !row.closest(".operator-quantity")
   );
   for (const row of standalone) {
-    out.push({ ...collectStandaloneRow(row), ...(incomplete && retiredChoice(row)) });
+    out.push({ ...collectStandaloneRow(row), ...(incomplete && pickerNotes(row)) });
   }
   return out;
 }
@@ -969,9 +969,10 @@ function selectedInstrument(selectors) {
   };
 }
 
-function retiredChoice(row) {
-  const note = row.querySelector("[data-retired]");
-  return note && { retired: JSON.parse(note.dataset.retired) };
+function pickerNotes(row) {
+  const retired = row.querySelector("[data-retired]")?.dataset.retired;
+  const lost = row.querySelector("[data-lost-appreciation]")?.dataset.lostAppreciation;
+  return { ...(retired && { retired: JSON.parse(retired) }), ...(lost && { lost_appreciation: JSON.parse(lost) }) };
 }
 
 function sharedGivenU(container) {
@@ -1769,7 +1770,8 @@ function fillInstrument(el, e) {
   const instruments = (state.practiceForm?.instruments ?? []).filter((i) => offered.has(i.id));
   const selectors = inst.closest(".measure-selectors");
   const picks = ".measure-instrument, .measure-scale";
-  if (saved == null) showPrefillNote(selectors, lostAppreciationNote(e), `${picks}, .measure-appreciation`);
+  const lost = e.appreciation == null ? e.lost_appreciation : { appreciation: e.appreciation, appreciation_unit: e.appreciation_unit };
+  if (saved == null && lost) showPrefillNote(selectors, lostAppreciationNote(lost), `${picks}, .measure-appreciation`, { lostAppreciation: lost });
   const original = state.editingSubmissionId ? e : e.retired;
   if (original) showPrefillNote(selectors, retiredInstrumentNote(instruments, original), picks, { retired: selectedIds(original) });
 }

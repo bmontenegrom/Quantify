@@ -1223,6 +1223,7 @@ export function draftMeasurementsByQuantity(measurements) {
       appreciation: m.appreciation ?? null,
       appreciation_unit: m.appreciation_unit ?? null,
       ...(m.retired && { retired: m.retired }),
+      ...(m.lost_appreciation && { lost_appreciation: m.lost_appreciation }),
       ...("default_value" in m && { default_value: m.default_value }),
       ...(m.before && { before: m.before }),
       ...(m.lost && { lost: m.lost }),
