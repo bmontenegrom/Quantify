@@ -207,6 +207,7 @@ export function selectedSubgroupAssignment() {
 
 const DEFAULT_SUBTITLE = practicaSubtitle?.textContent ?? "";
 let latestFormRequest = 0;
+let unloadedPreview = null;
 
 export async function loadSubmissionForm(prepare) {
   if (!measurementFields) return;
@@ -291,7 +292,9 @@ async function buildSubmissionForm(request) {
   const carried =
     previewing && state.practiceForm?.definition.practice_id === practiceId
       ? { measurements: collectDraftMeasurements(), finalResults: collectFinalResults(), ...draftUnits() }
-      : null;
+      : previewing && unloadedPreview?.practiceId === practiceId
+        ? unloadedPreview.carried
+        : null;
   try {
     const [definition, instruments] = await Promise.all([
       fetchJson(
@@ -302,7 +305,7 @@ async function buildSubmissionForm(request) {
             : `/api/practices/${encodeURIComponent(practiceId)}/definition?published=true`,
       ),
       instrumentsCourseId
-        ? fetchJson(`/api/instruments?course_id=${encodeURIComponent(instrumentsCourseId)}`).catch(() => null)
+        ? fetchJson(`/api/instruments?course_id=${encodeURIComponent(instrumentsCourseId)}`)
         : null,
     ]);
     if (request !== latestFormRequest) return;
@@ -326,10 +329,18 @@ async function buildSubmissionForm(request) {
     measurementFields.dataset.practiceId = practiceId;
     measurementFields.dataset.groupId = groupSelect.value;
     if (fillButton && previewing) fillButton.disabled = false;
+    unloadedPreview = null;
   } catch (error) {
     if (request !== latestFormRequest) return;
     state.practiceForm = null;
-    measurementFields.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    if (previewing && state.draftPreviewPracticeId === practiceId) unloadedPreview = { practiceId, carried };
+    renderPartTabs(null);
+    measurementFields.innerHTML = `
+      <div class="edit-banner" role="alert">
+        <div>${escapeHtml(error.message)}</div>
+        <button type="button" data-form-retry>Reintentar</button>
+      </div>`;
+    measurementFields.querySelector("[data-form-retry]").addEventListener("click", () => loadSubmissionForm().catch(showError));
   }
 }
 
@@ -1093,6 +1104,10 @@ function buildMetaMap(measurements) {
 export async function submitFormSubmission() {
   const key = submissionKey();
   if (!practiceSelect.value || inFlight.has(key)) return;
+  if (!state.practiceForm) {
+    submitStatus.textContent = "No hay un formulario cargado para entregar.";
+    return;
+  }
   if (state.draftPreviewPracticeId) latestResult.classList.add("hidden");
 
   const measurements = collectMeasurements();
@@ -1388,6 +1403,7 @@ export async function startEditSubmission(submission, banner) {
 
 export function exitEditMode() {
   draftPreviewRequest++;
+  unloadedPreview = null;
   if (state.draftPreviewPracticeId) {
     showDraftPreviewChrome(false);
     state.practiceForm = null;

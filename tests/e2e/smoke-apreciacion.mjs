@@ -160,8 +160,59 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await sPage.selectOption("#subgroup-select", "1");
   await sPage.waitForLoadState("networkidle");
 
+  step("estudiante: si fallan los instrumentos ve el error y el borrador queda igual");
+  const INSTRUMENTS = "**/api/instruments?*";
+  const failInstruments = (target) =>
+    target.route(INSTRUMENTS, (route) => route.fulfill({ status: 500, json: { error: "Falla al leer los instrumentos" } }));
+  const formError = (target) => target.locator('#measurement-fields [role="alert"]:has-text("Falla al leer los instrumentos")');
+  const retry = (target) => target.click("#measurement-fields [data-form-retry]");
+  const posts = [];
+  sPage.on("request", (request) => request.method() === "POST" && posts.push(request.url()));
+  const submitBlocked = async () => {
+    posts.length = 0;
+    await sPage.click("#submit-button");
+    await sPage.waitForSelector('#submit-status:has-text("No hay un formulario cargado para entregar.")');
+    await sPage.waitForTimeout(500);
+    assert(posts.length === 0, `sin formulario no debía enviarse nada, vi ${posts}`);
+  };
+  const drafts = () =>
+    sPage.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([k]) => k.startsWith("quantify-draft:")).sort()));
+  await field.fill("0.005");
+  await drafted("appreciation", "0.005");
+  const scaleBefore = await row.locator(".measure-scale").inputValue();
+  const before = await drafts();
+  await failInstruments(sPage);
+  await reopen();
+  await formError(sPage).waitFor();
+  await sPage.waitForLoadState("networkidle");
+  if (await sPage.locator("#subgroup-select").isEnabled()) {
+    await sPage.selectOption("#subgroup-select", "1");
+    await sPage.waitForLoadState("networkidle");
+    await formError(sPage).waitFor();
+  }
+  assert(await sPage.isVisible("#measurement-fields [data-form-retry]"), "debía ofrecer Reintentar");
+  assert((await sPage.locator(".measure-instrument").count()) === 0, "no debía mostrar selectores vacíos");
+  await sPage.evaluate(() => document.querySelector("#measurement-fields").dispatchEvent(new Event("input", { bubbles: true })));
+  await sPage.waitForTimeout(500);
+  await sPage.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  assert((await drafts()) === before, "el borrador no debía cambiar");
+  await submitBlocked();
+  assert((await drafts()) === before, "intentar entregar no debía cambiar el borrador");
+
+  step("estudiante: al reintentar vuelve todo lo que había cargado");
+  await sPage.unroute(INSTRUMENTS);
+  await retry(sPage);
+  await field.waitFor();
+  await sPage.waitForLoadState("networkidle");
+  assert((await row.locator(".measure-instrument").inputValue()) === densimetro, "debía volver el instrumento");
+  assert((await row.locator(".measure-scale").inputValue()) === scaleBefore, "debía volver la escala");
+  assert((await field.inputValue()) === "0.005", `debía volver 0.005, vi "${await field.inputValue()}"`);
+  assert((await row.locator(".measure-value").first().inputValue()) === "1.015", "debía volver la lectura");
+  assert((await sPage.locator("#measurement-fields .warnings").count()) === 0, "no debía haber avisos");
+
   step("estudiante: cambia la apreciación y entrega");
   await field.fill("0.002");
+  await sPage.fill("#student-comment", "medido a 20 grados");
   await sPage.click("#submit-button");
   await sPage.waitForSelector('#submit-status:has-text("Entrega guardada")', { timeout: 15_000 });
 
@@ -183,6 +234,27 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await sPage.click(".edit-submission-btn");
   await field.waitFor();
   assert((await field.inputValue()) === "0.002", `al editar debía volver 0.002, vi "${await field.inputValue()}"`);
+
+  step("estudiante: si fallan los instrumentos al editar, sigue editando y guarda después de reintentar");
+  await failInstruments(sPage);
+  await reopen();
+  await sPage.click(".view-existing-btn");
+  await sPage.click(".edit-submission-btn");
+  await formError(sPage).waitFor();
+  await submitBlocked();
+  assert((await sPage.textContent("#practica-title")).startsWith("Editar"), "debía seguir en modo edición");
+  await sPage.unroute(INSTRUMENTS);
+  await retry(sPage);
+  await field.waitFor();
+  assert((await sPage.textContent("#practica-title")).startsWith("Editar"), "al reintentar debía seguir en modo edición");
+  assert((await row.locator(".measure-instrument").inputValue()) === densimetro, "debía volver el instrumento entregado");
+  assert((await field.inputValue()) === "0.002", `debía volver 0.002, vi "${await field.inputValue()}"`);
+  assert((await sPage.inputValue("#student-comment")) === "medido a 20 grados", "debía volver el comentario");
+  const edited = sPage.waitForResponse((r) => r.url().endsWith(`/api/submissions/${submission.id}/edit`));
+  await sPage.click("#submit-button");
+  assert((await edited).ok(), "debía guardar los cambios");
+  await sPage.waitForSelector("text=Cambios guardados");
+  await sPage.waitForLoadState("networkidle");
 
   step("docente: cambia la unidad de la escala y al editar vuelve el valor de la escala");
   await setScale("kg/m3", 0.003);
@@ -269,4 +341,30 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   assert(!asked, "una apreciación sola no debía pedir confirmación");
   assert((await preview.locator(".measure-value").first().inputValue()) !== "", "debía cargar los datos de ejemplo");
   assert((await preview.locator(".measure-appreciation").inputValue()) === "0.004", "debía conservar la apreciación");
+
+  step("docente: si fallan los instrumentos al probar el borrador, al reintentar sigue lo que cargó");
+  const reloadPreview = () => page.evaluate(() => import("/forms.js").then((m) => m.loadSubmissionForm()));
+  const reading = preview.locator(".measure-value").first();
+  await reading.fill("1.234");
+  await failInstruments(page);
+  await reloadPreview();
+  await formError(page).waitFor();
+  await reloadPreview();
+  await formError(page).waitFor();
+  await page.unroute(INSTRUMENTS);
+  await retry(page);
+  await page.waitForSelector("#draft-preview-fill:not([disabled])");
+  assert((await reading.inputValue()) === "1.234", `debía seguir la lectura, vi "${await reading.inputValue()}"`);
+  assert((await preview.locator(".measure-instrument").inputValue()) === densimetro, "debía seguir el instrumento");
+  assert((await preview.locator(".measure-appreciation").inputValue()) === "0.004", "debía seguir la apreciación");
+
+  step("docente: si sale de la prueba después del error, al volver empieza de cero");
+  await failInstruments(page);
+  await reloadPreview();
+  await formError(page).waitFor();
+  await page.unroute(INSTRUMENTS);
+  await page.click("#draft-preview-back");
+  await page.click("[data-practice-try-draft]");
+  await page.waitForSelector("#draft-preview-fill:not([disabled])");
+  assert((await reading.inputValue()) === "", `no debía volver la lectura anterior, vi "${await reading.inputValue()}"`);
 });
