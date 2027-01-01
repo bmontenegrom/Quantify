@@ -633,7 +633,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
 
   step("estudiante: al entrar carga una sola vez y con el grupo por defecto");
   assert(secondGroup === second, "el segundo grupo debía ser el recién creado");
-  await page.evaluate(() => fetch("/api/auth/me").then((r) => r.json())).then(({ user }) =>
+  const setDefaultGroup = () => page.evaluate(() => fetch("/api/auth/me").then((r) => r.json())).then(({ user }) =>
     apiPost(page, "/api/auth/profile", {
       display_name: user.display_name,
       email: user.email,
@@ -642,6 +642,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
       default_subgroup_number: 1,
     }),
   );
+  await setDefaultGroup();
   const checks = [];
   page.on("request", (r) => existing.test(r.url()) && checks.push(new URL(r.url()).searchParams.get("group_id")));
   await page.reload();
@@ -671,6 +672,79 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await reopen();
   assert((await page.inputValue("#group-select")) === second, "al recargar debía seguir en el grupo que le queda");
   await same("en el grupo que le queda, al recargar");
+
+  step("estudiante: si lo sacan del grupo mientras cancela, el formulario se abre con sus valores y un aviso");
+  const { page: groupAdmin, context: groupAdminContext } = await login(ADMIN, "admin");
+  const membership = (action) => apiPost(groupAdmin, `/api/academic/groups/${second}/members${action}`, { user_id: studentId });
+  const denied = page.locator("#measurement-fields [data-submit-denied]");
+  const deniedCount = async (expected, when) => {
+    assert((await page.locator("[data-form-retry]").count()) === 0, `${when}: no debía ofrecer «Reintentar»`);
+    assert((await denied.count()) === expected, `${when}: debía haber ${expected} avisos, vi ${await denied.count()}`);
+  };
+  const answered = (query, status, action) => Promise.all([
+    page.waitForResponse((r) => existing.test(r.url()) && r.url().includes(query)),
+    action(),
+  ]).then(([response]) => assert(response.status() === status, `la consulta con ${query} debía responder ${status}, vi ${response.status()}`));
+  const formOrError = () => page.waitForFunction(() => document.querySelector("#measurement-fields").dataset.practiceId || document.querySelector("[data-form-retry]"));
+  const clearFiltros = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(":filtros")).forEach((k) => localStorage.removeItem(k)));
+  await apiPost(page, `/api/academic/groups/${second}/practice-subgroup`, { practice_id: "filtros", subgroup_number: 1 });
+  await apiPost(page, "/api/submissions/form", { ...sent, group_id: second });
+  await clearFiltros();
+  await page.reload();
+  await page.waitForSelector("#app-shell:not(.hidden)");
+  await loaded();
+  await openFiltros();
+  const ownReport = /\/api\/submissions\/[^/]+\?attachments=/;
+  await page.route(ownReport, async (route) => {
+    await membership("/remove");
+    await route.continue();
+  });
+  await answered(`group_id=${second}`, 403, () => page.click("#submission-detail-body .cancel-submission-btn"));
+  await formOrError();
+  await deniedCount(1, "al cancelar");
+  assert(await denied.isVisible(), "el aviso debía verse");
+  assert((await denied.textContent()).includes("Ya no podés entregar en este grupo. Tus valores siguen en el formulario."), `vi el aviso "${await denied.textContent()}"`);
+  await loaded();
+  await same("sin estar en el grupo");
+  await page.unroute(ownReport);
+
+  step("estudiante: el grupo que dejó y donde tiene otro informe también abre el formulario con su borrador");
+  await membership("");
+  await reopen();
+  await page.selectOption("#group-select", second);
+  await page.waitForFunction((id) => document.querySelector("#measurement-fields").dataset.groupId === id, second);
+  await deniedCount(0, "de nuevo en el grupo");
+  const pickGroup = async (id, status) => {
+    await answered(`group_id=${id}`, status, () => page.selectOption("#group-select", id));
+    await formOrError();
+    await deniedCount(status === 403 ? 1 : 0, `en el grupo ${id}`);
+    await loaded();
+  };
+  await pickGroup(first, 403);
+  await page.fill(COMMENT, "del grupo que dejó");
+  await pickGroup(second, 200);
+  await same("de nuevo en el grupo");
+  await pickGroup(first, 403);
+  assert((await page.inputValue(COMMENT)) === "del grupo que dejó", "debía volver el borrador del grupo que dejó");
+  await pickGroup(second, 200);
+
+  step("estudiante: si lo sacan del grupo con el formulario abierto, al cambiar de subgrupo sigue igual con un solo aviso");
+  const recheck = (number, status) => answered(`subgroup_number=${number}`, status, () => page.selectOption("#subgroup-select", number));
+  await page.locator(".series-table").evaluate((el) => (el.dataset.same = "1"));
+  await membership("/remove");
+  await recheck("2", 403);
+  await denied.waitFor();
+  await recheck("3", 403);
+  await page.waitForFunction(() => !document.querySelector("#measurement-fields").inert);
+  await page.waitForTimeout(100);
+  await deniedCount(1, "al cambiar dos veces de subgrupo");
+  await membership("");
+  await recheck("2", 200);
+  await denied.waitFor({ state: "detached" });
+  assert((await page.locator(".series-table").getAttribute("data-same")) === "1", "no debía rehacer el formulario");
+  await same("al cambiar de subgrupo");
+  await setDefaultGroup();
+  await groupAdminContext.close();
 
   step("estudiante: si la práctica ya no está disponible, no puede editar ni cancelar y la entrega sigue");
   await apiPost(page, `/api/academic/groups/${second}/practice-subgroup`, { practice_id: "filtros", subgroup_number: 1 });

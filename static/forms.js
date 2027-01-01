@@ -292,9 +292,10 @@ async function buildSubmissionForm(request) {
         ? unloadedPreview.carried
         : null;
   try {
+    let report = "free";
     if (!state.editingSubmissionId && !previewing) {
-      const blocked = await checkExistingReport(practiceId, request);
-      if (blocked || request !== latestFormRequest) return;
+      report = await checkExistingReport(practiceId, request);
+      if (report === "blocked" || request !== latestFormRequest) return;
     }
     const [definition, instruments] = await Promise.all([
       fetchJson(
@@ -326,6 +327,7 @@ async function buildSubmissionForm(request) {
     applyDraftPrefill(saved);
     restoreUnitChoices(measurementFields, saved, units);
     applyPartVisibility();
+    showDeniedNotice(report === "denied");
     measurementFields.dataset.practiceId = practiceId;
     measurementFields.dataset.groupId = groupSelect.value;
     if (fillButton && previewing) fillButton.disabled = false;
@@ -396,18 +398,22 @@ async function renderPracticeFiles(practiceId) {
 async function checkExistingReport(practiceId, request) {
   const groupId = groupSelect.value;
   const subgroupNum = Number(subgroupSelect.value);
-  if (!groupId) return false;
+  if (!groupId) return "free";
   const subgroup = subgroupNum ? `&subgroup_number=${subgroupNum}` : "";
   const existing = await fetchJson(
     `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}${subgroup}`,
-  );
-  if (request !== latestFormRequest) return true;
+  ).catch((error) => {
+    if (error.status !== 403) throw error;
+    return "denied";
+  });
+  if (request !== latestFormRequest) return "blocked";
+  if (existing === "denied") return existing;
   if (existing && "due_date" in existing) {
     const group = findGroup(groupId);
     if (group) group.due_dates = withDueDate(group.due_dates, practiceId, existing.due_date);
     syncDueState();
   }
-  if (!existing?.submission_id) return false;
+  if (!existing?.submission_id) return "free";
   flushDraftSave();
   const { submission_id, is_member, can_accept, late } = existing;
   state.practiceForm = null;
@@ -422,11 +428,11 @@ async function checkExistingReport(practiceId, request) {
       const id = e.currentTarget.dataset.id;
       openSubmissionWorkspace(id).catch(showError);
     });
-    return true;
+    return "blocked";
   }
   if (late) {
     measurementFields.innerHTML = `<div class="edit-banner"><div>${escapeHtml(late)}</div></div>`;
-    return true;
+    return "blocked";
   }
   if (can_accept) {
     measurementFields.innerHTML = `
@@ -440,13 +446,22 @@ async function checkExistingReport(practiceId, request) {
       await acceptInvitation(id);
       await loadSubmissionForm();
     });
-    return true;
+    return "blocked";
   }
   measurementFields.innerHTML = `
     <div class="edit-banner">
       <div>Este subgrupo ya tiene un informe. Si corresponde, pedile al docente que te agregue.</div>
     </div>`;
-  return true;
+  return "blocked";
+}
+
+function showDeniedNotice(denied) {
+  measurementFields.querySelector("[data-submit-denied]")?.remove();
+  if (!denied) return;
+  measurementFields.insertAdjacentHTML("afterbegin", `
+    <div class="edit-banner" role="alert" data-submit-denied>
+      <div>Ya no podés entregar en este grupo. Tus valores siguen en el formulario. Consultá con tu docente.</div>
+    </div>`);
 }
 
 let activePart = null;
@@ -1855,6 +1870,9 @@ function recheckExistingReport() {
   saveDraft();
   const request = ++latestFormRequest;
   checkExistingReport(practiceSelect.value, request)
+    .then((report) => {
+      if (request === latestFormRequest) showDeniedNotice(report === "denied");
+    })
     .catch((error) => {
       if (request === latestFormRequest) showError(error);
     })

@@ -24,7 +24,7 @@ export async function readJson(response) {
 
 export async function fetchJson(url, options) {
   const response = await send(url, options);
-  if (!response.ok) throw new Error(await errorText(response));
+  if (!response.ok) throw Object.assign(new Error(await errorText(response)), { status: response.status });
   return readJson(response);
 }
 
