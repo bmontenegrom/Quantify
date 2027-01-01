@@ -85,6 +85,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   const later = await newPractice("Ancho que se cursa después", second);
   const byImport = await newPractice("Volumen que se cursa por ODS", imported);
   const free = await newPractice("Alto que nadie cursa", null);
+  await post(`/api/practices/${free.id}/results`, { symbol: "w", name: "Mal declarado", unit: "s", formula: "x" });
 
   step("quien administra el curso: busca «docente», abre la ficha de una cuenta que no cursa nada y la inscribe");
   const { page: manager } = await login(TEACHER, "docente");
@@ -292,8 +293,13 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await post(`/api/academic/courses/${last.id}/practices`, { practice_id: free.id });
   const save = '#practice-info-form button[type="submit"]';
   const archive = "#practice-workspace [data-practice-status]";
-  const editable = () => own.locator('#practice-workspace :is(input, select, textarea, [type="submit"], [data-practice-status], [data-edit-quantity], [data-delete-quantity], [data-delete-result], [data-move]):enabled').count();
+  const editable = () => own.locator('#practice-workspace :is(input, select, textarea, [type="submit"], [data-practice-status], [data-edit-quantity], [data-delete-quantity], [data-delete-result], [data-move], [data-practice-publish-version], [data-problem], [data-cancel-quantity]):enabled').count();
   assert((await own.isEnabled(save)) && (await own.isEnabled(archive)), "antes de inscribirse debía poder editarla");
+  const problem = own.locator("#practice-problems li", { hasText: "el mensurando w" });
+  const rowName = '[data-edit-quantity-form] [name="name"]';
+  await problem.locator("[data-problem]").waitFor();
+  await own.click("#practice-workspace [data-edit-quantity]");
+  await own.fill(rowName, "Largo a medio escribir");
   await openRecord(own, boss.id);
   await own.selectOption(COURSE_SELECT, last.id);
   const heldLast = await holdRoute(own, MEMBERS);
@@ -308,6 +314,12 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   const expectLocked = async () => {
     assert((await lock.textContent()).includes("la edita otra persona que administre el instituto o un admin"), "debía decir quién la edita");
     assert((await own.inputValue(openDescription)) === "Descripción a medio escribir", "no debía perderse lo escrito");
+    assert((await own.inputValue(rowName)) === "Largo a medio escribir", "no debía perderse lo escrito en la fila abierta");
+    await problem.waitFor();
+    assert((await problem.locator("button").count()) === 0, "el problema debía verse como texto, sin abrir un formulario");
+    for (const field of [openDescription, rowName, '#practice-file-form [name="file"]', '#practice-kind-form select']) {
+      assert(await own.locator(field).evaluate((el) => getComputedStyle(el).opacity === "0.5"), `${field}: debía verse deshabilitado`);
+    }
     assert((await editable()) === 0, `no debía quedar nada para editar, vi ${await editable()}`);
   };
   await expectLocked();
@@ -319,6 +331,9 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await own.evaluate(() => import("/academic.js").then((m) => m.refreshAcademic("")));
   await lock.waitFor({ state: "detached" });
   assert((await own.inputValue(openDescription)) === "Descripción a medio escribir", "al archivar el curso debía seguir lo escrito");
+  assert((await own.inputValue(rowName)) === "Largo a medio escribir", "al archivar el curso debía seguir lo escrito en la fila");
+  await problem.locator("[data-problem]").waitFor();
+  assert(await own.isEnabled("[data-cancel-quantity]"), "al archivar el curso debía poder cerrar la fila");
   await own.click(save);
   await own.locator("#practice-workspace .practice-status").waitFor();
   const stored = (await readJson(own, "/api/practices")).find((p) => p.id === free.id);

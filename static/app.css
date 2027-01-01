@@ -1240,6 +1240,7 @@ textarea {
   margin-top: 0;
 }
 
+.practice-lock:disabled :is(input, select, textarea),
 .practice-lock button:disabled,
 .practice-lifecycle button:disabled {
   cursor: default;

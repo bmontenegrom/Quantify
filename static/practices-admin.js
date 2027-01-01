@@ -1156,7 +1156,8 @@ const EDITABLE_KINDS = new Set(["quantity", "result", "curve", "intermediate", "
 let problemsRequest = 0;
 let lastProblems = null;
 
-function problemItemHtml({ message }, k) {
+function problemItemHtml({ message }, k, locked) {
+  if (locked) return `<li>${escapeHtml(message)}</li>`;
   return `<li><button type="button" class="link-button" data-problem="${k}">${escapeHtml(message)}</button></li>`;
 }
 
@@ -1306,8 +1307,9 @@ async function renderProblems(practiceId) {
 }
 
 function paintProblems(box, problems) {
+  const locked = state.practices.find((p) => p.id === state.activePracticeId)?.taken;
   const items = (warning) =>
-    problems.map((p, k) => [p, k]).filter(([p]) => Boolean(p.warning) === warning).map(([p, k]) => problemItemHtml(p, k));
+    problems.map((p, k) => [p, k]).filter(([p]) => Boolean(p.warning) === warning).map(([p, k]) => problemItemHtml(p, k, locked));
   const [blocking, warnings] = [items(false), items(true)];
   const warningsHtml = warnings.length
     ? `<div class="submission-meta practice-problems practice-warnings" role="status">
