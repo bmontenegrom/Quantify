@@ -1664,7 +1664,7 @@ test("importQuestion pregunta una sola vez por las cuentas docentes que se inscr
   const row = (stops_managing) => (name) => ({ name: "Nombre Del Archivo", teacher: { id: name, name, stops_managing } });
   const stops = row(true);
   const plain = row(false);
-  const oneStops = "Ana administra el instituto: mientras curse «Física» deja de administrar ese curso y otra persona tiene que darle de baja.";
+  const oneStops = "Ana administra el instituto: mientras curse «Física» deja de administrar ese curso, no va a poder editar sus prácticas y otra persona tiene que darle de baja.";
   const onePlain = "Dani tiene una cuenta docente: mientras curse «Física» no va a poder editar las prácticas de este curso.";
   assert.equal(ask({ name: "Dani" }), "");
   assert.equal(ask(stops("Ana"), { name: "Dani" }), `${oneStops} ¿Seguimos?`);
@@ -1672,7 +1672,7 @@ test("importQuestion pregunta una sola vez por las cuentas docentes que se inscr
   assert.deepEqual(ask(plain("Dani"), stops("Ana")).split("\n\n"), [oneStops, `${onePlain} ¿Seguimos?`]);
   assert.equal(
     ask(...["Ana", "Beto", "Caro"].map(stops)),
-    "Ana, Beto y Caro administran el instituto: mientras cursen «Física» dejan de administrar ese curso y otra persona tiene que darles de baja. ¿Seguimos?",
+    "Ana, Beto y Caro administran el instituto: mientras cursen «Física» dejan de administrar ese curso, no van a poder editar sus prácticas y otra persona tiene que darles de baja. ¿Seguimos?",
   );
   const five = ["Ana", "Beto", "Caro", "Dani", "Eva"];
   const pluralPlain = "tienen cuentas docentes: mientras cursen «Física» no van a poder editar las prácticas de este curso. ¿Seguimos?";

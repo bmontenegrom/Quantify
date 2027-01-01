@@ -738,9 +738,9 @@ export function importQuestion(report, courseName) {
   const others = teachers.filter((teacher) => !teacher.stops_managing);
   const parts = [];
   if (managers.length === 1) {
-    parts.push(`${nameList(managers)} administra el instituto: mientras curse «${courseName}» deja de administrar ese curso y otra persona tiene que darle de baja.`);
+    parts.push(`${nameList(managers)} administra el instituto: mientras curse «${courseName}» deja de administrar ese curso, no va a poder editar sus prácticas y otra persona tiene que darle de baja.`);
   } else if (managers.length) {
-    parts.push(`${nameList(managers)} administran el instituto: mientras cursen «${courseName}» dejan de administrar ese curso y otra persona tiene que darles de baja.`);
+    parts.push(`${nameList(managers)} administran el instituto: mientras cursen «${courseName}» dejan de administrar ese curso, no van a poder editar sus prácticas y otra persona tiene que darles de baja.`);
   }
   if (others.length === 1) {
     parts.push(`${nameList(others)} tiene una cuenta docente: mientras curse «${courseName}» no va a poder editar las prácticas de este curso.`);

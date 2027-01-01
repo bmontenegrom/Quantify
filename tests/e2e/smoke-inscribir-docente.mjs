@@ -251,7 +251,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await own.waitForTimeout(300);
   assert(imports.length === 0, "sin confirmar no debía mandar nada");
   assert(
-    ownDialogs.asked.join("|") === `Jefatura Uno administra el instituto: mientras curse «${IMPORTED_NAME}» deja de administrar ese curso y otra persona tiene que darle de baja.\n\nLlega Tarde tiene una cuenta docente: mientras curse «${IMPORTED_NAME}» no va a poder editar las prácticas de este curso. ¿Seguimos?`,
+    ownDialogs.asked.join("|") === `Jefatura Uno administra el instituto: mientras curse «${IMPORTED_NAME}» deja de administrar ese curso, no va a poder editar sus prácticas y otra persona tiene que darle de baja.\n\nLlega Tarde tiene una cuenta docente: mientras curse «${IMPORTED_NAME}» no va a poder editar las prácticas de este curso. ¿Seguimos?`,
     `debía pedir confirmación, preguntó ${ownDialogs.asked}`,
   );
   assert((await own.locator("#course-import-report").textContent()) === preview, "debía seguir la vista previa");
