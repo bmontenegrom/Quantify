@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.2.0](https://github.com/bmontenegrom/Quantify/compare/v2.1.0...v2.2.0) (2027-01-01)
+
+
+### Funcionalidades
+
+* **cursos:** inscribir cuentas docentes y bloquear las prácticas que cursan ([#255](https://github.com/bmontenegrom/Quantify/issues/255)) ([3a100e8](https://github.com/bmontenegrom/Quantify/commit/3a100e8f7710cfcc16e9245db1fc67ef95bb8c09))
+* **frontend:** menú con los cursos donde enseño y los que curso ([#254](https://github.com/bmontenegrom/Quantify/issues/254)) ([ede632e](https://github.com/bmontenegrom/Quantify/commit/ede632e3a9fb791c3d2f6cf6e7272686b2489b3a))
+* **notas:** tabla por práctica para armar el esquema de calificación ([#252](https://github.com/bmontenegrom/Quantify/issues/252)) ([e34a5b6](https://github.com/bmontenegrom/Quantify/commit/e34a5b633b4e6e4de10086fb7df0c9da801fd174))
+* **permisos:** el servidor decide el rol de cada persona según el curso ([#253](https://github.com/bmontenegrom/Quantify/issues/253)) ([a48c403](https://github.com/bmontenegrom/Quantify/commit/a48c403e7afe756dad1dd85b8bcf71b7121591ce))
+
 ## [2.1.0](https://github.com/bmontenegrom/Quantify/compare/v2.0.0...v2.1.0) (2026-12-30)
 
 
