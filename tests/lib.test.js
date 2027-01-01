@@ -64,7 +64,7 @@ import {
   withPreviousUnits,
   sameValue,
   unitChangeNote,
-  draftedQuantityIds,
+  draftedKeys,
   seriesStats,
   histogram,
   normalCurve,
@@ -833,16 +833,16 @@ test("draftMeasurementsByQuantity: fila suelta medida con réplicas e instrument
   assert.equal(e.value_u, null);
 });
 
-test("draftedQuantityIds: solo las magnitudes con lecturas", () => {
-  const ids = draftedQuantityIds([
+test("draftedKeys: solo las magnitudes y determinaciones con lecturas", () => {
+  const ids = draftedKeys([
     { quantity_id: "con", values: [1] },
     { quantity_id: "vacia", values: [] },
     { quantity_id: "sin" },
     { quantity_id: "operadores", values: [], operator_replicas: [[1.2], []] },
     { quantity_id: "operadores_vacios", values: [], operator_replicas: [[], []] },
   ]);
-  assert.deepEqual([...ids], ["con", "operadores"]);
-  assert.equal(draftedQuantityIds(undefined).size, 0);
+  assert.deepEqual([...ids], ["con", "operadores", "operadores#0"]);
+  assert.equal(draftedKeys(undefined).size, 0);
 });
 
 test("draftMeasurementsByQuantity: lista vacía o ausente da un Map vacío", () => {

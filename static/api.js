@@ -77,7 +77,11 @@ export async function deleteJson(url) {
 
 export async function errorText(response) {
   const body = await response.json().catch(() => null);
-  return body?.error || `El servidor respondió con un error (${response.status}). Probá de nuevo.`;
+  if (body?.error) return body.error;
+  const { status } = response;
+  return status >= 500 || status === 408 || status === 429
+    ? `El servidor respondió con un error (${status}). Probá de nuevo.`
+    : `El servidor rechazó el pedido (${status}).`;
 }
 
 export async function downloadFile(url, filename) {
