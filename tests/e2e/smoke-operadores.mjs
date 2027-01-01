@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ARTIFACTS, STUDENT, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
+import { ARTIFACTS, STUDENT, TEACHER, apiPost, assert, openPractice, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8178";
 const NAME = "Operadores";
@@ -116,4 +116,184 @@ await withE2E({ port: PORT, dbName: "quantify-operadores.db" }, async ({ login }
   const [first, second] = dets.map((d) => d.quantities.find((x) => x.symbol === "t"));
   assert(first.scale_id === scaleId && first.result.u_b > 0, `Operador 1: la escala debía llegar al cálculo (vi ${first.scale_id}, u_b ${first.result.u_b})`);
   assert(second.scale_id === null && second.result.u_b === 0, `Operador 2: sin instrumento no debía sumar tipo B (vi ${second.scale_id}, u_b ${second.result.u_b})`);
+
+  step("docente: crea un instrumento con una escala de apreciación y otra de resolución, y una práctica que las usa");
+  const COURSE = "fisica-experimental-i-2026";
+  const OWN_NAME = "Apreciación por operador";
+  const OWN_ID = "apreciacion-por-operador";
+  const ownBase = `/api/practices/${OWN_ID}`;
+  const clock = await apiPost(page, "/api/instruments", { course_id: COURSE, name: "Reloj de aguja", kind: "analogico", quantity: "tiempo", unit: "s" });
+  const addScale = (label, b_model) =>
+    apiPost(page, `/api/instruments/${clock.id}/scales`, { label, step: 0.2, appreciation: 0.2, b_model, unit: "s" });
+  const fine = await addScale("Aguja", "apreciacion");
+  const digital = await addScale("Visor", "resolucion");
+  await apiPost(page, "/api/practices", { name: OWN_NAME, analysis_kind: "estadistico" });
+  const display = (value) =>
+    apiPost(page, `${ownBase}/determinations`, { determinations: { count: 2, label: "Operador", average: false, display: value } });
+  await display("bloques");
+  const addQuantity = (symbol, name, input_widget, optional) =>
+    apiPost(page, `${ownBase}/quantities`, { symbol, name, unit: "s", repeated: true, quantity: "tiempo", input_widget, optional, per_determination: true });
+  const own = await addQuantity("t", "Tiempo", "teclado", false);
+  const ownTimed = await addQuantity("T", "Periodo", "cronometro", true);
+  await apiPost(page, `${ownBase}/results`, { symbol: "y", name: "Salida", unit: "s", formula: "t", is_final: true });
+  await apiPost(page, `${ownBase}/status`, { status: "publicada" });
+  await apiPost(page, `/api/academic/courses/${COURSE}/practices`, { practice_id: OWN_ID });
+
+  step("estudiante: cada operador con una escala de apreciación ve su campo, también en el cronómetro");
+  const ownGroup = (p, id = own.id) => p.locator(`#measurement-fields .operator-quantity[data-quantity-id="${id}"]`);
+  const block = (i, p = sPage) => ownGroup(p).locator(".measurement-row").nth(i);
+  const field = (i, p = sPage) => block(i, p).locator(".measure-appreciation");
+  const shown = (i, p = sPage) => field(i, p).inputValue();
+  const pick = async (row, scale) => {
+    await row.locator(".measure-instrument").selectOption(clock.id);
+    await row.locator(".measure-scale").selectOption(scale.id);
+  };
+  const openOwn = async () => {
+    await sPage.reload();
+    await sPage.waitForSelector("#app-shell:not(.hidden)");
+    await sPage.click(`#practice-nav-children .nav-child:has-text("${OWN_NAME}")`);
+  };
+  const reopen = async () => {
+    await openOwn();
+    await ownGroup(sPage).waitFor({ state: "attached" });
+    await sPage.waitForLoadState("networkidle");
+  };
+  await reopen();
+  for (const i of [0, 1]) {
+    await pick(block(i), fine);
+    assert((await shown(i)) === "0.2", `el operador ${i + 1} debía ver la apreciación de la escala, vi "${await shown(i)}"`);
+  }
+  const chrono = ownGroup(sPage, ownTimed.id).locator(".measurement-row--chrono").nth(1);
+  await pick(chrono, fine);
+  assert((await chrono.locator(".measure-appreciation").inputValue()) === "0.2", "el cronómetro debía ofrecer la apreciación");
+  await pick(chrono, digital);
+  assert((await chrono.locator(".measure-appreciation").count()) === 0, "con otra escala el cronómetro no debía pedir apreciación");
+  for (const i of [0, 1]) await ownGroup(sPage, ownTimed.id).locator(".measure-instrument").nth(i).selectOption("");
+  await pick(block(1), digital);
+  assert((await field(1).count()) === 0, "con una escala de otro modelo el campo debía desaparecer");
+  assert((await shown(0)) === "0.2", "el campo del operador 1 no debía cambiar");
+
+  step("estudiante: cambia solo la del operador 2, y vuelve al volver a la misma escala");
+  await pick(block(1), fine);
+  await field(1).fill("0.5");
+  await pick(block(1), digital);
+  await pick(block(1), fine);
+  assert((await shown(1)) === "0.5", `el operador 2 debía conservar 0.5, vi "${await shown(1)}"`);
+  assert((await shown(0)) === "0.2", `el operador 1 no debía cambiar, vi "${await shown(0)}"`);
+  for (const width of [1366, 900]) {
+    await sPage.setViewportSize({ width, height: 768 });
+    const fits = await field(1).evaluate((el) => {
+      const outer = el.closest(".measurement-row").getBoundingClientRect();
+      return [el, el.closest("label")].every((x) => x.getBoundingClientRect().right <= outer.right);
+    });
+    assert(fits, `a ${width} px el campo no debía salirse del bloque`);
+    await sPage.screenshot({ path: join(ARTIFACTS, `operadores-apreciacion-${width}.png`), fullPage: true });
+  }
+
+  step("estudiante: al recargar, el borrador repone la apreciación del operador 2");
+  for (const i of [0, 1]) await block(i).locator(".measure-value").first().fill(`1.${i + 2}`);
+  await sPage.waitForFunction(
+    (id) =>
+      Object.keys(localStorage).some((k) =>
+        k.startsWith("quantify-draft:") &&
+        JSON.parse(localStorage.getItem(k)).measurements?.some(
+          (m) => m.quantity_id === id && m.operator_instruments?.[1]?.appreciation === 0.5 && m.operator_replicas?.[1]?.length === 1,
+        ),
+      ),
+    own.id,
+  );
+  await reopen();
+  assert((await shown(1)) === "0.5", `el borrador debía reponer 0.5, vi "${await shown(1)}"`);
+  assert((await shown(0)) === "0.2", `el operador 1 debía seguir con la de la escala, vi "${await shown(0)}"`);
+
+  step("estudiante: un 0 en el operador 2 frena la entrega y el campo queda a la vista, también con pestañas");
+  const ownSubmissions = async () => (await getJson(page, "/api/submissions")).filter((s) => s.practice_id === OWN_ID);
+  const rejectsZero = async () => {
+    await sPage.selectOption("#subgroup-select", "1");
+    await sPage.waitForLoadState("networkidle");
+    await field(1).evaluate((el) => {
+      el.value = "0";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await sPage.click("#submit-button");
+    await field(1).waitFor({ state: "visible" });
+    const message = await field(1).evaluate((el) => el.validationMessage);
+    assert(message === "La apreciación tiene que ser un número mayor que 0.", `el navegador debía frenar el 0, vi "${message}"`);
+    await sPage.waitForTimeout(500);
+    assert((await ownSubmissions()).length === 0, "con apreciación 0 no debía guardarse la entrega");
+    await field(1).fill("0.5");
+    await sPage.waitForTimeout(500);
+  };
+  await rejectsZero();
+  await display("pestanas");
+  await apiPost(page, `${ownBase}/versions`, {});
+  await reopen();
+  assert((await field(0).isVisible()) && !(await field(1).isVisible()), "debía abrir en la pestaña del operador 1");
+  await rejectsZero();
+  assert(!(await field(0).isVisible()), "el formulario debía pasar a la pestaña del operador 2");
+
+  step("estudiante: entrega, y la apreciación ingresada va solo en el operador 2");
+  const [request] = await Promise.all([
+    sPage.waitForRequest((r) => r.url().endsWith("/api/submissions/form")),
+    sPage.click("#submit-button"),
+  ]);
+  await sPage.waitForSelector('#submit-status:has-text("Entrega guardada")', { timeout: 15_000 });
+  const sent = request.postDataJSON().measurements.find((m) => m.quantity_id === own.id).operator_instruments;
+  assert(
+    JSON.stringify(sent.map((o) => [o.appreciation, o.appreciation_unit])) === '[[null,null],[0.5,"s"]]',
+    `solo el operador 2 debía mandar apreciación: ${JSON.stringify(sent)}`,
+  );
+  const [ownSubmission] = await ownSubmissions();
+  const ownDetail = () => getJson(page, `/api/submissions/${ownSubmission.id}`);
+  const before = await ownDetail();
+  const uB = before.analysis.determinations.map((d) => d.quantities.find((q) => q.symbol === "t").result.u_b);
+  assert(
+    [0.2, 0.5].every((a, i) => Math.abs(uB[i] - a / Math.sqrt(6)) < 1e-12),
+    `cada operador debía usar su apreciación, vi ${uB}`,
+  );
+  await page.evaluate((id) => import("/submissions.js").then((mod) => mod.openSubmissionWorkspace(id)), ownSubmission.id);
+  await page.waitForSelector("text=apreciación ingresada 0,5");
+  const marked = await page
+    .locator("#submission-workspace .operator-result")
+    .evaluateAll((blocks) => blocks.map((b) => b.textContent.includes("apreciación ingresada")));
+  assert(marked.join() === "false,true", `solo la tabla del operador 2 debía decirlo: ${marked}`);
+  const inPdf = await page.evaluate(async () => {
+    const { domToPdf } = await import("/pdf.js");
+    return JSON.stringify(await domToPdf(document.querySelector("#submission-workspace"))).split("apreciación ingresada").length - 1;
+  });
+  assert(inPdf === 1, `el PDF debía decirlo una sola vez, vi ${inPdf}`);
+
+  step("estudiante: al editar, cada operador recupera lo suyo y guardar sin tocar nada no cambia el análisis");
+  await openOwn();
+  await sPage.click(".view-existing-btn");
+  await sPage.click(".edit-submission-btn");
+  await field(0).waitFor();
+  await sPage.waitForLoadState("networkidle");
+  assert((await shown(1)) === "0.5", `al editar el operador 2 debía recuperar 0.5, vi "${await shown(1)}"`);
+  assert((await shown(0)) === "0.2", `al editar el operador 1 debía ver la de la escala, vi "${await shown(0)}"`);
+  assert((await sPage.locator("#measurement-fields .warnings").count()) === 0, "sin cambios en la escala no debía haber avisos");
+  const [saving] = await Promise.all([
+    sPage.waitForResponse((r) => r.url().endsWith(`/api/submissions/${ownSubmission.id}/edit`)),
+    sPage.click("#submit-button"),
+  ]);
+  assert(saving.ok(), `guardar sin cambios debía andar: ${saving.status()}`);
+  await sPage.waitForSelector("text=Cambios guardados");
+  assert(
+    JSON.stringify((await ownDetail()).analysis) === JSON.stringify(before.analysis),
+    "guardar sin tocar nada no debía cambiar el análisis",
+  );
+
+  step("docente: los datos de ejemplo conservan la apreciación del operador 2");
+  await openPractice(page, OWN_ID);
+  await page.click("[data-practice-try-draft]");
+  await page.waitForSelector("#draft-preview-fill:not([disabled])");
+  for (const i of [0, 1]) {
+    if (i) await page.click('#measurement-fields [data-det-tabs] .part-tab >> nth=1');
+    await pick(block(i, page), fine);
+  }
+  await field(1, page).fill("0.7");
+  await page.click("#draft-preview-fill");
+  assert((await block(1, page).locator(".measure-value").first().inputValue()) !== "", "debía cargar los datos de ejemplo");
+  assert((await shown(1, page)) === "0.7", `debía conservar 0.7, vi "${await shown(1, page)}"`);
+  assert((await shown(0, page)) === "0.2", `el operador 1 debía seguir con la de la escala, vi "${await shown(0, page)}"`);
 });

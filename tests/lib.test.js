@@ -56,6 +56,8 @@ import {
   comparisonPairs,
   compareOptionGroups,
   draftMeasurementsByQuantity,
+  prefillByQuantity,
+  submissionMeasurements,
   draftInUnits,
   toDeclared,
   unitNow,
@@ -743,6 +745,44 @@ test("draftMeasurementsByQuantity: magnitud por operador (Motor D)", () => {
     },
   ]);
   assert.deepEqual(map.get("q1").operatorGroups, [[1, 1.1], [2, 2.1, 2.2]]);
+});
+
+const savedReading = (operator_index, appreciation, more = {}) => ({
+  quantity_id: "q1",
+  instrument_id: "regla",
+  scale_id: "A",
+  operator_index,
+  point_index: 0,
+  value: operator_index + 1,
+  value_u: null,
+  appreciation,
+  appreciation_unit: appreciation == null ? null : "mm",
+  ...more,
+});
+
+test("una entrega que vuelve como borrador conserva la apreciación de cada determinación", () => {
+  const saved = [savedReading(0, null), savedReading(1, 0.2), savedReading(1, 0.2)];
+  const e = draftMeasurementsByQuantity(submissionMeasurements(saved)).get("q1");
+  const own = (source) => source.operatorInstruments.map((o) => [o.scale_id, o.appreciation, o.appreciation_unit]);
+  assert.deepEqual(own(e), [["A", null, null], ["A", 0.2, "mm"]]);
+  assert.deepEqual(own(prefillByQuantity(saved).get("q1")), own(e));
+  assert.deepEqual(e.operatorInstruments[1].retired, { instrument_id: "regla", scale_id: "A" });
+  assert.deepEqual(e.operatorGroups, [[1], [2, 2]]);
+});
+
+test("prefillByQuantity repone la apreciación de la magnitud solo si la comparten todas las lecturas", () => {
+  const common = (...saved) => {
+    const e = prefillByQuantity(saved).get("q1");
+    const [draft] = submissionMeasurements(saved);
+    assert.deepEqual([draft.appreciation, draft.appreciation_unit], [e.appreciation, e.appreciation_unit]);
+    return [e.appreciation, e.appreciation_unit];
+  };
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, 0.2)), [0.2, "mm"]);
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, null)), [null, null]);
+  assert.deepEqual(common(savedReading(0, null), savedReading(1, 0.2)), [null, null]);
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, 0.3)), [null, null]);
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, 0.2, { scale_id: "B" })), [null, null]);
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, 0.2, { appreciation_unit: "cm" })), [null, null]);
 });
 
 test("draftMeasurementsByQuantity: instrumento por determinación", () => {

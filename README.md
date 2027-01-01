@@ -251,7 +251,8 @@ La carga es **por formulario**, no por archivo. En la pestaña **Entregas** el e
    - por cada magnitud: media, **incertidumbre tipo A** (`s/√n`, solo si hay réplicas) y **tipo B**
      (según el modelo de la escala elegida: `resolución` → `paso/(2√3)`, `apreciación` →
      `apreciación/√6`, `fabricante` → `(pct·|v| + coef·paso + fijo) / 2`), combinada `u_c` y
-     expandida `U = 2·u_c`;
+     expandida `U = 2·u_c`. Con una escala de `apreciación`, quien mide puede ingresar la suya, por
+     magnitud o por determinación; por punto (curvas y regresiones) no;
    - los **mensurandos derivados** evaluando la fórmula de la práctica y propagando las
      incertidumbres con números duales (derivadas exactas), con las correlaciones entre entradas;
    - en regresión: **pendiente**, **intercepto**, sus incertidumbres (la del ajuste y, si un eje usa
