@@ -37,16 +37,20 @@ export function saveDraft() {
 }
 
 function writeDraft(key) {
-  storeDraft(key, {
+  storeDraft(key, formDraft());
+}
+
+export function formDraft() {
+  return {
     measurements: collectDraftMeasurements({ incomplete: true }),
     finalResults: collectFinalResults({ incomplete: true }),
     comment: studentComment?.value ?? "",
     chrono: chronoDraft(),
     ...draftUnits(),
-  });
+  };
 }
 
-export function draftUnits() {
+function draftUnits() {
   return {
     units: unitChoices(measurementFields),
     writtenUnits: writtenUnits(measurementFields),

@@ -30,7 +30,7 @@ import {
   renderSeriesTable, collectSeriesPointResults, seriesRowHtml, wireSeriesRemove,
   refreshSeries, SERIES_INITIAL_ROWS,
 } from "./forms-series.js";
-import { draftKey, draftUnits, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, forgetOtherChronos, restoreChronoDraft } from "./forms-draft.js";
+import { draftKey, formDraft, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, forgetOtherChronos, restoreChronoDraft } from "./forms-draft.js";
 
 export function quantityNameHtml(q) {
   const base = inlineMathHtml(q.name);
@@ -208,6 +208,7 @@ export function selectedSubgroupAssignment() {
 const DEFAULT_SUBTITLE = practicaSubtitle?.textContent ?? "";
 let latestFormRequest = 0;
 let unloadedPreview = null;
+const previewChronoKey = (practiceId) => `preview:${practiceId}`;
 
 export async function loadSubmissionForm(prepare) {
   if (!measurementFields) return;
@@ -256,7 +257,7 @@ async function buildSubmissionForm(request) {
   if (fillButton) fillButton.disabled = true;
   const practiceId = practiceSelect.value;
   if (state.editingSubmissionId && state.editingPracticeId !== practiceId) exitEditMode();
-  const chronoKey = previewing || state.editingSubmissionId ? null : draftKey();
+  const chronoKey = previewing ? previewChronoKey(practiceId) : state.editingSubmissionId ? null : draftKey();
   forgetOtherChronos(chronoKey);
   syncSubmitLock();
   submitStatus.textContent = inFlight.has(submissionKey()) ? sendingText() : "";
@@ -291,7 +292,7 @@ async function buildSubmissionForm(request) {
 
   const carried =
     previewing && state.practiceForm?.definition.practice_id === practiceId
-      ? { measurements: collectDraftMeasurements(), finalResults: collectFinalResults(), ...draftUnits() }
+      ? JSON.parse(JSON.stringify(formDraft()))
       : previewing && unloadedPreview?.practiceId === practiceId
         ? unloadedPreview.carried
         : null;
@@ -315,14 +316,14 @@ async function buildSubmissionForm(request) {
       courseId: instruments ? instrumentsCourseId : null,
     };
     if (practicaSubtitle) practicaSubtitle.textContent = definition.description || DEFAULT_SUBTITLE;
-    const draft = applicableDraft();
-    offerPreviousUnits(definition, draft ?? carried);
+    const draft = applicableDraft() ?? carried;
+    offerPreviousUnits(definition, draft);
     restoreChronoDraft(draft?.chrono, chronoKey);
     renderPartTabs(practiceId);
     renderMeasurementFields(draft);
     applyPrefill();
     const units = definitionUnits(definition);
-    const saved = draftInUnits(draft ?? carried, units);
+    const saved = draftInUnits(draft, units);
     applyDraftPrefill(saved);
     restoreUnitChoices(measurementFields, saved, units);
     applyPartVisibility();
@@ -333,15 +334,21 @@ async function buildSubmissionForm(request) {
   } catch (error) {
     if (request !== latestFormRequest) return;
     state.practiceForm = null;
-    if (previewing && state.draftPreviewPracticeId === practiceId) unloadedPreview = { practiceId, carried };
+    if (previewing) unloadedPreview = { practiceId, carried };
     renderPartTabs(null);
     measurementFields.innerHTML = `
       <div class="edit-banner" role="alert">
         <div>${escapeHtml(error.message)}</div>
         <button type="button" data-form-retry>Reintentar</button>
       </div>`;
-    measurementFields.querySelector("[data-form-retry]").addEventListener("click", () => loadSubmissionForm().catch(showError));
+    measurementFields.querySelector("[data-form-retry]").addEventListener("click", () => loadSubmissionForm().then(focusForm).catch(showError));
   }
+}
+
+function focusForm() {
+  if (document.activeElement !== document.body) return;
+  const usable = (selector) => [...measurementFields.querySelectorAll(selector)].find((el) => el.checkVisibility());
+  (usable("input:enabled, select:enabled, textarea:enabled") ?? usable("button:enabled"))?.focus();
 }
 
 let latestFilesRequest = 0;
@@ -1310,7 +1317,7 @@ function fillExampleData() {
   latestResult.classList.add("hidden");
   submitStatus.textContent = "";
   for (const chrono of state.chronometers.values()) if (chrono.state === "running") chrono.stop();
-  restoreChronoDraft(null);
+  restoreChronoDraft(null, previewChronoKey(state.draftPreviewPracticeId));
   renderMeasurementFields(draft);
   applyDraftPrefill(draft);
   applyPartVisibility();
@@ -1406,7 +1413,10 @@ export function exitEditMode() {
   unloadedPreview = null;
   if (state.draftPreviewPracticeId) {
     showDraftPreviewChrome(false);
+    forgetOtherChronos(null);
+    latestFormRequest++;
     state.practiceForm = null;
+    setFormLoading(false);
   }
   state.draftPreviewPracticeId = null;
   state.editingSubmissionId = null;

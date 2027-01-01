@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ARTIFACTS, STUDENT, TEACHER, apiPost, assert, step, withE2E } from "./lib.mjs";
+import { ARTIFACTS, STUDENT, TEACHER, apiPost, assert, holdRoute, step, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8182";
 const NAME = "Apreciación";
@@ -199,6 +199,30 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await submitBlocked();
   assert((await drafts()) === before, "intentar entregar no debía cambiar el borrador");
 
+  step("estudiante: al reintentar con el teclado el foco queda en el formulario");
+  const focusIs = (selector) => sPage.waitForFunction((s) => document.activeElement.matches(s), `#measurement-fields ${selector}`);
+  const retried = await sPage.locator("#measurement-fields [data-form-retry]").elementHandle();
+  await retried.press("Enter");
+  await sPage.waitForFunction((el) => !el.isConnected, retried);
+  await focusIs("[data-form-retry]");
+  await sPage.unroute(INSTRUMENTS);
+  const held = await holdRoute(sPage, /\/api\/instruments\?/, "Falla al leer los instrumentos");
+  await sPage.keyboard.press("Enter");
+  await held.arrived;
+  await sPage.focus("#group-select");
+  await held.release();
+  await formError(sPage).waitFor();
+  await sPage.waitForTimeout(100);
+  assert(await sPage.evaluate(() => document.activeElement.id === "group-select"), "no debía mover el foco que la persona cambió");
+  await sPage.unroute(/\/api\/instruments\?/);
+  await sPage.focus("#measurement-fields [data-form-retry]");
+  await sPage.keyboard.press("Enter");
+  await focusIs(".measure-instrument");
+  await failInstruments(sPage);
+  await reopen();
+  await formError(sPage).waitFor();
+  await sPage.waitForLoadState("networkidle");
+
   step("estudiante: al reintentar vuelve todo lo que había cargado");
   await sPage.unroute(INSTRUMENTS);
   await retry(sPage);
@@ -367,4 +391,98 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await page.click("[data-practice-try-draft]");
   await page.waitForSelector("#draft-preview-fill:not([disabled])");
   assert((await reading.inputValue()) === "", `no debía volver la lectura anterior, vi "${await reading.inputValue()}"`);
+
+  const previewReady = () => page.waitForSelector("#draft-preview-fill:not([disabled])");
+  const retryPreview = async () => {
+    await failInstruments(page);
+    await reloadPreview();
+    await formError(page).waitFor();
+    await page.unroute(INSTRUMENTS);
+    await retry(page);
+    await previewReady();
+  };
+
+  step("docente: si sale de la prueba mientras carga, la respuesta no trae lo anterior");
+  await reading.fill("1.5");
+  await failInstruments(page);
+  await reloadPreview();
+  await formError(page).waitFor();
+  await page.unroute(INSTRUMENTS);
+  const late = await holdRoute(page, /\/api\/instruments\?/);
+  await retry(page);
+  await late.arrived;
+  await page.click("#draft-preview-back");
+  assert(!(await page.evaluate(() => document.querySelector("#measurement-fields").inert)), "el formulario no debía quedar bloqueado");
+  await late.release();
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(100);
+  assert((await page.evaluate(() => import("/state.js").then((m) => m.state.practiceForm))) === null, "la respuesta tardía no debía armar el formulario");
+  await page.unroute(/\/api\/instruments\?/);
+  await page.click("[data-practice-try-draft]");
+  await previewReady();
+  assert((await reading.inputValue()) === "", `no debía volver la lectura, vi "${await reading.inputValue()}"`);
+
+  step("docente: el aviso de la apreciación perdida sigue al reintentar en la prueba");
+  await preview.locator(".measure-instrument").selectOption(densimetro);
+  await preview.locator(".measure-appreciation").fill("0.004");
+  const unitBefore = (await getJson(page, `/api/instruments?course_id=${await page.inputValue("#course-select")}`))
+    .find((i) => i.id === densimetro).scales.find((s) => s.id === scaleId).unit;
+  await setScale(unitBefore === "g/cm3" ? "kg/m3" : "g/cm3", 0.003);
+  const lostInPreview = page.locator("#measurement-fields .warnings", { hasText: "Tu apreciación anterior" });
+  await reloadPreview();
+  await previewReady();
+  assert((await lostInPreview.count()) === 1, "debía avisar que la apreciación no se recuperó");
+  await retryPreview();
+  assert((await lostInPreview.count()) === 1, "el aviso debía seguir después de reintentar");
+  await page.click("#draft-preview-back");
+
+  const openPreview = async (id) => {
+    await page.evaluate((id) => import("/forms.js").then((m) => m.openDraftPreview(id)), id);
+    await previewReady();
+  };
+
+  step("docente: en la prueba los cronómetros siguen al reintentar, también el que está en marcha");
+  await apiPost(page, "/api/practices", { name: "Cronos", analysis_kind: "estadistico" });
+  const timers = [];
+  for (const symbol of ["ta", "tb", "tc"]) {
+    timers.push(await apiPost(page, "/api/practices/cronos/quantities", { symbol, name: symbol, unit: "s", quantity: "tiempo", repeated: true, input_widget: "cronometro" }));
+  }
+  await openPreview("cronos");
+  const timer = (i) => page.locator(`#measurement-fields .measurement-row[data-quantity-id="${timers[i].id}"]`);
+  const count = (i) => timer(i).locator(".chrono-count").textContent();
+  await timer(0).locator(".chrono-start").click();
+  await timer(0).locator(".chrono-mark").click();
+  await timer(0).locator(".chrono-mark").click();
+  await timer(0).locator(".chrono-stop").click();
+  await timer(1).locator(".chrono-start").click();
+  await timer(1).locator(".chrono-mark").click();
+  await timer(2).locator(".chrono-start").click();
+  await retryPreview();
+  assert((await count(0)).startsWith("2 marcas"), `debían volver las marcas, vi ${await count(0)}`);
+  assert((await count(1)).startsWith("1 marca "), `debía seguir la marca, vi ${await count(1)}`);
+  for (const i of [1, 2]) await timer(i).locator(".chrono-mark").click();
+  assert((await count(1)).startsWith("2 marcas") && (await count(2)).startsWith("1 marca "), "los cronómetros en marcha debían seguir marcando");
+  await page.click("#draft-preview-back");
+  await openPreview("cronos");
+  for (const i of [0, 1, 2]) assert((await count(i)).startsWith("0 marcas"), "al volver a entrar los cronómetros debían empezar de cero");
+  page.once("dialog", (d) => d.accept());
+  await page.click("#draft-preview-fill");
+  const example = await timer(0).locator(".measure-value").first().inputValue();
+  assert(example !== "", "debía cargar el ejemplo");
+  await retryPreview();
+  assert((await timer(0).locator(".measure-value").first().inputValue()) === example, "debían seguir los datos de ejemplo");
+  await page.click("#draft-preview-back");
+
+  step("docente: en la prueba una fila a medio llenar sigue al reintentar");
+  await apiPost(page, "/api/practices", { name: "Filas", analysis_kind: "regresion_lineal" });
+  for (const symbol of ["x", "z"]) {
+    await apiPost(page, "/api/practices/filas/quantities", { symbol, name: symbol, unit: "m", quantity: "longitud", per_point: true, repeated: false, input_widget: "teclado" });
+  }
+  await openPreview("filas");
+  const cells = page.locator("#measurement-fields .series-value");
+  await cells.nth(0).fill("1");
+  await cells.nth(3).fill("2");
+  await retryPreview();
+  const shown = await cells.evaluateAll((inputs) => inputs.slice(0, 4).map((input) => input.value));
+  assert(JSON.stringify(shown) === JSON.stringify(["1", "", "", "2"]), `debían seguir las filas incompletas, vi ${JSON.stringify(shown)}`);
 });
