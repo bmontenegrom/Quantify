@@ -460,7 +460,7 @@ function showDeniedNotice(denied) {
   if (!denied) return;
   measurementFields.insertAdjacentHTML("afterbegin", `
     <div class="edit-banner" role="alert" data-submit-denied>
-      <div>Ya no podés entregar en este grupo. Tus valores siguen en el formulario. Consultá con tu docente.</div>
+      <div>Ya no podés entregar en este grupo. Consultá con tu docente.</div>
     </div>`);
 }
 

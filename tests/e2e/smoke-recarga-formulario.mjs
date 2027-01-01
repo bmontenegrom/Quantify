@@ -703,7 +703,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   await formOrError();
   await deniedCount(1, "al cancelar");
   assert(await denied.isVisible(), "el aviso debía verse");
-  assert((await denied.textContent()).includes("Ya no podés entregar en este grupo. Tus valores siguen en el formulario."), `vi el aviso "${await denied.textContent()}"`);
+  assert((await denied.textContent()).trim() === "Ya no podés entregar en este grupo. Consultá con tu docente.", `vi el aviso "${await denied.textContent()}"`);
   await loaded();
   await same("sin estar en el grupo");
   await page.unroute(ownReport);
