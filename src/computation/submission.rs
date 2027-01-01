@@ -95,6 +95,8 @@ pub(super) async fn insert_measurements(
                 .as_ref()
                 .map(|_| operator_index as usize);
             let (instrument_id, scale_id) = measurement.instrument_for(operator);
+            let (appreciation, appreciation_unit) =
+                measurement.entered_appreciation(operator).unzip();
             sqlx::query(
                 "INSERT INTO submission_measurements \
                  (id, submission_id, quantity_id, instrument_id, scale_id, \
@@ -112,12 +114,8 @@ pub(super) async fn insert_measurements(
             .bind(replicate_index)
             .bind(value)
             .bind(value_u)
-            .bind(measurement.appreciation_for(operator))
-            .bind(
-                measurement
-                    .appreciation_for(operator)
-                    .and(measurement.appreciation_unit.as_deref()),
-            )
+            .bind(appreciation)
+            .bind(appreciation_unit.flatten())
             .execute(&mut *conn)
             .await?;
         }
@@ -253,6 +251,23 @@ fn common_used(m: &MeasurementInput) -> bool {
     }
 }
 
+fn place(
+    definition: &crate::practices::PracticeDefinition,
+    q: &db::PracticeQuantity,
+    determination: usize,
+) -> String {
+    let quantity = format!("\"{}\" ({})", q.name, q.symbol);
+    if determination == 0 {
+        return quantity;
+    }
+    let label = definition
+        .quantity_determinations(&q.symbol)
+        .map(|d| d.label.trim())
+        .filter(|l| !l.is_empty())
+        .unwrap_or("determinación");
+    format!("{quantity}, {label} {determination}")
+}
+
 pub(super) async fn check_instruments(
     pool: &sqlx::SqlitePool,
     course_id: Option<&str>,
@@ -265,11 +280,6 @@ pub(super) async fn check_instruments(
         let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
             continue;
         };
-        let determinations = definition.quantity_determinations(&q.symbol);
-        let label = determinations
-            .map(|d| d.label.trim())
-            .filter(|l| !l.is_empty())
-            .unwrap_or("determinación");
         let operators = m.operator_instruments.as_deref().unwrap_or_default();
         let filled = m.operator_replicas.as_ref().map(|groups| {
             groups
@@ -318,11 +328,7 @@ pub(super) async fn check_instruments(
                     }
                 }
             };
-            let determination = match k {
-                0 => String::new(),
-                k => format!(", {label} {k}"),
-            };
-            anyhow::bail!("\"{}\" ({}){determination}: {problem}.", q.name, q.symbol);
+            anyhow::bail!("{}: {problem}.", place(definition, q, k));
         }
     }
     Ok(())
@@ -335,9 +341,6 @@ pub(super) async fn check_appreciations(
     measurements: &[MeasurementInput],
 ) -> anyhow::Result<()> {
     for m in measurements {
-        let Some(a) = m.appreciation else {
-            continue;
-        };
         let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
             continue;
         };
@@ -356,71 +359,100 @@ pub(super) async fn check_appreciations(
             .into_iter()
             .collect(),
         };
-        let problem = if readings.is_empty() {
-            continue;
-        } else if q.is_given {
-            "una magnitud dato no usa apreciación"
-        } else if !a.is_finite() || a <= 0.0 {
-            "la apreciación tiene que ser un número mayor que 0"
-        } else if !readings.iter().any(|&op| m.on_common_scale(op)) {
-            "la apreciación solo se aplica a la escala común de la magnitud"
-        } else if let Some(id) = &m.scale_id {
-            let scale: Option<(String, String)> = sqlx::query_as(
-                "SELECT s.b_model, i.course_id FROM instrument_scales s \
-                 JOIN instruments i ON i.id = s.instrument_id WHERE s.id = ?1",
-            )
-            .bind(id)
-            .fetch_optional(pool)
-            .await?;
-            match scale {
-                None => "la escala elegida no existe",
-                Some((_, c)) if course_id.is_some_and(|course| course != c) => {
-                    "la escala elegida no es de este curso"
+        let operators = m.operator_instruments.as_deref().unwrap_or_default();
+        let common = m
+            .appreciation
+            .filter(|_| !readings.is_empty())
+            .map(|a| (0, a, m.scale_id.as_deref()));
+        let own = readings.iter().flatten().filter_map(|&k| {
+            let c = operators.get(k)?;
+            Some((k + 1, c.appreciation?, c.scale_id.as_deref()))
+        });
+        for (k, a, scale_id) in common.into_iter().chain(own) {
+            let problem = if q.is_given {
+                "una magnitud dato no usa apreciación"
+            } else if !a.is_finite() || a <= 0.0 {
+                "la apreciación tiene que ser un número mayor que 0"
+            } else if k == 0 && !readings.iter().any(|&op| m.on_common_scale(op)) {
+                "la apreciación solo se aplica a la escala común de la magnitud"
+            } else if let Some(id) = scale_id {
+                let scale: Option<(String, String)> = sqlx::query_as(
+                    "SELECT s.b_model, i.course_id FROM instrument_scales s \
+                     JOIN instruments i ON i.id = s.instrument_id WHERE s.id = ?1",
+                )
+                .bind(id)
+                .fetch_optional(pool)
+                .await?;
+                match scale {
+                    None => "la escala elegida no existe",
+                    Some((_, c)) if course_id.is_some_and(|course| course != c) => {
+                        "la escala elegida no es de este curso"
+                    }
+                    Some((b_model, _)) if b_model == "apreciacion" => continue,
+                    Some(_) => "la escala elegida no usa apreciación",
                 }
-                Some((b_model, _)) if b_model == "apreciacion" => continue,
-                Some(_) => "la escala elegida no usa apreciación",
-            }
-        } else {
-            "elegiste una apreciación sin escala"
-        };
-        anyhow::bail!("\"{}\" ({}): {problem}.", q.name, q.symbol);
+            } else {
+                "elegiste una apreciación sin escala"
+            };
+            anyhow::bail!("{}: {problem}.", place(definition, q, k));
+        }
     }
     Ok(())
 }
 
-fn settle_appreciation_units(
+pub(super) fn settle_appreciation_units(
     definition: &crate::practices::PracticeDefinition,
     measurements: &mut [MeasurementInput],
     scales: &std::collections::HashMap<String, db::InstrumentScale>,
     editing: bool,
 ) -> anyhow::Result<()> {
-    for m in measurements.iter_mut().filter(|m| m.appreciation.is_some()) {
-        let unit = m.scale_id.as_ref().and_then(|id| scales.get(id));
-        let unit = unit.map(|s| s.unit.clone());
-        let nested = [&m.point_replicas, &m.operator_replicas];
-        let has_readings = !m.values.is_empty()
-            || nested
-                .into_iter()
-                .flatten()
-                .flatten()
-                .any(|reps| !reps.is_empty());
-        if has_readings && m.appreciation_unit.is_some() && m.appreciation_unit != unit {
-            let (name, symbol) = definition
-                .quantities
-                .iter()
-                .find(|q| q.id == m.quantity_id)
-                .map_or(("", ""), |q| (&q.name, &q.symbol));
-            let warning = if editing {
-                "; al recargar se pierden los cambios sin guardar: copialos antes"
-            } else {
-                ""
-            };
-            anyhow::bail!(
-                "\"{name}\" ({symbol}): la unidad de la escala cambió desde que abriste el \
-                 formulario; recargá la página y revisá la apreciación{warning}."
-            );
+    for m in measurements {
+        let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
+            continue;
+        };
+        let has_readings =
+            |groups: &Option<Vec<Vec<f64>>>| groups.iter().flatten().any(|reps| !reps.is_empty());
+        let any_readings = !m.values.is_empty()
+            || has_readings(&m.point_replicas)
+            || has_readings(&m.operator_replicas);
+        let common = (
+            any_readings,
+            m.appreciation,
+            &m.scale_id,
+            &mut m.appreciation_unit,
+        );
+        let replicas = m.operator_replicas.as_deref().unwrap_or_default();
+        let choices = m.operator_instruments.iter_mut().flatten().enumerate();
+        let own = choices.map(|(k, c)| {
+            (
+                replicas.get(k).is_some_and(|reps| !reps.is_empty()),
+                c.appreciation,
+                &c.scale_id,
+                &mut c.appreciation_unit,
+            )
+        });
+        for (k, (read, appreciation, scale_id, entered_unit)) in
+            std::iter::once(common).chain(own).enumerate()
+        {
+            if appreciation.is_none() {
+                continue;
+            }
+            let unit = scale_id.as_ref().and_then(|id| scales.get(id));
+            let unit = unit.map(|s| s.unit.clone());
+            if read && entered_unit.is_some() && *entered_unit != unit {
+                let warning = if editing {
+                    "; al recargar se pierden los cambios sin guardar: copialos antes"
+                } else {
+                    ""
+                };
+                anyhow::bail!(
+                    "{}: la unidad de la escala cambió desde que abriste el \
+                     formulario; recargá la página y revisá la apreciación{warning}.",
+                    place(definition, q, k)
+                );
+            }
+            *entered_unit = unit;
         }
-        m.appreciation_unit = unit;
     }
     Ok(())
 }
