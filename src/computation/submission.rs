@@ -340,6 +340,7 @@ pub(super) async fn check_appreciations(
     definition: &crate::practices::PracticeDefinition,
     measurements: &[MeasurementInput],
 ) -> anyhow::Result<()> {
+    let mut scales: std::collections::HashMap<&str, Option<(String, String)>> = Default::default();
     for m in measurements {
         let Some(q) = definition.quantities.iter().find(|q| q.id == m.quantity_id) else {
             continue;
@@ -368,22 +369,36 @@ pub(super) async fn check_appreciations(
             let c = operators.get(k)?;
             Some((k + 1, c.appreciation?, c.scale_id.as_deref()))
         });
+        let on_common: Vec<Option<usize>> = readings
+            .iter()
+            .copied()
+            .filter(|&op| m.on_common_scale(op))
+            .collect();
+        let all_bring_their_own = on_common.iter().all(|op| {
+            op.and_then(|k| operators.get(k))
+                .is_some_and(|c| c.appreciation.is_some())
+        });
         for (k, a, scale_id) in common.into_iter().chain(own) {
             let problem = if q.is_given {
                 "una magnitud dato no usa apreciación"
             } else if !a.is_finite() || a <= 0.0 {
                 "la apreciación tiene que ser un número mayor que 0"
-            } else if k == 0 && !readings.iter().any(|&op| m.on_common_scale(op)) {
+            } else if k == 0 && on_common.is_empty() {
                 "la apreciación solo se aplica a la escala común de la magnitud"
+            } else if k == 0 && all_bring_their_own {
+                "la apreciación de la magnitud no se usa: cada determinación en la escala común trae la suya"
             } else if let Some(id) = scale_id {
-                let scale: Option<(String, String)> = sqlx::query_as(
-                    "SELECT s.b_model, i.course_id FROM instrument_scales s \
-                     JOIN instruments i ON i.id = s.instrument_id WHERE s.id = ?1",
-                )
-                .bind(id)
-                .fetch_optional(pool)
-                .await?;
-                match scale {
+                if !scales.contains_key(id) {
+                    let scale = sqlx::query_as(
+                        "SELECT s.b_model, i.course_id FROM instrument_scales s \
+                         JOIN instruments i ON i.id = s.instrument_id WHERE s.id = ?1",
+                    )
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?;
+                    scales.insert(id, scale);
+                }
+                match &scales[id] {
                     None => "la escala elegida no existe",
                     Some((_, c)) if course_id.is_some_and(|course| course != c) => {
                         "la escala elegida no es de este curso"

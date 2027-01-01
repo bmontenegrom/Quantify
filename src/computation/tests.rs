@@ -10093,6 +10093,42 @@ async fn own_appreciations_are_checked_with_their_determination() {
 }
 
 #[tokio::test]
+async fn a_common_appreciation_no_determination_uses_is_rejected() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    let t = t_quantity(&pool).await;
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let with_common = |own: &[Option<f64>]| {
+        [MeasurementInput {
+            instrument_id: Some(scale.0.clone()),
+            scale_id: Some(scale.1.clone()),
+            appreciation: Some(0.5),
+            ..t_by_determination(&t.id, &scale, own)
+        }]
+    };
+    submission::check_appreciations(&pool, None, &def, &with_common(&[Some(0.2), None]))
+        .await
+        .unwrap();
+    let mut unread = with_common(&[Some(0.2), None]);
+    unread[0].operator_replicas.as_mut().unwrap()[1].clear();
+    for unused in [with_common(&[Some(0.2), Some(0.3)]), unread] {
+        let err = submission::check_appreciations(&pool, None, &def, &unused)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "{:?} (T): la apreciación de la magnitud no se usa: cada determinación en la escala común trae la suya.",
+                t.name
+            )
+        );
+    }
+}
+
+#[tokio::test]
 async fn own_appreciations_keep_their_unit() {
     let (pool, _dir) = setup().await;
     let def = crate::practices::definition(&pool, "p1-estadistica")
