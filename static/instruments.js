@@ -1,10 +1,10 @@
-import { showError } from "./toast.js";
+import { afterSaving, showError, toastIfAway } from "./toast.js";
 import { canLeaveBoard } from "./group-board.js";
 import { state } from "./state.js";
 import { instrumentCatalog, instrumentWorkspace, instrumentCourseFilter, instrumentStatus } from "./dom.js";
 import { fetchJson, postJson, deleteJson, errorText } from "./api.js";
 import { MAGNITUDES_LIST, ensureMagnitudesList } from "./magnitudes.js";
-import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, groupByBaseName, mountTable, resetTableSearch, tableQuery, tableView } from "./lib.js";
+import { escapeHtml, format, openCourses, scalePayload, downloadJson, readJsonFile, groupByBaseName, clearSent, keepTyped, mountTable, resetTableSearch, tableQuery, tableView } from "./lib.js";
 import { selectView } from "./navigation.js";
 
 const managedCourses = () => {
@@ -24,25 +24,43 @@ export function renderInstrumentCourseOptions() {
   instrumentCourseFilter.value = state.instrumentCourseId ?? "";
 }
 
+const round = { requested: 0, applied: 0 };
+let listedCourseId = null;
+
 async function loadInstruments() {
   const courseId = state.instrumentCourseId || managedCourses()[0]?.id;
   if (!courseId) { state.instruments = []; return; }
   state.instrumentCourseId = courseId;
-  state.instruments = await fetchJson(`/api/instruments?course_id=${encodeURIComponent(courseId)}`);
+  const request = ++round.requested;
+  const current = () => courseId === state.instrumentCourseId && request > round.applied;
+  const instruments = await fetchJson(`/api/instruments?course_id=${encodeURIComponent(courseId)}`).catch((error) => {
+    if (current()) throw error;
+  });
+  if (!current()) return;
+  round.applied = request;
+  listedCourseId = courseId;
+  state.instruments = instruments;
 }
 
-export async function refreshInstruments() {
+export const redrawInstruments = () => keepTyped(document.querySelector("#instruments-view"), renderInstrumentsPage);
+
+export async function refreshInstruments({ typed = true } = {}) {
+  const draw = typed ? redrawInstruments : renderInstrumentsPage;
   try {
     await loadInstruments();
-    renderInstrumentsPage();
+    draw();
   } catch (error) {
-    state.instruments = [];
-    renderInstrumentsPage();
-    withInstrumentStatus(error.message);
+    if (listedCourseId !== state.instrumentCourseId) {
+      state.instruments = [];
+      listedCourseId = null;
+      draw();
+    }
+    withInstrumentError(error.message);
   }
 }
 
 export function renderInstrumentsPage() {
+  if (state.side === "take") return;
   ensureMagnitudesList();
   const archived = managedCourses().find((c) => c.id === state.instrumentCourseId)?.active === false;
   document.querySelector("#instruments-view")?.toggleAttribute("data-archived", archived);
@@ -355,7 +373,7 @@ async function saveNewInstrument(event) {
     try {
       await loadInstruments();
     } catch (error) {
-      withInstrumentStatus(`Instrumento creado, pero no se pudo actualizar la lista: ${error.message}`);
+      withInstrumentError(`Instrumento creado, pero no se pudo actualizar la lista: ${error.message}`);
       return;
     }
     if (table === `instruments:${state.instrumentCourseId ?? ""}`) resetTableSearch(state.tables, table, created.id, query);
@@ -364,6 +382,7 @@ async function saveNewInstrument(event) {
   } catch (error) {
     if (status) status.textContent = error.message;
     else withInstrumentStatus(error.message);
+    toastIfAway("instruments", error.message);
   }
 }
 
@@ -379,11 +398,10 @@ async function saveInstrumentEdit(event) {
       unit: payload.unit,
     });
     state.instrumentActionStatus = "Cambios guardados";
-    await loadInstruments();
+    await afterSaving(loadInstruments());
     renderInstrumentsPage();
   } catch (error) {
-    state.instrumentActionStatus = error.message;
-    renderInstrumentsPage();
+    instrumentActionFailed(error.message);
   }
 }
 
@@ -397,17 +415,20 @@ async function saveNewScale(event) {
   const instrumentId = form.querySelector('[name="instrument_id"]').value;
   try {
     await postJson(`/api/instruments/${instrumentId}/scales`, scalePayloadFromForm(form));
+    clearSent(form);
     state.editingScaleId = null;
     try {
       await loadInstruments();
       state.instrumentActionStatus = "Escala agregada";
     } catch (error) {
       state.instrumentActionStatus = `Escala agregada, pero no se pudo actualizar la lista: ${error.message}`;
+      redrawInstruments();
+      toastIfAway("instruments", state.instrumentActionStatus);
+      return;
     }
     renderInstrumentsPage();
   } catch (error) {
-    state.instrumentActionStatus = error.message;
-    renderInstrumentsPage();
+    instrumentActionFailed(error.message);
   }
 }
 
@@ -418,13 +439,12 @@ async function saveEditScale(event) {
   const scaleId = form.querySelector('[name="scale_id"]').value;
   try {
     await postJson(`/api/instruments/${instrumentId}/scales/${scaleId}`, scalePayloadFromForm(form));
-    await loadInstruments();
     state.editingScaleId = null;
+    await afterSaving(loadInstruments());
     state.instrumentActionStatus = "Escala actualizada";
     renderInstrumentsPage();
   } catch (error) {
-    state.instrumentActionStatus = error.message;
-    renderInstrumentsPage();
+    instrumentActionFailed(error.message);
   }
 }
 
@@ -432,13 +452,12 @@ async function deleteScale(scaleId, instrumentId) {
   if (!window.confirm("¿Eliminar esta escala? Esta accion no se puede deshacer.")) return;
   try {
     await deleteJson(`/api/instruments/${instrumentId}/scales/${scaleId}`);
-    await loadInstruments();
     state.editingScaleId = null;
+    await afterSaving(loadInstruments());
     state.instrumentActionStatus = "Escala eliminada";
     renderInstrumentsPage();
   } catch (error) {
-    state.instrumentActionStatus = error.message;
-    renderInstrumentsPage();
+    instrumentActionFailed(error.message);
   }
 }
 
@@ -449,11 +468,11 @@ async function deleteInstrument(instrumentId) {
   try {
     withInstrumentStatus("");
     await deleteJson(`/api/instruments/${instrumentId}`);
-    await loadInstruments();
+    await afterSaving(loadInstruments());
     renderInstrumentsPage();
     withInstrumentStatus("Instrumento eliminado");
   } catch (error) {
-    withInstrumentStatus(error.message);
+    withInstrumentError(error.message);
   }
 }
 
@@ -465,7 +484,7 @@ async function exportInstruments() {
     downloadJson(data, "instrumentos.json");
     withInstrumentStatus("Catalogo exportado");
   } catch (error) {
-    withInstrumentStatus(error.message);
+    withInstrumentError(error.message);
   }
 }
 
@@ -487,7 +506,7 @@ async function importInstruments(event) {
     try {
       await loadInstruments();
     } catch (error) {
-      withInstrumentStatus(`Instrumentos importados, pero no se pudo actualizar la lista: ${error.message}`);
+      withInstrumentError(`Instrumentos importados, pero no se pudo actualizar la lista: ${error.message}`);
       return;
     }
     if (table === `instruments:${state.instrumentCourseId ?? ""}`) resetTableSearch(state.tables, table, null, query);
@@ -496,8 +515,20 @@ async function importInstruments(event) {
   } catch (error) {
     if (importStatus) importStatus.textContent = error.message;
     else withInstrumentStatus(error.message);
+    toastIfAway("instruments", error.message);
     event.target.value = "";
   }
+}
+
+function instrumentActionFailed(message) {
+  state.instrumentActionStatus = message;
+  redrawInstruments();
+  toastIfAway("instruments", message);
+}
+
+function withInstrumentError(message) {
+  withInstrumentStatus(message);
+  toastIfAway("instruments", message);
 }
 
 function withInstrumentStatus(message) {
@@ -509,5 +540,5 @@ instrumentCourseFilter.addEventListener("change", () => {
   state.instrumentCourseId = instrumentCourseFilter.value;
   state.activeInstrumentId = null;
   state.editingScaleId = null;
-  refreshInstruments().catch(showError);
+  refreshInstruments({ typed: false }).catch(showError);
 });

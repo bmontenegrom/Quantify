@@ -1,12 +1,21 @@
-export const state = {
-  user: null,
+import { initialSide } from "./lib.js";
+
+export const sideState = () => ({
   academic: null,
-  academicSaves: 0,
-  practices: [],
   submissions: [],
   gradebooks: [],
   activeSubmissionId: null,
   activeSubmission: null,
+  submissionFilters: { groupId: "", subgroupNumber: "", query: "" },
+});
+
+const initialState = () => ({
+  ...sideState(),
+  side: "teach",
+  parked: sideState(),
+  user: null,
+  academicSaves: 0,
+  practices: [],
   activeStudentId: null,
   studentDetailSection: "overview",
   studentActionStatus: "",
@@ -51,11 +60,27 @@ export const state = {
   draftPreviewPracticeId: null,
   editPrefill: null,
   invitations: [],
-  submissionFilters: { groupId: "", subgroupNumber: "", query: "" },
   tables: {},
   folds: {},
   seenProblems: new Map(),
-};
+});
+
+export const state = initialState();
+
+export function startSession(user) {
+  const { folds } = state;
+  for (const key of Object.keys(folds)) delete folds[key];
+  Object.assign(state, initialState(), { folds, user, side: initialSide(user) });
+}
+
+export const sideData = (side) => (side === state.side ? state : state.parked);
+
+export function swapSide(side) {
+  if (side === state.side) return false;
+  const left = Object.fromEntries(Object.keys(state.parked).map((key) => [key, state[key]]));
+  Object.assign(state, state.parked, { side, parked: left });
+  return true;
+}
 
 export function courseResultFormat(courseId) {
   const course = state.academic?.courses?.find((c) => c.id === courseId);

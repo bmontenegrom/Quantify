@@ -59,20 +59,26 @@
       </button>
 
       <nav class="nav" aria-label="Vistas">
-        <p class="nav-group-title student-only">Prácticas</p>
-        <div id="practice-nav-children" class="nav-children student-only"></div>
-        <button class="tab student-only" data-view="submissions">Mis entregas</button>
-        <button class="tab student-only" data-view="grades">Notas</button>
+        <div class="nav-side teacher-only" role="group" aria-labelledby="nav-teach-title">
+          <p id="nav-teach-title" class="nav-group-title nav-side-title hidden">Donde enseño</p>
+          <button class="tab teacher-only" data-side="teach" data-view="submissions">Entregas</button>
+          <button class="tab teacher-only" data-side="teach" data-view="gradebook">Cargar notas</button>
+          <button class="tab teacher-only" data-side="teach" data-view="attendance">Asistencia</button>
+          <button class="tab teacher-only" data-side="teach" data-view="students">Estudiantes</button>
+          <button class="tab teacher-only" data-side="teach" data-view="groups">Grupos</button>
+          <button class="tab teacher-only" data-side="teach" data-view="courses">Cursos</button>
+          <button class="tab teacher-only manager-only" data-side="teach" data-view="users">Usuarios</button>
+          <button class="tab teacher-only manager-only" data-side="teach" data-view="practices">Prácticas</button>
+          <button class="tab teacher-only manager-only" data-side="teach" data-view="instruments">Instrumentos</button>
+        </div>
 
-        <button class="tab teacher-only" data-view="submissions">Entregas</button>
-        <button class="tab teacher-only" data-view="gradebook">Cargar notas</button>
-        <button class="tab teacher-only" data-view="attendance">Asistencia</button>
-        <button class="tab teacher-only" data-view="students">Estudiantes</button>
-        <button class="tab teacher-only" data-view="groups">Grupos</button>
-        <button class="tab teacher-only" data-view="courses">Cursos</button>
-        <button class="tab teacher-only manager-only" data-view="users">Usuarios</button>
-        <button class="tab teacher-only manager-only" data-view="practices">Prácticas</button>
-        <button class="tab teacher-only manager-only" data-view="instruments">Instrumentos</button>
+        <div class="nav-side student-only" role="group" aria-labelledby="nav-take-title">
+          <p id="nav-take-title" class="nav-group-title nav-side-title hidden">Donde curso</p>
+          <p class="nav-group-title student-only">Prácticas</p>
+          <div id="practice-nav-children" class="nav-children student-only"></div>
+          <button class="tab student-only" data-side="take" data-view="submissions">Mis entregas</button>
+          <button class="tab student-only" data-side="take" data-view="grades">Notas</button>
+        </div>
 
         <button class="tab" data-view="account">Datos</button>
       </nav>

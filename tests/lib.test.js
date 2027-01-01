@@ -37,8 +37,13 @@ import {
   studentGradebooks,
   studentTotals,
   availableCoursesForStudent,
+  managesInstituteOf,
+  importQuestion,
+  importedText,
+  availableCourseTeachers,
   availableGroupsForStudent,
   allStudents,
+  studentAccounts,
   allGroups,
   analysisKindLabel,
   compatibleInstruments,
@@ -365,6 +370,12 @@ test("allStudents usa academic.students si viene, si no filtra users por rol", (
   assert.deepEqual(allStudents(academicFixture()).map((u) => u.id), ["s1"]);
   const withStudents = { students: [{ id: "x" }, { id: "y" }], users: [] };
   assert.deepEqual(allStudents(withStudents).map((u) => u.id), ["x", "y"]);
+});
+
+test("studentAccounts deja afuera a las cuentas docentes del directorio", () => {
+  const students = [{ id: "x", role: "estudiante" }, { id: "y", role: "docente" }];
+  assert.deepEqual(studentAccounts({ students }).map((u) => u.id), ["x"]);
+  assert.deepEqual(studentAccounts(undefined), []);
 });
 
 test("allGroups aplana todos los grupos anotando el curso", () => {
@@ -1612,4 +1623,68 @@ test("whileDisabled deshabilita el botón mientras dura la tarea, también si fa
   assert.equal(button.disabled, false);
   await assert.rejects(whileDisabled(button, async () => { throw new Error("falló"); }), /falló/);
   assert.equal(button.disabled, false);
+});
+
+test("availableCourseTeachers deja afuera al personal y a las personas inscriptas en el curso", () => {
+  const people = (...ids) => ids.map((id) => ({ id }));
+  const institute = { staff: people("ana", "beto", "caro") };
+  const ids = (course) => availableCourseTeachers(institute, course).map((teacher) => teacher.id);
+  assert.deepEqual(ids({ staff: people("ana"), members: people("caro", "dani") }), ["beto"]);
+  assert.deepEqual(ids({ staff: people("ana", "beto"), members: people("caro") }), []);
+  assert.deepEqual(availableCourseTeachers(undefined, { staff: [], members: [] }), []);
+});
+
+test("availableCoursesForStudent deja afuera archivados, los que ya cursa, los que integra como personal y los que no puedo inscribirle", () => {
+  const course = (id, extra = {}) => ({ id, institute_id: "i1", can_manage: true, members: [], staff: [], ...extra });
+  const institute = (id, can_manage) => ({ id, can_manage, staff: [{ id: "ana", manager: true }, { id: "beto", manager: false }] });
+  const academic = {
+    courses: [
+      course("libre"),
+      course("archivado", { active: false }),
+      course("cursa", { members: [{ id: "ana" }, { id: "beto" }] }),
+      course("ensena", { staff: [{ id: "ana", manager: false }, { id: "beto", manager: true }] }),
+      course("ajeno", { institute_id: "i2" }),
+    ],
+    institutes: [institute("i1", true), institute("i2", false)],
+  };
+  const ids = (person) => availableCoursesForStudent(academic, person).map((c) => c.id);
+  assert.deepEqual(ids("ana"), ["libre"]);
+  assert.deepEqual(ids("beto"), ["libre", "ajeno"]);
+});
+
+test("managesInstituteOf mira quién administra el instituto del curso", () => {
+  const academic = { institutes: [{ id: "i1", staff: [{ id: "ana", manager: true }, { id: "beto", manager: false }] }] };
+  assert.equal(managesInstituteOf(academic, { institute_id: "i1" }, "ana"), true);
+  assert.equal(managesInstituteOf(academic, { institute_id: "i1" }, "beto"), false);
+  assert.equal(managesInstituteOf(academic, { institute_id: "i2" }, "ana"), false);
+});
+
+test("importQuestion pregunta una sola vez por las cuentas docentes que se inscriben", () => {
+  const ask = (...rows) => importQuestion({ rows }, "Física");
+  const row = (stops_managing) => (name) => ({ name: "Nombre Del Archivo", teacher: { id: name, name, stops_managing } });
+  const stops = row(true);
+  const plain = row(false);
+  const oneStops = "Ana administra el instituto: mientras curse «Física» deja de administrar ese curso, no va a poder editar sus prácticas y otra persona tiene que darle de baja.";
+  const onePlain = "Dani tiene una cuenta docente: mientras curse «Física» no va a poder editar las prácticas de este curso.";
+  assert.equal(ask({ name: "Dani" }), "");
+  assert.equal(ask(stops("Ana"), { name: "Dani" }), `${oneStops} ¿Seguimos?`);
+  assert.equal(ask(plain("Dani")), `${onePlain} ¿Seguimos?`);
+  assert.deepEqual(ask(plain("Dani"), stops("Ana")).split("\n\n"), [oneStops, `${onePlain} ¿Seguimos?`]);
+  assert.equal(
+    ask(...["Ana", "Beto", "Caro"].map(stops)),
+    "Ana, Beto y Caro administran el instituto: mientras cursen «Física» dejan de administrar ese curso, no van a poder editar sus prácticas y otra persona tiene que darles de baja. ¿Seguimos?",
+  );
+  const five = ["Ana", "Beto", "Caro", "Dani", "Eva"];
+  const pluralPlain = "tienen cuentas docentes: mientras cursen «Física» no van a poder editar las prácticas de este curso. ¿Seguimos?";
+  assert.equal(ask(...five.map(plain)), `Ana, Beto, Caro, Dani y Eva ${pluralPlain}`);
+  assert.equal(ask(...five.map(plain), plain("Fede"), plain("Gabi")), `Ana, Beto, Caro, Dani, Eva y 2 más ${pluralPlain}`);
+});
+
+test("importedText dice cuántas filas quedaron con aviso o con error", () => {
+  const text = (...statuses) => importedText({ rows: statuses.map((status) => ({ status })) });
+  assert.equal(text("nuevo", "inscribir", "ya_inscripto"), "Inscriptos importados");
+  assert.equal(text("aviso"), "Inscriptos importados. Quedó 1 fila con aviso.");
+  assert.equal(text("error", "error"), "Inscriptos importados. Quedaron 2 filas con error.");
+  assert.equal(text("aviso", "error"), "Inscriptos importados. Quedaron 1 fila con aviso y 1 con error.");
+  assert.equal(text("aviso", "nuevo", "aviso", "error"), "Inscriptos importados. Quedaron 2 filas con aviso y 1 con error.");
 });

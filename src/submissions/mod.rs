@@ -359,6 +359,9 @@ pub async fn submission_list_for_user(
 
     let is_teacher = user.role.is_staff();
     let course_join = submission_course_join!();
+    let as_staff = crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "?1");
+    let as_student =
+        crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "?1");
 
     let query = if is_teacher {
         format!(
@@ -376,14 +379,7 @@ pub async fn submission_list_for_user(
             FROM submissions s
             JOIN practices p ON p.id = s.practice_id
             {course_join}
-            WHERE ?1 = 'admin' OR EXISTS (
-                SELECT 1 FROM course_staff cs
-                WHERE cs.user_id = ?2 AND cs.course_id = COALESCE(s.course_id, g.course_id)
-            ) OR EXISTS (
-                SELECT 1 FROM institute_staff ist JOIN courses ic ON ic.institute_id = ist.institute_id
-                WHERE ist.user_id = ?2 AND ist.manager = 1
-                  AND ic.id = COALESCE(s.course_id, g.course_id)
-            )
+            WHERE {as_staff}
             ORDER BY c.term DESC, COALESCE(c.name, s.course), COALESCE(s.course_id, g.course_id), s.group_name, s.submitted_at DESC
             "#
         )
@@ -395,7 +391,7 @@ pub async fn submission_list_for_user(
                 s.student_name, s.group_name, s.course,
                 COALESCE(s.course_id, g.course_id) AS course_id,
                 s.practice_id, p.name AS practice_name,
-                s.status, s.score, s.submitted_at,
+                s.status, NULL AS score, s.submitted_at,
                 COALESCE(s.entry_mode, 'csv') AS entry_mode,
                 s.subgroup_number,
                 (SELECT sn.name FROM subgroup_names sn WHERE sn.group_id = s.group_id AND sn.number = s.subgroup_number) AS subgroup_name,
@@ -405,24 +401,18 @@ pub async fn submission_list_for_user(
             {course_join}
             JOIN report_members rm_me ON rm_me.submission_id = s.id
                 AND rm_me.user_id = ?1 AND rm_me.status = 'accepted'
+            WHERE {as_student}
             ORDER BY s.course, s.group_name, s.submitted_at DESC
             "#
         )
     };
 
-    let rows = if is_teacher {
-        sqlx::query_as::<_, SubmissionListItem>(sqlx::AssertSqlSafe(query))
-            .bind(user.role)
-            .bind(&user.id)
-            .fetch_all(pool)
-            .await?
-    } else {
+    Ok(
         sqlx::query_as::<_, SubmissionListItem>(sqlx::AssertSqlSafe(query))
             .bind(&user.id)
             .fetch_all(pool)
-            .await?
-    };
-    Ok(rows)
+            .await?,
+    )
 }
 
 pub async fn submission_owner_id(pool: &SqlitePool, id: &str) -> anyhow::Result<Option<String>> {
@@ -536,18 +526,22 @@ pub async fn invite_subgroup_members(
     owner_user_id: &str,
     invited_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
-    sqlx::query(
+    sqlx::query(concat!(
         r#"
         INSERT INTO report_members (submission_id, user_id, role, status, invited_at)
         SELECT ?5, gm.user_id, 'member', 'pending', ?6
         FROM group_members gm
-        JOIN users u ON u.id = gm.user_id AND u.role = 'estudiante'
+        JOIN lab_groups g ON g.id = gm.group_id
         LEFT JOIN practice_subgroup_assignments pta
             ON pta.group_id = gm.group_id AND pta.user_id = gm.user_id
             AND pta.practice_id = ?2
         WHERE gm.group_id = ?1
           AND gm.user_id != ?3
-          AND EXISTS (SELECT 1 FROM users owner WHERE owner.id = ?3 AND owner.role = 'estudiante')
+          AND "#,
+        crate::courses::course_student_sql!("g.course_id", "gm.user_id"),
+        " AND ",
+        crate::courses::course_student_sql!("g.course_id", "?3"),
+        r#"
           AND COALESCE(pta.subgroup_number, gm.subgroup_number) = ?4
           AND NOT EXISTS (
               SELECT 1 FROM report_members rm
@@ -560,8 +554,8 @@ pub async fn invite_subgroup_members(
                 AND COALESCE(other.course_id, og.course_id) = COALESCE(this.course_id, tg.course_id)
           )
         ON CONFLICT(submission_id, user_id) DO NOTHING
-        "#,
-    )
+        "#
+    ))
     .bind(group_id)
     .bind(practice_id)
     .bind(owner_user_id)
@@ -571,6 +565,18 @@ pub async fn invite_subgroup_members(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+macro_rules! invitee_shut_out_sql {
+    () => {
+        concat!(
+            "NOT (",
+            crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
+            " OR (SELECT role FROM users WHERE id = rm.user_id) <> 'admin' AND ",
+            crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
+            ")"
+        )
+    };
 }
 
 pub async fn pending_invitations_for(
@@ -613,9 +619,9 @@ pub async fn pending_invitations_for(
         r#"
         JOIN report_members rm_owner ON rm_owner.submission_id = s.id AND rm_owner.role = 'owner'
         JOIN users owner_u ON owner_u.id = rm_owner.user_id
-        WHERE rm.user_id = ?1 AND rm.status = 'pending' AND COALESCE(c.active, 1) = 1
-        ORDER BY rm.invited_at DESC
-        "#
+        WHERE rm.user_id = ?1 AND rm.status = 'pending' AND COALESCE(c.active, 1) = 1 AND NOT "#,
+        invitee_shut_out_sql!(),
+        " ORDER BY rm.invited_at DESC"
     ))
     .bind(user_id)
     .fetch_all(pool)
@@ -664,13 +670,17 @@ pub async fn accept_report_invitation(
         invited_at: DateTime<Utc>,
         acceptance_window_hours: f64,
         course_active: bool,
+        shut_out: bool,
     }
     let mut tx = crate::db::begin_write(pool).await?;
     let row: Option<Row> = sqlx::query_as(concat!(
         r#"
         SELECT rm.status, rm.invited_at,
                COALESCE(c.acceptance_window_hours, 4.0) AS acceptance_window_hours,
-               COALESCE(c.active, 1) AS course_active
+               COALESCE(c.active, 1) AS course_active,
+               "#,
+        invitee_shut_out_sql!(),
+        r#" AS shut_out
         FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
         "#,
@@ -686,6 +696,9 @@ pub async fn accept_report_invitation(
         return Ok(AcceptOutcome::NotInvited);
     };
 
+    if row.shut_out {
+        return Ok(AcceptOutcome::NotInvited);
+    }
     if row.status == "accepted" {
         return Ok(AcceptOutcome::AlreadyAccepted);
     }
@@ -748,19 +761,19 @@ async fn in_another_report(
     submission_id: &str,
     user_id: &str,
 ) -> anyhow::Result<bool> {
-    let row: Option<(i64,)> = sqlx::query_as(
+    let row: Option<(i64,)> = sqlx::query_as(concat!(
         r#"
         SELECT 1 FROM report_members o
         JOIN submissions os ON os.id = o.submission_id
         JOIN submissions s ON s.id = ?1
-        JOIN users u ON u.id = o.user_id AND u.role = 'estudiante'
         LEFT JOIN lab_groups og ON og.id = os.group_id
         LEFT JOIN lab_groups g ON g.id = s.group_id
         WHERE o.user_id = ?2 AND o.status = 'accepted' AND os.id != ?1
           AND os.practice_id = s.practice_id
           AND COALESCE(os.course_id, og.course_id) = COALESCE(s.course_id, g.course_id)
-        "#,
-    )
+          AND NOT "#,
+        crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "?2")
+    ))
     .bind(submission_id)
     .bind(user_id)
     .fetch_optional(conn)
@@ -817,16 +830,16 @@ pub async fn has_report_for_practice(
     practice_id: &str,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    let row: Option<(i64,)> = sqlx::query_as(
+    let row: Option<(i64,)> = sqlx::query_as(concat!(
         r#"
         SELECT 1 FROM report_members rm
         JOIN submissions s ON s.id = rm.submission_id
-        JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
         LEFT JOIN lab_groups g ON g.id = s.group_id
         WHERE rm.user_id = ?1 AND rm.status = 'accepted' AND s.practice_id = ?2
           AND COALESCE(s.course_id, g.course_id) = ?3
-        "#,
-    )
+          AND "#,
+        crate::courses::course_student_sql!("?3", "?1")
+    ))
     .bind(user_id)
     .bind(practice_id)
     .bind(course_id)
@@ -972,14 +985,16 @@ pub async fn add_report_member(
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
     ensure_submission_course_open(&mut tx, submission_id).await?;
-    let exists: Option<(i64,)> = sqlx::query_as(
+    let exists: Option<(i64,)> = sqlx::query_as(concat!(
         r#"
         SELECT 1
         FROM users u
         JOIN submissions s ON s.id = ?2
         LEFT JOIN lab_groups g ON g.id = s.group_id
         WHERE u.id = ?1
-          AND u.role = 'estudiante'
+          AND "#,
+        crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "?1"),
+        r#"
           AND (
             COALESCE(s.course_id, g.course_id) IS NULL
             OR EXISTS (
@@ -987,8 +1002,8 @@ pub async fn add_report_member(
                 WHERE cm.user_id = u.id AND cm.course_id = COALESCE(s.course_id, g.course_id)
             )
           )
-        "#,
-    )
+        "#
+    ))
     .bind(user_id)
     .bind(submission_id)
     .fetch_optional(&mut *tx)
@@ -1190,17 +1205,19 @@ async fn move_report_members(
     source_group: Option<&str>,
     group_changed: bool,
 ) -> anyhow::Result<()> {
-    let members: Vec<(String, String, bool, String)> = sqlx::query_as(
-        r#"
-        SELECT rm.user_id, u.display_name,
-               u.role != 'estudiante' OR EXISTS
+    let members: Vec<(String, String, bool, String)> = sqlx::query_as(concat!(
+        "SELECT rm.user_id, u.display_name, NOT ",
+        crate::courses::course_student_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
+        r#" OR EXISTS
                    (SELECT 1 FROM group_members gm WHERE gm.group_id = ?2 AND gm.user_id = rm.user_id),
                rm.role
         FROM report_members rm JOIN users u ON u.id = rm.user_id
+        JOIN submissions s ON s.id = rm.submission_id
+        LEFT JOIN lab_groups g ON g.id = s.group_id
         WHERE rm.submission_id = ?1 AND rm.status = 'accepted'
         ORDER BY u.display_name
-        "#,
-    )
+        "#
+    ))
     .bind(submission_id)
     .bind(group_id)
     .fetch_all(&mut *conn)
@@ -1216,11 +1233,11 @@ async fn move_report_members(
             outside.join(", ")
         );
     }
-    let reported_elsewhere: Vec<String> = sqlx::query_scalar(
+    let reported_elsewhere: Vec<String> = sqlx::query_scalar(concat!(
         r#"
         SELECT DISTINCT u.display_name
         FROM report_members rm
-        JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante'
+        JOIN users u ON u.id = rm.user_id
         JOIN report_members other ON other.user_id = rm.user_id AND other.status = 'accepted'
         JOIN submissions s ON s.id = other.submission_id
         LEFT JOIN lab_groups sg ON sg.id = s.group_id
@@ -1230,9 +1247,10 @@ async fn move_report_members(
               SELECT COALESCE(t.course_id, tg.course_id) FROM submissions t
               LEFT JOIN lab_groups tg ON tg.id = t.group_id WHERE t.id = ?1
           )
-        ORDER BY u.display_name
-        "#,
-    )
+          AND "#,
+        crate::courses::course_student_sql!("COALESCE(s.course_id, sg.course_id)", "rm.user_id"),
+        " ORDER BY u.display_name"
+    ))
     .bind(submission_id)
     .bind(practice_id)
     .fetch_all(&mut *conn)
@@ -1888,14 +1906,15 @@ async fn ensure_student_keeps_access(
     course_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<()> {
-    let lost: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND role = 'estudiante') \
-         AND NOT EXISTS (SELECT 1 FROM course_members cm \
+    let lost: bool = sqlx::query_scalar(concat!(
+        "SELECT NOT ",
+        crate::courses::course_staff_sql!("?2", "?1"),
+        " AND NOT EXISTS (SELECT 1 FROM course_members cm \
          JOIN course_practices cp ON cp.course_id = cm.course_id \
          JOIN practices p ON p.id = cp.practice_id \
          WHERE cm.user_id = ?1 AND cm.course_id = ?2 AND cp.practice_id = ?3 \
-         AND cp.enabled = 1 AND p.status = 'publicada')",
-    )
+         AND cp.enabled = 1 AND p.status = 'publicada')"
+    ))
     .bind(user_id)
     .bind(course_id)
     .bind(practice_id)
@@ -1914,13 +1933,17 @@ async fn students_losing_the_report(
     submission_id: &str,
     cancelled_by: &str,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(concat!(
         "SELECT u.id, u.display_name FROM report_members rm \
-         JOIN users u ON u.id = rm.user_id AND u.role = 'estudiante' \
-         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' \
-         AND EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role = 'estudiante') \
-         ORDER BY u.id = ?2 DESC, u.display_name",
-    )
+         JOIN users u ON u.id = rm.user_id \
+         JOIN submissions s ON s.id = rm.submission_id \
+         LEFT JOIN lab_groups g ON g.id = s.group_id \
+         WHERE rm.submission_id = ?1 AND rm.status = 'accepted' AND NOT ",
+        crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "rm.user_id"),
+        " AND NOT ",
+        crate::courses::course_staff_sql!("COALESCE(s.course_id, g.course_id)", "?2"),
+        " ORDER BY u.id = ?2 DESC, u.display_name"
+    ))
     .bind(submission_id)
     .bind(cancelled_by)
     .fetch_all(conn)
@@ -1939,8 +1962,7 @@ async fn ensure_student_can_submit_again(
         "SELECT g.id FROM users u \
          JOIN group_members gm ON gm.user_id = u.id \
          JOIN lab_groups g ON g.id = gm.group_id AND g.course_id = ?3 \
-         WHERE u.id = ?2 AND u.role = 'estudiante' \
-         ORDER BY g.id = ?1 DESC, g.id = u.default_group_id DESC, g.name LIMIT 1",
+         WHERE u.id = ?2 ORDER BY g.id = ?1 DESC, g.id = u.default_group_id DESC, g.name LIMIT 1",
     )
     .bind(cancelled_group)
     .bind(user_id)
@@ -2419,7 +2441,7 @@ mod tests {
         )
         .await
         .unwrap();
-        sqlx::query("UPDATE users SET role = 'docente' WHERE id = ?1")
+        sqlx::query("DELETE FROM course_members WHERE user_id = ?1")
             .bind(&student.id)
             .execute(&pool)
             .await
@@ -2456,7 +2478,7 @@ mod tests {
         assert!(update_grade_component(&pool, &item.id, lower())
             .await
             .is_err());
-        sqlx::query("UPDATE users SET role = 'docente' WHERE id = ?1")
+        sqlx::query("DELETE FROM course_members WHERE user_id = ?1")
             .bind(&student.id)
             .execute(&pool)
             .await
@@ -2467,6 +2489,51 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(updated.max_points, 8.0);
+    }
+
+    #[tokio::test]
+    async fn a_student_turned_teacher_still_counts_where_they_are_enrolled() {
+        let (pool, _dir) = seeded().await;
+        let student = find_user(&pool, STUDENT).await;
+        let category = grade_category(&pool, false).await;
+        let item = grade_item(&pool, &category.id, Some(5.0)).await;
+        upsert_grade_score(
+            &pool,
+            UpsertGradeScore {
+                component_id: item.id.clone(),
+                student_id: student.id.clone(),
+                raw_points: Some(9.0),
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE users SET role = 'docente' WHERE id = ?1")
+            .bind(&student.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let lower = GradeComponentFields {
+            name: item.name.clone(),
+            max_points: 8.0,
+            weight_points: Some(5.0),
+            practice_id: None,
+            expected_scores: 0,
+        };
+        let err = update_grade_component(&pool, &item.id, lower)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "hay notas que superan el nuevo máximo");
+        for err in [
+            delete_grade_component(&pool, &item.id, 0).await,
+            delete_grade_category(&pool, &category.id, 0).await,
+        ] {
+            assert!(err
+                .unwrap_err()
+                .to_string()
+                .starts_with("Hay 1 nota cargada"));
+        }
     }
 
     #[tokio::test]

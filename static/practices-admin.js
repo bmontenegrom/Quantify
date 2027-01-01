@@ -39,9 +39,10 @@ import {
   unseenProblems,
   problemFoldsToOpen,
   layoutProblemFold,
+  keepTyped,
 } from "./lib.js";
 import { selectView } from "./navigation.js";
-import { showToast, showError } from "./toast.js";
+import { RELOAD_FAILED, afterSaving, showToast, showError, toastIfAway, viewActive } from "./toast.js";
 
 const importFile = document.querySelector("#practice-import-file");
 document.querySelector("#practice-import-btn")?.addEventListener("click", () => importFile.click());
@@ -286,11 +287,13 @@ function symbolFormulaPayloadFromForm(form, kind) {
   return payload;
 }
 
-async function reloadDefinition(practiceId) {
+async function loadDefinition(practiceId) {
   if (state.activePracticeId !== practiceId) return;
   const definition = await fetchJson(`/api/practices/${practiceId}/definition`);
   if (state.activePracticeId === practiceId) state.practiceDefinition = definition;
 }
+
+const reloadDefinition = (practiceId) => afterSaving(loadDefinition(practiceId));
 
 async function runPracticeAction(fn, successMsg, { resetEditing = false } = {}) {
   const form = submitted;
@@ -307,6 +310,7 @@ async function runPracticeAction(fn, successMsg, { resetEditing = false } = {}) 
       if (done) elsewhere(done, "success");
       return;
     }
+    if (done && state.side === "take") elsewhere(done, "success");
     const edit = practiceWorkspace.querySelector(".scale-edit-cell form");
     if (resetEditing && (!edit || edit === form || !formFields(edit).some(fieldChanged))) {
       state.editing = { kind: null, id: null };
@@ -315,7 +319,9 @@ async function runPracticeAction(fn, successMsg, { resetEditing = false } = {}) 
     if (form) dropped.add(formKey(form));
   } catch (error) {
     if (state.activePracticeId !== practiceId) return elsewhere(error.message, "error");
+    if (!viewActive("practices")) elsewhere(error.message, "error");
     state.practiceActionStatus = error.message;
+    if (error.message === RELOAD_FAILED && form?.id.startsWith("new-")) dropped.add(formKey(form));
   }
   renderPracticesPage();
 }
@@ -361,7 +367,19 @@ async function deleteSymbolFormulaRow(kind, id, practiceId) {
   );
 }
 
+export function redrawPracticeCatalog() {
+  const open = state.practices.find((p) => p.id === state.activePracticeId);
+  const locked = practiceWorkspace.querySelector("#practice-taken") !== null;
+  if (open && Boolean(open.taken) !== locked) redrawPracticesPage();
+  else keepTyped(practiceCatalog, renderPracticeDirectory);
+}
+
+export function redrawPracticesPage() {
+  keepTyped(document.querySelector("#practices-view"), renderPracticesPage, practiceCatalog);
+}
+
 export function renderPracticesPage() {
+  if (state.side === "take") return;
   ensureMagnitudesList();
   ensureConstants();
   const discarded = dropped;
@@ -410,6 +428,7 @@ export function renderPracticesPage() {
         ${guide ? "" : `<button type="button" class="link-button" data-guide-start>Modo guiado</button>`}
         <h3>${escapeHtml(practice.name)}</h3>
         <p class="submission-meta">${escapeHtml(practice.description)}</p>
+        ${practice.taken ? `<div id="practice-taken" role="status">${takenHtml(practice)}</div>` : ""}
         ${practiceLifecycleActions(practice, def)}
       </div>
       <div class="metrics compact-metrics">
@@ -431,6 +450,7 @@ export function renderPracticesPage() {
     ${state.practiceActionStatus ? `<p class="inline-status practice-status" role="status">${escapeHtml(state.practiceActionStatus)}</p>` : ""}
     ${guide ? guideBarHtml(guide) : ""}
 
+    <fieldset class="practice-lock"${practice.taken ? " disabled" : ""}>
     <details class="panel workspace-panel add-panel" data-add-panel="practice-info" data-guide-step="datos">
       <summary>Datos de la práctica</summary>
       ${renderPracticeInfoForm(practice)}
@@ -503,6 +523,7 @@ export function renderPracticesPage() {
     })}
     ${kind === "regresion_lineal" ? renderPointResultsSection(practice, def) : ""}
     ${kind === "regresion_lineal" ? renderAggregatesSection(practice, def) : ""}
+    </fieldset>
   `;
   for (const details of practiceWorkspace.querySelectorAll("details[data-add-panel]")) {
     if (openPanels.has(details.dataset.addPanel)) details.open = true;
@@ -874,10 +895,26 @@ function instituteName(id) {
   return name ? `<div class="submission-meta">${escapeHtml(name)}</div>` : "";
 }
 
+function canEdit(practice) {
+  return state.user?.role === "admin" || editableInstitutes().some((i) => i.id === practice.institute_id);
+}
+
+function takenHtml(practice) {
+  const why = canEdit(practice) ? "Mientras el curso esté activo, la edita otra persona que administre el instituto o un admin." : "Sin permiso de edición";
+  return `<span class="status-chip">La cursás</span><div class="submission-meta taken-note">${why}</div>`;
+}
+
 function renderPracticeDirectory() {
   if (!practiceCatalog) return;
-  const editable = new Set(editableInstitutes().map((i) => i.id));
-  const canEdit = (p) => state.user?.role === "admin" || editable.has(p.institute_id);
+
+  const actions = (p) => {
+    if (canEdit(p) && !p.taken) {
+      return `<button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
+        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>`;
+    }
+    if (!p.taken) return `<span class="submission-meta">Sin permiso de edición</span>`;
+    return takenHtml(p);
+  };
 
   const row = (p) => `
     <tr>
@@ -885,14 +922,7 @@ function renderPracticeDirectory() {
       <td>${practiceStatusChip(p.status)}</td>
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(p.analysis_kind))}</span></td>
       <td><span class="line-clamp" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span></td>
-      <td class="directory-actions">
-        ${
-          canEdit(p)
-            ? `<button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
-        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>`
-            : `<span class="submission-meta">Sin permiso de edición</span>`
-        }
-      </td>
+      <td class="directory-actions">${actions(p)}</td>
     </tr>
   `;
 
@@ -1003,14 +1033,19 @@ async function renderLibrary() {
 
 async function refreshPractices() {
   const { loadAcademic } = await import("./academic.js");
-  await loadAcademic();
+  await loadAcademic("teach", { typed: true });
+}
+
+async function fetchPractices() {
+  state.academicSaves += 1;
+  await afterSaving(fetchJson("/api/practices").then((practices) => (state.practices = practices)));
 }
 
 async function createAndOpen(request, done, { guided = false } = {}) {
   const startedOn = state.activePracticeId;
   const stayed = () =>
     state.activePracticeId === startedOn && document.querySelector("#practices-view")?.classList.contains("active");
-  const notify = (message, kind) => (stayed() ? withPracticeStatus(message) : showToast(message, kind));
+  const notify = (message, kind) => (stayed() ? withPracticeStatus(message, { kind }) : showToast(message, kind));
   const query = tableQuery(state.tables, "practices");
   let created;
   try {
@@ -1083,11 +1118,12 @@ function practiceLifecycleActions(practice, def) {
   const id = escapeHtml(practice.id);
   const version = def?.current_version;
   const versionInfo = version ? `<span class="submission-meta">Versión ${version}</span>` : "";
+  const lock = practice.taken ? " disabled" : "";
   const buttons = {
-    borrador: `<button type="button" data-practice-status="publicada" data-practice-id="${id}">Publicar</button>
-      <button type="button" class="btn-danger" data-practice-delete data-practice-id="${id}">Eliminar</button>`,
-    publicada: `<button type="button" data-practice-status="archivada" data-practice-id="${id}">Archivar</button>`,
-    archivada: `<button type="button" data-practice-status="publicada" data-practice-id="${id}">Restaurar</button>`,
+    borrador: `<button type="button"${lock} data-practice-status="publicada" data-practice-id="${id}">Publicar</button>
+      <button type="button" class="btn-danger"${lock} data-practice-delete data-practice-id="${id}">Eliminar</button>`,
+    publicada: `<button type="button"${lock} data-practice-status="archivada" data-practice-id="${id}">Archivar</button>`,
+    archivada: `<button type="button"${lock} data-practice-status="publicada" data-practice-id="${id}">Restaurar</button>`,
   };
   const publishedActions = practice.status === "borrador" ? "" : versionInfo;
   const tryDraft = `<button type="button" data-practice-try-draft data-practice-id="${id}">Probar el borrador</button>`;
@@ -1095,7 +1131,7 @@ function practiceLifecycleActions(practice, def) {
     ${version ? `<button type="button" data-practice-export="publicada">Exportar publicada</button>` : ""}`;
   return `<div class="practice-lifecycle">${practiceStatusChip(practice.status)} ${buttons[practice.status] ?? ""} ${publishedActions} ${tryDraft} ${exports}</div>
     <div id="practice-problems"></div>
-    <div id="practice-draft-changes"></div>`;
+    <fieldset class="practice-lock"${lock}><div id="practice-draft-changes"></div></fieldset>`;
 }
 
 function draftChangesMarkup(practiceId, { version, kind, changes, submissions, version_submissions: versionSubmissions }) {
@@ -1120,7 +1156,8 @@ const EDITABLE_KINDS = new Set(["quantity", "result", "curve", "intermediate", "
 let problemsRequest = 0;
 let lastProblems = null;
 
-function problemItemHtml({ message }, k) {
+function problemItemHtml({ message }, k, locked) {
+  if (locked) return `<li>${escapeHtml(message)}</li>`;
   return `<li><button type="button" class="link-button" data-problem="${k}">${escapeHtml(message)}</button></li>`;
 }
 
@@ -1270,8 +1307,9 @@ async function renderProblems(practiceId) {
 }
 
 function paintProblems(box, problems) {
+  const locked = state.practices.find((p) => p.id === state.activePracticeId)?.taken;
   const items = (warning) =>
-    problems.map((p, k) => [p, k]).filter(([p]) => Boolean(p.warning) === warning).map(([p, k]) => problemItemHtml(p, k));
+    problems.map((p, k) => [p, k]).filter(([p]) => Boolean(p.warning) === warning).map(([p, k]) => problemItemHtml(p, k, locked));
   const [blocking, warnings] = [items(false), items(true)];
   const warningsHtml = warnings.length
     ? `<div class="submission-meta practice-problems practice-warnings" role="status">
@@ -1344,8 +1382,7 @@ const STATUS_DONE = { publicada: "Práctica publicada", archivada: "Práctica ar
 async function setPracticeStatus(practiceId, status) {
   await runPracticeAction(async () => {
     await postJson(`/api/practices/${practiceId}/status`, { status });
-    await refreshPractices();
-    await reloadDefinition(practiceId);
+    await afterSaving(refreshPractices().then(() => reloadDefinition(practiceId)));
   }, STATUS_DONE[status] ?? "Estado actualizado");
 }
 
@@ -1365,7 +1402,7 @@ async function savePracticeInfo(event) {
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
   await runPracticeAction(async () => {
     await postJson(`/api/practices/${payload.practice_id}`, { name: payload.name, description: payload.description });
-    await refreshPractices();
+    await afterSaving(refreshPractices());
   }, "Datos de la práctica guardados");
 }
 
@@ -1373,12 +1410,15 @@ async function deletePractice(practiceId) {
   if (!window.confirm("¿Eliminar este borrador con toda su definición? Esta accion no se puede deshacer.")) return;
   try {
     await deleteJson(`/api/practices/${practiceId}`);
-    await refreshPractices();
-    closePracticeWorkspace();
+    state.practices = state.practices.filter((p) => p.id !== practiceId);
+    if (state.activePracticeId === practiceId) closePracticeWorkspace();
+    await afterSaving(refreshPractices());
+    renderPracticeDirectory();
     withPracticeStatus("Borrador eliminado");
   } catch (error) {
     state.practiceActionStatus = error.message;
     renderPracticesPage();
+    toastIfAway("practices", error.message);
   }
 }
 
@@ -1957,7 +1997,7 @@ export async function openPracticeWorkspace(practiceId, { guided = false } = {})
   renderPracticesPage();
   selectView("practices");
   try {
-    await reloadDefinition(practiceId);
+    await loadDefinition(practiceId);
     renderPracticesPage();
     if (state.practiceGuide) openStepPanels(state.practiceGuide.step);
     return true;
@@ -1991,7 +2031,7 @@ async function savePracticeKind(event) {
       analysis_kind: payload.analysis_kind,
     });
     await reloadDefinition(payload.practice_id);
-    state.practices = await fetchJson("/api/practices");
+    await fetchPractices();
   }, "Tipo de análisis guardado");
 }
 
@@ -2319,17 +2359,14 @@ async function deleteLayoutItem(list, id, practiceId) {
   if (!window.confirm(what)) return;
   await runPracticeAction(async () => {
     await deleteJson(`/api/practices/${practiceId}/${list}/${id}`);
-    [, state.practices] = await Promise.all([
-      reloadDefinition(practiceId),
-      list === "parts" ? fetchJson("/api/practices") : state.practices,
-    ]);
+    await Promise.all([reloadDefinition(practiceId), list === "parts" ? fetchPractices() : null]);
   }, list === "parts" ? "Parte eliminada" : "Sección eliminada");
 }
 
 async function setPartKind(partId, kind, practiceId) {
   await runPracticeAction(async () => {
     await postJson(`/api/practices/${practiceId}/parts/${partId}/analysis-kind`, { analysis_kind: kind });
-    [, state.practices] = await Promise.all([reloadDefinition(practiceId), fetchJson("/api/practices")]);
+    await Promise.all([reloadDefinition(practiceId), fetchPractices()]);
   }, "Análisis de la parte guardado");
 }
 
@@ -2462,8 +2499,9 @@ async function deletePracticeResult(rid, practiceId) {
 
 let practiceStatusTimer;
 
-function withPracticeStatus(message, { keep = false } = {}) {
+function withPracticeStatus(message, { keep = false, kind = "success" } = {}) {
   if (practiceStatus) practiceStatus.textContent = message;
   window.clearTimeout(practiceStatusTimer);
+  if (message && !keep && !practiceStatus?.checkVisibility()) showToast(message, kind);
   if (message && !keep) practiceStatusTimer = window.setTimeout(() => { if (practiceStatus) practiceStatus.textContent = ""; }, 3000);
 }

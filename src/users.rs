@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
+use crate::courses::course_staff_sql;
 use crate::db::{hash_password, verify_password, VerifyResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -67,6 +68,30 @@ pub struct AuthUser {
     pub document: Option<String>,
 }
 
+impl AuthUser {
+    /// La misma persona vista como estudiante de los cursos que cursa; un admin nunca lo es.
+    ///
+    /// ```
+    /// use quantify::users::{AuthUser, Role};
+    /// let user = |role| AuthUser {
+    ///     id: "u".into(), username: "u".into(), email: None,
+    ///     display_name: "U".into(), role, document: None,
+    /// };
+    /// assert_eq!(user(Role::Docente).as_student().role, Role::Estudiante);
+    /// assert_eq!(user(Role::Admin).as_student().role, Role::Admin);
+    /// ```
+    pub fn as_student(&self) -> Self {
+        let role = match self.role {
+            Role::Docente => Role::Estudiante,
+            role => role,
+        };
+        AuthUser {
+            role,
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Debug, Serialize, FromRow)]
 pub struct MeUser {
     pub id: String,
@@ -77,6 +102,8 @@ pub struct MeUser {
     pub must_change_password: bool,
     pub default_group_id: Option<String>,
     pub default_subgroup_number: Option<i64>,
+    pub teaches: bool,
+    pub takes: bool,
     #[sqlx(skip)]
     pub subgroups: std::collections::HashMap<String, i64>,
 }
@@ -197,9 +224,12 @@ pub async fn manages_any_course(pool: &SqlitePool, user: &AuthUser) -> anyhow::R
     if user.role != crate::users::Role::Docente {
         return Ok(false);
     }
-    let (manages,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM course_staff WHERE user_id = ?1 AND manager = 1)          OR EXISTS (SELECT 1 FROM institute_staff WHERE user_id = ?1 AND manager = 1)",
-    )
+    let (manages,): (bool,) = sqlx::query_as(concat!(
+        "SELECT EXISTS (SELECT 1 FROM institute_staff WHERE user_id = ?1 AND manager = 1) \
+         OR EXISTS (SELECT 1 FROM course_staff cs WHERE cs.user_id = ?1 AND cs.manager = 1 AND ",
+        course_staff_sql!("cs.course_id", "?1"),
+        ")"
+    ))
     .bind(&user.id)
     .fetch_one(pool)
     .await?;
@@ -231,37 +261,59 @@ pub async fn assignable_teachers(
 pub async fn students_for_staff(
     pool: &SqlitePool,
     staff: &AuthUser,
-    include_unenrolled: bool,
 ) -> anyhow::Result<Vec<AuthUser>> {
     if staff.role == crate::users::Role::Admin {
         return students(pool).await;
     }
-    Ok(sqlx::query_as::<_, AuthUser>(
+    Ok(sqlx::query_as::<_, AuthUser>(concat!(
         r#"
         SELECT u.id, u.username, u.email, u.display_name, u.role
         FROM users u
         WHERE u.role = 'estudiante'
           AND (
-            (?2 AND NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id))
+            NOT EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id)
             OR EXISTS (
                 SELECT 1 FROM course_members cm
-                JOIN course_staff cs ON cs.course_id = cm.course_id
-                WHERE cm.user_id = u.id AND cs.user_id = ?1
-            )
-            OR EXISTS (
-                SELECT 1 FROM course_members cm
-                JOIN courses c ON c.id = cm.course_id
-                JOIN institute_staff s ON s.institute_id = c.institute_id
-                WHERE cm.user_id = u.id AND s.user_id = ?1 AND s.manager = 1
+                WHERE cm.user_id = u.id AND "#,
+        course_staff_sql!("cm.course_id", "?1"),
+        r#"
             )
           )
         ORDER BY u.display_name
         "#,
-    )
+    ))
     .bind(&staff.id)
-    .bind(include_unenrolled)
     .fetch_all(pool)
     .await?)
+}
+
+pub async fn student_directory(
+    pool: &SqlitePool,
+    staff: &AuthUser,
+    everyone: bool,
+) -> anyhow::Result<Vec<AuthUser>> {
+    let mut people = sqlx::query_as::<_, AuthUser>(concat!(
+        r#"
+        SELECT u.id, u.username, u.email, u.display_name, u.role, u.document
+        FROM users u
+        WHERE u.role <> 'admin'
+          AND (?2 OR EXISTS (
+                SELECT 1 FROM course_members cm
+                WHERE cm.user_id = u.id AND "#,
+        course_staff_sql!("cm.course_id", "?1"),
+        r#"
+           ))
+        ORDER BY u.display_name
+        "#,
+    ))
+    .bind(&staff.id)
+    .bind(everyone)
+    .fetch_all(pool)
+    .await?;
+    if staff.role != Role::Admin {
+        people.iter_mut().for_each(|person| person.document = None);
+    }
+    Ok(people)
 }
 
 pub async fn students(pool: &SqlitePool) -> anyhow::Result<Vec<AuthUser>> {
@@ -459,17 +511,27 @@ pub async fn me_user(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<
 }
 
 async fn me_row(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<MeUser>> {
-    Ok(sqlx::query_as::<_, MeUser>(
+    Ok(sqlx::query_as::<_, MeUser>(concat!(
         r#"
         SELECT u.id, u.username, u.email, u.display_name, u.role,
                u.must_change_password, u.default_group_id,
-               gm.subgroup_number AS default_subgroup_number
+               gm.subgroup_number AS default_subgroup_number,
+               u.role = 'estudiante' OR (u.role = 'docente'
+                   AND EXISTS (SELECT 1 FROM course_members cm WHERE cm.user_id = u.id)) AS takes,
+               u.role = 'admin' OR (u.role = 'docente' AND (
+                   NOT EXISTS (SELECT 1 FROM course_members cm
+                       JOIN courses c ON c.id = cm.course_id AND c.active = 1
+                       WHERE cm.user_id = u.id)
+                   OR EXISTS (SELECT 1 FROM institute_staff i WHERE i.user_id = u.id AND i.manager = 1)
+                   OR EXISTS (SELECT 1 FROM courses c WHERE "#,
+        course_staff_sql!("c.id", "u.id"),
+        r#"))) AS teaches
         FROM users u
         LEFT JOIN group_members gm
             ON gm.user_id = u.id AND gm.group_id = u.default_group_id
         WHERE u.id = ?1
         "#,
-    )
+    ))
     .bind(user_id)
     .fetch_optional(pool)
     .await?)

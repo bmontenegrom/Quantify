@@ -935,8 +935,8 @@ pub(super) async fn practice_definition(
     Query(query): Query<DefinitionQuery>,
 ) -> Result<Json<DefinitionView>, AppError> {
     let user = current_user(&state, &headers).await?;
-    ensure_student_can_see(&state, &user, &id, &["publicada", "archivada"]).await?;
-    if user.role.is_staff() && !query.published {
+    let role = ensure_student_can_see(&state, &user, &id, &["publicada", "archivada"]).await?;
+    if role.is_staff() && !query.published {
         let definition = load_definition(&state, &id).await?;
         return Ok(Json(DefinitionView {
             compare_options: Some(definition.compare_options()),
@@ -1027,16 +1027,20 @@ pub(super) async fn ensure_student_can_see(
     user: &db::AuthUser,
     practice_id: &str,
     allowed: &[&str],
-) -> Result<(), AppError> {
+) -> Result<db::Role, AppError> {
     if user.role.is_staff() {
-        return ensure_sees_practice(state, user, practice_id).await;
+        match ensure_sees_practice(state, user, practice_id).await {
+            Ok(()) => return Ok(user.role),
+            Err(err) if err.status() != axum::http::StatusCode::NOT_FOUND => return Err(err),
+            Err(_) => {}
+        }
     }
     match practices::practice(&state.pool, practice_id).await? {
         Some(p)
             if allowed.contains(&p.status.as_str())
                 && db::student_sees_practice(&state.pool, &user.id, practice_id).await? =>
         {
-            Ok(())
+            Ok(db::Role::Estudiante)
         }
         _ => Err(AppError::not_found("practica no encontrada")),
     }
@@ -1055,26 +1059,32 @@ pub(super) struct AnalyzePreviewBody {
 
 async fn preview_definition(
     state: &SharedState,
-    headers: &HeaderMap,
     user: &db::AuthUser,
     id: &str,
     body: &AnalyzePreviewBody,
-) -> Result<practices::PracticeDefinition, AppError> {
-    if body.draft || body.submission_id.is_none() {
-        ensure_student_can_see(state, user, id, &["publicada"]).await?;
-    }
-    if body.draft {
-        require_staff(state, headers).await?;
-    }
-    Ok(match &body.submission_id {
-        _ if body.draft => load_definition(state, id).await?,
-        Some(submission_id) => {
-            ensure_submission_access(state, user, submission_id).await?;
-            practices::submission_definition(&state.pool, submission_id)
-                .await?
-                .filter(|d| d.practice_id == id)
-                .ok_or_else(|| AppError::not_found("entrega no encontrada"))?
+) -> Result<(practices::PracticeDefinition, db::Role), AppError> {
+    let needs_staff = |role: db::Role| {
+        if body.draft && !role.is_staff() {
+            return Err(AppError::forbidden("se requiere rol docente"));
         }
+        Ok(role)
+    };
+    let mut role = db::Role::Estudiante;
+    if body.draft || body.submission_id.is_none() {
+        role = needs_staff(ensure_student_can_see(state, user, id, &["publicada"]).await?)?;
+    }
+    let mut submitted = None;
+    if let Some(submission_id) = &body.submission_id {
+        role = needs_staff(ensure_submission_access(state, user, submission_id).await?)?;
+        let definition = practices::submission_definition(&state.pool, submission_id)
+            .await?
+            .filter(|d| d.practice_id == id)
+            .ok_or_else(|| AppError::not_found("entrega no encontrada"))?;
+        submitted = Some(definition);
+    }
+    let definition = match submitted {
+        _ if body.draft => load_definition(state, id).await?,
+        Some(definition) => definition,
         None if body.practice_version.is_some() => {
             practices::version_for_form(&state.pool, id, body.practice_version)
                 .await
@@ -1082,7 +1092,8 @@ async fn preview_definition(
                 .definition
         }
         None => published_definition(state, id).await?,
-    })
+    };
+    Ok((definition, role))
 }
 
 pub(super) async fn analyze_preview(
@@ -1092,12 +1103,12 @@ pub(super) async fn analyze_preview(
     Json(body): Json<AnalyzePreviewBody>,
 ) -> Result<Json<computation::FormAnalysis>, AppError> {
     let user = current_user(&state, &headers).await?;
-    let definition = preview_definition(&state, &headers, &user, &id, &body).await?;
+    let (definition, role) = preview_definition(&state, &user, &id, &body).await?;
     let measurements = computation::with_fixed_values(&definition.quantities, &body.measurements);
     let mut analysis = computation::analyze_definition(&state.pool, &definition, &measurements)
         .await
         .map_err(AppError::from_domain_or_db)?;
-    if !user.role.is_staff() {
+    if !role.is_staff() {
         analysis.compatibility.clear();
         for part in &mut analysis.parts {
             part.analysis.compatibility.clear();
@@ -1113,9 +1124,8 @@ pub(super) async fn live_values(
     Json(body): Json<AnalyzePreviewBody>,
 ) -> Result<Json<Vec<Vec<computation::LiveValue>>>, AppError> {
     let user = current_user(&state, &headers).await?;
-    let view = preview_definition(&state, &headers, &user, &id, &body)
-        .await?
-        .point_view();
+    let (definition, _) = preview_definition(&state, &user, &id, &body).await?;
+    let view = definition.point_view();
     let measurements = computation::with_fixed_values(&view.quantities, &body.measurements);
     let rows = computation::live_values(&view.quantities, &view.intermediates, &measurements)
         .map_err(|e| AppError::bad_request(e.to_string()))?;

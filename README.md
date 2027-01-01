@@ -90,9 +90,18 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   semana en el curso; de ahí salen la clase y la fecha máxima de entrega (una semana después),
   que el docente puede cambiar para un grupo (p. ej. una clase recuperada otro día). Pasado ese
   día (hora de Uruguay) el alumno ya no entrega ni edita; el docente sí.
-- Roles admin, docente y estudiante.
+- Roles admin, docente y estudiante. Una cuenta docente también puede cursar: quien administra un
+  curso la inscribe desde «Estudiantes», salvo que sea del personal de ese curso (primero hay que
+  quitarla) o que tenga entregas propias ahí. A quien administra el instituto del curso lo inscribe
+  un admin u otra persona que administre ese instituto (o se inscribe por su cuenta), y mientras lo
+  cursa deja de administrar ese curso. Las cuentas admin no se inscriben.
+- Quien enseña y cursa ve en un mismo menú «Donde enseño» y «Donde curso», cada sección con sus
+  cursos. Mientras el curso está activo no puede editar ni duplicar las prácticas habilitadas en él
+  («La cursás» en el catálogo): las edita otra persona que administre el instituto o un admin.
 - Importación de inscriptos desde el ODS de bedelía: vista previa (cuentas nuevas, alumnos que ya
   tienen cuenta, avisos y errores) y confirmación; cada horario es un grupo y reimportar no duplica.
+  Una cuenta docente se inscribe como estudiante con las mismas reglas que a mano; si no se puede,
+  la fila lleva un aviso.
   Los alumnos nuevos entran con su cédula como usuario y clave, y en el primer ingreso eligen su
   clave y cargan su email. Se puede entrar con email o con cédula.
 - Institutos o cátedras: cada curso y cada práctica pertenecen a un instituto. El admin crea los
@@ -101,8 +110,8 @@ las del curso de Física 103, y sirven como referencia para armar las propias.
   (las plantillas de la biblioteca y exportar/importar sirven para compartirlas).
 - Personal docente por curso: cada curso tiene sus docentes, elegidos entre los del instituto, y en
   cada uno el admin o quien administra el instituto marca quién lo administra (estructura del curso
-  y prácticas) y quién es docente común (revisión, notas y grupos). Un docente solo ve los cursos
-  donde está asignado, y puede administrar uno y ser docente común en otro.
+  y prácticas) y quién es docente común (revisión, notas y grupos). Como docente, cada persona ve
+  solo los cursos donde está asignada, y puede administrar uno y ser docente común en otro.
 - Duplicar un curso (el admin o quien administra su instituto), incluso archivado, con otro nombre
   y periodo: copia grupos, prácticas, instrumentos, personal y valores de referencia (salvo los de
   resultados borrados) y el esquema de calificación (categorías e ítems), sin alumnos, entregas
@@ -590,7 +599,8 @@ Los datos persistentes quedan en `./data`. Ver `deploy/ubuntu.md` para más deta
   habilitadas y subgrupos (`/academic/courses…`, `/academic/groups…`)
 - **Notas**: `GET /grades`, `POST /grades/categories`, `PUT/DELETE /grades/categories/{id}`,
   `POST /grades/components`, `PUT/DELETE /grades/components/{id}`, `POST /grades/scores`
-  (`raw_points: null` borra la nota), `PUT /grades/courses/{id}/scale` y
+  (`raw_points: null` borra la nota), `PUT /grades/courses/{id}/items` (crea varios ítems y cambia
+  aportes en una sola operación), `PUT /grades/courses/{id}/scale` y
   `PUT /grades/courses/{id}/outcomes` (reemplazan la lista completa)
 - **Exportar** (personal del curso): `GET /academic/courses/{id}/export/libreta.csv`,
   `GET /academic/courses/{id}/export/entregas.csv`

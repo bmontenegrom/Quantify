@@ -261,6 +261,22 @@ export function restoreSnapshot(form, snapshot) {
   }
 }
 
+export function clearChoice(select) {
+  select.selectedIndex = -1;
+  select.required = true;
+}
+
+function restoreTyped(form, typed) {
+  const values = new Map(typed);
+  const gone = [...form.elements].filter(
+    (field) => field.tagName === "SELECT" && !field.disabled && values.has(field.name) && ![...field.options].some((option) => option.value === values.get(field.name)),
+  );
+  const restored = gone.every((select) => values.get(select.name) === "");
+  if (restored) restoreSnapshot(form, typed);
+  gone.forEach(clearChoice);
+  return restored;
+}
+
 export function edited(field) {
   if (field.type === "checkbox") return field.checked !== field.defaultChecked;
   if (field.tagName === "SELECT") return !field.selectedOptions[0]?.defaultSelected;
@@ -268,12 +284,126 @@ export function edited(field) {
 }
 
 export function unsavedFields(form) {
-  const unsaved = new Set([...(form?.elements ?? [])].filter(edited).map((field) => field.name));
+  const unsaved = new Set([...(form?.elements ?? [])].filter((field) => edited(field) && !(field.tagName === "SELECT" && field.disabled)).map((field) => field.name));
   return formSnapshot(form).filter(([name]) => unsaved.has(name));
 }
 
+const instituteOf = (el) => el.closest("[data-institute-id]")?.dataset.instituteId;
+
+function keyed(root, selector, keyOf) {
+  const seen = new Map();
+  return new Map(
+    [...root.querySelectorAll(selector)].map((el) => {
+      const key = JSON.stringify(keyOf(el));
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+      return [`${key}#${seen.get(key)}`, el];
+    }),
+  );
+}
+
+const keyedForms = (root) => keyed(root, "form", (form) => [form.getAttribute("id"), { ...form.dataset }, instituteOf(form)]);
+const keyedPanels = (root) => keyed(root, "details:is([data-add-panel], [data-institute-id])", (panel) => [panel.dataset.addPanel, instituteOf(panel)]);
+const looseFields = (root) =>
+  keyed(root, 'input[type="date"], select[multiple]', (field) => [field.form?.getAttribute("id"), { ...field.dataset }]);
+const keyOf = (map, el) => [...map].find(([, item]) => item === el)?.[0];
+const notRestorable = (field) => field.files?.length > 0 || Boolean(field.validity?.badInput);
+
+function focusedField(root) {
+  const field = document.activeElement;
+  if (!root.contains(field) || !field.matches("input, select, textarea")) return () => null;
+  const { form, name } = field;
+  const loose = name ? null : keyOf(looseFields(root), field);
+  if (!name && !loose) return () => null;
+  const formKey = form && keyOf(keyedForms(root), form);
+  const alike = (scope) => [...scope.querySelectorAll("input, select, textarea")].filter((item) => item.name === name && Boolean(item.form) === Boolean(form));
+  const position = name ? alike(form ?? root).indexOf(field) : 0;
+  return () => {
+    if (field.isConnected) return field;
+    if (!name) return looseFields(root).get(loose);
+    const scope = form ? keyedForms(root).get(formKey) : root;
+    return scope && alike(scope)[position];
+  };
+}
+
+const EDIT_EVENTS = ["blur", "focusout", "change"];
+
+function withoutEditEvents(draw) {
+  const hush = (event) => event.isTrusted && event.stopImmediatePropagation();
+  EDIT_EVENTS.forEach((type) => window.addEventListener(type, hush, true));
+  try {
+    draw();
+  } finally {
+    EDIT_EVENTS.forEach((type) => window.removeEventListener(type, hush, true));
+  }
+}
+
+const redrawn = new WeakMap();
+const saved = new WeakSet();
+const liveForm = (form) => (redrawn.has(form) ? liveForm(redrawn.get(form)) : form);
+
+export function clearSent(form) {
+  const live = liveForm(form);
+  live?.reset();
+  live?.querySelectorAll("option").forEach((option) => (option.defaultSelected = option.selected));
+}
+
+export function keepTyped(root, draw, restorable = root) {
+  const reset = new Set();
+  const forms = [...keyedForms(root)].map(([key, form]) => ({
+    key,
+    form,
+    whole: !saved.has(form) && [...form.elements].some(notRestorable),
+    typed: restorable.contains(form) ? unsavedFields(form) : [],
+  }));
+  const open = [...keyedPanels(root)].filter(([, panel]) => panel.open);
+  const loose = [...looseFields(root)]
+    .filter(([, field]) => !field.form && (field.multiple || edited(field) || notRestorable(field)))
+    .map(([key, field]) => ({ key, field, chosen: field.multiple ? [...field.selectedOptions].map((option) => option.value) : null }));
+  const active = document.activeElement;
+  const caret = active?.selectionStart ?? null;
+  const focused = focusedField(root);
+  withoutEditEvents(() => {
+    draw();
+    const drawn = keyedForms(root);
+    for (const { key, form, whole, typed } of forms) {
+      const fresh = drawn.get(key);
+      if (!fresh || form.isConnected) continue;
+      if (whole) {
+        const box = (el) => el.closest("[data-keep-whole]") ?? el;
+        box(fresh).replaceWith(box(form));
+        continue;
+      }
+      redrawn.set(form, fresh);
+      if (!restoreTyped(fresh, typed)) reset.add(key);
+    }
+    const fields = looseFields(root);
+    for (const { key, field, chosen } of loose) {
+      const fresh = fields.get(key);
+      if (!fresh || field.isConnected) continue;
+      if (chosen) for (const option of fresh.options) option.selected = chosen.includes(option.value);
+      else fresh.replaceWith(field);
+    }
+  });
+  const drawn = keyedForms(root);
+  for (const { key, form, typed } of forms) {
+    if (form.isConnected || reset.has(key)) continue;
+    for (const [name] of typed) {
+      const field = drawn.get(key)?.elements[name];
+      if (field?.tagName === "SELECT") field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+  const panels = keyedPanels(root);
+  for (const [key] of open) panels.get(key)?.setAttribute("open", "");
+  const field = focused();
+  if (!field || field === document.activeElement) return;
+  field.focus({ preventScroll: true });
+  if (caret !== null && field.selectionStart !== null) field.setSelectionRange?.(caret, caret);
+}
+
 export function markSaved(form, submitted) {
-  for (const field of form?.elements ?? []) {
+  const live = liveForm(form);
+  if (live) saved.add(live);
+  for (const field of live?.elements ?? []) {
     if (!(field.name in submitted)) continue;
     const typed = field.value;
     const incomplete = field.validity?.badInput;
@@ -538,6 +668,12 @@ export function canReview(user) {
   return !!(user && ["docente", "admin"].includes(user.role));
 }
 
+export const initialSide = (user) => (user?.teaches ? "teach" : "take");
+
+export const hasBothSides = (user) => Boolean(user?.teaches && user?.takes);
+
+export const teacherView = ({ user, side }) => side === "teach" && canReview(user);
+
 export function studentCourses(academic, studentId) {
   return academic.courses.filter((course) =>
     course.members.some((member) => member.id === studentId),
@@ -569,9 +705,58 @@ export function studentGroups(academic, studentId) {
   );
 }
 
+const instituteOfCourse = (academic, course) => academic.institutes?.find((institute) => institute.id === course.institute_id);
+
+export function managesInstituteOf(academic, course, userId) {
+  return Boolean(instituteOfCourse(academic, course)?.staff.some((person) => person.id === userId && person.manager));
+}
+
 export function availableCoursesForStudent(academic, studentId) {
   const currentCourses = new Set(studentCourses(academic, studentId).map((course) => course.id));
-  return openCourses(academic).filter((course) => course.can_manage && !currentCourses.has(course.id));
+  return openCourses(academic).filter(
+    (course) =>
+      course.can_manage &&
+      !currentCourses.has(course.id) &&
+      !course.staff?.some((person) => person.id === studentId) &&
+      (instituteOfCourse(academic, course)?.can_manage || !managesInstituteOf(academic, course, studentId)),
+  );
+}
+
+export const enrolledTeachers = (report) => report.rows.flatMap((row) => row.teacher ?? []);
+
+const NAMES_SHOWN = 5;
+
+function nameList(people) {
+  const names = people.slice(0, NAMES_SHOWN).map((person) => person.name);
+  if (people.length > NAMES_SHOWN) names.push(`${people.length - NAMES_SHOWN} más`);
+  return new Intl.ListFormat("es").format(names);
+}
+
+export function importQuestion(report, courseName) {
+  const teachers = enrolledTeachers(report);
+  const managers = teachers.filter((teacher) => teacher.stops_managing);
+  const others = teachers.filter((teacher) => !teacher.stops_managing);
+  const parts = [];
+  if (managers.length === 1) {
+    parts.push(`${nameList(managers)} administra el instituto: mientras curse «${courseName}» deja de administrar ese curso, no va a poder editar sus prácticas y otra persona tiene que darle de baja.`);
+  } else if (managers.length) {
+    parts.push(`${nameList(managers)} administran el instituto: mientras cursen «${courseName}» dejan de administrar ese curso, no van a poder editar sus prácticas y otra persona tiene que darles de baja.`);
+  }
+  if (others.length === 1) {
+    parts.push(`${nameList(others)} tiene una cuenta docente: mientras curse «${courseName}» no va a poder editar las prácticas de este curso.`);
+  } else if (others.length) {
+    parts.push(`${nameList(others)} tienen cuentas docentes: mientras cursen «${courseName}» no van a poder editar las prácticas de este curso.`);
+  }
+  return parts.length ? `${parts.join("\n\n")} ¿Seguimos?` : "";
+}
+
+export function importedText(report) {
+  const count = (status) => report.rows.filter((row) => row.status === status).length;
+  const left = [[count("aviso"), "aviso"], [count("error"), "error"]].filter(([n]) => n);
+  if (!left.length) return "Inscriptos importados";
+  const total = left.reduce((sum, [n]) => sum + n, 0);
+  const parts = left.map(([n, kind], index) => `${n}${index ? "" : n === 1 ? " fila" : " filas"} con ${kind}`);
+  return `Inscriptos importados. ${total === 1 ? "Quedó" : "Quedaron"} ${parts.join(" y ")}.`;
 }
 
 export function availableGroupsForStudent(academic, studentId) {
@@ -581,6 +766,11 @@ export function availableGroupsForStudent(academic, studentId) {
       .filter((group) => !currentGroups.has(group.id))
       .map((group) => ({ ...group, courseName: course.name, courseTerm: course.term })),
   );
+}
+
+export function availableCourseTeachers(institute, course) {
+  const taken = new Set([...course.staff, ...course.members].map((person) => person.id));
+  return (institute?.staff ?? []).filter((teacher) => !taken.has(teacher.id));
 }
 
 export function studentGradebooks(gradebooks, studentId) {
@@ -609,6 +799,8 @@ export function allStudents(academic) {
   if (direct.length > 0) return direct;
   return (academic?.users ?? []).filter((user) => user.role === "estudiante");
 }
+
+export const studentAccounts = (academic) => allStudents(academic).filter((person) => person.role === "estudiante");
 
 export function analysisKindLabel(kind) {
   switch (kind) {
