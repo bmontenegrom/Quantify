@@ -334,9 +334,12 @@ pub(super) async fn candidate(
          EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2) AS enrolled, \
          EXISTS (SELECT 1 FROM institute_staff ist JOIN courses c ON c.institute_id = ist.institute_id \
                  WHERE c.id = ?1 AND ist.user_id = ?2 AND ist.manager = 1) AS manages_institute, \
-         EXISTS (SELECT 1 FROM course_staff WHERE course_id = ?1 AND user_id = ?2) AS course_staff, ",
+         EXISTS (SELECT 1 FROM course_staff WHERE course_id = ?1 AND user_id = ?2) AS course_staff, \
+         CASE WHEN u.role = 'docente' \
+              AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2) \
+              THEN ",
         own_reports_sql!("?1", "?2"),
-        " AS own_reports FROM users u WHERE u.id = ?2"
+        " ELSE 0 END AS own_reports FROM users u WHERE u.id = ?2"
     ))
     .bind(course_id)
     .bind(user_id)
