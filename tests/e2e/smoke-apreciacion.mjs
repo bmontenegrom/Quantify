@@ -171,7 +171,7 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   const submitBlocked = async () => {
     posts.length = 0;
     await sPage.click("#submit-button");
-    await sPage.waitForSelector('#submit-status:has-text("No hay un formulario cargado para entregar.")');
+    await sPage.waitForSelector('#submit-status:has-text("No hay un formulario cargado.")');
     await sPage.waitForTimeout(500);
     assert(posts.length === 0, `sin formulario no debía enviarse nada, vi ${posts}`);
   };
@@ -267,6 +267,7 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await formError(sPage).waitFor();
   await submitBlocked();
   assert((await sPage.textContent("#practica-title")).startsWith("Editar"), "debía seguir en modo edición");
+  assert((await sPage.inputValue("#student-comment")) === "medido a 20 grados", "con el error debía verse el comentario de esta entrega");
   await sPage.unroute(INSTRUMENTS);
   await retry(sPage);
   await field.waitFor();
@@ -460,9 +461,19 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await retryPreview();
   assert((await count(0)).startsWith("2 marcas"), `debían volver las marcas, vi ${await count(0)}`);
   assert((await count(1)).startsWith("1 marca "), `debía seguir la marca, vi ${await count(1)}`);
-  for (const i of [1, 2]) await timer(i).locator(".chrono-mark").click();
+  await page.waitForFunction(() => document.activeElement.id === "measurement-fields");
+  await page.keyboard.press("Space");
+  assert((await count(2)).startsWith("1 marca "), `después de reintentar la barra espaciadora debía marcar, vi ${await count(2)}`);
+  await timer(1).locator(".chrono-mark").click();
   assert((await count(1)).startsWith("2 marcas") && (await count(2)).startsWith("1 marca "), "los cronómetros en marcha debían seguir marcando");
   await page.click("#draft-preview-back");
+  const left = await page.evaluate(async () => {
+    const { state } = await import("/state.js");
+    const space = new KeyboardEvent("keydown", { code: "Space", bubbles: true, cancelable: true });
+    document.body.dispatchEvent(space);
+    return [document.querySelector("#measurement-fields").children.length, state.chronometers.size, space.defaultPrevented];
+  });
+  assert(JSON.stringify(left) === "[0,0,false]", `al salir de la prueba no debía quedar ningún cronómetro, vi ${JSON.stringify(left)}`);
   await openPreview("cronos");
   for (const i of [0, 1, 2]) assert((await count(i)).startsWith("0 marcas"), "al volver a entrar los cronómetros debían empezar de cero");
   page.once("dialog", (d) => d.accept());
@@ -485,4 +496,32 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   await retryPreview();
   const shown = await cells.evaluateAll((inputs) => inputs.slice(0, 4).map((input) => input.value));
   assert(JSON.stringify(shown) === JSON.stringify(["1", "", "", "2"]), `debían seguir las filas incompletas, vi ${JSON.stringify(shown)}`);
+
+  step("estudiante: si el subgrupo ya tiene un informe no quedan las pestañas de las partes");
+  await apiPost(page, "/api/practices", { name: "Partida", analysis_kind: "estadistico" });
+  for (const symbol of ["p", "q"]) {
+    const part = await apiPost(page, "/api/practices/partida/parts", { title: `Parte ${symbol}` });
+    const section = await apiPost(page, "/api/practices/partida/sections", { title: `Datos ${symbol}`, part_id: part.id });
+    const quantity = await apiPost(page, "/api/practices/partida/quantities", { symbol, name: symbol, unit: "m", quantity: "longitud", repeated: false, input_widget: "teclado" });
+    await apiPost(page, `/api/practices/partida/quantities/${quantity.id}/section`, { section_id: section.id });
+    await apiPost(page, "/api/practices/partida/results", { symbol: `r${symbol}`, name: "Salida", unit: "m", formula: symbol, is_final: true, section_id: section.id });
+  }
+  await apiPost(page, "/api/practices/partida/status", { status: "publicada" });
+  await apiPost(page, `/api/academic/courses/${submission.course_id}/practices`, { practice_id: "partida" });
+  await sPage.reload();
+  const openParts = () => sPage.click('#practice-nav-children .nav-child:has-text("Partida")');
+  const partTabs = sPage.locator("#practice-part-tabs .part-tab");
+  for (const [found, text] of [
+    [{ is_member: true }, "Ya sos miembro"],
+    [{ is_member: false }, "ya tiene un informe"],
+  ]) {
+    await openParts();
+    await partTabs.first().waitFor();
+    await sPage.waitForLoadState("networkidle");
+    await sPage.route("**/api/submissions/existing?*", (route) => route.fulfill({ json: { submission_id: "otra", ...found } }));
+    await openParts();
+    await sPage.waitForSelector(`#measurement-fields .edit-banner:has-text("${text}")`);
+    assert((await partTabs.count()) === 0, `con el aviso «${text}» no debían verse las pestañas`);
+    await sPage.unroute("**/api/submissions/existing?*");
+  }
 });

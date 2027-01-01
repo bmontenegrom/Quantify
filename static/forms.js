@@ -335,6 +335,7 @@ async function buildSubmissionForm(request) {
     if (request !== latestFormRequest) return;
     state.practiceForm = null;
     if (previewing) unloadedPreview = { practiceId, carried };
+    if (state.editingSubmissionId && studentComment) studentComment.value = state.editPrefillComment ?? "";
     renderPartTabs(null);
     measurementFields.innerHTML = `
       <div class="edit-banner" role="alert">
@@ -347,6 +348,11 @@ async function buildSubmissionForm(request) {
 
 function focusForm() {
   if (document.activeElement !== document.body) return;
+  if (state.practiceForm && [...state.chronometers.values()].some((c) => c.state === "running")) {
+    measurementFields.tabIndex = -1;
+    measurementFields.focus();
+    return;
+  }
   const usable = (selector) => [...measurementFields.querySelectorAll(selector)].find((el) => el.checkVisibility());
   (usable("input:enabled, select:enabled, textarea:enabled") ?? usable("button:enabled"))?.focus();
 }
@@ -408,8 +414,9 @@ async function checkExistingReport(practiceId, request) {
     if (!existing?.submission_id) return false;
     flushDraftSave();
     const { submission_id, is_member, can_accept, late } = existing;
+    state.practiceForm = null;
+    renderPartTabs(null);
     if (is_member) {
-      state.practiceForm = null;
       measurementFields.innerHTML = `
         <div class="edit-banner">
           <div>Ya sos miembro del informe de este subgrupo.</div>
@@ -422,12 +429,10 @@ async function checkExistingReport(practiceId, request) {
       return true;
     }
     if (late) {
-      state.practiceForm = null;
       measurementFields.innerHTML = `<div class="edit-banner"><div>${escapeHtml(late)}</div></div>`;
       return true;
     }
     if (can_accept) {
-      state.practiceForm = null;
       measurementFields.innerHTML = `
         <div class="edit-banner">
           <div>Hay un informe para este subgrupo. Podés aceptar la invitación para ver las medidas.</div>
@@ -441,7 +446,6 @@ async function checkExistingReport(practiceId, request) {
       });
       return true;
     }
-    state.practiceForm = null;
     measurementFields.innerHTML = `
       <div class="edit-banner">
         <div>Este subgrupo ya tiene un informe. Si corresponde, pedile al docente que te agregue.</div>
@@ -1112,7 +1116,7 @@ export async function submitFormSubmission() {
   const key = submissionKey();
   if (!practiceSelect.value || inFlight.has(key)) return;
   if (!state.practiceForm) {
-    submitStatus.textContent = "No hay un formulario cargado para entregar.";
+    submitStatus.textContent = "No hay un formulario cargado.";
     return;
   }
   if (state.draftPreviewPracticeId) latestResult.classList.add("hidden");
@@ -1413,7 +1417,8 @@ export function exitEditMode() {
   unloadedPreview = null;
   if (state.draftPreviewPracticeId) {
     showDraftPreviewChrome(false);
-    forgetOtherChronos(null);
+    restoreChronoDraft(null);
+    measurementFields.innerHTML = "";
     latestFormRequest++;
     state.practiceForm = null;
     setFormLoading(false);
