@@ -329,6 +329,10 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
     del ajuste rotula «Ajuste ponderado (1/u_y²)» con `χ² = … (ν = …)` y la nota de las barras.
     Smoke `tests/e2e/smoke-regresion-ponderada.mjs`.
 
+**Apreciación del operador (fuera de la lista):** con una escala de modelo `apreciacion`, quien mide
+puede ingresar la suya, por magnitud (#239) o en cada determinación; vacía o igual a la de la escala
+no se guarda. Queda afuera la apreciación por punto en curvas y regresiones.
+
 ### Fase 6 — Archivos
 
 16. **`feat(archivos): archivos de la práctica`**: tabla `files(id, owner_kind, owner_id,

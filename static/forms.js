@@ -11,7 +11,7 @@ import {
   uLabel, definitionExpansion, exactNumber, unitText,
   escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, teacherView,
   validateMeasurements,
-  draftMeasurementsByQuantity, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
+  draftMeasurementsByQuantity, prefillByQuantity, submissionMeasurements, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
   openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate, nearly, draftInUnits, sameValue, unitChangeNote, unitKey, toDeclared,
 } from "./lib.js";
@@ -949,7 +949,7 @@ function collectGroupsAndStandalone({ incomplete }) {
       values: [],
       given_u: sharedGivenU(container),
       operator_replicas: rows.map(rowSeriesValues),
-      operator_instruments: own.every(Boolean) ? own.map((el, i) => ({ ...selectedInstrument(el), ...(incomplete && retiredChoice(rows[i])) })) : null,
+      operator_instruments: own.every(Boolean) ? own.map((el, i) => ({ ...selectedInstrument(el), ...rowAppreciation(rows[i]), ...(incomplete && pickerNotes(rows[i])) })) : null,
     };
   });
 
@@ -957,7 +957,7 @@ function collectGroupsAndStandalone({ incomplete }) {
     (row) => !row.closest(".operator-quantity")
   );
   for (const row of standalone) {
-    out.push({ ...collectStandaloneRow(row), ...(incomplete && retiredChoice(row)) });
+    out.push({ ...collectStandaloneRow(row), ...(incomplete && pickerNotes(row)) });
   }
   return out;
 }
@@ -969,9 +969,10 @@ function selectedInstrument(selectors) {
   };
 }
 
-function retiredChoice(row) {
-  const note = row.querySelector("[data-retired]");
-  return note && { retired: JSON.parse(note.dataset.retired) };
+function pickerNotes(row) {
+  const retired = row.querySelector("[data-retired]")?.dataset.retired;
+  const lost = row.querySelector("[data-lost-appreciation]")?.dataset.lostAppreciation;
+  return { ...(retired && { retired: JSON.parse(retired) }), ...(lost && { lost_appreciation: JSON.parse(lost) }) };
 }
 
 function sharedGivenU(container) {
@@ -1260,20 +1261,20 @@ function fillExampleData() {
   for (const select of measurementFields.querySelectorAll(".measure-instrument")) {
     if (!select.value && !changedFromRender(select)) continue;
     const instrument = instruments.find((i) => i.id === select.value);
-    const scale = select.closest(".measure-selectors").querySelector(".measure-scale").value;
+    const selectors = select.closest(".measure-selectors");
+    const scale = selectors.querySelector(".measure-scale").value;
     const choice = {
       instrument_id: instrument?.id ?? null,
       scale_id: instrument ? scale || instrument.scales?.[0]?.id || null : null,
     };
+    const typed = selectors.querySelector(".measure-appreciation")?.value;
+    if (typed && choice.scale_id === scale) {
+      choice.appreciation = Number(typed);
+      choice.appreciation_unit = selectedScale(selectors).unit;
+    }
     const id = select.closest("[data-quantity-id]").dataset.quantityId;
     const op = select.closest(".operator-quantity [data-operator-index]")?.dataset.operatorIndex;
     if (op == null) {
-      const selectors = select.closest(".measure-selectors");
-      const typed = selectors.querySelector(".measure-appreciation")?.value;
-      if (typed && choice.scale_id === scale) {
-        choice.appreciation = Number(typed);
-        choice.appreciation_unit = selectedScale(selectors).unit;
-      }
       chosen.set(id, { ...chosen.get(id), ...choice });
     } else {
       const c = chosen.get(id) ?? {};
@@ -1496,63 +1497,13 @@ export async function cancelSubmission(submission, banner) {
 }
 
 function submissionDraft(submission, definition) {
-  const choice = ({ instrument_id, scale_id }) => ({ instrument_id, scale_id, retired: { instrument_id, scale_id } });
   return {
-    measurements: [...prefillByQuantity(submission.measurements)].map(([quantity_id, e]) => ({
-      quantity_id,
-      ...choice(e),
-      appreciation: e.appreciation,
-      appreciation_unit: e.appreciation_unit,
-      values: e.values,
-      given_u: e.value_u,
-      point_replicas: e.pointGroups,
-      operator_replicas: e.operatorGroups,
-      operator_instruments: Array.from(e.operatorInstruments, (o) => o && choice(o)),
-    })),
+    measurements: submissionMeasurements(submission.measurements),
     finalResults: submission.student_results ?? [],
     comment: submission.student_comment ?? "",
     fromSubmission: true,
     inputUnits: definitionUnits(definition),
   };
-}
-
-function prefillByQuantity(measurements) {
-  const map = new Map();
-  for (const m of measurements ?? []) {
-    let e = map.get(m.quantity_id);
-    if (!e) {
-      e = {
-        points: new Map(),
-        operators: new Map(),
-        operatorInstruments: [],
-        instrument_id: m.instrument_id,
-        scale_id: m.scale_id,
-        value_u: m.value_u,
-        appreciation: null,
-        appreciation_unit: null,
-      };
-      map.set(m.quantity_id, e);
-    }
-    const pidx = m.point_index ?? 0;
-    if (!e.points.has(pidx)) e.points.set(pidx, []);
-    e.points.get(pidx).push(m.value);
-    const oidx = m.operator_index ?? 0;
-    e.operatorInstruments[oidx] = { instrument_id: m.instrument_id, scale_id: m.scale_id };
-    if (!e.operators.has(oidx)) e.operators.set(oidx, []);
-    e.operators.get(oidx).push(m.value);
-    if (m.value_u != null) e.value_u = m.value_u;
-    e.appreciation ??= m.appreciation ?? null;
-    e.appreciation_unit ??= m.appreciation_unit ?? null;
-  }
-  for (const e of map.values()) {
-    const pIdx = [...e.points.keys()].sort((a, b) => a - b);
-    e.pointGroups = pIdx.map((i) => e.points.get(i));
-    e.operatorGroups = Array.from({ length: Math.max(-1, ...e.operators.keys()) + 1 }, (_, i) => e.operators.get(i) ?? []);
-    e.values = e.pointGroups.flat();
-    delete e.points;
-    delete e.operators;
-  }
-  return map;
 }
 
 function applyFinalResultsPrefillFrom(results) {
@@ -1819,7 +1770,8 @@ function fillInstrument(el, e) {
   const instruments = (state.practiceForm?.instruments ?? []).filter((i) => offered.has(i.id));
   const selectors = inst.closest(".measure-selectors");
   const picks = ".measure-instrument, .measure-scale";
-  if (saved == null) showPrefillNote(selectors, lostAppreciationNote(e), `${picks}, .measure-appreciation`);
+  const lost = e.appreciation == null ? e.lost_appreciation : { appreciation: e.appreciation, appreciation_unit: e.appreciation_unit };
+  if (saved == null && lost) showPrefillNote(selectors, lostAppreciationNote(lost), `${picks}, .measure-appreciation`, { lostAppreciation: lost });
   const original = state.editingSubmissionId ? e : e.retired;
   if (original) showPrefillNote(selectors, retiredInstrumentNote(instruments, original), picks, { retired: selectedIds(original) });
 }

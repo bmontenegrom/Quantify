@@ -1052,6 +1052,7 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
                 crate::computation::InstrumentChoice {
                     instrument_id: Some(instrument_id),
                     scale_id: Some(scale_id.clone()),
+                    ..Default::default()
                 },
             ]),
             ..Default::default()
@@ -1235,6 +1236,7 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
             |(instrument_id, scale_id)| crate::computation::InstrumentChoice {
                 instrument_id: Some(instrument_id),
                 scale_id: Some(scale_id),
+                ..Default::default()
             },
         )
         .into(),
@@ -1259,6 +1261,7 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
         crate::computation::InstrumentChoice {
             instrument_id: Some(clock),
             scale_id: Some(clock_scale),
+            ..Default::default()
         };
         3
     ]);
@@ -1281,6 +1284,7 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
         |(instrument_id, scale_id): (String, String)| crate::computation::InstrumentChoice {
             instrument_id: Some(instrument_id),
             scale_id: Some(scale_id),
+            ..Default::default()
         };
     let mut one_empty = measurement(None);
     one_empty[0].operator_replicas = Some(vec![vec![1.0, 1.1], vec![]]);
@@ -3635,6 +3639,7 @@ async fn hidrostatica_un_slot_vacio_no_aporta_incertidumbre_a_su_medida() {
                 .map(|c| crate::computation::InstrumentChoice {
                     instrument_id: c.map(|(i, _)| i.into()),
                     scale_id: c.map(|(_, s)| s.into()),
+                    ..Default::default()
                 })
                 .collect(),
         );
@@ -9644,6 +9649,7 @@ async fn only_determinations_on_the_common_scale_use_the_entered_appreciation() 
         operator_instruments: Some(vec![InstrumentChoice {
             instrument_id: Some(own_instrument),
             scale_id: Some(own_scale),
+            ..Default::default()
         }]),
         appreciation: Some(0.5),
         ..Default::default()
@@ -9726,6 +9732,7 @@ async fn an_appreciation_needs_readings_on_the_common_scale_and_keeps_its_unit()
     let own = InstrumentChoice {
         instrument_id: Some(own_instrument),
         scale_id: Some(own_scale),
+        ..Default::default()
     };
     let measurements = vec![MeasurementInput {
         quantity_id: t.id.clone(),
@@ -9854,10 +9861,12 @@ async fn a_determination_copying_the_common_scale_uses_the_entered_appreciation(
             InstrumentChoice {
                 instrument_id: Some(common_instrument),
                 scale_id: Some(common_scale),
+                ..Default::default()
             },
             InstrumentChoice {
                 instrument_id: Some(own_instrument),
                 scale_id: Some(own_scale),
+                ..Default::default()
             },
         ]),
         appreciation: Some(0.5),
@@ -9884,6 +9893,280 @@ async fn a_determination_copying_the_common_scale_uses_the_entered_appreciation(
     assert_eq!(t_of(0).appreciation.as_ref().map(|a| a.value), Some(0.5));
     assert!(close(t_of(1).result.u_b, 2.0 / 6f64.sqrt(), 1e-12));
     assert_eq!(t_of(1).appreciation, None);
+}
+
+fn t_by_determination(
+    quantity_id: &str,
+    (instrument, scale): &(String, String),
+    appreciations: &[Option<f64>],
+) -> MeasurementInput {
+    MeasurementInput {
+        quantity_id: quantity_id.into(),
+        operator_replicas: Some(vec![vec![2.0, 2.0]; appreciations.len()]),
+        operator_instruments: Some(
+            appreciations
+                .iter()
+                .map(|&appreciation| InstrumentChoice {
+                    instrument_id: Some(instrument.clone()),
+                    scale_id: Some(scale.clone()),
+                    appreciation,
+                    ..Default::default()
+                })
+                .collect(),
+        ),
+        ..Default::default()
+    }
+}
+
+fn t_per_determination(analysis: &FormAnalysis) -> Vec<(f64, Option<f64>)> {
+    analysis
+        .determinations
+        .iter()
+        .map(|d| d.quantities.iter().find(|q| q.symbol == "T").unwrap())
+        .map(|q| (q.result.u_b, q.appreciation.as_ref().map(|a| a.value)))
+        .collect()
+}
+
+#[tokio::test]
+async fn each_determination_uses_its_own_appreciation() {
+    let (pool, _dir) = setup().await;
+    let t = t_quantity(&pool).await;
+    for (unit, factor) in [("s", 1.0), ("ms", 0.001)] {
+        let scale = appreciation_scale(&pool, "apreciacion", 1.0, unit).await;
+        let m = t_by_determination(&t.id, &scale, &[Some(0.5), None, Some(0.2)]);
+        let found = t_per_determination(&analyze(&pool, "p1-estadistica", &[m]).await.unwrap());
+        let expected = [(0.5, Some(0.5)), (1.0, None), (0.2, Some(0.2))];
+        assert_eq!(found.len(), expected.len());
+        for ((u_b, shown), (a, entered)) in found.into_iter().zip(expected) {
+            assert!(close(u_b, a * factor / 6f64.sqrt(), 1e-12), "{unit} {a}");
+            assert_eq!(shown, entered);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_own_appreciation_wins_over_the_common_one() {
+    let (pool, _dir) = setup().await;
+    let t = t_quantity(&pool).await;
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let m = MeasurementInput {
+        instrument_id: Some(scale.0.clone()),
+        scale_id: Some(scale.1.clone()),
+        appreciation: Some(0.5),
+        ..t_by_determination(&t.id, &scale, &[Some(0.2), None, Some(-1.0)])
+    };
+    let found = t_per_determination(&analyze(&pool, "p1-estadistica", &[m]).await.unwrap());
+    for ((u_b, shown), (a, entered)) in
+        found
+            .into_iter()
+            .zip([(0.2, Some(0.2)), (0.5, Some(0.5)), (1.0, None)])
+    {
+        assert!(close(u_b, a / 6f64.sqrt(), 1e-12), "{a}");
+        assert_eq!(shown, entered);
+    }
+}
+
+#[tokio::test]
+async fn the_average_uses_the_appreciation_of_each_determination() {
+    let (pool, _dir) = setup().await;
+    let mut def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    def.determinations.as_mut().unwrap().average = true;
+    let t = t_quantity(&pool).await;
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let length = MeasurementInput {
+        quantity_id: def
+            .quantities
+            .iter()
+            .find(|q| q.symbol == "L")
+            .unwrap()
+            .id
+            .clone(),
+        values: vec![1.0],
+        ..Default::default()
+    };
+    let m = t_by_determination(&t.id, &scale, &[Some(0.5), None, Some(0.2)]);
+    let analysis = analyze_definition(&pool, &def, &[m, length]).await.unwrap();
+    let average = analysis
+        .derived
+        .iter()
+        .find(|d| d.symbol == "g_medio")
+        .unwrap();
+    let squares: f64 = [0.5f64, 1.0, 0.2].iter().map(|a| a * a / 6.0).sum();
+    let g_over_t = std::f64::consts::PI.powi(2);
+    assert!(close(average.u, g_over_t * squares.sqrt() / 3.0, 1e-9));
+}
+
+#[tokio::test]
+async fn own_appreciations_are_checked_with_their_determination() {
+    let (pool, _dir) = setup().await;
+    let mut def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    let t = t_quantity(&pool).await;
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let other_model = appreciation_scale(&pool, "resolucion", 1.0, &t.unit).await;
+    let (course,): (String,) = sqlx::query_as("SELECT course_id FROM instruments WHERE id = ?1")
+        .bind(&scale.0)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let second = |scale_id: Option<&str>, appreciation: f64| {
+        let mut m = t_by_determination(&t.id, &scale, &[Some(0.5), Some(appreciation)]);
+        m.operator_instruments.as_mut().unwrap()[1].scale_id = scale_id.map(Into::into);
+        [m]
+    };
+    let own = Some(scale.1.as_str());
+    let positive = "la apreciación tiene que ser un número mayor que 0";
+    for (scale_id, appreciation, course_id, problem) in [
+        (own, 0.0, None, positive),
+        (own, -1.0, None, positive),
+        (own, f64::NAN, None, positive),
+        (own, f64::INFINITY, None, positive),
+        (None, 0.5, None, "elegiste una apreciación sin escala"),
+        (Some("no-existe"), 0.5, None, "la escala elegida no existe"),
+        (
+            Some(other_model.1.as_str()),
+            0.5,
+            Some(course.as_str()),
+            "la escala elegida no es de este curso",
+        ),
+        (
+            Some(other_model.1.as_str()),
+            0.5,
+            None,
+            "la escala elegida no usa apreciación",
+        ),
+    ] {
+        let err = submission::check_appreciations(
+            &pool,
+            course_id,
+            &def,
+            &second(scale_id, appreciation),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("\"{}\" (T), Operador 2: {problem}.", t.name)
+        );
+    }
+    submission::check_appreciations(&pool, Some(&course), &def, &second(own, 0.2))
+        .await
+        .unwrap();
+    let mut without_readings = second(own, 0.0);
+    without_readings[0].operator_replicas.as_mut().unwrap()[1].clear();
+    submission::check_appreciations(&pool, None, &def, &without_readings)
+        .await
+        .unwrap();
+
+    def.determinations.as_mut().unwrap().label = " ".into();
+    let err = submission::check_appreciations(&pool, None, &def, &second(own, 0.0))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("\"{}\" (T), determinación 2: {positive}.", t.name)
+    );
+
+    def.determinations.as_mut().unwrap().label = "Operador".into();
+    def.quantities
+        .iter_mut()
+        .find(|q| q.id == t.id)
+        .unwrap()
+        .is_given = true;
+    let mut given = second(own, 0.5);
+    given[0].operator_instruments.as_mut().unwrap()[0].appreciation = None;
+    let err = submission::check_appreciations(&pool, None, &def, &given)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "\"{}\" (T), Operador 2: una magnitud dato no usa apreciación.",
+            t.name
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_common_appreciation_no_determination_uses_is_rejected() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    let t = t_quantity(&pool).await;
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, &t.unit).await;
+    let with_common = |own: &[Option<f64>]| {
+        [MeasurementInput {
+            instrument_id: Some(scale.0.clone()),
+            scale_id: Some(scale.1.clone()),
+            appreciation: Some(0.5),
+            ..t_by_determination(&t.id, &scale, own)
+        }]
+    };
+    submission::check_appreciations(&pool, None, &def, &with_common(&[Some(0.2), None]))
+        .await
+        .unwrap();
+    let mut unread = with_common(&[Some(0.2), None]);
+    unread[0].operator_replicas.as_mut().unwrap()[1].clear();
+    for unused in [with_common(&[Some(0.2), Some(0.3)]), unread] {
+        let err = submission::check_appreciations(&pool, None, &def, &unused)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "{:?} (T): la apreciación de la magnitud no se usa: cada determinación en la escala común trae la suya.",
+                t.name
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn own_appreciations_keep_their_unit() {
+    let (pool, _dir) = setup().await;
+    let def = crate::practices::definition(&pool, "p1-estadistica")
+        .await
+        .unwrap()
+        .unwrap();
+    let t = t_quantity(&pool).await;
+    let scale = appreciation_scale(&pool, "apreciacion", 1.0, "ms").await;
+    let mut measurements = [t_by_determination(
+        &t.id,
+        &scale,
+        &[None, Some(0.5), Some(0.2)],
+    )];
+    let (_, scales) = engines::analyze_with_scales(&pool, &def, &measurements)
+        .await
+        .unwrap();
+    submission::settle_appreciation_units(&def, &mut measurements, &scales, false).unwrap();
+    let units: Vec<_> = measurements[0]
+        .operator_instruments
+        .iter()
+        .flatten()
+        .map(|c| c.appreciation_unit.as_deref())
+        .collect();
+    assert_eq!(units, [None, Some("ms"), Some("ms")]);
+
+    measurements[0].operator_instruments.as_mut().unwrap()[1].appreciation_unit = Some("s".into());
+    let err = submission::settle_appreciation_units(&def, &mut measurements, &scales, false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.starts_with(&format!(
+            "\"{}\" (T), Operador 2: la unidad de la escala cambió",
+            t.name
+        )),
+        "{err}"
+    );
+    measurements[0].operator_replicas.as_mut().unwrap()[1].clear();
+    submission::settle_appreciation_units(&def, &mut measurements, &scales, false).unwrap();
 }
 
 #[tokio::test]
