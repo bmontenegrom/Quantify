@@ -105,6 +105,20 @@ pub(crate) async fn setup() -> (SqlitePool, TempDir) {
     (pool, dir)
 }
 
+async fn setup_with_course_teacher() -> (SqlitePool, TempDir) {
+    let (pool, dir) = setup().await;
+    sqlx::query(
+        "CREATE TRIGGER teacher_joins_new_courses AFTER INSERT ON courses BEGIN \
+         INSERT INTO course_staff (course_id, user_id, manager, created_at) \
+         SELECT NEW.id, id, 0, '2026-01-01T00:00:00Z' FROM users \
+         WHERE email = 'docente@quantify.local'; END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    (pool, dir)
+}
+
 #[tokio::test]
 async fn validate_student_results_accepts_final_aggregates() {
     let (pool, _dir) = setup().await;
@@ -666,7 +680,7 @@ async fn analyze_uses_type_a_with_replicas() {
 
 #[tokio::test]
 async fn create_form_submission_persists_and_reads_back() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -738,7 +752,7 @@ async fn create_form_submission_persists_and_reads_back() {
 
 #[tokio::test]
 async fn create_form_submission_trims_and_persists_student_comment() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -822,7 +836,7 @@ async fn create_form_submission_trims_and_persists_student_comment() {
 
 #[tokio::test]
 async fn create_form_submission_persists_optional_student_result() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -896,7 +910,7 @@ async fn create_form_submission_persists_optional_student_result() {
 
 #[tokio::test]
 async fn create_form_submission_rejects_unknown_student_result_symbol() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -970,7 +984,7 @@ async fn create_form_submission_rejects_unknown_student_result_symbol() {
 
 #[tokio::test]
 async fn determination_submission_stores_each_determination_with_its_instrument() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     let course = db::create_course(
         &pool,
         db::CreateCourse {
@@ -1091,7 +1105,7 @@ async fn determination_submission_stores_each_determination_with_its_instrument(
 
 #[tokio::test]
 async fn instruments_are_checked_by_quantity_even_without_a_course() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     let new_course = |name: &str| {
         db::create_course(
             &pool,
@@ -1363,7 +1377,7 @@ async fn instruments_are_checked_by_quantity_even_without_a_course() {
 
 #[tokio::test]
 async fn point_based_submission_stores_point_index_per_point() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     drop_parts(&pool, "p1-partes").await;
     let course = db::create_course(
@@ -1510,7 +1524,7 @@ async fn point_based_submission_stores_point_index_per_point() {
 
 #[tokio::test]
 async fn point_based_submission_stores_variable_replicas_per_point() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     drop_parts(&pool, "p1-partes").await;
     let course = db::create_course(
@@ -1630,7 +1644,7 @@ async fn point_based_submission_stores_variable_replicas_per_point() {
 
 #[tokio::test]
 async fn update_form_submission_replaces_measurements_and_is_editable() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     drop_parts(&pool, "p1-partes").await;
     let course = db::create_course(
@@ -1725,7 +1739,7 @@ async fn update_form_submission_replaces_measurements_and_is_editable() {
 
 #[tokio::test]
 async fn cancel_submission_deletes_and_frees_subgroup() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -1830,7 +1844,7 @@ async fn cancel_submission_deletes_and_frees_subgroup() {
 
 #[tokio::test]
 async fn update_form_submission_replaces_student_comment() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -1991,7 +2005,7 @@ async fn create_form_submission_rejects_unknown_course_and_rolls_back() {
 
 #[tokio::test]
 async fn a_student_submits_only_at_their_assigned_subgroup() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -2025,7 +2039,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
     };
     let student = by_email("estudiante@quantify.local");
     let teacher = by_email("docente@quantify.local");
-    db::enroll_course_member(&pool, &course.id, &student.id)
+    db::enroll_course_member(&pool, &course.id, &student.id, &Default::default())
         .await
         .unwrap();
     db::add_group_member(
@@ -2148,7 +2162,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
     )
     .await
     .unwrap();
-    db::enroll_course_member(&pool, &course.id, &partner.id)
+    db::enroll_course_member(&pool, &course.id, &partner.id, &Default::default())
         .await
         .unwrap();
     db::add_group_member(
@@ -4007,7 +4021,7 @@ fn derived_value(analysis: &serde_json::Value, symbol: &str) -> Option<f64> {
 
 #[tokio::test]
 async fn editing_a_published_practice_does_not_change_old_submissions() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -4195,7 +4209,7 @@ async fn version_one_links_the_submissions_without_a_version() {
 
 #[tokio::test]
 async fn a_practice_without_a_published_version_rejects_submissions() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     let course = db::create_course(
         &pool,
         db::CreateCourse {
@@ -4250,7 +4264,7 @@ async fn a_practice_without_a_published_version_rejects_submissions() {
 
 #[tokio::test]
 async fn a_retired_quantity_stays_in_the_submissions_that_used_it() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -5017,7 +5031,7 @@ async fn per_determination_measurements_are_checked_against_the_determinations()
 
 #[tokio::test]
 async fn a_submission_stores_and_computes_the_fixed_value_not_the_sent_one() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     sqlx::query(
         "UPDATE practice_quantities SET fixed = 1, default_value = 1.0, default_u = 0.002          WHERE practice_id = 'p1-partes' AND symbol = 'L'",
@@ -7204,7 +7218,7 @@ async fn export_and_import_keep_the_k_of_the_practice_parts_and_given_quantities
 
 #[tokio::test]
 async fn a_published_k_change_leaves_old_submissions_with_the_k_of_their_version() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     p1_partes(&pool).await;
     let course = db::create_course(
         &pool,
@@ -9676,7 +9690,7 @@ async fn an_invalid_entered_appreciation_falls_back_to_the_scale_one() {
 
 #[tokio::test]
 async fn an_appreciation_needs_readings_on_the_common_scale_and_keeps_its_unit() {
-    let (pool, _dir) = setup().await;
+    let (pool, _dir) = setup_with_course_teacher().await;
     let course = db::create_course(
         &pool,
         db::CreateCourse {

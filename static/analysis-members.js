@@ -1,14 +1,15 @@
 import { state } from "./state.js";
 import { postJson } from "./api.js";
-import { escapeHtml, formatDate, allStudents, subgroupLabel } from "./lib.js";
-import { openSubmissionWorkspace, trackWorkspaceTask } from "./submissions.js";
+import { toastIfAway } from "./toast.js";
+import { escapeHtml, formatDate, studentAccounts, subgroupLabel } from "./lib.js";
+import { reopenAfterSaving, trackWorkspaceTask } from "./submissions.js";
 
 export function membersEditorMarkup(submission) {
   const members = submission.members ?? [];
   if (!members.length) return "";
   const course = state.academic?.courses.find((c) => c.id === submission.course_id);
   const group = course?.groups.find((g) => g.id === submission.group_id);
-  const students = group?.members ?? course?.members ?? allStudents(state.academic);
+  const students = group?.members ?? course?.members ?? studentAccounts(state.academic);
   const archived = submission.course_active === false;
   const memberIds = new Set(members.map((m) => m.user_id));
   const available = students.filter((s) => !memberIds.has(s.id));
@@ -76,8 +77,13 @@ function moveMarkup(submission, course) {
 export function wireMembersEditor(target, submissionId) {
   const editor = target.querySelector(".members-editor");
   if (!editor) return;
+  const { side } = state;
   const statusEl = editor.querySelector(".members-status");
   const setStatus = (msg) => { if (statusEl) statusEl.textContent = msg; };
+  const failed = (msg) => {
+    setStatus(msg);
+    toastIfAway("submissions", msg);
+  };
   const groupSelect = editor.querySelector(".move-group-select");
   const subgroupSelect = editor.querySelector(".move-subgroup-select");
   const groupOf = (id) => state.academic?.courses.flatMap((c) => c.groups).find((g) => g.id === id);
@@ -96,17 +102,18 @@ export function wireMembersEditor(target, submissionId) {
       try {
         await postJson(`/api/submissions/${submissionId}/report`, target);
       } catch (error) {
-        setStatus(error.message);
+        failed(error.message);
         button.disabled = false;
         return;
       }
       try {
         const [{ loadAcademic }, { loadSubmissions }] = await Promise.all([import("./academic.js"), import("./submissions.js")]);
-        await Promise.all([loadAcademic(), loadSubmissions()]);
-        await openSubmissionWorkspace(submissionId);
+        await Promise.all([loadAcademic(state.side, { typed: true }), loadSubmissions()]);
       } catch {
-        setStatus("Se movió el informe; recargá la página para ver los cambios.");
+        failed("Se movió el informe; recargá la página para ver los cambios.");
+        return;
       }
+      await reopenAfterSaving(submissionId, side, "Informe movido");
     })());
   });
 
@@ -117,11 +124,12 @@ export function wireMembersEditor(target, submissionId) {
       await trackWorkspaceTask(submissionId, (async () => {
         try {
           await postJson(`/api/submissions/${submissionId}/members/remove`, { user_id: btn.dataset.userId });
-          await openSubmissionWorkspace(submissionId);
         } catch (error) {
-          setStatus(error.message);
+          failed(error.message);
           btn.disabled = false;
+          return;
         }
+        await reopenAfterSaving(submissionId, side, "Integrante quitado del informe");
       })());
     });
   });
@@ -134,10 +142,11 @@ export function wireMembersEditor(target, submissionId) {
     await trackWorkspaceTask(submissionId, (async () => {
       try {
         await postJson(`/api/submissions/${submissionId}/members`, { user_id: userId, force_accept: true });
-        await openSubmissionWorkspace(submissionId);
       } catch (error) {
-        setStatus(error.message);
+        failed(error.message);
+        return;
       }
+      await reopenAfterSaving(submissionId, side, "Integrante agregado al informe");
     })());
   });
 }

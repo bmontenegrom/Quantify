@@ -55,7 +55,7 @@ cuerpo con la plantilla, README "Funcionalidades" actualizado en cada `feat`.
 
 | Tema | Decisión |
 |---|---|
-| Roles | Globales **admin**, **docente** y **estudiante**. El personal de cada curso va en `course_staff(course_id, user_id, manager)`: quien tiene `manager` administra ese curso (estructura, instrumentos, inscripciones, componentes de nota, y puede editar las prácticas, que son globales) y los demás son docentes comunes (revisar, notas, grupos). Una persona puede administrar un curso y ser docente común en otro. Solo el admin crea cursos, edita cuentas, resetea claves y decide quién administra. |
+| Roles | Globales **admin**, **docente** y **estudiante**. El personal de cada curso va en `course_staff(course_id, user_id, manager)`: quien tiene `manager` administra ese curso (estructura, instrumentos, inscripciones, componentes de nota, y puede editar las prácticas, que son globales) y los demás son docentes comunes (revisar, notas, grupos). Una persona puede administrar un curso y ser docente común en otro. **El rol en un curso lo decide el servidor**: una cuenta `docente` inscripta en `course_members` es alumna de ese curso (ver «Una cuenta docente en un curso y alumna en otro»). Solo el admin crea cursos, edita cuentas, habilita una cuenta como `docente`, resetea claves y decide quién administra. |
 | Subgrupos | Reemplazan a las mesas. **Fijo dentro del grupo** con **excepción por práctica**. Número + **nombre opcional** que ponen los alumnos (o el docente). Los asigna el docente; el alumno puede elegir solo si no tiene uno. |
 | Incertidumbre expandida | Modo por práctica: **k fijo** (1, 2, 3) o **t de Student** con `ν_eff` (Welch–Satterthwaite) y nivel de confianza (68,27 / 90 / 95 / 95,45 / 99 %). Default: k = 2 (golden sin cambios). |
 | Compatibilidad | Prueba t de **una o dos colas** con nivel de significación, en medido vs teórico y contra el valor de referencia. Autocomparación: veredicto también para la U. |
@@ -518,11 +518,80 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
 
 #### Pendientes (anotados en el review de #202, sin número de PR todavía)
 
-- **Una cuenta docente en un curso y alumna en otro.** Hoy el rol es de la cuenta: solo una
-  cuenta `estudiante` se inscribe como alumno y la cédula es única, así que esa persona necesita
-  dos cuentas (o la importación avisa que la cédula es de personal). Resolverlo pide el rol por
-  curso (`course_members` vs `course_staff`) en permisos, contexto, login y front. La clave
-  inicial (la cédula) solo vale para cuentas `estudiante`.
+- **Una cuenta docente en un curso y alumna en otro.** Para una persona y un curso, el rol sale de
+  esta regla, en este orden; nadie lo elige:
+  1. cuenta `admin`: personal, siempre. Nunca es alumna: si le quedaron filas de inscripción, de
+     grupo o de informes, se ignoran y no se borran;
+  2. inscripta en `course_members`: alumna, aunque también figure en `course_staff` o administre el
+     instituto del curso (ante la duda, menos permisos);
+  3. cuenta `docente` en `course_staff`, o que administra el instituto del curso: personal;
+  4. el resto no tiene rol en el curso. Una cuenta `estudiante` sigue abriendo las entregas que
+     integra, con la vista de alumno. Una cuenta `docente` que dejó el personal y no está inscripta
+     no ve ni modifica ninguna, aunque la haya entregado, ni ve por ella la práctica.
+
+  El admin es el único que habilita una cuenta como `docente`. Una cuenta `docente` se inscribe como
+  cualquier estudiante, con las reglas del punto 3. Son tres PRs:
+  1. **Permisos del servidor (hecho, #253).** La regla está escrita una vez (`course_staff_sql!`) y la
+     usan los permisos de curso, las entregas, los archivos, la fecha de entrega y las prácticas.
+     Los inscriptos, la libreta, la asistencia, las invitaciones y los cambios de integrantes
+     cuentan a toda persona inscripta que no sea `admin`. Los listados de docente dejan afuera los
+     cursos que la persona cursa. La importación del ODS toma como inscripta a una cuenta
+     `docente` que ya está en el curso, y a una cuenta `admin` nunca.
+  2. **Menú, pantallas y listados (hecho).** Quien tiene los dos roles ve en el menú «Donde enseño»
+     (las pantallas de docente) y «Donde curso» (prácticas, Mis entregas y Notas); con uno solo, el
+     menú no cambia. La sección que se toca fija el lado (`state.side`: `teach` o `take`): cada lado
+     guarda sus propias listas y toda la pantalla es de docente o de estudiante, nunca una mezcla.
+     `/auth/me` dice qué lados tiene la persona (`teaches`, `takes`). El front manda el
+     encabezado `x-list-as: student` en todo pedido de `GET /academic/context`, `/submissions` y
+     `/grades` del lado `take`. A una cuenta `docente` le devuelve lo que vería como estudiante en
+     los cursos que cursa; a las demás no les cambia nada. Solo elige cuál de sus listas viene, no
+     da permisos. Va siempre, sin mirar el rol, para que una cuenta que pasa a `docente` con la
+     página abierta siga viendo sus cursos. Las invitaciones se ven en los dos lados y «Datos» usa
+     los grupos donde cursa.
+     «Estudiantes» incluye a las cuentas `docente` inscriptas y «Editar» abre su ficha.
+     «Agregar docente» no ofrece a quien está inscripto en el curso.
+  3. **Inscribir cuentas `docente` (hecho),** a mano y desde el ODS de bedelía. Inscribe quien
+     administra el curso, con el curso activo. Los rechazos se deciden dentro de la transacción que
+     inscribe:
+     - una cuenta `admin`, nunca;
+     - quien está en `course_staff` de ese curso: primero hay que quitarlo del personal;
+     - quien administra el instituto del curso, si lo pide alguien que solo administra el curso: lo
+       inscribe un admin u otra persona que administre ese instituto (o se inscribe por su cuenta);
+     - una cuenta `docente` con entregas propias en ese curso.
+
+     A mano se hace desde «Estudiantes», que para quien administra algún curso lista también todas
+     las cuentas `docente`; quien enseña sin administrar ve solo a las inscriptas en sus cursos. La
+     ficha no ofrece los cursos donde la persona es del personal ni aquellos donde quien mira no
+     puede inscribirla. Inscribir una cuenta `docente` (también la propia) pide confirmación siempre:
+     mientras curse no edita las prácticas del curso y, si administra el instituto, deja de
+     administrarlo. No se intenta adivinar en el navegador si hoy las edita, porque quien inscribe no
+     siempre ve sus otros cursos. El pedido lleva lo aceptado (`accepted`, igual que el ODS); si la
+     cuenta pasó a ser `docente` o a administrar el instituto después de cargar la página, responde
+     409, no escribe nada y la pantalla recarga los datos para preguntar lo que corresponde.
+
+     El ODS usa las mismas reglas: la fila dice que es una cuenta docente, o avisa por qué no se
+     inscribe, y no crea otra cuenta si el nombre coincide con una cuenta `docente` sin cédula. Al
+     confirmar hace una sola pregunta por todas las cuentas `docente` que se inscriben. El pedido
+     lleva los ids aceptados en la vista previa y si cada persona deja de administrar el curso
+     (`accepted`); si al recalcular aparece una cuenta `docente` que no se aceptó, o que ahora además
+     deja de administrarlo, responde 409 y no escribe nada. La clave inicial (la cédula) sigue
+     valiendo solo para cuentas `estudiante`.
+
+     Nadie edita una práctica habilitada en un curso activo que cursa, aunque administre el
+     instituto u otro curso: `require_practice_editor` rechaza todas las rutas de edición, también
+     duplicar, publicar, archivar, borrar y las guías. La edita otra persona que administre el
+     instituto o un admin. En el catálogo la práctica queda a la vista con «La cursás», sin «Editar»
+     ni «Duplicar» (`taken` en `/academic/context` y `/practices`); si ya estaba abierta en el editor,
+     este lo dice, queda de solo lectura y conserva lo escrito. Se vuelve a poder editar si el
+     curso se archiva, la práctica se deshabilita ahí o la persona se da de baja.
+
+  Límites conocidos:
+  - las prácticas se comparten entre cursos, así que quien es docente del instituto sigue **viendo**
+    la definición y las fórmulas de una práctica que también cursa; no puede editarla ni duplicarla
+    mientras el curso está activo;
+  - quien cursa una práctica igual puede exportarla e importar la copia; la original no cambia;
+  - una cuenta `docente` con entregas propias en un curso no se puede inscribir ahí mientras existan,
+    y pasado el plazo de edición nadie puede borrarlas.
 - **`feat(cursos): dar de baja a un alumno del curso`.** Nunca hubo baja del curso: quitar de un
   grupo no borra `course_members`. Con la regla de General, quien queda sin grupo vuelve a
   General y General no se puede vaciar a mano, así que un ODS importado en el curso equivocado no
@@ -564,6 +633,11 @@ libreta (`src/submissions/gradebook.rs`, `static/gradebook.js`).
     administra el curso), libreta y ficha agrupadas por categoría con totales y %, y vista
     «Notas» del alumno. Duplicar curso copia el esquema sin notas. El asistente pasa a una PR
     aparte; `min_pct` va en la PR 27 y `practice_id` con el asistente o la PR 26.
+    **Asistente hecho:** tabla «Armar por práctica» en el mismo panel (`static/grade-table.js`):
+    fila general para todas las prácticas, valores propios por práctica, parciales, examen y
+    concepto, con subtotales y total a la vista. Guarda todo junto con
+    `PUT /grades/courses/{id}/items`; no borra ni renombra ítems. Smoke
+    `smoke-esquema-por-practica.mjs`.
 26. **`feat(notas): informes calificados desde la revisión`**.
     - La revisión de una entrega pide puntos sobre el máximo del componente de informe de esa
       práctica (reemplaza el 0–100). Al guardar, se copia a los integrantes aceptados

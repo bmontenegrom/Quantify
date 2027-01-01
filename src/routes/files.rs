@@ -1,6 +1,6 @@
 use super::{
-    can_access_submission, current_user, ensure_submission_access,
-    practice_admin::ensure_student_can_see, require_practice_editor, Health, SharedState,
+    current_user, ensure_submission_access, practice_admin::ensure_student_can_see,
+    require_practice_editor, submission_access, Health, SharedState, NO_SUBMISSION_ACCESS,
 };
 use crate::{
     db,
@@ -141,11 +141,12 @@ async fn require_submission_member(
     id: &str,
 ) -> Result<db::AuthUser, AppError> {
     let user = current_user(state, headers).await?;
-    if user.role.is_staff() {
-        return Err(AppError::forbidden(NOT_MEMBER));
+    match submission_access(state, &user, id).await {
+        Ok(Some(db::Role::Estudiante)) => Ok(user),
+        Err(err) if err.status() != StatusCode::NOT_FOUND => Err(err),
+        _ if user.role.is_staff() => Err(AppError::forbidden(NOT_MEMBER)),
+        _ => Err(AppError::forbidden(NO_SUBMISSION_ACCESS)),
     }
-    ensure_submission_access(state, &user, id).await?;
-    Ok(user)
 }
 
 pub(super) async fn upload_submission_file(
@@ -194,10 +195,12 @@ pub(super) async fn download_file(
     let not_found = || AppError::not_found("archivo no encontrado");
     let file = files::get(&state.pool, &id).await?.ok_or_else(not_found)?;
     match file.owner_kind.as_str() {
-        OWNER => ensure_student_can_see(&state, &user, &file.owner_id, &STUDENT_STATUSES).await?,
-        SUBMISSION => match can_access_submission(&state, &user, &file.owner_id).await {
-            Ok(true) => {}
-            Ok(false) => return Err(not_found()),
+        OWNER => {
+            ensure_student_can_see(&state, &user, &file.owner_id, &STUDENT_STATUSES).await?;
+        }
+        SUBMISSION => match submission_access(&state, &user, &file.owner_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(not_found()),
             Err(err) if err.status() == StatusCode::NOT_FOUND => return Err(not_found()),
             Err(err) => return Err(err),
         },

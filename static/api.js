@@ -22,10 +22,14 @@ export async function readJson(response) {
   }
 }
 
-export async function fetchJson(url) {
-  const response = await send(url);
+export async function fetchJson(url, options) {
+  const response = await send(url, options);
   if (!response.ok) throw new Error(await errorText(response));
   return readJson(response);
+}
+
+export function fetchList(path, side) {
+  return fetchJson(path, side === "take" ? { headers: { "x-list-as": "student" } } : undefined);
 }
 
 const once = new Map();
@@ -43,7 +47,7 @@ export async function postJson(url, payload) {
     headers,
     body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error(await errorText(response));
+  if (!response.ok) throw Object.assign(new Error(await errorText(response)), { status: response.status });
   return readJson(response);
 }
 

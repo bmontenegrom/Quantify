@@ -5,6 +5,7 @@ use crate::users::AuthUser;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize, FromRow)]
@@ -135,6 +136,49 @@ pub struct GradeComponentFields {
     pub expected_scores: i64,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SchemeItems {
+    pub expected: Vec<SeenSchemeItem>,
+    pub add: Vec<NewSchemeItem>,
+    pub weights: Vec<SchemeItemWeight>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SeenSchemeItem {
+    pub id: String,
+    pub weight_points: f64,
+    #[serde(deserialize_with = "present")]
+    pub practice_id: Option<String>,
+    pub kind: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewSchemeItem {
+    pub kind: String,
+    pub category_name: String,
+    #[serde(flatten)]
+    pub fields: GradeComponentFields,
+}
+
+impl NewSchemeItem {
+    pub fn category_fields(&self) -> GradeCategoryFields {
+        GradeCategoryFields {
+            kind: self.kind.clone(),
+            name: self.category_name.clone(),
+            equal_items: false,
+            total_points: None,
+            min_pct: None,
+            expected_scores: 0,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SchemeItemWeight {
+    pub id: String,
+    pub weight_points: f64,
+}
+
 fn chosen_practice(requested: Option<Option<String>>, current: Option<String>) -> Option<String> {
     match requested {
         None => current,
@@ -160,20 +204,25 @@ fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::deserialize(deserializer).map(Some)
 }
 
-fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
     Option::deserialize(deserializer)
 }
 
 pub const MIN_GRADE_POINTS: f64 = 0.01;
+pub const MAX_GRADE_POINTS: f64 = 100_000.0;
+pub const TOO_MANY_POINTS: &str = "Los puntos no pueden superar 100.000.";
 
 /// Indica si unos puntos llegan al mínimo de 0,01, tolerando el error de redondeo.
 ///
 /// ```
 /// use quantify::db::reaches_min_points;
 /// assert!(reaches_min_points(0.29 / 29.0) && !reaches_min_points(0.009));
+/// assert!(!reaches_min_points(f64::INFINITY));
 /// ```
 pub fn reaches_min_points(points: f64) -> bool {
-    points + 1e-9 >= MIN_GRADE_POINTS
+    points.is_finite() && points + 1e-9 >= MIN_GRADE_POINTS
 }
 
 const SHARE_TOO_SMALL: &str = "con items iguales cada item aportaria menos de 0,01";
@@ -276,17 +325,26 @@ pub async fn create_grade_category(
     pool: &SqlitePool,
     input: CreateGradeCategory,
 ) -> anyhow::Result<GradeCategory> {
-    let id = Uuid::new_v4().to_string();
     let mut tx = crate::db::begin_write(pool).await?;
-    let position =
-        next_position(&mut tx, "grade_categories", "course_id", &input.course_id).await?;
-    let fields = input.fields;
+    let id = insert_category(&mut tx, &input.course_id, input.fields).await?;
+    let category = category_by_id(&mut tx, &id).await?;
+    tx.commit().await?;
+    Ok(category.expect("categoria recien creada"))
+}
+
+async fn insert_category(
+    conn: &mut sqlx::SqliteConnection,
+    course_id: &str,
+    fields: GradeCategoryFields,
+) -> anyhow::Result<String> {
+    let id = Uuid::new_v4().to_string();
+    let position = next_position(&mut *conn, "grade_categories", "course_id", course_id).await?;
     sqlx::query(
         "INSERT INTO grade_categories (id, course_id, kind, name, equal_items, total_points, position, created_at, min_pct) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )
     .bind(&id)
-    .bind(&input.course_id)
+    .bind(course_id)
     .bind(fields.kind)
     .bind(fields.name.trim())
     .bind(fields.equal_items)
@@ -294,11 +352,30 @@ pub async fn create_grade_category(
     .bind(position)
     .bind(Utc::now())
     .bind(fields.min_pct.flatten())
-    .execute(&mut *tx)
+    .execute(conn)
     .await?;
-    let category = category_by_id(&mut tx, &id).await?;
-    tx.commit().await?;
-    Ok(category.expect("categoria recien creada"))
+    Ok(id)
+}
+
+async fn make_items_individual(
+    conn: &mut sqlx::SqliteConnection,
+    category: &GradeCategory,
+) -> anyhow::Result<()> {
+    if !category.equal_items {
+        return Ok(());
+    }
+    for item in &category.items {
+        sqlx::query("UPDATE grade_components SET weight_points = ?2 WHERE id = ?1")
+            .bind(&item.id)
+            .bind(item.weight_points)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("UPDATE grade_categories SET equal_items = 0, total_points = NULL WHERE id = ?1")
+        .bind(&category.id)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 pub async fn update_grade_category(
@@ -317,15 +394,8 @@ pub async fn update_grade_category(
     {
         anyhow::bail!(SHARE_TOO_SMALL);
     }
-    if old.equal_items && !fields.equal_items {
-        sqlx::query(
-            "UPDATE grade_components SET weight_points = ?2 / \
-             (SELECT COUNT(*) FROM grade_components WHERE category_id = ?1) WHERE category_id = ?1",
-        )
-        .bind(id)
-        .bind(old.total_points.unwrap_or(0.0))
-        .execute(&mut *tx)
-        .await?;
+    if !fields.equal_items {
+        make_items_individual(&mut tx, &old).await?;
     }
     if old.kind == "informe" && fields.kind != "informe" {
         check_scores_seen(
@@ -463,6 +533,8 @@ async fn require_weight(
         }
     } else if !weight_points.is_some_and(reaches_min_points) {
         anyhow::bail!("el aporte del item tiene que ser al menos 0,01");
+    } else if weight_points.is_some_and(|points| points > MAX_GRADE_POINTS) {
+        anyhow::bail!(TOO_MANY_POINTS);
     }
     Ok(())
 }
@@ -550,47 +622,141 @@ pub async fn create_grade_component(
     pool: &SqlitePool,
     input: CreateGradeComponent,
 ) -> anyhow::Result<GradeComponent> {
-    let id = Uuid::new_v4().to_string();
     let mut tx = crate::db::begin_write(pool).await?;
-    let fields = input.fields;
-    require_weight(&mut tx, &input.category_id, fields.weight_points, 1.0).await?;
+    let id = insert_component(&mut tx, &input.category_id, input.fields).await?;
+    let component = effective_component(&mut tx, &id).await?;
+    tx.commit().await?;
+    Ok(component.expect("item recien creado"))
+}
+
+async fn insert_component(
+    conn: &mut sqlx::SqliteConnection,
+    category_id: &str,
+    fields: GradeComponentFields,
+) -> anyhow::Result<String> {
+    let id = Uuid::new_v4().to_string();
+    require_weight(&mut *conn, category_id, fields.weight_points, 1.0).await?;
     let practice_id = chosen_practice(fields.practice_id, None);
     check_report_link(
-        &mut tx,
-        &input.category_id,
+        &mut *conn,
+        category_id,
         &id,
         practice_id.as_deref(),
         false,
         fields.max_points,
     )
     .await?;
-    let position = next_position(
-        &mut tx,
-        "grade_components",
-        "category_id",
-        &input.category_id,
-    )
-    .await?;
+    let position =
+        next_position(&mut *conn, "grade_components", "category_id", category_id).await?;
     sqlx::query(
         "INSERT INTO grade_components (id, category_id, name, max_points, weight_points, position, created_at, practice_id) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
     .bind(&id)
-    .bind(&input.category_id)
+    .bind(category_id)
     .bind(fields.name.trim())
     .bind(fields.max_points)
     .bind(fields.weight_points)
     .bind(position)
     .bind(Utc::now())
     .bind(&practice_id)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
     if let Some(practice_id) = &practice_id {
-        sync_practice_grades(&mut tx, practice_id, &input.category_id).await?;
+        sync_practice_grades(&mut *conn, practice_id, category_id).await?;
     }
-    let component = effective_component(&mut tx, &id).await?;
+    Ok(id)
+}
+
+fn name_item(name: &str, err: anyhow::Error) -> anyhow::Error {
+    if err.downcast_ref::<sqlx::Error>().is_some() {
+        return err;
+    }
+    anyhow::anyhow!("\"{}\": {err}", name.trim())
+}
+
+fn same_scheme(expected: &[SeenSchemeItem], categories: &[GradeCategory]) -> bool {
+    let seen: HashMap<&str, &SeenSchemeItem> = expected
+        .iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    let current: Vec<(&str, &GradeComponent)> = categories
+        .iter()
+        .flat_map(|c| c.items.iter().map(|item| (c.kind.as_str(), item)))
+        .collect();
+    expected.len() == current.len()
+        && current.iter().all(|(kind, item)| {
+            let points = item.weight_points.unwrap_or(0.0);
+            seen.get(item.id.as_str()).is_some_and(|seen| {
+                seen.kind == *kind
+                    && seen.practice_id == item.practice_id
+                    && (seen.weight_points - points).abs() <= 1e-9 * points.abs().max(1.0)
+            })
+        })
+}
+
+pub async fn save_scheme_items(
+    pool: &SqlitePool,
+    course_id: &str,
+    input: SchemeItems,
+) -> anyhow::Result<()> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let mut categories = grade_categories(&mut tx, course_id).await?;
+    if !same_scheme(&input.expected, &categories) {
+        anyhow::bail!("El esquema cambió mientras lo editabas. Revisá la tabla y volvé a guardar.");
+    }
+    for item in input.weights {
+        let found = categories.iter_mut().find_map(|category| {
+            let name = category
+                .items
+                .iter()
+                .find(|i| i.id == item.id)?
+                .name
+                .clone();
+            Some((category, name))
+        });
+        let Some((category, name)) = found else {
+            anyhow::bail!("Uno de los ítems ya no existe en este curso.");
+        };
+        make_items_individual(&mut tx, category).await?;
+        category.equal_items = false;
+        require_weight(&mut tx, &category.id, Some(item.weight_points), 0.0)
+            .await
+            .map_err(|err| name_item(&name, err))?;
+        sqlx::query("UPDATE grade_components SET weight_points = ?2 WHERE id = ?1")
+            .bind(&item.id)
+            .bind(item.weight_points)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for item in input.add {
+        let practice_id = chosen_practice(item.fields.practice_id.clone(), None);
+        let target: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM grade_categories cat WHERE course_id = ?1 AND kind = ?2 \
+             ORDER BY EXISTS (SELECT 1 FROM grade_components gc \
+             WHERE gc.category_id = cat.id AND gc.practice_id = ?3) DESC, position, name LIMIT 1",
+        )
+        .bind(course_id)
+        .bind(&item.kind)
+        .bind(practice_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let category_id = match target {
+            Some(id) => {
+                if let Some(category) = category_by_id(&mut tx, &id).await? {
+                    make_items_individual(&mut tx, &category).await?;
+                }
+                id
+            }
+            None => insert_category(&mut tx, course_id, item.category_fields()).await?,
+        };
+        let name = item.fields.name.clone();
+        insert_component(&mut tx, &category_id, item.fields)
+            .await
+            .map_err(|err| name_item(&name, err))?;
+    }
     tx.commit().await?;
-    Ok(component.expect("item recien creado"))
+    Ok(())
 }
 
 pub async fn update_grade_component(
@@ -692,6 +858,18 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
         return Err(anyhow::anyhow!("el componente de nota no existe"));
     };
     let Some(raw_points) = input.raw_points else {
+        let enrolled_admin: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM course_members cm JOIN users u ON u.id = cm.user_id \
+             WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role = 'admin')",
+        )
+        .bind(&course_id)
+        .bind(&input.student_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        anyhow::ensure!(
+            !enrolled_admin,
+            "el estudiante no esta inscripto en el curso"
+        );
         let comment: Option<String> = sqlx::query_scalar(
             "DELETE FROM grade_scores WHERE component_id = ?1 AND student_id = ?2 RETURNING comment",
         )
@@ -724,6 +902,7 @@ pub async fn upsert_grade_score(pool: &SqlitePool, input: UpsertGradeScore) -> a
         SELECT 1 FROM grade_components gc
         JOIN grade_categories cat ON cat.id = gc.category_id
         JOIN course_members cm ON cm.course_id = cat.course_id
+        JOIN users u ON u.id = cm.user_id AND u.role <> 'admin'
         WHERE gc.id = ?1 AND cm.user_id = ?2
         "#,
     )
@@ -873,15 +1052,15 @@ pub async fn sync_report_grade(
     if manual {
         return Ok(());
     }
-    let score: Option<f64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+    let score: Option<f64> = sqlx::query_scalar(
         "SELECT s.score FROM submissions s \
          JOIN report_members rm ON rm.submission_id = s.id \
          LEFT JOIN lab_groups g ON g.id = s.group_id \
          WHERE s.practice_id = ?1 AND COALESCE(s.course_id, g.course_id) = ?2 AND rm.user_id = ?3 \
          AND rm.status = 'accepted' AND s.score IS NOT NULL AND s.status = 'aprobada' \
-         AND rm.user_id IN (SELECT u.id {COURSE_STUDENTS} AND cm.course_id = ?2) \
-         ORDER BY s.reviewed_at DESC LIMIT 1"
-    )))
+         AND EXISTS (SELECT 1 FROM course_members cm WHERE cm.course_id = ?2 AND cm.user_id = ?3) \
+         ORDER BY s.reviewed_at DESC LIMIT 1",
+    )
     .bind(practice_id)
     .bind(course_id)
     .bind(user_id)
@@ -918,21 +1097,16 @@ pub async fn gradebook_for_user(
     user: &AuthUser,
 ) -> anyhow::Result<Vec<CourseGradebook>> {
     let courses = if user.role.is_staff() {
-        sqlx::query_as::<_, Course>(
+        sqlx::query_as::<_, Course>(concat!(
             r#"
             SELECT id, name, term, active, submission_edit_hours, acceptance_window_hours, institute_id, u_sig_figs, notation, results_published
             FROM courses c
-            WHERE ?1 = 'admin'
-               OR EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = c.id AND cs.user_id = ?2)
-               OR EXISTS (
-                    SELECT 1 FROM institute_staff s
-                    WHERE s.institute_id = c.institute_id AND s.user_id = ?2 AND s.manager = 1
-               )
-            ORDER BY term DESC, name
-            "#,
-        )
-        .bind(user.role)
+            WHERE ?2 = 'admin' OR "#,
+            crate::courses::course_staff_sql!("c.id", "?1"),
+            " ORDER BY term DESC, name"
+        ))
         .bind(&user.id)
+        .bind(user.role)
         .fetch_all(pool)
         .await?
     } else {
@@ -963,7 +1137,7 @@ pub async fn course_gradebook(
     course: Course,
     only: Option<&AuthUser>,
 ) -> anyhow::Result<CourseGradebook> {
-    let mut categories = grade_categories(pool, &course.id).await?;
+    let mut categories = grade_categories(&mut *pool.acquire().await?, &course.id).await?;
     let students = match only {
         Some(user) => vec![user.clone()],
         None => students_for_course(pool, &course.id).await?,
@@ -1002,21 +1176,21 @@ pub async fn course_gradebook(
 }
 
 async fn grade_categories(
-    pool: &SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     course_id: &str,
 ) -> anyhow::Result<Vec<GradeCategory>> {
     let mut categories: Vec<GradeCategory> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{CATEGORY_COLUMNS} WHERE course_id = ?1 ORDER BY position, name"
     )))
     .bind(course_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     let mut items: Vec<GradeComponent> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{COMPONENT_COLUMNS} WHERE category_id IN (SELECT id FROM grade_categories WHERE course_id = ?1) \
          ORDER BY position, name"
     )))
     .bind(course_id)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
     for category in &mut categories {
         let (mine, rest) = items
@@ -1030,7 +1204,7 @@ async fn grade_categories(
 }
 
 const COURSE_STUDENTS: &str = "FROM users u JOIN course_members cm ON cm.user_id = u.id \
-     WHERE u.role = 'estudiante'";
+     WHERE u.role <> 'admin'";
 
 async fn students_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Result<Vec<AuthUser>> {
     Ok(sqlx::query_as::<_, AuthUser>(sqlx::AssertSqlSafe(format!(

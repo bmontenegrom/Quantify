@@ -1,6 +1,6 @@
 use super::{
-    chosen_institute, current_user, email_taken, found, group_course, is_valid_email, not_blank,
-    require_admin, require_course_manager, require_course_staff, require_manager,
+    chosen_institute, current_user, email_taken, found, group_course, is_valid_email, list_viewer,
+    not_blank, require_admin, require_course_manager, require_course_staff, require_manager,
     require_open_group, require_staff, unique_name, validate_password, Health, SharedState,
 };
 use crate::{db, error::AppError};
@@ -18,7 +18,7 @@ pub(super) async fn users(
     Ok(Json(if user.role == crate::users::Role::Admin {
         db::users(&state.pool).await?
     } else {
-        db::students_for_staff(&state.pool, &user, true).await?
+        db::students_for_staff(&state.pool, &user).await?
     }))
 }
 
@@ -195,7 +195,14 @@ pub(super) async fn grades(
     headers: HeaderMap,
 ) -> Result<Json<Vec<db::CourseGradebook>>, AppError> {
     let user = current_user(&state, &headers).await?;
-    Ok(Json(db::gradebook_for_user(&state.pool, &user).await?))
+    let viewer = list_viewer(&user, &headers)?;
+    let mut books = db::gradebook_for_user(&state.pool, &viewer).await?;
+    if viewer.role != user.role {
+        for summary in books.iter_mut().flat_map(|book| &mut book.students) {
+            summary.student.role = user.role;
+        }
+    }
+    Ok(Json(books))
 }
 
 #[derive(serde::Deserialize)]
@@ -247,6 +254,13 @@ fn check_grade_category(fields: &mut db::GradeCategoryFields) -> Result<(), AppE
             "con items iguales el total tiene que ser al menos 0,01",
         ));
     }
+    if fields.equal_items
+        && fields
+            .total_points
+            .is_some_and(|total| total > db::MAX_GRADE_POINTS)
+    {
+        return Err(AppError::bad_request(db::TOO_MANY_POINTS));
+    }
     if fields
         .min_pct
         .flatten()
@@ -265,7 +279,56 @@ fn check_grade_component(fields: &db::GradeComponentFields) -> Result<(), AppErr
             "el item necesita nombre y una escala de al menos 0,01",
         ));
     }
+    if fields.max_points > db::MAX_GRADE_POINTS {
+        return Err(AppError::bad_request(db::TOO_MANY_POINTS));
+    }
     Ok(())
+}
+
+const MAX_SCHEME_ENTRIES: usize = 500;
+
+fn check_scheme_items(input: &db::SchemeItems) -> Result<(), AppError> {
+    let entries = input.add.len() + input.weights.len();
+    if entries == 0 {
+        return Err(AppError::bad_request("No hay cambios para guardar."));
+    }
+    if entries > MAX_SCHEME_ENTRIES {
+        return Err(AppError::bad_request(format!(
+            "Se pueden guardar hasta {MAX_SCHEME_ENTRIES} cambios por vez."
+        )));
+    }
+    for (index, item) in input.add.iter().enumerate() {
+        check_grade_category(&mut item.category_fields())
+            .and_then(|()| check_grade_component(&item.fields))
+            .map_err(|err| {
+                let label = match item.fields.name.trim() {
+                    "" => format!("Ítem {}", index + 1),
+                    name => format!("\"{name}\""),
+                };
+                AppError::bad_request(format!("{label}: {}", err.message()))
+            })?;
+    }
+    let mut seen = std::collections::HashSet::new();
+    if !input.weights.iter().all(|item| seen.insert(&item.id)) {
+        return Err(AppError::bad_request(
+            "Hay un ítem repetido en los cambios.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn save_scheme_items(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(course_id): Path<String>,
+    Json(input): Json<db::SchemeItems>,
+) -> Result<Json<Health>, AppError> {
+    require_course_manager(&state, &headers, &course_id).await?;
+    check_scheme_items(&input)?;
+    db::save_scheme_items(&state.pool, &course_id, input)
+        .await
+        .map_err(AppError::from_domain_or_db)?;
+    Ok(Json(Health { status: "ok" }))
 }
 
 async fn manage_grade_category(
@@ -403,7 +466,12 @@ pub(super) async fn academic_context(
     headers: HeaderMap,
 ) -> Result<Json<db::AcademicContext>, AppError> {
     let user = current_user(&state, &headers).await?;
-    Ok(Json(db::academic_context(&state.pool, &user).await?))
+    let viewer = list_viewer(&user, &headers)?;
+    let mut context = db::academic_context(&state.pool, &viewer).await?;
+    if viewer.role != user.role {
+        context.can_manage = db::manages_any_course(&state.pool, &user).await?;
+    }
+    Ok(Json(context))
 }
 
 pub(super) async fn create_course(
@@ -439,6 +507,12 @@ pub(super) async fn duplicate_course(
     match db::duplicate_course(&state.pool, &user, &id, &input.name, &input.term).await? {
         Some(course) => Ok(Json(course)),
         None if admin => Err(AppError::not_found("curso no encontrado")),
+        None if db::is_course_member(&state.pool, &id, &user.id).await? => {
+            Err(AppError::forbidden(
+                "Estás inscripto en este curso: lo tiene que duplicar otra persona que \
+                 administre el instituto o un admin.",
+            ))
+        }
         None => Err(forbidden()),
     }
 }
@@ -662,17 +736,34 @@ pub(super) async fn add_group_member(
     Ok(Json(Health { status: "ok" }))
 }
 
+fn conflict_if_not_accepted(err: anyhow::Error) -> AppError {
+    if err.is::<db::NotAccepted>() {
+        AppError::conflict(err.to_string())
+    } else {
+        AppError::from_domain_or_db(err)
+    }
+}
+
 pub(super) async fn add_course_member(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(course_id): Path<String>,
     Json(input): Json<db::EnrollCourseMember>,
 ) -> Result<Json<Health>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
-    db::add_course_member(&state.pool, &course_id, input)
-        .await
-        .map_err(AppError::from_domain_or_db)?
-        .ok_or_else(|| AppError::not_found("estudiante no encontrado"))?;
+    let user = require_course_manager(&state, &headers, &course_id).await?;
+    let enrolled = if only_removes_plain_staff(&state, &user, &course_id).await? {
+        db::enroll_plain_course_member(&state.pool, &course_id, &input.user_id, &input.accepted)
+            .await
+    } else {
+        db::enroll_course_member(&state.pool, &course_id, &input.user_id, &input.accepted).await
+    }
+    .map_err(|err| match err.downcast_ref::<db::EnrollmentBlock>() {
+        Some(db::EnrollmentBlock::ManagesInstitute) => AppError::forbidden(err.to_string()),
+        _ => conflict_if_not_accepted(err),
+    })?;
+    if !enrolled {
+        return Err(AppError::not_found("estudiante no encontrado"));
+    }
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -682,11 +773,19 @@ pub(super) async fn remove_course_member(
     Path(course_id): Path<String>,
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
-    let removed = db::unenroll_course_member(&state.pool, &course_id, &input.user_id)
-        .await
-        .map_err(AppError::from_domain_or_db)?;
+    let user = require_course_manager(&state, &headers, &course_id).await?;
+    let removed = if only_removes_plain_staff(&state, &user, &course_id).await? {
+        db::unenroll_plain_course_member(&state.pool, &course_id, &input.user_id).await
+    } else {
+        db::unenroll_course_member(&state.pool, &course_id, &input.user_id).await
+    }
+    .map_err(AppError::from_domain_or_db)?;
     if !removed {
+        if db::is_course_member(&state.pool, &course_id, &input.user_id).await?
+            && db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await? == Some(true)
+        {
+            return Err(AppError::forbidden(ONLY_ADMIN_REMOVES_MANAGERS));
+        }
         return Err(AppError::not_found(
             "el alumno no está inscripto en el curso",
         ));
@@ -803,19 +902,20 @@ pub(super) async fn set_subgroup_name(
     let number: i64 = number
         .parse()
         .map_err(|_| AppError::bad_request("subgrupo no disponible para este grupo"))?;
+    let mut as_staff = false;
     if user.role.is_staff() {
-        require_course_staff(
-            &state,
-            &headers,
-            &group_course(&state, &headers, &group_id).await?,
-        )
-        .await?;
-    } else if !db::is_usual_subgroup_member(&state.pool, &group_id, &user.id, number).await? {
+        let course = group_course(&state, &headers, &group_id).await?;
+        as_staff = db::is_course_staff(&state.pool, &user, &course).await?;
+        if !as_staff && !db::is_course_member(&state.pool, &course, &user.id).await? {
+            return Err(AppError::forbidden("no sos docente de este curso"));
+        }
+    }
+    if !as_staff && !db::is_usual_subgroup_member(&state.pool, &group_id, &user.id, number).await? {
         return Err(AppError::forbidden(
             "solo los integrantes del subgrupo o el docente pueden ponerle nombre",
         ));
     }
-    if user.role.is_staff() {
+    if as_staff {
         require_open_group(&state, &group_id).await?;
     } else {
         let mut conn = state.pool.acquire().await?;
@@ -989,11 +1089,32 @@ pub(super) async fn add_course_staff(
         db::add_plain_course_staff(&state.pool, &course_id, &input.user_id).await?
     };
     if !added {
+        if db::is_course_member(&state.pool, &course_id, &input.user_id).await? {
+            return Err(AppError::conflict(
+                "Esa persona está inscripta como estudiante en este curso. \
+                 Para agregarla al personal primero hay que darle de baja, y eso solo se puede \
+                 si no tiene entregas ni notas en el curso.",
+            ));
+        }
         return Err(AppError::bad_request(
             "solo se agregan docentes al personal",
         ));
     }
     Ok(Json(Health { status: "ok" }))
+}
+
+const ONLY_ADMIN_REMOVES_MANAGERS: &str = "solo un admin quita a quien administra el curso";
+
+async fn only_removes_plain_staff(
+    state: &SharedState,
+    user: &db::AuthUser,
+    course_id: &str,
+) -> Result<bool, AppError> {
+    let institute = db::institute_of_course(&state.pool, course_id)
+        .await?
+        .unwrap_or_default();
+    Ok(user.role != db::Role::Admin
+        && !db::is_institute_manager(&state.pool, user, &institute).await?)
 }
 
 pub(super) async fn remove_course_staff(
@@ -1003,18 +1124,12 @@ pub(super) async fn remove_course_staff(
     Json(input): Json<db::AddGroupMember>,
 ) -> Result<Json<Health>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
-    let institute = db::institute_of_course(&state.pool, &course_id)
-        .await?
-        .unwrap_or_default();
-    let only_plain = user.role != crate::users::Role::Admin
-        && !db::is_institute_manager(&state.pool, &user, &institute).await?;
+    let only_plain = only_removes_plain_staff(&state, &user, &course_id).await?;
     if db::remove_course_staff(&state.pool, &course_id, &input.user_id, only_plain).await? {
         return Ok(Json(Health { status: "ok" }));
     }
     match db::staff_manager_flag(&state.pool, &course_id, &input.user_id).await? {
-        Some(true) => Err(AppError::forbidden(
-            "solo un admin quita a quien administra el curso",
-        )),
+        Some(true) => Err(AppError::forbidden(ONLY_ADMIN_REMOVES_MANAGERS)),
         _ => Err(AppError::not_found(
             "el docente no es del personal del curso",
         )),
@@ -1034,28 +1149,34 @@ pub(super) async fn import_course_members(
     Query(query): Query<ImportQuery>,
     mut multipart: Multipart,
 ) -> Result<Json<db::ImportReport>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
+    let user = require_course_manager(&state, &headers, &course_id).await?;
+    let only_plain = only_removes_plain_staff(&state, &user, &course_id).await?;
+    let invalid = || AppError::bad_request("el formulario enviado no es valido");
     let mut file = None;
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|_| AppError::bad_request("el formulario enviado no es valido"))?
-    {
-        if field.name() == Some("file") {
-            file = Some(
-                field
-                    .bytes()
-                    .await
-                    .map_err(|_| AppError::bad_request("no se pudo leer el archivo"))?,
-            );
+    let mut accepted = db::AcceptedTeachers::new();
+    while let Some(field) = multipart.next_field().await.map_err(|_| invalid())? {
+        match field.name() {
+            Some("file") => {
+                file = Some(
+                    field
+                        .bytes()
+                        .await
+                        .map_err(|_| AppError::bad_request("no se pudo leer el archivo"))?,
+                );
+            }
+            Some("accepted") => {
+                let sent = field.bytes().await.map_err(|_| invalid())?;
+                accepted = serde_json::from_slice(&sent).map_err(|_| invalid())?;
+            }
+            _ => {}
         }
     }
     let file = file.ok_or_else(|| AppError::bad_request("falta el archivo"))?;
-    Ok(Json(
-        db::import_members(&state.pool, &course_id, &file, query.confirm)
-            .await
-            .map_err(AppError::from_domain_or_db)?,
-    ))
+    let accepted = query.confirm.then_some(&accepted);
+    let report = db::import_members(&state.pool, &course_id, &file, accepted, only_plain)
+        .await
+        .map_err(conflict_if_not_accepted)?;
+    Ok(Json(report))
 }
 
 fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>

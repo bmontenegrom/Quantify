@@ -178,7 +178,7 @@ pub async fn set_attendance(
     }
     let enrolled: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM course_members cm JOIN users u ON u.id = cm.user_id \
-         WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role = 'estudiante')",
+         WHERE cm.course_id = ?1 AND cm.user_id = ?2 AND u.role <> 'admin')",
     )
     .bind(course_id)
     .bind(user_id)

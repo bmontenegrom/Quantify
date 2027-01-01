@@ -8,8 +8,8 @@ use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use super::{enroll_in_course, insert_group, join_group, CreateGroup};
-use crate::users::{normalize_document, title_case};
+use super::{candidate, enroll_in_course, insert_group, join_group, CreateGroup, EnrollmentBlock};
+use crate::users::{normalize_document, title_case, Role};
 
 #[derive(Debug, Serialize)]
 pub struct ImportRow {
@@ -19,7 +19,45 @@ pub struct ImportRow {
     pub group: String,
     pub status: &'static str,
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub teacher: Option<EnrolledTeacher>,
 }
+
+#[derive(Debug, Serialize)]
+pub struct EnrolledTeacher {
+    pub id: String,
+    pub name: String,
+    pub stops_managing: bool,
+}
+
+pub type AcceptedTeachers = HashMap<String, bool>;
+
+pub(super) fn accepts(accepted: &AcceptedTeachers, user_id: &str, stops_managing: bool) -> bool {
+    accepted
+        .get(user_id)
+        .is_some_and(|stops| *stops || !stops_managing)
+}
+
+#[derive(Debug)]
+pub enum NotAccepted {
+    Import,
+    Enrollment,
+}
+
+impl std::fmt::Display for NotAccepted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Import => {
+                "Cambió alguna cuenta desde la vista previa: volvé a leer el archivo con «Vista previa» antes de confirmar."
+            }
+            Self::Enrollment => {
+                "La cuenta de esa persona cambió y no se inscribió. Volvé a tocar «Inscribir» para ver el aviso actualizado."
+            }
+        })
+    }
+}
+
+impl std::error::Error for NotAccepted {}
 
 #[derive(Debug, Serialize)]
 pub struct MissingMember {
@@ -207,7 +245,7 @@ struct Undocumented {
 
 async fn undocumented_accounts(conn: &mut SqliteConnection) -> anyhow::Result<Vec<Undocumented>> {
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT display_name, email FROM users WHERE document IS NULL AND role = 'estudiante'",
+        "SELECT display_name, email FROM users WHERE document IS NULL AND role <> 'admin'",
     )
     .fetch_all(&mut *conn)
     .await?;
@@ -220,6 +258,21 @@ async fn undocumented_accounts(conn: &mut SqliteConnection) -> anyhow::Result<Ve
         })
         .filter(|account| account.words.len() >= 2)
         .collect())
+}
+
+fn block_message(block: EnrollmentBlock) -> &'static str {
+    match block {
+        EnrollmentBlock::Admin => "la cédula ya es de una cuenta de personal",
+        EnrollmentBlock::ManagesInstitute => {
+            "administra el instituto del curso: la inscribe un admin u otra persona que lo administre"
+        }
+        EnrollmentBlock::CourseStaff => {
+            "es docente de este curso: para inscribirla, primero hay que quitarla del personal"
+        }
+        EnrollmentBlock::OwnReports => {
+            "tiene entregas propias en este curso: no se puede inscribir mientras existan"
+        }
+    }
 }
 
 async fn create_student(
@@ -247,7 +300,8 @@ pub async fn import_members(
     pool: &SqlitePool,
     course_id: &str,
     bytes: &[u8],
-    confirm: bool,
+    accepted: Option<&AcceptedTeachers>,
+    only_plain: bool,
 ) -> anyhow::Result<ImportReport> {
     let sheet = read_sheet(bytes)?;
     let mut variants: HashMap<String, HashSet<(String, String)>> = HashMap::new();
@@ -288,6 +342,7 @@ pub async fn import_members(
             group: group.clone(),
             status: "error",
             message: None,
+            teacher: None,
         };
         let problem = match &document {
             None => Some("la cédula falta o no es válida".to_string()),
@@ -312,22 +367,30 @@ pub async fn import_members(
             continue;
         }
         let document = document.unwrap_or_default();
-        let existing: Option<(String, String)> =
-            sqlx::query_as("SELECT id, role FROM users WHERE document = ?1")
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT id FROM users WHERE document = ?1")
                 .bind(&document)
                 .fetch_optional(&mut *tx)
                 .await?;
+        let account = match &existing {
+            Some(id) => candidate(&mut tx, course_id, id).await?,
+            None => None,
+        };
+        let who = match &account {
+            Some(a) if a.role == Role::Docente => format!("{} ", a.display_name),
+            _ => String::new(),
+        };
+        if let Some(block) = account.as_ref().and_then(|a| a.block(only_plain)) {
+            out.status = "aviso";
+            out.message = Some(format!("{who}{}", block_message(block)));
+            rows.push(out);
+            continue;
+        }
         let user_id = match existing {
-            Some((_, role)) if role != "estudiante" => {
-                out.status = "aviso";
-                out.message = Some("la cédula ya es de una cuenta de personal".to_string());
-                rows.push(out);
-                continue;
-            }
-            Some((id, _)) => {
+            Some(id) => {
                 if let Some(other) = other_group(&mut tx, course_id, &id, &group).await? {
                     out.status = "aviso";
-                    out.message = Some(format!("ya está en el grupo {other} del curso"));
+                    out.message = Some(format!("{who}ya está en el grupo {other} del curso"));
                     rows.push(out);
                     continue;
                 }
@@ -362,19 +425,27 @@ pub async fn import_members(
             }
         };
         let group_id = course.group_id(&mut tx, &group).await?;
-        let enrolled: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2)",
-        )
-        .bind(course_id)
-        .bind(&user_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        if out.status != "nuevo" {
-            out.status = if enrolled && in_group(&mut tx, &group_id, &user_id).await? {
+        if let Some(account) = account {
+            out.status = if account.enrolled && in_group(&mut tx, &group_id, &user_id).await? {
                 "ya_inscripto"
             } else {
                 "inscribir"
             };
+            if account.role == Role::Docente && !account.enrolled {
+                let also = if account.manages_institute {
+                    " y deja de administrar este curso"
+                } else {
+                    ""
+                };
+                out.message = Some(format!(
+                    "{who}es una cuenta docente: se inscribe como estudiante{also}"
+                ));
+                out.teacher = Some(EnrolledTeacher {
+                    id: user_id.clone(),
+                    name: account.display_name,
+                    stops_managing: account.manages_institute,
+                });
+            }
         }
         join_group(&mut tx, &group_id, &user_id).await?;
         enroll_in_course(&mut tx, course_id, &user_id).await?;
@@ -385,7 +456,7 @@ pub async fn import_members(
     let members: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT u.id, u.display_name, u.document FROM course_members cm \
          JOIN users u ON u.id = cm.user_id \
-         WHERE cm.course_id = ?1 AND u.role = 'estudiante' ORDER BY u.display_name",
+         WHERE cm.course_id = ?1 AND u.role <> 'admin' ORDER BY u.display_name",
     )
     .bind(course_id)
     .fetch_all(&mut *tx)
@@ -395,11 +466,15 @@ pub async fn import_members(
         .filter(|(_, _, document)| !document.as_deref().is_some_and(|d| in_file.contains(d)))
         .map(|(id, display_name, _)| MissingMember { id, display_name })
         .collect();
-    if confirm {
+    if let Some(accepted) = accepted {
+        let expected = |t: &EnrolledTeacher| accepts(accepted, &t.id, t.stops_managing);
+        if !rows.iter().filter_map(|r| r.teacher.as_ref()).all(expected) {
+            return Err(NotAccepted::Import.into());
+        }
         tx.commit().await?;
     }
     Ok(ImportReport {
-        applied: confirm,
+        applied: accepted.is_some(),
         rows,
         groups_to_create: course.created,
         missing,

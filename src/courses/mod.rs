@@ -6,6 +6,43 @@ use uuid::Uuid;
 use crate::db::Practice;
 use crate::users::{AuthUser, Role};
 
+macro_rules! course_staff_sql {
+    ($course:literal, $user:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM users role_u WHERE role_u.id = ",
+            $user,
+            " AND (role_u.role = 'admin' OR (role_u.role = 'docente' \
+             AND NOT EXISTS (SELECT 1 FROM course_members role_cm \
+             WHERE role_cm.user_id = role_u.id AND role_cm.course_id = ",
+            $course,
+            ") AND (EXISTS (SELECT 1 FROM course_staff role_cs \
+             WHERE role_cs.user_id = role_u.id AND role_cs.course_id = ",
+            $course,
+            ") OR EXISTS (SELECT 1 FROM institute_staff role_is \
+             JOIN courses role_c ON role_c.institute_id = role_is.institute_id \
+             WHERE role_is.user_id = role_u.id AND role_is.manager = 1 AND role_c.id = ",
+            $course,
+            ")))))"
+        )
+    };
+}
+pub(crate) use course_staff_sql;
+
+macro_rules! course_student_sql {
+    ($course:literal, $user:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM users role_su WHERE role_su.id = ",
+            $user,
+            " AND role_su.role <> 'admin' AND (role_su.role <> 'docente' \
+             OR EXISTS (SELECT 1 FROM course_members role_sm \
+             WHERE role_sm.user_id = role_su.id AND role_sm.course_id = ",
+            $course,
+            ")))"
+        )
+    };
+}
+pub(crate) use course_student_sql;
+
 mod attendance;
 mod duplicate;
 mod export;
@@ -133,21 +170,15 @@ pub async fn academic_context(
         institutes: institute_summaries(pool, user).await?,
         courses,
         practices: crate::db::practices_for_user(pool, user).await?,
-        students: if user.role == Role::Admin {
-            crate::users::students(pool).await?
-        } else if can_manage {
-            let mut students = crate::users::students(pool).await?;
-            students.iter_mut().for_each(|s| s.document = None);
-            students
-        } else if user.role.is_staff() {
-            crate::users::students_for_staff(pool, user, false).await?
+        students: if user.role.is_staff() {
+            crate::users::student_directory(pool, user, can_manage).await?
         } else {
             Vec::new()
         },
         users: if user.role == crate::users::Role::Admin {
             crate::users::users(pool).await?
         } else if can_manage {
-            crate::users::students_for_staff(pool, user, true).await?
+            crate::users::students_for_staff(pool, user).await?
         } else {
             Vec::new()
         },
@@ -224,26 +255,6 @@ pub async fn update_course(
     }
 
     course_by_id(pool, course_id).await
-}
-
-pub async fn add_course_member(
-    pool: &SqlitePool,
-    course_id: &str,
-    input: EnrollCourseMember,
-) -> anyhow::Result<Option<()>> {
-    let user = sqlx::query_as::<_, (String,)>(
-        "SELECT id FROM users WHERE id = ?1 AND role = 'estudiante'",
-    )
-    .bind(input.user_id)
-    .fetch_optional(pool)
-    .await?;
-
-    let Some((user_id,)) = user else {
-        return Ok(None);
-    };
-
-    enroll_course_member(pool, course_id, &user_id).await?;
-    Ok(Some(()))
 }
 
 pub(crate) const ARCHIVED_COURSE: &str = "El curso está archivado: reactivalo para hacer cambios.";
@@ -360,16 +371,22 @@ pub async fn user_sees_course(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role.is_staff() {
-        return is_course_staff(pool, user, course_id).await;
-    }
-    let member: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2")
-            .bind(course_id)
-            .bind(&user.id)
-            .fetch_optional(pool)
-            .await?;
-    Ok(member.is_some())
+    Ok(is_course_staff(pool, user, course_id).await?
+        || is_course_member(pool, course_id, &user.id).await?)
+}
+
+pub async fn is_course_member(
+    pool: &SqlitePool,
+    course_id: &str,
+    user_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2)",
+    )
+    .bind(course_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -414,7 +431,7 @@ async fn submit_allowed(
     group_id: &str,
     practice_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role.is_staff() {
+    if is_course_staff(pool, user, course_id).await? {
         let offered: Option<(i64,)> = sqlx::query_as(
             r#"
             SELECT 1
@@ -429,7 +446,7 @@ async fn submit_allowed(
         .bind(practice_id)
         .fetch_optional(pool)
         .await?;
-        return Ok(offered.is_some() && is_course_staff(pool, user, course_id).await?);
+        return Ok(offered.is_some());
     }
 
     let allowed: Option<(i64,)> = sqlx::query_as(
@@ -464,20 +481,13 @@ pub async fn is_course_staff(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role == crate::users::Role::Admin {
-        return Ok(true);
-    }
-    if !user.role.is_staff() {
-        return Ok(false);
-    }
-    let row: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM course_staff WHERE course_id = ?1 AND user_id = ?2")
+    Ok(
+        sqlx::query_scalar(concat!("SELECT ", course_staff_sql!("?1", "?2")))
             .bind(course_id)
             .bind(&user.id)
-            .fetch_optional(pool)
-            .await?;
-    Ok(row.is_some()
-        || manages_course_institute(&mut *pool.acquire().await?, user, course_id).await?)
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
 pub async fn manages_course_institute(
@@ -485,26 +495,18 @@ pub async fn manages_course_institute(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    match user.role {
-        Role::Admin => {
-            let row: Option<i64> = sqlx::query_scalar("SELECT 1 FROM courses WHERE id = ?1")
-                .bind(course_id)
-                .fetch_optional(&mut *conn)
-                .await?;
-            return Ok(row.is_some());
-        }
-        Role::Estudiante => return Ok(false),
-        Role::Docente => {}
-    }
-    let row: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM courses c JOIN institute_staff s ON s.institute_id = c.institute_id \
-         WHERE c.id = ?1 AND s.user_id = ?2 AND s.manager = 1",
-    )
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT EXISTS (SELECT 1 FROM courses c WHERE c.id = ?1 AND (?3 = 'admin' \
+         OR EXISTS (SELECT 1 FROM institute_staff s WHERE s.institute_id = c.institute_id \
+         AND s.user_id = ?2 AND s.manager = 1)) AND ",
+        course_staff_sql!("c.id", "?2"),
+        ")"
+    ))
     .bind(course_id)
     .bind(&user.id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    Ok(row.is_some())
+    .bind(user.role)
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 pub async fn is_course_manager(
@@ -512,10 +514,10 @@ pub async fn is_course_manager(
     user: &AuthUser,
     course_id: &str,
 ) -> anyhow::Result<bool> {
-    if user.role == crate::users::Role::Admin {
+    if user.role == Role::Admin {
         return Ok(true);
     }
-    Ok(user.role == crate::users::Role::Docente
+    Ok(is_course_staff(pool, user, course_id).await?
         && (staff_manager_flag(pool, course_id, &user.id).await? == Some(true)
             || manages_course_institute(&mut *pool.acquire().await?, user, course_id).await?))
 }
@@ -632,6 +634,7 @@ pub async fn add_course_staff(
             SELECT 1 FROM institute_staff s JOIN courses c ON c.institute_id = s.institute_id
             WHERE c.id = ?1 AND s.user_id = ?2
           )
+          AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2)
         ON CONFLICT(course_id, user_id) DO UPDATE SET manager = excluded.manager
         "#,
     )
@@ -657,6 +660,7 @@ pub async fn add_plain_course_staff(
             SELECT 1 FROM institute_staff s JOIN courses c ON c.institute_id = s.institute_id
             WHERE c.id = ?1 AND s.user_id = ?2
           )
+          AND NOT EXISTS (SELECT 1 FROM course_members WHERE course_id = ?1 AND user_id = ?2)
         ON CONFLICT(course_id, user_id) DO UPDATE SET manager = manager
         "#,
     )
@@ -689,18 +693,14 @@ async fn staff_course_summaries(
     pool: &SqlitePool,
     user_id: &str,
 ) -> anyhow::Result<Vec<CourseSummary>> {
-    let courses = sqlx::query_as::<_, Course>(
+    let courses = sqlx::query_as::<_, Course>(concat!(
         r#"
         SELECT c.id, c.name, c.term, c.active, c.submission_edit_hours, c.acceptance_window_hours, c.institute_id, c.u_sig_figs, c.notation, c.results_published
         FROM courses c
-        WHERE EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = c.id AND cs.user_id = ?1)
-           OR EXISTS (
-                SELECT 1 FROM institute_staff s
-                WHERE s.institute_id = c.institute_id AND s.user_id = ?1 AND s.manager = 1
-           )
-        ORDER BY c.term DESC, c.name
-        "#,
-    )
+        WHERE "#,
+        course_staff_sql!("c.id", "?1"),
+        " ORDER BY c.term DESC, c.name"
+    ))
     .bind(user_id)
     .fetch_all(pool)
     .await?;
@@ -708,15 +708,15 @@ async fn staff_course_summaries(
 }
 
 async fn staff_for_course(pool: &SqlitePool, course_id: &str) -> anyhow::Result<Vec<StaffMember>> {
-    Ok(sqlx::query_as::<_, StaffMember>(
+    Ok(sqlx::query_as::<_, StaffMember>(concat!(
         r#"
         SELECT u.id, u.email, u.display_name, cs.manager
         FROM users u
         JOIN course_staff cs ON cs.user_id = u.id
-        WHERE cs.course_id = ?1
-        ORDER BY u.display_name
-        "#,
-    )
+        WHERE cs.course_id = ?1 AND "#,
+        course_staff_sql!("?1", "u.id"),
+        " ORDER BY u.display_name"
+    ))
     .bind(course_id)
     .fetch_all(pool)
     .await?)
@@ -840,7 +840,7 @@ async fn course_members_for_course(
         SELECT u.id, u.username, u.email, u.display_name, u.role
         FROM course_members cm
         JOIN users u ON u.id = cm.user_id
-        WHERE cm.course_id = ?1 AND u.role = 'estudiante'
+        WHERE cm.course_id = ?1 AND u.role <> 'admin'
         ORDER BY u.display_name
         "#,
     )
@@ -1166,7 +1166,7 @@ mod tests {
         };
         archived(update_group(&pool, GROUP, update).await.unwrap_err());
         archived(
-            enroll_course_member(&pool, COURSE, &student.id)
+            enroll_course_member(&pool, COURSE, &student.id, &Default::default())
                 .await
                 .unwrap_err(),
         );
@@ -1209,10 +1209,10 @@ mod tests {
         )
         .await
         .unwrap();
-        enroll_course_member(&pool, COURSE, &new_student.id)
+        enroll_course_member(&pool, COURSE, &new_student.id, &Default::default())
             .await
             .unwrap();
-        enroll_course_member(&pool, COURSE, &new_student.id)
+        enroll_course_member(&pool, COURSE, &new_student.id, &Default::default())
             .await
             .unwrap();
 
@@ -1391,26 +1391,19 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(add_course_member(
-            &pool,
-            COURSE,
-            EnrollCourseMember {
-                user_id: new_student.id
-            }
-        )
-        .await
-        .unwrap()
-        .is_some());
-        assert!(add_course_member(
-            &pool,
-            COURSE,
-            EnrollCourseMember {
-                user_id: teacher.id
-            }
-        )
-        .await
-        .unwrap()
-        .is_none());
+        assert!(
+            enroll_course_member(&pool, COURSE, &new_student.id, &Default::default())
+                .await
+                .unwrap()
+        );
+        let error = enroll_course_member(&pool, COURSE, &teacher.id, &Default::default())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Esa persona es docente de este curso: para inscribirla, primero quitala del personal."
+        );
+        assert!(!is_course_member(&pool, COURSE, &teacher.id).await.unwrap());
     }
 
     #[tokio::test]
