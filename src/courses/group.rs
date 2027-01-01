@@ -100,6 +100,8 @@ pub struct AddGroupMember {
 #[derive(Debug, Deserialize)]
 pub struct EnrollCourseMember {
     pub user_id: String,
+    #[serde(default)]
+    pub accepted: super::AcceptedTeachers,
 }
 
 pub async fn create_group(
@@ -346,22 +348,25 @@ pub async fn enroll_course_member(
     pool: &SqlitePool,
     course_id: &str,
     user_id: &str,
+    accepted: &super::AcceptedTeachers,
 ) -> anyhow::Result<bool> {
-    enroll(pool, course_id, user_id, false).await
+    enroll(pool, course_id, user_id, accepted, false).await
 }
 
 pub async fn enroll_plain_course_member(
     pool: &SqlitePool,
     course_id: &str,
     user_id: &str,
+    accepted: &super::AcceptedTeachers,
 ) -> anyhow::Result<bool> {
-    enroll(pool, course_id, user_id, true).await
+    enroll(pool, course_id, user_id, accepted, true).await
 }
 
 async fn enroll(
     pool: &SqlitePool,
     course_id: &str,
     user_id: &str,
+    accepted: &super::AcceptedTeachers,
     only_plain: bool,
 ) -> anyhow::Result<bool> {
     let mut tx = crate::db::begin_write(pool).await?;
@@ -371,6 +376,12 @@ async fn enroll(
     };
     if let Some(block) = person.block(only_plain) {
         return Err(block.into());
+    }
+    if person.role == Role::Docente
+        && !person.enrolled
+        && !super::accepts(accepted, user_id, person.manages_institute)
+    {
+        return Err(super::NotAccepted::Enrollment.into());
     }
     enroll_in_course(&mut tx, course_id, user_id).await?;
     tx.commit().await?;

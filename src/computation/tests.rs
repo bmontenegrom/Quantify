@@ -2039,7 +2039,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
     };
     let student = by_email("estudiante@quantify.local");
     let teacher = by_email("docente@quantify.local");
-    db::enroll_course_member(&pool, &course.id, &student.id)
+    db::enroll_course_member(&pool, &course.id, &student.id, &Default::default())
         .await
         .unwrap();
     db::add_group_member(
@@ -2162,7 +2162,7 @@ async fn a_student_submits_only_at_their_assigned_subgroup() {
     )
     .await
     .unwrap();
-    db::enroll_course_member(&pool, &course.id, &partner.id)
+    db::enroll_course_member(&pool, &course.id, &partner.id, &Default::default())
         .await
         .unwrap();
     db::add_group_member(

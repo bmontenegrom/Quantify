@@ -32,18 +32,32 @@ pub struct EnrolledTeacher {
 
 pub type AcceptedTeachers = HashMap<String, bool>;
 
-#[derive(Debug)]
-pub struct ImportChanged;
+pub(super) fn accepts(accepted: &AcceptedTeachers, user_id: &str, stops_managing: bool) -> bool {
+    accepted
+        .get(user_id)
+        .is_some_and(|stops| *stops || !stops_managing)
+}
 
-impl std::fmt::Display for ImportChanged {
+#[derive(Debug)]
+pub enum NotAccepted {
+    Import,
+    Enrollment,
+}
+
+impl std::fmt::Display for NotAccepted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            "Cambió alguna cuenta desde la vista previa: volvé a leer el archivo con «Vista previa» antes de confirmar.",
-        )
+        f.write_str(match self {
+            Self::Import => {
+                "Cambió alguna cuenta desde la vista previa: volvé a leer el archivo con «Vista previa» antes de confirmar."
+            }
+            Self::Enrollment => {
+                "La cuenta de esa persona cambió y no se inscribió. Volvé a tocar «Inscribir» para ver el aviso actualizado."
+            }
+        })
     }
 }
 
-impl std::error::Error for ImportChanged {}
+impl std::error::Error for NotAccepted {}
 
 #[derive(Debug, Serialize)]
 pub struct MissingMember {
@@ -453,13 +467,9 @@ pub async fn import_members(
         .map(|(id, display_name, _)| MissingMember { id, display_name })
         .collect();
     if let Some(accepted) = accepted {
-        let expected = |t: &EnrolledTeacher| {
-            accepted
-                .get(&t.id)
-                .is_some_and(|stops| *stops || !t.stops_managing)
-        };
+        let expected = |t: &EnrolledTeacher| accepts(accepted, &t.id, t.stops_managing);
         if !rows.iter().filter_map(|r| r.teacher.as_ref()).all(expected) {
-            return Err(ImportChanged.into());
+            return Err(NotAccepted::Import.into());
         }
         tx.commit().await?;
     }

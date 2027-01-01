@@ -736,6 +736,14 @@ pub(super) async fn add_group_member(
     Ok(Json(Health { status: "ok" }))
 }
 
+fn conflict_if_not_accepted(err: anyhow::Error) -> AppError {
+    if err.is::<db::NotAccepted>() {
+        AppError::conflict(err.to_string())
+    } else {
+        AppError::from_domain_or_db(err)
+    }
+}
+
 pub(super) async fn add_course_member(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -744,13 +752,14 @@ pub(super) async fn add_course_member(
 ) -> Result<Json<Health>, AppError> {
     let user = require_course_manager(&state, &headers, &course_id).await?;
     let enrolled = if only_removes_plain_staff(&state, &user, &course_id).await? {
-        db::enroll_plain_course_member(&state.pool, &course_id, &input.user_id).await
+        db::enroll_plain_course_member(&state.pool, &course_id, &input.user_id, &input.accepted)
+            .await
     } else {
-        db::enroll_course_member(&state.pool, &course_id, &input.user_id).await
+        db::enroll_course_member(&state.pool, &course_id, &input.user_id, &input.accepted).await
     }
     .map_err(|err| match err.downcast_ref::<db::EnrollmentBlock>() {
         Some(db::EnrollmentBlock::ManagesInstitute) => AppError::forbidden(err.to_string()),
-        _ => AppError::from_domain_or_db(err),
+        _ => conflict_if_not_accepted(err),
     })?;
     if !enrolled {
         return Err(AppError::not_found("estudiante no encontrado"));
@@ -1166,13 +1175,7 @@ pub(super) async fn import_course_members(
     let accepted = query.confirm.then_some(&accepted);
     let report = db::import_members(&state.pool, &course_id, &file, accepted, only_plain)
         .await
-        .map_err(|err| {
-            if err.is::<db::ImportChanged>() {
-                AppError::conflict(err.to_string())
-            } else {
-                AppError::from_domain_or_db(err)
-            }
-        })?;
+        .map_err(conflict_if_not_accepted)?;
     Ok(Json(report))
 }
 

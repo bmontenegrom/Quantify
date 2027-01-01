@@ -565,7 +565,9 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      puede inscribirla. Inscribir una cuenta `docente` (también la propia) pide confirmación siempre:
      mientras curse no edita las prácticas del curso y, si administra el instituto, deja de
      administrarlo. No se intenta adivinar en el navegador si hoy las edita, porque quien inscribe no
-     siempre ve sus otros cursos.
+     siempre ve sus otros cursos. El pedido lleva lo aceptado (`accepted`, igual que el ODS); si la
+     cuenta pasó a ser `docente` o a administrar el instituto después de cargar la página, responde
+     409, no escribe nada y la pantalla recarga los datos para preguntar lo que corresponde.
 
      El ODS usa las mismas reglas: la fila dice que es una cuenta docente, o avisa por qué no se
      inscribe, y no crea otra cuenta si el nombre coincide con una cuenta `docente` sin cédula. Al
@@ -579,7 +581,8 @@ Orden pensado por dependencias; se puede reordenar dentro de cada fase.
      instituto u otro curso: `require_practice_editor` rechaza todas las rutas de edición, también
      duplicar, publicar, archivar, borrar y las guías. La edita otra persona que administre el
      instituto o un admin. En el catálogo la práctica queda a la vista con «La cursás», sin «Editar»
-     ni «Duplicar» (`taken` en `/academic/context` y `/practices`). Se vuelve a poder editar si el
+     ni «Duplicar» (`taken` en `/academic/context` y `/practices`); si ya estaba abierta en el editor,
+     este lo dice, queda de solo lectura y conserva lo escrito. Se vuelve a poder editar si el
      curso se archiva, la práctica se deshabilita ahí o la persona se da de baja.
 
   Límites conocidos:

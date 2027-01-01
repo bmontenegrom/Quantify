@@ -15610,11 +15610,21 @@ impl TestApp {
         course: &str,
         user_id: &str,
     ) -> (StatusCode, String) {
+        let body = json!({ "user_id": user_id, "accepted": { user_id: true } });
+        self.sends_enrollment(session, course, body).await
+    }
+
+    async fn sends_enrollment(
+        &self,
+        session: &Session,
+        course: &str,
+        body: Value,
+    ) -> (StatusCode, String) {
         let (status, answer) = self
             .post(
                 &format!("/academic/courses/{course}/members"),
                 session,
-                json!({ "user_id": user_id }),
+                body,
             )
             .await;
         (status, text(&answer))
@@ -15914,6 +15924,57 @@ async fn the_ods_is_not_confirmed_when_a_teacher_account_was_not_accepted() {
     assert_eq!(status, StatusCode::OK, "{again}");
 }
 
+const CHANGED_SINCE_ASKED: &str =
+    "La cuenta de esa persona cambió y no se inscribió. Volvé a tocar «Inscribir» para ver el aviso actualizado.";
+
+#[tokio::test]
+async fn a_teacher_account_is_not_enrolled_by_hand_without_accepting_what_it_loses() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let person = app.both_roles().await;
+    let (course, id) = (&person.studies.course, &person.id);
+    app.run_for(id, &NOT_ENROLLED_YET).await;
+    app.run_for(id, &[NO_STAFF]).await;
+    let nothing = json!({ "user_id": id });
+    let accepting = |who: &str, stops: bool| json!({ "user_id": id, "accepted": { who: stops } });
+    let rejected = async |session: &Session, body: &Value| {
+        let answer = app.sends_enrollment(session, course, body.clone()).await;
+        assert_eq!(
+            answer,
+            (StatusCode::CONFLICT, CHANGED_SINCE_ASKED.to_string()),
+            "{body}"
+        );
+        app.is_out(course, id).await;
+    };
+    let enrolled = async |session: &Session, body: &Value| {
+        let (status, answer) = app.sends_enrollment(session, course, body.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}: {answer}");
+        assert!(app.takes_course(course, id).await);
+        let (status, answer) = app.sends_enrollment(session, course, nothing.clone()).await;
+        assert_eq!(status, StatusCode::OK, "ya inscripta: {answer}");
+        app.run_for(id, &NOT_ENROLLED_YET).await;
+    };
+
+    for session in [&teacher, &admin] {
+        rejected(session, &nothing).await;
+        rejected(session, &accepting("otra-cuenta", true)).await;
+        enrolled(session, &accepting(id, false)).await;
+        enrolled(session, &accepting(id, true)).await;
+    }
+
+    app.run_for(id, &[RUNS_INSTITUTE]).await;
+    rejected(&admin, &nothing).await;
+    rejected(&admin, &accepting(id, false)).await;
+    enrolled(&admin, &accepting(id, true)).await;
+
+    let student = app.new_student(&admin, "alumna@quantify.local").await;
+    let body = json!({ "user_id": student });
+    let (status, answer) = app.sends_enrollment(&teacher, course, body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(app.takes_course(course, &student).await);
+}
+
 #[tokio::test]
 async fn a_teacher_account_with_own_reports_is_enrolled_once_they_are_gone() {
     let app = TestApp::new().await;
@@ -16041,14 +16102,31 @@ async fn a_change_made_while_enrolling_is_seen_before_writing() {
     )
     .await
     .unwrap();
-    for (change, message) in [
+    app.run_for(
+        &person.id,
+        &["UPDATE users SET role = 'estudiante' WHERE id = ?1"],
+    )
+    .await;
+    let accepted = json!({ "user_id": person.id, "accepted": { &person.id: true } });
+    let nothing = json!({ "user_id": person.id });
+    for (change, body, status, message) in [
+        (
+            "UPDATE users SET role = 'docente' WHERE id = ?1 AND ?2 <> ''",
+            nothing,
+            StatusCode::CONFLICT,
+            CHANGED_SINCE_ASKED,
+        ),
         (
             "INSERT INTO course_staff (course_id, user_id, manager, created_at) \
              VALUES (?2, ?1, 0, '2026-01-01T00:00:00Z')",
+            accepted.clone(),
+            StatusCode::BAD_REQUEST,
             STAFF_OF_THE_COURSE,
         ),
         (
             "UPDATE users SET role = 'admin' WHERE id = ?1 AND ?2 <> ''",
+            accepted,
+            StatusCode::BAD_REQUEST,
             ADMIN_NOT_ENROLLED,
         ),
     ] {
@@ -16059,14 +16137,11 @@ async fn a_change_made_while_enrolling_is_seen_before_writing() {
             .execute(&mut *tx)
             .await
             .unwrap();
-        let (answer, ()) = tokio::join!(
-            app.asks_to_enroll(&teacher, course, &person.id),
-            async move {
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                tx.commit().await.unwrap();
-            }
-        );
-        assert_eq!(answer, (StatusCode::BAD_REQUEST, message.to_string()));
+        let (answer, ()) = tokio::join!(app.sends_enrollment(&teacher, course, body), async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            tx.commit().await.unwrap();
+        });
+        assert_eq!(answer, (status, message.to_string()));
         assert!(!app.takes_course(course, &person.id).await);
     }
 }

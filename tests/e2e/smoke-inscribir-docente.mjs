@@ -6,6 +6,7 @@ const PASSWORD = "clave-segura";
 const COURSE_NAME = "Curso con prácticas";
 const SECOND_NAME = "Segundo curso";
 const IMPORTED_NAME = "Curso importado";
+const LAST_NAME = "Curso con la práctica abierta";
 const FIXTURE = join(ROOT, "tests", "fixtures", "inscriptos.ods");
 const READING = "#measurement-fields input[type=number], #measurement-fields input[type=text]";
 const MEMBERS = /\/api\/academic\/courses\/[^/]+\/members$/;
@@ -59,6 +60,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   const course = await newCourse(COURSE_NAME);
   const second = await newCourse(SECOND_NAME);
   const imported = await newCourse(IMPORTED_NAME);
+  const last = await newCourse(LAST_NAME);
   await joinCourse(course, teacher, true);
   const newbie = await newTeacher("recien", "Recién Llega");
   const late = await newTeacher("tarde", "Llega Tarde");
@@ -285,6 +287,44 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await own.evaluate(() => import("/academic.js").then((m) => m.refreshAcademic("")));
   assert((await own.inputValue(openDescription)) === "Descripción a medio escribir", "debía seguir lo escrito en la práctica abierta");
   assert(await own.locator(openDescription).evaluate((el) => el === document.activeElement), "debía seguir el foco");
+
+  step("con una práctica abierta, quien se inscribe en un curso que la usa ya no puede editarla y no pierde lo escrito");
+  await post(`/api/academic/courses/${last.id}/practices`, { practice_id: free.id });
+  const save = '#practice-info-form button[type="submit"]';
+  const archive = "#practice-workspace [data-practice-status]";
+  const editable = () => own.locator('#practice-workspace :is(input, select, textarea, [type="submit"], [data-practice-status], [data-edit-quantity], [data-delete-quantity], [data-delete-result], [data-move]):enabled').count();
+  assert((await own.isEnabled(save)) && (await own.isEnabled(archive)), "antes de inscribirse debía poder editarla");
+  await openRecord(own, boss.id);
+  await own.selectOption(COURSE_SELECT, last.id);
+  const heldLast = await holdRoute(own, MEMBERS);
+  await own.click(ENROLL);
+  await heldLast.arrived;
+  await visit(own, "Prácticas", "practices");
+  assert((await own.inputValue(openDescription)) === "Descripción a medio escribir", "debía seguir abierta con lo escrito");
+  await heldLast.release();
+  const lock = own.locator("#practice-taken");
+  await lock.getByText("La cursás").waitFor();
+  await own.unroute(MEMBERS);
+  const expectLocked = async () => {
+    assert((await lock.textContent()).includes("la edita otra persona que administre el instituto o un admin"), "debía decir quién la edita");
+    assert((await own.inputValue(openDescription)) === "Descripción a medio escribir", "no debía perderse lo escrito");
+    assert((await editable()) === 0, `no debía quedar nada para editar, vi ${await editable()}`);
+  };
+  await expectLocked();
+  await visit(own, "Estudiantes", "students");
+  await visit(own, "Prácticas", "practices");
+  await expectLocked();
+  assert(await own.isEnabled("#practice-workspace-back"), "debía poder volver al listado");
+  await post(`/api/academic/courses/${last.id}`, { name: LAST_NAME, term: "2026", active: false });
+  await own.evaluate(() => import("/academic.js").then((m) => m.refreshAcademic("")));
+  await lock.waitFor({ state: "detached" });
+  assert((await own.inputValue(openDescription)) === "Descripción a medio escribir", "al archivar el curso debía seguir lo escrito");
+  await own.click(save);
+  await own.locator("#practice-workspace .practice-status").waitFor();
+  const stored = (await readJson(own, "/api/practices")).find((p) => p.id === free.id);
+  assert(stored.description === "Descripción a medio escribir", "con el curso archivado debía poder guardarla");
+  await own.click("#practice-workspace-back");
+  await practiceRow(own, free.name).waitFor();
   assert(await own.evaluate(() => window.sameLoad === true), "no debía recargarse la página");
 
   step("otra persona que administra el instituto sigue pudiendo editar");
@@ -319,4 +359,34 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   await open.click('#practice-info-form button[type="submit"]');
   await open.locator("#practice-workspace .practice-status").getByText("Estás cursando esta práctica: la edita otra persona que administre el instituto o un admin.").waitFor();
   assert((await open.inputValue(description)) === "Escrita antes de la inscripción", "debía quedar lo escrito");
+
+  step("si la cuenta cambió después de cargar la página, no se inscribe y el intento siguiente pregunta lo que corresponde");
+  const changing = await post("/api/users", { ...creds("cambia"), display_name: "Cambia De Rol", role: "estudiante" });
+  await admin.reload();
+  await coursesLoaded(admin);
+  await openRecord(admin, changing.id);
+  await admin.selectOption(COURSE_SELECT, second.id);
+  const expectStale = async (question) => {
+    adminDialogs.asked.length = 0;
+    const answered = admin.waitForResponse((r) => MEMBERS.test(r.url()));
+    await admin.click(ENROLL);
+    assert((await answered).status() === 409, "el servidor debía rechazarla");
+    await enrollMessage(admin, "La cuenta de esa persona cambió y no se inscribió. Volvé a tocar «Inscribir» para ver el aviso actualizado.");
+    await admin.waitForFunction((selector) => !document.querySelector(selector).disabled, ENROLL);
+    assert(adminDialogs.asked.join("|") === question, `preguntó ${adminDialogs.asked}`);
+    assert(!(await membersOf(second.id)).includes(changing.id), "no debía inscribirse");
+    assert((await admin.inputValue(COURSE_SELECT)) === second.id, "debía quedar elegido el curso");
+  };
+  await post(`/api/users/${changing.id}`, { email: creds("cambia").email, display_name: "Cambia De Rol", role: "docente" });
+  await expectStale("");
+  await joinInstitute(changing, true);
+  await expectStale(`Cambia De Rol tiene una cuenta docente: mientras curse «${SECOND_NAME}» no va a poder editar las prácticas de este curso. ¿Seguimos?`);
+  adminDialogs.asked.length = 0;
+  await admin.click(ENROLL);
+  await enrollMessage(admin, "Estudiante inscrito");
+  assert(
+    adminDialogs.asked.join("|") === `Cambia De Rol administra el instituto: mientras curse «${SECOND_NAME}» deja de administrar ese curso y no va a poder editar sus prácticas. ¿Seguimos?`,
+    `debía preguntar con los datos nuevos, preguntó ${adminDialogs.asked}`,
+  );
+  assert((await membersOf(second.id)).includes(changing.id), "debía quedar inscripta");
 });

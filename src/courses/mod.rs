@@ -1166,7 +1166,7 @@ mod tests {
         };
         archived(update_group(&pool, GROUP, update).await.unwrap_err());
         archived(
-            enroll_course_member(&pool, COURSE, &student.id)
+            enroll_course_member(&pool, COURSE, &student.id, &Default::default())
                 .await
                 .unwrap_err(),
         );
@@ -1209,10 +1209,10 @@ mod tests {
         )
         .await
         .unwrap();
-        enroll_course_member(&pool, COURSE, &new_student.id)
+        enroll_course_member(&pool, COURSE, &new_student.id, &Default::default())
             .await
             .unwrap();
-        enroll_course_member(&pool, COURSE, &new_student.id)
+        enroll_course_member(&pool, COURSE, &new_student.id, &Default::default())
             .await
             .unwrap();
 
@@ -1391,10 +1391,12 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(enroll_course_member(&pool, COURSE, &new_student.id)
-            .await
-            .unwrap());
-        let error = enroll_course_member(&pool, COURSE, &teacher.id)
+        assert!(
+            enroll_course_member(&pool, COURSE, &new_student.id, &Default::default())
+                .await
+                .unwrap()
+        );
+        let error = enroll_course_member(&pool, COURSE, &teacher.id, &Default::default())
             .await
             .unwrap_err();
         assert_eq!(

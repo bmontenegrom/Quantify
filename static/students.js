@@ -8,7 +8,7 @@ import {
   availableCoursesForStudent, availableGroupsForStudent, allStudents, managesInstituteOf, mountTable, whileDisabled,
   edited, formSnapshot, restoreSnapshot, unsavedFields, markSaved, clearSent, redrawSections,
 } from "./lib.js";
-import { refreshAcademic, refreshEnrollment, refreshSession } from "./academic.js";
+import { loadAcademic, refreshAcademic, refreshEnrollment, refreshSession } from "./academic.js";
 import { saveGradeInput, renderKindTotals, renderGradeFields, gradeItems, refreshGradeTotals, totalText, studentPointsText, judgmentHtml, publishedNotice } from "./gradebook.js";
 import { selectView } from "./navigation.js";
 import { canLeaveBoard } from "./group-board.js";
@@ -416,18 +416,22 @@ async function saveStudentEdit(event) {
   }
 }
 
-function confirmEnrollment(course, studentId) {
+function acceptedEnrollment(course, studentId) {
+  const ask = (question, stopsManaging) => (window.confirm(question) ? { [studentId]: stopsManaging } : null);
   if (studentId === state.user.id) {
-    return window.confirm(
+    return ask(
       `Vas a cursar «${course.name}» como estudiante: dejás de administrarlo, no vas a poder editar sus prácticas mientras el curso esté activo y otra persona tiene que darte de baja. ¿Seguimos?`,
+      true,
     );
   }
   const { display_name: name, role } = allStudents(state.academic).find((item) => item.id === studentId);
-  if (role !== "docente") return true;
-  return window.confirm(
-    managesInstituteOf(state.academic, course, studentId)
+  if (role !== "docente") return {};
+  const stopsManaging = managesInstituteOf(state.academic, course, studentId);
+  return ask(
+    stopsManaging
       ? `${name} administra el instituto: mientras curse «${course.name}» deja de administrar ese curso y no va a poder editar sus prácticas. ¿Seguimos?`
       : `${name} tiene una cuenta docente: mientras curse «${course.name}» no va a poder editar las prácticas de este curso. ¿Seguimos?`,
+    stopsManaging,
   );
 }
 
@@ -437,7 +441,8 @@ async function saveStudentEnrollment(event) {
   const button = event.currentTarget.querySelector('button[type="submit"]');
   if (!payload.course_id) return;
   const course = state.academic.courses.find((item) => item.id === payload.course_id);
-  if (!confirmEnrollment(course, payload.student_id)) return;
+  const accepted = acceptedEnrollment(course, payload.student_id);
+  if (!accepted) return;
   const own = payload.student_id === state.user.id;
   const message = own ? `Ahora cursás «${course.name}»` : "Estudiante inscrito";
   const action = startAction();
@@ -446,6 +451,10 @@ async function saveStudentEnrollment(event) {
     await whileDisabled(button, async () => {
       await postJson(`/api/academic/courses/${payload.course_id}/members`, {
         user_id: payload.student_id,
+        accepted,
+      }).catch(async (error) => {
+        if (error.status === 409) await loadAcademic("teach", { typed: true }).catch(() => {});
+        throw error;
       });
       if (action.succeeded(message)) clearSent(studentWorkspace.querySelector("#student-course-form"));
       await Promise.all([refreshEnrollment(message), own && refreshSession()]);
