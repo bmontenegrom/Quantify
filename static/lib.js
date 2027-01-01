@@ -705,9 +705,58 @@ export function studentGroups(academic, studentId) {
   );
 }
 
+const instituteOfCourse = (academic, course) => academic.institutes?.find((institute) => institute.id === course.institute_id);
+
+export function managesInstituteOf(academic, course, userId) {
+  return Boolean(instituteOfCourse(academic, course)?.staff.some((person) => person.id === userId && person.manager));
+}
+
 export function availableCoursesForStudent(academic, studentId) {
   const currentCourses = new Set(studentCourses(academic, studentId).map((course) => course.id));
-  return openCourses(academic).filter((course) => course.can_manage && !currentCourses.has(course.id));
+  return openCourses(academic).filter(
+    (course) =>
+      course.can_manage &&
+      !currentCourses.has(course.id) &&
+      !course.staff?.some((person) => person.id === studentId) &&
+      (instituteOfCourse(academic, course)?.can_manage || !managesInstituteOf(academic, course, studentId)),
+  );
+}
+
+export const enrolledTeachers = (report) => report.rows.flatMap((row) => row.teacher ?? []);
+
+const NAMES_SHOWN = 5;
+
+function nameList(people) {
+  const names = people.slice(0, NAMES_SHOWN).map((person) => person.name);
+  if (people.length > NAMES_SHOWN) names.push(`${people.length - NAMES_SHOWN} más`);
+  return new Intl.ListFormat("es").format(names);
+}
+
+export function importQuestion(report, courseName) {
+  const teachers = enrolledTeachers(report);
+  const managers = teachers.filter((teacher) => teacher.stops_managing);
+  const others = teachers.filter((teacher) => !teacher.stops_managing);
+  const parts = [];
+  if (managers.length === 1) {
+    parts.push(`${nameList(managers)} administra el instituto: mientras curse «${courseName}» deja de administrar ese curso, no va a poder editar sus prácticas y otra persona tiene que darle de baja.`);
+  } else if (managers.length) {
+    parts.push(`${nameList(managers)} administran el instituto: mientras cursen «${courseName}» dejan de administrar ese curso, no van a poder editar sus prácticas y otra persona tiene que darles de baja.`);
+  }
+  if (others.length === 1) {
+    parts.push(`${nameList(others)} tiene una cuenta docente: mientras curse «${courseName}» no va a poder editar las prácticas de este curso.`);
+  } else if (others.length) {
+    parts.push(`${nameList(others)} tienen cuentas docentes: mientras cursen «${courseName}» no van a poder editar las prácticas de este curso.`);
+  }
+  return parts.length ? `${parts.join("\n\n")} ¿Seguimos?` : "";
+}
+
+export function importedText(report) {
+  const count = (status) => report.rows.filter((row) => row.status === status).length;
+  const left = [[count("aviso"), "aviso"], [count("error"), "error"]].filter(([n]) => n);
+  if (!left.length) return "Inscriptos importados";
+  const total = left.reduce((sum, [n]) => sum + n, 0);
+  const parts = left.map(([n, kind], index) => `${n}${index ? "" : n === 1 ? " fila" : " filas"} con ${kind}`);
+  return `Inscriptos importados. ${total === 1 ? "Quedó" : "Quedaron"} ${parts.join(" y ")}.`;
 }
 
 export function availableGroupsForStudent(academic, studentId) {
@@ -750,6 +799,8 @@ export function allStudents(academic) {
   if (direct.length > 0) return direct;
   return (academic?.users ?? []).filter((user) => user.role === "estudiante");
 }
+
+export const studentAccounts = (academic) => allStudents(academic).filter((person) => person.role === "estudiante");
 
 export function analysisKindLabel(kind) {
   switch (kind) {

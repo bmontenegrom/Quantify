@@ -1512,6 +1512,10 @@ await withE2E({ port: process.env.E2E_PORT ?? "8242", dbName: "quantify-rol-por-
   await admin.locator('#student-directory tr:has-text("Cambia De Rol") [data-student-open]').click();
   await admin.selectOption('#student-profile-form [name="role"]', "docente");
   await admin.click('#student-profile-form button[type="submit"]');
+  await admin.locator("#student-workspace .workspace-head").getByText("- docente").waitFor();
+  assert(await admin.locator("#student-course-form").isVisible(), "la ficha debía seguir abierta y ofrecer inscribir a la cuenta docente");
+  await admin.selectOption('#student-profile-form [name="role"]', "admin");
+  await admin.click('#student-profile-form button[type="submit"]');
   await admin.locator(".toast").getByText("Cambios guardados").waitFor({ timeout: 10_000 }).catch(() => assert(false, "debía avisar que se guardó el cambio de rol"));
   assert(await admin.locator("#student-workspace").isHidden(), "la ficha debía cerrarse");
 

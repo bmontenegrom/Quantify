@@ -611,6 +611,9 @@ async fn student_not_added(state: &SharedState, user_id: &str) -> AppError {
         Ok(Some(db::Role::Estudiante)) => {
             AppError::bad_request("el estudiante no esta inscripto en el curso")
         }
+        Ok(Some(db::Role::Docente)) => {
+            AppError::bad_request("la persona no está inscripta en el curso")
+        }
         Ok(_) => AppError::not_found("estudiante no encontrado"),
         Err(err) => AppError::from(err),
     }
@@ -734,6 +737,14 @@ async fn require_practice_editor(
                 .await?
                 .contains(&institute) =>
         {
+            if db::taken_practice_ids(&state.pool, &user.id)
+                .await?
+                .contains(practice_id)
+            {
+                return Err(AppError::forbidden(
+                    "Estás cursando esta práctica: la edita otra persona que administre el instituto o un admin.",
+                ));
+            }
             Ok(user)
         }
         Some(institute)

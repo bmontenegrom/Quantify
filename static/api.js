@@ -47,7 +47,7 @@ export async function postJson(url, payload) {
     headers,
     body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error(await errorText(response));
+  if (!response.ok) throw Object.assign(new Error(await errorText(response)), { status: response.status });
   return readJson(response);
 }
 

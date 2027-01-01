@@ -736,17 +736,34 @@ pub(super) async fn add_group_member(
     Ok(Json(Health { status: "ok" }))
 }
 
+fn conflict_if_not_accepted(err: anyhow::Error) -> AppError {
+    if err.is::<db::NotAccepted>() {
+        AppError::conflict(err.to_string())
+    } else {
+        AppError::from_domain_or_db(err)
+    }
+}
+
 pub(super) async fn add_course_member(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Path(course_id): Path<String>,
     Json(input): Json<db::EnrollCourseMember>,
 ) -> Result<Json<Health>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
-    db::add_course_member(&state.pool, &course_id, input)
-        .await
-        .map_err(AppError::from_domain_or_db)?
-        .ok_or_else(|| AppError::not_found("estudiante no encontrado"))?;
+    let user = require_course_manager(&state, &headers, &course_id).await?;
+    let enrolled = if only_removes_plain_staff(&state, &user, &course_id).await? {
+        db::enroll_plain_course_member(&state.pool, &course_id, &input.user_id, &input.accepted)
+            .await
+    } else {
+        db::enroll_course_member(&state.pool, &course_id, &input.user_id, &input.accepted).await
+    }
+    .map_err(|err| match err.downcast_ref::<db::EnrollmentBlock>() {
+        Some(db::EnrollmentBlock::ManagesInstitute) => AppError::forbidden(err.to_string()),
+        _ => conflict_if_not_accepted(err),
+    })?;
+    if !enrolled {
+        return Err(AppError::not_found("estudiante no encontrado"));
+    }
     Ok(Json(Health { status: "ok" }))
 }
 
@@ -1132,28 +1149,34 @@ pub(super) async fn import_course_members(
     Query(query): Query<ImportQuery>,
     mut multipart: Multipart,
 ) -> Result<Json<db::ImportReport>, AppError> {
-    require_course_manager(&state, &headers, &course_id).await?;
+    let user = require_course_manager(&state, &headers, &course_id).await?;
+    let only_plain = only_removes_plain_staff(&state, &user, &course_id).await?;
+    let invalid = || AppError::bad_request("el formulario enviado no es valido");
     let mut file = None;
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|_| AppError::bad_request("el formulario enviado no es valido"))?
-    {
-        if field.name() == Some("file") {
-            file = Some(
-                field
-                    .bytes()
-                    .await
-                    .map_err(|_| AppError::bad_request("no se pudo leer el archivo"))?,
-            );
+    let mut accepted = db::AcceptedTeachers::new();
+    while let Some(field) = multipart.next_field().await.map_err(|_| invalid())? {
+        match field.name() {
+            Some("file") => {
+                file = Some(
+                    field
+                        .bytes()
+                        .await
+                        .map_err(|_| AppError::bad_request("no se pudo leer el archivo"))?,
+                );
+            }
+            Some("accepted") => {
+                let sent = field.bytes().await.map_err(|_| invalid())?;
+                accepted = serde_json::from_slice(&sent).map_err(|_| invalid())?;
+            }
+            _ => {}
         }
     }
     let file = file.ok_or_else(|| AppError::bad_request("falta el archivo"))?;
-    Ok(Json(
-        db::import_members(&state.pool, &course_id, &file, query.confirm)
-            .await
-            .map_err(AppError::from_domain_or_db)?,
-    ))
+    let accepted = query.confirm.then_some(&accepted);
+    let report = db::import_members(&state.pool, &course_id, &file, accepted, only_plain)
+        .await
+        .map_err(conflict_if_not_accepted)?;
+    Ok(Json(report))
 }
 
 fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>

@@ -1229,7 +1229,27 @@ textarea {
   margin-top: 0;
 }
 
-#practice-workspace > .panel + .panel,
+.practice-lock {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.practice-lock > .panel:first-child {
+  margin-top: 0;
+}
+
+.practice-lock:disabled :is(input, select, textarea),
+.practice-lock button:disabled,
+.practice-lifecycle button:disabled {
+  cursor: default;
+  filter: none;
+  opacity: 0.5;
+}
+
+#practice-workspace > .panel + .practice-lock > .panel:first-child,
+#practice-workspace > .practice-lock > .panel + .panel,
 #course-workspace > .panel + .panel {
   margin-top: 14px;
 }
@@ -1412,6 +1432,11 @@ button.back-link {
   font-size: 0.85rem;
   min-height: 32px;
   padding: 0 10px;
+}
+
+.directory-actions .taken-note {
+  min-width: 26ch;
+  white-space: normal;
 }
 
 .directory-actions button + button {

@@ -6185,6 +6185,38 @@ impl TestApp {
         course: &str,
         confirm: bool,
     ) -> (StatusCode, Value) {
+        self.send_ods(session, course, confirm, None).await
+    }
+
+    async fn confirm_ods(
+        &self,
+        session: &Session,
+        course: &str,
+        preview: &Value,
+    ) -> (StatusCode, Value) {
+        let accepted: serde_json::Map<String, Value> = preview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row.get("teacher"))
+            .map(|t| {
+                (
+                    t["id"].as_str().unwrap().into(),
+                    t["stops_managing"].clone(),
+                )
+            })
+            .collect();
+        self.send_ods(session, course, true, Some(json!(accepted).to_string()))
+            .await
+    }
+
+    async fn send_ods(
+        &self,
+        session: &Session,
+        course: &str,
+        confirm: bool,
+        accepted: Option<String>,
+    ) -> (StatusCode, Value) {
         let boundary = "quantify-boundary";
         let mut body = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"inscriptos.ods\"\r\n\
@@ -6192,6 +6224,12 @@ impl TestApp {
         )
         .into_bytes();
         body.extend_from_slice(include_bytes!("../../tests/fixtures/inscriptos.ods"));
+        if let Some(accepted) = accepted {
+            let part = format!(
+                "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"accepted\"\r\n\r\n{accepted}"
+            );
+            body.extend_from_slice(part.as_bytes());
+        }
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
         let request = axum::http::Request::post(format!(
             "/academic/courses/{course}/import?confirm={confirm}"
@@ -6599,7 +6637,11 @@ async fn an_account_without_document_is_not_duplicated_by_the_import() {
     assert_eq!(status, StatusCode::OK);
     let (_, preview) = app.import_ods(&teacher, &course, false).await;
     assert_eq!(preview["rows"][0]["status"], "aviso");
-    assert_eq!(preview["rows"][2]["status"], "nuevo", "{preview}");
+    assert_eq!(preview["rows"][2]["status"], "aviso", "{preview}");
+    assert_eq!(
+        preview["rows"][2]["message"],
+        "puede ser la cuenta sin cédula de Ana Silva (ana.silva@quantify.local): si es la misma persona, pedile al admin que le cargue la cédula y volvé a importar; si no, creá la cuenta a mano y pedile al admin que le cargue la cédula"
+    );
     assert!(
         preview["rows"][0]["message"]
             .as_str()
@@ -15164,8 +15206,8 @@ async fn an_admin_is_never_a_student_and_their_old_rows_are_kept() {
         (
             format!("/academic/courses/{}/members", case.course),
             someone.clone(),
-            StatusCode::NOT_FOUND,
-            "estudiante no encontrado",
+            StatusCode::BAD_REQUEST,
+            ADMIN_NOT_ENROLLED,
         ),
         (
             format!("/academic/groups/{}/members", case.group),
@@ -15553,33 +15595,644 @@ async fn an_admin_who_had_accepted_an_invitation_is_not_invited() {
     );
 }
 
+const STAFF_OF_THE_COURSE: &str =
+    "Esa persona es docente de este curso: para inscribirla, primero quitala del personal.";
+const ADMIN_NOT_ENROLLED: &str = "Una cuenta admin no se puede inscribir como estudiante.";
+const NOT_ENROLLED_YET: [&str; 2] = [
+    "DELETE FROM course_members WHERE user_id = ?1",
+    "DELETE FROM group_members WHERE user_id = ?1",
+];
+
+impl TestApp {
+    async fn asks_to_enroll(
+        &self,
+        session: &Session,
+        course: &str,
+        user_id: &str,
+    ) -> (StatusCode, String) {
+        let body = json!({ "user_id": user_id, "accepted": { user_id: true } });
+        self.sends_enrollment(session, course, body).await
+    }
+
+    async fn sends_enrollment(
+        &self,
+        session: &Session,
+        course: &str,
+        body: Value,
+    ) -> (StatusCode, String) {
+        let (status, answer) = self
+            .post(
+                &format!("/academic/courses/{course}/members"),
+                session,
+                body,
+            )
+            .await;
+        (status, text(&answer))
+    }
+
+    async fn groups_in(&self, course: &str, user_id: &str) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT g.name FROM group_members gm JOIN lab_groups g ON g.id = gm.group_id \
+             WHERE g.course_id = ?1 AND gm.user_id = ?2",
+        )
+        .bind(course)
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn takes_course(&self, course: &str, user_id: &str) -> bool {
+        db::is_course_member(&self.pool, course, user_id)
+            .await
+            .unwrap()
+    }
+}
+
 #[tokio::test]
-async fn a_teacher_account_is_still_not_enrolled() {
+async fn a_teacher_account_is_enrolled_without_losing_the_course_they_teach() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    let (teaches, studies) = (&person.teaches.course, &person.studies.course);
+    for session in [&teacher, &admin] {
+        app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+        assert_eq!(app.sides(&person.session).await, [true, false]);
+        for _ in 0..2 {
+            let (status, answer) = app.asks_to_enroll(session, studies, &person.id).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+        }
+        assert_eq!(app.groups_in(studies, &person.id).await, ["General"]);
+        assert_eq!(app.sides(&person.session).await, [true, true]);
+        let uri = "/academic/context";
+        let taken = app.listed_as_student(&person.session, uri).await;
+        assert_eq!(courses_in(uri, &taken), [studies.as_str()]);
+        let taught = app.listed(&person.session, uri).await;
+        assert_eq!(courses_in(uri, &taught), [teaches.as_str()]);
+        assert_eq!(
+            db::staff_manager_flag(&app.pool, teaches, &person.id)
+                .await
+                .unwrap(),
+            Some(true)
+        );
+    }
+    app.run_for(&person.id, &[OLD_STAFF_ROW]).await;
+    let (status, answer) = app.asks_to_enroll(&teacher, studies, &person.id).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn an_institute_manager_enrolls_themselves_and_gets_the_course_back_when_unenrolled() {
     let app = TestApp::new().await;
     let teacher = app.login(TEACHER).await;
     let person = app.both_roles().await;
-    let course = &person.teaches.course;
-    let body = json!({ "user_id": person.id });
-    for uri in [
-        format!("/academic/courses/{course}/members"),
-        format!("/academic/groups/{}/members", person.teaches.group),
-        format!("/submissions/{}/members", person.teaches.submission),
-    ] {
-        let (status, answer) = app.post(&uri, &teacher, body.clone()).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
-        assert_eq!(text(&answer), "estudiante no encontrado");
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    app.run_for(&person.id, &[NO_STAFF, RUNS_INSTITUTE]).await;
+    let (other, course) = (&person.teaches.course, &person.studies.course);
+    let uri = "/academic/context";
+    let taught = || async { courses_in(uri, &app.listed(&person.session, uri).await) };
+    let before = taught().await;
+    assert!(before.contains(course) && before.contains(other));
+
+    let (status, answer) = app
+        .asks_to_enroll(&person.session, course, &person.id)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let without: Vec<_> = before.iter().filter(|id| *id != course).cloned().collect();
+    assert_eq!(taught().await, without);
+    let taken = app.listed_as_student(&person.session, uri).await;
+    assert_eq!(courses_in(uri, &taken), [course.as_str()]);
+    let (status, answer) = app
+        .asks_to_enroll(&person.session, course, &person.id)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+
+    let (status, answer) = app
+        .post(
+            &format!("/academic/courses/{course}/members/remove"),
+            &teacher,
+            json!({ "user_id": person.id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(taught().await, before);
+    assert_eq!(app.sides(&person.session).await, [true, false]);
+}
+
+const MANAGES_THE_INSTITUTE: &str =
+    "Esa persona administra el instituto: la inscribe un admin u otra persona que lo administre.";
+const OWN_REPORTS: &str =
+    "Esa persona tiene entregas propias en este curso: no se puede inscribir mientras existan.";
+const CHANGED_SINCE_PREVIEW: &str =
+    "Cambió alguna cuenta desde la vista previa: volvé a leer el archivo con «Vista previa» antes de confirmar.";
+const WITH_DOCUMENT: &str = "UPDATE users SET document = '12345678' WHERE id = ?1";
+
+impl TestApp {
+    async fn ods_row(&self, session: &Session, course: &str) -> (String, Value) {
+        let mut rows = Vec::new();
+        let (_, preview) = self.import_ods(session, course, false).await;
+        for report in [
+            &preview,
+            &self.confirm_ods(session, course, &preview).await.1,
+        ] {
+            assert!(report["rows"].is_array(), "{report}");
+            rows.push(report["rows"][0].clone());
+        }
+        assert_eq!(rows[0], rows[1]);
+        assert_eq!(rows[0]["document"], "12345678");
+        (
+            rows[0]["status"].as_str().unwrap().to_string(),
+            rows[0]["message"].clone(),
+        )
     }
-    sqlx::query("UPDATE users SET document = '12345678' WHERE id = ?1")
-        .bind(&person.id)
+
+    async fn is_out(&self, course: &str, user_id: &str) {
+        assert!(!self.takes_course(course, user_id).await);
+        assert!(self.groups_in(course, user_id).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn whoever_runs_the_institute_is_enrolled_only_by_an_admin_or_by_an_equal() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let chief_id = app.new_user(&admin, "jefe@quantify.local", "docente").await;
+    app.run_for(&chief_id, &[RUNS_INSTITUTE]).await;
+    let chief = app.login(("jefe@quantify.local", "clave-segura")).await;
+    let person = app.both_roles().await;
+    let course = &person.studies.course;
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    app.run_for(&person.id, &[NO_STAFF, RUNS_INSTITUTE, WITH_DOCUMENT])
+        .await;
+
+    let answer = app.asks_to_enroll(&teacher, course, &person.id).await;
+    assert_eq!(
+        answer,
+        (StatusCode::FORBIDDEN, MANAGES_THE_INSTITUTE.to_string())
+    );
+    app.is_out(course, &person.id).await;
+    assert_eq!(
+        app.ods_row(&teacher, course).await,
+        (
+            "aviso".into(),
+            json!("ambos@quantify.local administra el instituto del curso: la inscribe un admin u otra persona que lo administre")
+        )
+    );
+    app.is_out(course, &person.id).await;
+
+    for session in [&admin, &chief, &person.session] {
+        let (status, answer) = app.asks_to_enroll(session, course, &person.id).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(app.takes_course(course, &person.id).await);
+        let (status, answer) = app.asks_to_enroll(&teacher, course, &person.id).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+        assert_eq!(
+            app.ods_row(session, course).await,
+            (
+                "inscribir".into(),
+                json!("ambos@quantify.local es una cuenta docente: se inscribe como estudiante y deja de administrar este curso")
+            )
+        );
+        assert!(app.takes_course(course, &person.id).await);
+        app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    }
+
+    sqlx::query("UPDATE courses SET institute_id = NULL WHERE id = ?1")
+        .bind(course)
         .execute(&app.pool)
         .await
         .unwrap();
-    let row = app.imported_row(&teacher, course, "12345678").await;
-    assert_eq!(row["status"], "aviso");
-    assert_eq!(row["message"], "la cédula ya es de una cuenta de personal");
-    assert!(!db::is_course_member(&app.pool, course, &person.id)
+    let (status, answer) = app.asks_to_enroll(&teacher, course, &person.id).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn the_ods_names_the_account_and_marks_only_who_stops_managing_the_course() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let person = app.both_roles().await;
+    let course = &person.studies.course;
+    app.run_for(
+        &person.id,
+        &[
+            NO_STAFF,
+            WITH_DOCUMENT,
+            "UPDATE users SET display_name = 'Nombre De La Cuenta' WHERE id = ?1",
+        ],
+    )
+    .await;
+
+    let expect_mark = async |session, status: &str, stops: Option<bool>| {
+        let (_, preview) = app.import_ods(session, course, false).await;
+        let (_, applied) = app.confirm_ods(session, course, &preview).await;
+        for report in [&preview, &applied] {
+            assert!(report["rows"].is_array(), "{report}");
+            let rows = report["rows"].as_array().unwrap();
+            assert_eq!(rows[0]["status"], status, "{report}");
+            assert_eq!(rows[0]["name"], "Pérez González, María", "{report}");
+            let mark = stops.map(
+                |stops| json!({ "id": person.id, "name": "Nombre De La Cuenta", "stops_managing": stops }),
+            );
+            assert_eq!(rows[0].get("teacher"), mark.as_ref(), "{report}");
+            if status != "ya_inscripto" {
+                let message = rows[0]["message"].as_str().unwrap();
+                assert!(message.starts_with("Nombre De La Cuenta "), "{report}");
+            }
+            assert!(rows.len() > 1);
+            assert!(rows[1..].iter().all(|r| r.get("teacher").is_none()));
+        }
+    };
+
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    expect_mark(&admin, "inscribir", Some(false)).await;
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    app.run_for(&person.id, &[RUNS_INSTITUTE]).await;
+    expect_mark(&teacher, "aviso", None).await;
+    expect_mark(&admin, "inscribir", Some(true)).await;
+    expect_mark(&admin, "ya_inscripto", None).await;
+}
+
+#[tokio::test]
+async fn the_ods_is_not_confirmed_when_a_teacher_account_was_not_accepted() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    let course = &person.studies.course;
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    app.run_for(&person.id, &[NO_STAFF, WITH_DOCUMENT]).await;
+    let written = || async {
+        let mut counts = Vec::new();
+        for table in ["users", "lab_groups", "group_members", "course_members"] {
+            let sql = format!("SELECT COUNT(*) FROM {table}");
+            let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&app.pool)
+                .await
+                .unwrap();
+            counts.push(count);
+        }
+        counts
+    };
+    let before = written().await;
+    let rejected = async |preview: &Value| {
+        let (status, answer) = app.confirm_ods(&admin, course, preview).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(text(&answer), CHANGED_SINCE_PREVIEW);
+        assert_eq!(written().await, before);
+    };
+    let preview = async || app.import_ods(&admin, course, false).await.1;
+
+    let (status, answer) = app.import_ods(&admin, course, true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    for invalid in ["", "[]", r#"{"x": 1}"#] {
+        let (status, answer) = app
+            .send_ods(&admin, course, true, Some(invalid.into()))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}: {answer}");
+    }
+    let mut other = preview().await;
+    other["rows"][0]["teacher"]["id"] = json!("otra-cuenta");
+    rejected(&other).await;
+
+    let as_plain = preview().await;
+    app.run_for(&person.id, &[RUNS_INSTITUTE]).await;
+    rejected(&as_plain).await;
+
+    app.run_for(
+        &person.id,
+        &["UPDATE users SET document = NULL WHERE id = ?1"],
+    )
+    .await;
+    let without_document = preview().await;
+    assert_eq!(without_document["rows"][0]["status"], "nuevo");
+    app.run_for(&person.id, &[WITH_DOCUMENT]).await;
+    rejected(&without_document).await;
+
+    let as_manager = preview().await;
+    app.run_for(
+        &person.id,
+        &["UPDATE institute_staff SET manager = 0 WHERE user_id = ?1"],
+    )
+    .await;
+    let (status, applied) = app.confirm_ods(&admin, course, &as_manager).await;
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    assert!(app.takes_course(course, &person.id).await);
+    let (status, again) = app.import_ods(&admin, course, true).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+}
+
+const CHANGED_SINCE_ASKED: &str =
+    "La cuenta de esa persona cambió y no se inscribió. Volvé a tocar «Inscribir» para ver el aviso actualizado.";
+
+#[tokio::test]
+async fn a_teacher_account_is_not_enrolled_by_hand_without_accepting_what_it_loses() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let person = app.both_roles().await;
+    let (course, id) = (&person.studies.course, &person.id);
+    app.run_for(id, &NOT_ENROLLED_YET).await;
+    app.run_for(id, &[NO_STAFF]).await;
+    let nothing = json!({ "user_id": id });
+    let accepting = |who: &str, stops: bool| json!({ "user_id": id, "accepted": { who: stops } });
+    let rejected = async |session: &Session, body: &Value| {
+        let answer = app.sends_enrollment(session, course, body.clone()).await;
+        assert_eq!(
+            answer,
+            (StatusCode::CONFLICT, CHANGED_SINCE_ASKED.to_string()),
+            "{body}"
+        );
+        app.is_out(course, id).await;
+    };
+    let enrolled = async |session: &Session, body: &Value| {
+        let (status, answer) = app.sends_enrollment(session, course, body.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}: {answer}");
+        assert!(app.takes_course(course, id).await);
+        let (status, answer) = app.sends_enrollment(session, course, nothing.clone()).await;
+        assert_eq!(status, StatusCode::OK, "ya inscripta: {answer}");
+        app.run_for(id, &NOT_ENROLLED_YET).await;
+    };
+
+    for session in [&teacher, &admin] {
+        rejected(session, &nothing).await;
+        rejected(session, &accepting("otra-cuenta", true)).await;
+        enrolled(session, &accepting(id, false)).await;
+        enrolled(session, &accepting(id, true)).await;
+    }
+
+    app.run_for(id, &[RUNS_INSTITUTE]).await;
+    rejected(&admin, &nothing).await;
+    rejected(&admin, &accepting(id, false)).await;
+    enrolled(&admin, &accepting(id, true)).await;
+
+    let student = app.new_student(&admin, "alumna@quantify.local").await;
+    let body = json!({ "user_id": student });
+    let (status, answer) = app.sends_enrollment(&teacher, course, body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(app.takes_course(course, &student).await);
+}
+
+#[tokio::test]
+async fn a_teacher_account_with_own_reports_is_enrolled_once_they_are_gone() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let person = app.both_roles().await;
+    let case = &person.teaches;
+    let course = &case.course;
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    app.run_for(&person.id, &[WITH_DOCUMENT]).await;
+    let own = app.submitted(&person.session, case, 3).await;
+    let own = format!("/submissions/{}", own["id"].as_str().unwrap());
+    let someone = json!({ "user_id": person.id });
+    let uri = format!("/academic/courses/{course}/staff/remove");
+    let (status, answer) = app.post(&uri, &admin, someone.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let blocked = || async {
+        for session in [&teacher, &admin] {
+            let answer = app.asks_to_enroll(session, course, &person.id).await;
+            assert_eq!(answer, (StatusCode::BAD_REQUEST, OWN_REPORTS.to_string()));
+            assert_eq!(
+                app.ods_row(session, course).await,
+                (
+                    "aviso".into(),
+                    json!("ambos@quantify.local tiene entregas propias en este curso: no se puede inscribir mientras existan")
+                )
+            );
+            app.is_out(course, &person.id).await;
+        }
+    };
+
+    blocked().await;
+    let (status, answer) = app.delete(&own, &teacher).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    app.accepted_in(&case.submission, &person.id).await;
+    blocked().await;
+    let uri = format!("/submissions/{}/members/remove", case.submission);
+    let (status, answer) = app.post(&uri, &teacher, someone.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let (status, answer) = app.asks_to_enroll(&teacher, course, &person.id).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (_, preview) = app.import_ods(&teacher, course, false).await;
+    assert_eq!(preview["rows"][0]["status"], "inscribir", "{preview}");
+    assert_eq!(preview["rows"][0]["message"], Value::Null, "{preview}");
+    let uri = format!("/academic/courses/{course}/members/remove");
+    let (status, answer) = app.post(&uri, &teacher, someone).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        app.ods_row(&teacher, course).await,
+        (
+            "inscribir".into(),
+            json!("ambos@quantify.local es una cuenta docente: se inscribe como estudiante")
+        )
+    );
+    assert_eq!(app.groups_in(course, &person.id).await, ["G1"]);
+}
+
+#[tokio::test]
+async fn staff_admins_and_archived_courses_are_not_enrolled() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    let course = &person.teaches.course;
+    let admin_id = app.user_id(&admin, ADMIN.0).await;
+    let outsider = app
+        .new_user(&admin, "nuevo@quantify.local", "docente")
+        .await;
+    for session in [&teacher, &admin] {
+        for (id, status, message) in [
+            (&person.id, StatusCode::BAD_REQUEST, STAFF_OF_THE_COURSE),
+            (&admin_id, StatusCode::BAD_REQUEST, ADMIN_NOT_ENROLLED),
+            (
+                &"no-existe".to_string(),
+                StatusCode::NOT_FOUND,
+                "estudiante no encontrado",
+            ),
+        ] {
+            let answer = app.asks_to_enroll(session, course, id).await;
+            assert_eq!(answer, (status, message.to_string()));
+        }
+    }
+    for uri in [
+        format!("/academic/groups/{}/members", person.teaches.group),
+        format!("/submissions/{}/members", person.teaches.submission),
+    ] {
+        let body = json!({ "user_id": person.id });
+        let (status, answer) = app.post(&uri, &teacher, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+        assert_eq!(text(&answer), "la persona no está inscripta en el curso");
+    }
+
+    app.run_for(&person.id, &[PLAIN_STAFF]).await;
+    let (status, answer) = app.asks_to_enroll(&person.session, course, &outsider).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    sqlx::query("UPDATE courses SET active = 0 WHERE id = ?1")
+        .bind(course)
+        .execute(&app.pool)
         .await
-        .unwrap());
+        .unwrap();
+    let answer = app.asks_to_enroll(&teacher, course, &outsider).await;
+    assert_eq!(
+        answer,
+        (
+            StatusCode::BAD_REQUEST,
+            crate::courses::ARCHIVED_COURSE.to_string()
+        )
+    );
+    for id in [&person.id, &admin_id, &outsider] {
+        assert!(!app.takes_course(course, id).await);
+        assert!(app.groups_in(course, id).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_change_made_while_enrolling_is_seen_before_writing() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let person = app.both_roles().await;
+    let course = &person.studies.course;
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    let other_pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(app._dir.path().join("t.db")),
+    )
+    .await
+    .unwrap();
+    app.run_for(
+        &person.id,
+        &["UPDATE users SET role = 'estudiante' WHERE id = ?1"],
+    )
+    .await;
+    let accepted = json!({ "user_id": person.id, "accepted": { &person.id: true } });
+    let nothing = json!({ "user_id": person.id });
+    for (change, body, status, message) in [
+        (
+            "UPDATE users SET role = 'docente' WHERE id = ?1 AND ?2 <> ''",
+            nothing,
+            StatusCode::CONFLICT,
+            CHANGED_SINCE_ASKED,
+        ),
+        (
+            "INSERT INTO course_staff (course_id, user_id, manager, created_at) \
+             VALUES (?2, ?1, 0, '2026-01-01T00:00:00Z')",
+            accepted.clone(),
+            StatusCode::BAD_REQUEST,
+            STAFF_OF_THE_COURSE,
+        ),
+        (
+            "UPDATE users SET role = 'admin' WHERE id = ?1 AND ?2 <> ''",
+            accepted,
+            StatusCode::BAD_REQUEST,
+            ADMIN_NOT_ENROLLED,
+        ),
+    ] {
+        let mut tx = db::begin_write(&other_pool).await.unwrap();
+        sqlx::query(change)
+            .bind(&person.id)
+            .bind(course)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let (answer, ()) = tokio::join!(app.sends_enrollment(&teacher, course, body), async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            tx.commit().await.unwrap();
+        });
+        assert_eq!(answer, (status, message.to_string()));
+        assert!(!app.takes_course(course, &person.id).await);
+    }
+}
+
+#[tokio::test]
+async fn the_ods_enrolls_teacher_accounts_as_its_preview_says() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let teacher = app.login(TEACHER).await;
+    let course = app.new_course(TEACHER.0).await;
+    let mut people = Vec::new();
+    for (email, name, document) in [
+        ("maria@quantify.local", "María Pérez", Some("12345678")),
+        ("juan@quantify.local", "Juan Rodríguez", Some("23456789")),
+        ("ana@quantify.local", "Ana Silva", Some("34567890")),
+        ("pedro@quantify.local", "Pedro López", None),
+    ] {
+        let id = app.new_user(&admin, email, "docente").await;
+        sqlx::query("UPDATE users SET display_name = ?2, document = ?3 WHERE id = ?1")
+            .bind(&id)
+            .bind(name)
+            .bind(document)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        people.push(id);
+    }
+    app.insert_course_manager(&course, &people[1]).await;
+    app.run_for(&people[2], &[ADMIN_ACCOUNT]).await;
+    let accounts = || async {
+        sqlx::query_as::<_, (String, String, String, Option<String>)>(
+            "SELECT id, role, password_hash, document FROM users \
+             WHERE email IS NOT NULL ORDER BY id",
+        )
+        .fetch_all(&app.pool)
+        .await
+        .unwrap()
+    };
+    let before = accounts().await;
+
+    let (status, preview) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert!(!app.takes_course(&course, &people[0]).await);
+    let (status, applied) = app.confirm_ods(&teacher, &course, &preview).await;
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    assert_eq!(preview["rows"], applied["rows"]);
+    for (row, (expected, message)) in [
+        (
+            "inscribir",
+            "María Pérez es una cuenta docente: se inscribe como estudiante",
+        ),
+        (
+            "aviso",
+            "Juan Rodríguez es docente de este curso: para inscribirla, primero hay que quitarla del personal",
+        ),
+        ("aviso", "la cédula ya es de una cuenta de personal"),
+        ("aviso", "puede ser la cuenta sin cédula de Pedro López"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let row = &applied["rows"][row];
+        assert_eq!(row["status"], *expected, "{row}");
+        assert!(row["message"].as_str().unwrap().starts_with(message));
+    }
+
+    assert_eq!(accounts().await, before);
+    let doubled: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM users WHERE email IS NULL \
+         AND document IN ('12345678', '23456789', '34567890', '45678901')",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(doubled, 0);
+    assert_eq!(app.groups_in(&course, &people[0]).await, ["G1"]);
+    for (id, enrolled) in people.iter().zip([true, false, false, false]) {
+        assert_eq!(app.takes_course(&course, id).await, enrolled);
+    }
+
+    app.run_for(
+        &people[3],
+        &[
+            "INSERT INTO course_members (course_id, user_id, created_at) \
+           SELECT course_id, ?1, created_at FROM course_members LIMIT 1",
+        ],
+    )
+    .await;
+    let (_, again) = app.import_ods(&teacher, &course, false).await;
+    assert_eq!(again["rows"][0]["status"], "ya_inscripto");
+    assert_eq!(again["rows"][3]["status"], "aviso", "{again}");
 }
 
 impl TestApp {
@@ -15609,7 +16262,10 @@ async fn the_ods_treats_an_enrolled_teacher_as_a_student() {
     let row = app.imported_row(&teacher, &case.course, "12345678").await;
     assert_eq!(row["status"], "aviso", "{row}");
     let message = row["message"].as_str().unwrap();
-    assert!(message.starts_with("ya está en el grupo"), "{row}");
+    assert!(
+        message.starts_with("ambos@quantify.local ya está en el grupo"),
+        "{row}"
+    );
 
     app.run_for(
         &person.id,
@@ -16630,11 +17286,13 @@ fn same_answers(
             assert_eq!(status, expected, "{what}");
             let comparable = !row.is_list() || !(in_b || *single == "solo administra el instituto");
             if status.is_success() && row.is_read() && comparable {
-                assert_eq!(
-                    String::from_utf8_lossy(body),
-                    String::from_utf8_lossy(expected_body),
-                    "{what}"
-                );
+                let mut body = String::from_utf8_lossy(body).into_owned();
+                let expected_body = String::from_utf8_lossy(expected_body);
+                if row.uri == "/academic/context" {
+                    assert!(!expected_body.contains("\"taken\""), "{what}");
+                    body = body.replace(",\"taken\":true", "");
+                }
+                assert_eq!(body, expected_body, "{what}");
             }
         }
     }
@@ -16946,7 +17604,7 @@ async fn an_archived_enrolment_does_not_take_the_teacher_menu_away() {
 }
 
 #[tokio::test]
-async fn an_enrolled_teacher_is_in_the_directory_of_whoever_teaches_that_course() {
+async fn teacher_accounts_are_in_the_directory_of_managers_and_of_whoever_teaches_them() {
     let app = TestApp::new().await;
     let admin = app.login(ADMIN).await;
     let person = app.both_roles().await;
@@ -16974,7 +17632,7 @@ async fn an_enrolled_teacher_is_in_the_directory_of_whoever_teaches_that_course(
             let context = app.listed(session, "/academic/context").await;
             let students = context["students"].as_array().unwrap();
             let found = students.iter().find(|s| s["id"] == person.id.as_str());
-            assert_eq!(found.is_some(), here, "administra: {manager}");
+            assert_eq!(found.is_some(), manager || here, "administra: {manager}");
             assert!(students.iter().all(|s| s.get("document").is_none()));
             assert!(!ids(&context["students"]).contains(&admin_id));
             assert!(!ids(&context["users"]).contains(&person.id));
@@ -16990,6 +17648,218 @@ async fn an_enrolled_teacher_is_in_the_directory_of_whoever_teaches_that_course(
     assert_eq!(found.unwrap()["document"], "12345678");
     let listed = ids(&context["students"]);
     assert!(!listed.contains(&admin_id));
-    assert!(!listed.contains(&sessions[0].0));
+    assert!(sessions.iter().all(|(id, _)| listed.contains(id)));
     assert_eq!(app.listed(&admin, "/users").await, context["users"]);
+}
+
+const TAKING_IT: &str =
+    "Estás cursando esta práctica: la edita otra persona que administre el instituto o un admin.";
+
+fn practice_edits(practice: &str, file: &str) -> Vec<(Method, String)> {
+    let source = include_str!("mod.rs");
+    let (_, routes) = source.split_once("fn practice_edit_routes").unwrap();
+    let (routes, _) = routes.split_once(".route_layer(").unwrap();
+    let mut edits = Vec::new();
+    for route in routes.split(".route(").skip(1) {
+        let uri = route.split('"').nth(1).unwrap();
+        let uri = uri
+            .replace("/practices/{id}", &format!("/practices/{practice}"))
+            .replace(['{', '}'], "");
+        for (call, method) in [("post(", Method::POST), ("delete(", Method::DELETE)] {
+            if route.contains(call) {
+                edits.push((method, uri.clone()));
+            }
+        }
+    }
+    assert!(edits.len() >= 45, "{}", edits.len());
+    edits.push((
+        Method::DELETE,
+        format!("/practices/{practice}/files/{file}"),
+    ));
+    edits
+}
+
+impl TestApp {
+    async fn snapshot(&self) -> (Vec<u8>, usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copia.db");
+        sqlx::query("VACUUM INTO ?1")
+            .bind(copy.to_string_lossy().into_owned())
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        (std::fs::read(copy).unwrap(), self.stored_count())
+    }
+
+    async fn renames(&self, session: &Session, practice: &str) -> (StatusCode, String) {
+        let (status, answer) = self
+            .post(
+                &format!("/practices/{practice}"),
+                session,
+                json!({ "name": "Otro nombre" }),
+            )
+            .await;
+        (status, text(&answer))
+    }
+
+    async fn taken_practices(&self, session: &Session) -> Vec<String> {
+        let (_, context) = self.get("/academic/context", Some(session)).await;
+        let (_, listed) = self.get("/practices", Some(session)).await;
+        assert_eq!(context["practices"], listed);
+        assert!(!listed.as_array().unwrap().is_empty());
+        let marked = listed.as_array().unwrap().iter();
+        marked
+            .filter(|p| p.get("taken").is_some())
+            .map(|p| {
+                assert_eq!(p["taken"], true);
+                p["id"].as_str().unwrap().to_string()
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn nobody_edits_a_practice_they_take() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    let (status, file) = app.upload(&teacher, "p1-partes", "guia.pdf", b"x").await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let edits = practice_edits("p1-partes", file["id"].as_str().unwrap());
+    let manages_another_course: &[&str] = &[];
+    for changes in [manages_another_course, &[NO_STAFF, RUNS_INSTITUTE]] {
+        app.run_for(&person.id, changes).await;
+        let before = app.snapshot().await;
+        for (method, uri) in &edits {
+            let (status, answer) = app
+                .send(
+                    method.clone(),
+                    uri,
+                    Some(&person.session),
+                    Some(json!({ "name": "Otro nombre" })),
+                )
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
+            assert_eq!(text(&answer), TAKING_IT, "{method} {uri}");
+        }
+        let (status, answer) = app
+            .upload(&person.session, "p1-partes", "otra.pdf", b"x")
+            .await;
+        assert_eq!(
+            (status, text(&answer).as_str()),
+            (StatusCode::FORBIDDEN, TAKING_IT)
+        );
+        assert!(app.snapshot().await == before);
+        let (status, answer) = app.renames(&person.session, "p3-relajacion").await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    let chief = app
+        .new_user(&admin, "jefatura@quantify.local", "docente")
+        .await;
+    app.run_for(&chief, &[RUNS_INSTITUTE]).await;
+    let chief = app.login(("jefatura@quantify.local", "clave-segura")).await;
+    for session in [&chief, &admin] {
+        let (status, answer) = app.renames(session, "p1-partes").await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_practice_is_edited_again_once_it_is_no_longer_taken() {
+    let app = TestApp::new().await;
+    let (person, _) = BothRoles::as_student_in_subgroup(&app, 2).await;
+    app.submitted(&person.session, &person.studies, 2).await;
+    let course = person.studies.course.as_str();
+    for (stops, resumes) in [
+        (
+            "UPDATE courses SET active = 0 WHERE id = ?1",
+            "UPDATE courses SET active = 1 WHERE id = ?1",
+        ),
+        (
+            "UPDATE course_practices SET enabled = 0 WHERE course_id = ?1",
+            "UPDATE course_practices SET enabled = 1 WHERE course_id = ?1",
+        ),
+    ] {
+        let (status, answer) = app.renames(&person.session, "p1-partes").await;
+        assert_eq!(
+            (status, answer.as_str()),
+            (StatusCode::FORBIDDEN, TAKING_IT)
+        );
+        assert_eq!(app.taken_practices(&person.session).await, ["p1-partes"]);
+        app.run_for(course, &[stops]).await;
+        let (status, answer) = app.renames(&person.session, "p1-partes").await;
+        assert_eq!(status, StatusCode::OK, "{stops}: {answer}");
+        assert!(app.taken_practices(&person.session).await.is_empty());
+        app.run_for(course, &[resumes]).await;
+    }
+    let (status, _) = app.renames(&person.session, "p1-partes").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    app.run_for(&person.id, &NOT_ENROLLED_YET).await;
+    let reports: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM report_members WHERE user_id = ?1 AND status = 'accepted'",
+    )
+    .bind(&person.id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(reports, 1);
+    let (status, answer) = app.renames(&person.session, "p1-partes").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, file) = app
+        .upload(&person.session, "p1-partes", "guia.pdf", b"x")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let (status, answer) = app
+        .post("/practices/p1-partes/duplicate", &person.session, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn a_taken_practice_is_marked_only_in_the_lists_and_is_still_read() {
+    let app = TestApp::new().await;
+    let teacher = app.login(TEACHER).await;
+    let admin = app.login(ADMIN).await;
+    let student = app.login(STUDENT).await;
+    let person = app.both_roles().await;
+    let admin_id = app.user_id(&admin, ADMIN.0).await;
+    app.insert_member(&person.studies, &admin_id).await;
+    app.run_for(&person.id, &[NO_STAFF, RUNS_INSTITUTE]).await;
+    assert_eq!(app.taken_practices(&person.session).await, ["p1-partes"]);
+    for session in [&teacher, &admin, &student] {
+        assert!(app.taken_practices(session).await.is_empty());
+    }
+    let (status, answer) = app.renames(&admin, "p1-partes").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    for end in ["definition", "export", "problems", "draft-changes", "files"] {
+        let uri = format!("/practices/p1-partes/{end}");
+        let (status, seen) = app.get(&uri, Some(&person.session)).await;
+        assert_eq!(status, StatusCode::OK, "{end}: {seen}");
+        assert!(!seen.to_string().contains("\"taken\""), "{end}");
+        assert_eq!(seen, app.get(&uri, Some(&teacher)).await.1, "{end}");
+    }
+}
+
+#[tokio::test]
+async fn whoever_did_not_edit_a_practice_gets_the_same_answer_when_they_take_it() {
+    let app = TestApp::new().await;
+    let admin = app.login(ADMIN).await;
+    let person = app.both_roles().await;
+    app.run_for(&person.id, &[PLAIN_STAFF]).await;
+    let (status, answer) = app.renames(&person.session, "p1-partes").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_ne!(answer, TAKING_IT);
+    app.run_for(&person.id, &[RUNS_INSTITUTE]).await;
+    let (_, other) = app
+        .post("/academic/institutes", &admin, json!({ "name": "Química" }))
+        .await;
+    app.run_for(
+        other["id"].as_str().unwrap(),
+        &["UPDATE practices SET institute_id = ?1 WHERE id = 'p1-partes'"],
+    )
+    .await;
+    let (status, _) = app.renames(&person.session, "p1-partes").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -290,14 +290,14 @@ pub async fn students_for_staff(
 pub async fn student_directory(
     pool: &SqlitePool,
     staff: &AuthUser,
-    every_student: bool,
+    everyone: bool,
 ) -> anyhow::Result<Vec<AuthUser>> {
     let mut people = sqlx::query_as::<_, AuthUser>(concat!(
         r#"
         SELECT u.id, u.username, u.email, u.display_name, u.role, u.document
         FROM users u
-        WHERE (u.role = 'estudiante' AND ?2)
-           OR (u.role <> 'admin' AND EXISTS (
+        WHERE u.role <> 'admin'
+          AND (?2 OR EXISTS (
                 SELECT 1 FROM course_members cm
                 WHERE cm.user_id = u.id AND "#,
         course_staff_sql!("cm.course_id", "?1"),
@@ -307,7 +307,7 @@ pub async fn student_directory(
         "#,
     ))
     .bind(&staff.id)
-    .bind(every_student)
+    .bind(everyone)
     .fetch_all(pool)
     .await?;
     if staff.role != Role::Admin {

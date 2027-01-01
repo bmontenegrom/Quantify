@@ -367,6 +367,13 @@ async function deleteSymbolFormulaRow(kind, id, practiceId) {
   );
 }
 
+export function redrawPracticeCatalog() {
+  const open = state.practices.find((p) => p.id === state.activePracticeId);
+  const locked = practiceWorkspace.querySelector("#practice-taken") !== null;
+  if (open && Boolean(open.taken) !== locked) redrawPracticesPage();
+  else keepTyped(practiceCatalog, renderPracticeDirectory);
+}
+
 export function redrawPracticesPage() {
   keepTyped(document.querySelector("#practices-view"), renderPracticesPage, practiceCatalog);
 }
@@ -421,6 +428,7 @@ export function renderPracticesPage() {
         ${guide ? "" : `<button type="button" class="link-button" data-guide-start>Modo guiado</button>`}
         <h3>${escapeHtml(practice.name)}</h3>
         <p class="submission-meta">${escapeHtml(practice.description)}</p>
+        ${practice.taken ? `<div id="practice-taken" role="status">${takenHtml(practice)}</div>` : ""}
         ${practiceLifecycleActions(practice, def)}
       </div>
       <div class="metrics compact-metrics">
@@ -442,6 +450,7 @@ export function renderPracticesPage() {
     ${state.practiceActionStatus ? `<p class="inline-status practice-status" role="status">${escapeHtml(state.practiceActionStatus)}</p>` : ""}
     ${guide ? guideBarHtml(guide) : ""}
 
+    <fieldset class="practice-lock"${practice.taken ? " disabled" : ""}>
     <details class="panel workspace-panel add-panel" data-add-panel="practice-info" data-guide-step="datos">
       <summary>Datos de la práctica</summary>
       ${renderPracticeInfoForm(practice)}
@@ -514,6 +523,7 @@ export function renderPracticesPage() {
     })}
     ${kind === "regresion_lineal" ? renderPointResultsSection(practice, def) : ""}
     ${kind === "regresion_lineal" ? renderAggregatesSection(practice, def) : ""}
+    </fieldset>
   `;
   for (const details of practiceWorkspace.querySelectorAll("details[data-add-panel]")) {
     if (openPanels.has(details.dataset.addPanel)) details.open = true;
@@ -885,10 +895,26 @@ function instituteName(id) {
   return name ? `<div class="submission-meta">${escapeHtml(name)}</div>` : "";
 }
 
+function canEdit(practice) {
+  return state.user?.role === "admin" || editableInstitutes().some((i) => i.id === practice.institute_id);
+}
+
+function takenHtml(practice) {
+  const why = canEdit(practice) ? "Mientras el curso esté activo, la edita otra persona que administre el instituto o un admin." : "Sin permiso de edición";
+  return `<span class="status-chip">La cursás</span><div class="submission-meta taken-note">${why}</div>`;
+}
+
 function renderPracticeDirectory() {
   if (!practiceCatalog) return;
-  const editable = new Set(editableInstitutes().map((i) => i.id));
-  const canEdit = (p) => state.user?.role === "admin" || editable.has(p.institute_id);
+
+  const actions = (p) => {
+    if (canEdit(p) && !p.taken) {
+      return `<button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
+        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>`;
+    }
+    if (!p.taken) return `<span class="submission-meta">Sin permiso de edición</span>`;
+    return takenHtml(p);
+  };
 
   const row = (p) => `
     <tr>
@@ -896,14 +922,7 @@ function renderPracticeDirectory() {
       <td>${practiceStatusChip(p.status)}</td>
       <td><span class="status-chip">${escapeHtml(analysisKindLabel(p.analysis_kind))}</span></td>
       <td><span class="line-clamp" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span></td>
-      <td class="directory-actions">
-        ${
-          canEdit(p)
-            ? `<button type="button" data-practice-open data-practice-id="${escapeHtml(p.id)}">Editar</button>
-        <button type="button" data-practice-duplicate data-practice-id="${escapeHtml(p.id)}">Duplicar</button>`
-            : `<span class="submission-meta">Sin permiso de edición</span>`
-        }
-      </td>
+      <td class="directory-actions">${actions(p)}</td>
     </tr>
   `;
 
@@ -1099,11 +1118,12 @@ function practiceLifecycleActions(practice, def) {
   const id = escapeHtml(practice.id);
   const version = def?.current_version;
   const versionInfo = version ? `<span class="submission-meta">Versión ${version}</span>` : "";
+  const lock = practice.taken ? " disabled" : "";
   const buttons = {
-    borrador: `<button type="button" data-practice-status="publicada" data-practice-id="${id}">Publicar</button>
-      <button type="button" class="btn-danger" data-practice-delete data-practice-id="${id}">Eliminar</button>`,
-    publicada: `<button type="button" data-practice-status="archivada" data-practice-id="${id}">Archivar</button>`,
-    archivada: `<button type="button" data-practice-status="publicada" data-practice-id="${id}">Restaurar</button>`,
+    borrador: `<button type="button"${lock} data-practice-status="publicada" data-practice-id="${id}">Publicar</button>
+      <button type="button" class="btn-danger"${lock} data-practice-delete data-practice-id="${id}">Eliminar</button>`,
+    publicada: `<button type="button"${lock} data-practice-status="archivada" data-practice-id="${id}">Archivar</button>`,
+    archivada: `<button type="button"${lock} data-practice-status="publicada" data-practice-id="${id}">Restaurar</button>`,
   };
   const publishedActions = practice.status === "borrador" ? "" : versionInfo;
   const tryDraft = `<button type="button" data-practice-try-draft data-practice-id="${id}">Probar el borrador</button>`;
@@ -1111,7 +1131,7 @@ function practiceLifecycleActions(practice, def) {
     ${version ? `<button type="button" data-practice-export="publicada">Exportar publicada</button>` : ""}`;
   return `<div class="practice-lifecycle">${practiceStatusChip(practice.status)} ${buttons[practice.status] ?? ""} ${publishedActions} ${tryDraft} ${exports}</div>
     <div id="practice-problems"></div>
-    <div id="practice-draft-changes"></div>`;
+    <fieldset class="practice-lock"${lock}><div id="practice-draft-changes"></div></fieldset>`;
 }
 
 function draftChangesMarkup(practiceId, { version, kind, changes, submissions, version_submissions: versionSubmissions }) {
@@ -1136,7 +1156,8 @@ const EDITABLE_KINDS = new Set(["quantity", "result", "curve", "intermediate", "
 let problemsRequest = 0;
 let lastProblems = null;
 
-function problemItemHtml({ message }, k) {
+function problemItemHtml({ message }, k, locked) {
+  if (locked) return `<li>${escapeHtml(message)}</li>`;
   return `<li><button type="button" class="link-button" data-problem="${k}">${escapeHtml(message)}</button></li>`;
 }
 
@@ -1286,8 +1307,9 @@ async function renderProblems(practiceId) {
 }
 
 function paintProblems(box, problems) {
+  const locked = state.practices.find((p) => p.id === state.activePracticeId)?.taken;
   const items = (warning) =>
-    problems.map((p, k) => [p, k]).filter(([p]) => Boolean(p.warning) === warning).map(([p, k]) => problemItemHtml(p, k));
+    problems.map((p, k) => [p, k]).filter(([p]) => Boolean(p.warning) === warning).map(([p, k]) => problemItemHtml(p, k, locked));
   const [blocking, warnings] = [items(false), items(true)];
   const warningsHtml = warnings.length
     ? `<div class="submission-meta practice-problems practice-warnings" role="status">

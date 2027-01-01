@@ -2,9 +2,9 @@ import { sideData, state } from "./state.js";
 import { canLeaveBoard } from "./group-board.js";
 import { adminStatus, courseCatalog, courseWorkspace } from "./dom.js";
 import { deleteJson, downloadFile, fetchJson, postForm, postJson } from "./api.js";
-import { availableCourseTeachers, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, keepTyped, restoreSnapshot, markSaved, clearSent, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
+import { availableCourseTeachers, enrolledTeachers, importQuestion, importedText, teacherView, courseExportUrl, whileDisabled, changedCheckbox, escapeHtml, foldHtml, unsavedFields, keepTyped, restoreSnapshot, markSaved, clearSent, clearChoice, inheritedReference, mergeDefinitions, referenceNumber, revealFold, subgroupLabel, formatSymbolHtml, unitHtml, resetTableSearch, tableQuery, wireFolds, groupScheduleFields, groupSchedulePayload, renderGroupSchedule, shortDate, onDateCommit, commitPendingDates, dirtyDates, restoreDirtyDates } from "./lib.js";
 import { RELOAD_FAILED, afterSaving, showError, showToast, toastIfAway } from "./toast.js";
-import { refreshAcademic, refreshEnrollment } from "./academic.js";
+import { refreshAcademic, refreshEnrollment, refreshSession } from "./academic.js";
 import { selectView } from "./navigation.js";
 import { groupMembersHtml, openGroupWorkspace, renderGroupDirectory, unenrollStudent } from "./groups.js";
 import { gradeSavesSettled } from "./gradebook.js";
@@ -279,7 +279,7 @@ export function renderCoursesPage() {
       "Importar inscriptos",
       "",
       `<div data-keep-whole>
-      <p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave.</p>
+      <p class="submission-meta">ODS de bedelía (Horario, Documento y Nombre). Cada horario es un grupo; los alumnos nuevos entran con su cédula como usuario y clave. Una cuenta docente que no sea del personal del curso se inscribe como estudiante.</p>
       <form id="course-import-form" class="detail-form compact">
         <label>
           Archivo
@@ -352,7 +352,7 @@ export function renderCoursesPage() {
   });
   courseWorkspace.querySelector("#course-import-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    importMembers(course, event.currentTarget, false);
+    importMembers(course, event.currentTarget);
   });
   courseWorkspace.querySelector("#course-staff-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -508,21 +508,32 @@ async function showEnrollment(message) {
   }
 }
 
-async function importMembers(course, form, confirm) {
+async function importMembers(course, form, accepted = null) {
+  const confirm = accepted !== null;
   const liveBox = () => courseWorkspace.querySelector("#course-import-report");
   let box = liveBox();
   try {
     box.textContent = confirm ? "Importando..." : "Leyendo el archivo...";
-    const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, new FormData(form));
+    const data = new FormData(form);
+    if (confirm) data.append("accepted", JSON.stringify(accepted));
+    const report = await postForm(`/api/academic/courses/${course.id}/import?confirm=${confirm}`, data);
     if (confirm) {
       form.reset();
       state.importReport = { courseId: course.id, report };
       await showEnrollment("Inscriptos importados");
+      if (!sideData("teach").academic?.courses.some((item) => item.id === course.id)) {
+        showToast(importedText(report), "success");
+        await afterSaving(refreshSession());
+      }
     } else {
       state.importReport = null;
       box = liveBox() ?? box;
       box.innerHTML = renderImportReport(report);
-      box.querySelector("#course-import-confirm")?.addEventListener("click", () => importMembers(course, form, true));
+      box.querySelector("#course-import-confirm")?.addEventListener("click", () => {
+        const question = importQuestion(report, course.name);
+        if (question && !window.confirm(question)) return;
+        importMembers(course, form, Object.fromEntries(enrolledTeachers(report).map((teacher) => [teacher.id, teacher.stops_managing])));
+      });
     }
   } catch (error) {
     box = liveBox() ?? box;
