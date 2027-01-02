@@ -1223,6 +1223,7 @@ export function draftMeasurementsByQuantity(measurements) {
       appreciation: m.appreciation ?? null,
       appreciation_unit: m.appreciation_unit ?? null,
       ...(m.retired && { retired: m.retired }),
+      ...(m.lost_appreciation && { lost_appreciation: m.lost_appreciation }),
       ...("default_value" in m && { default_value: m.default_value }),
       ...(m.before && { before: m.before }),
       ...(m.lost && { lost: m.lost }),
@@ -1231,9 +1232,76 @@ export function draftMeasurementsByQuantity(measurements) {
   return map;
 }
 
-export function draftedQuantityIds(measurements) {
-  const hasReadings = (m) => m.values?.length || m.operator_replicas?.some((reps) => reps.length);
-  return new Set((measurements ?? []).filter(hasReadings).map((m) => m.quantity_id));
+export function prefillByQuantity(measurements) {
+  const map = new Map();
+  for (const m of measurements ?? []) {
+    let e = map.get(m.quantity_id);
+    if (!e) {
+      e = {
+        points: new Map(),
+        operators: new Map(),
+        operatorInstruments: [],
+        instrument_id: m.instrument_id,
+        scale_id: m.scale_id,
+        value_u: m.value_u,
+        appreciation: m.appreciation ?? null,
+        appreciation_unit: m.appreciation_unit ?? null,
+      };
+      map.set(m.quantity_id, e);
+    }
+    const pidx = m.point_index ?? 0;
+    if (!e.points.has(pidx)) e.points.set(pidx, []);
+    e.points.get(pidx).push(m.value);
+    const oidx = m.operator_index ?? 0;
+    e.operatorInstruments[oidx] = {
+      instrument_id: m.instrument_id,
+      scale_id: m.scale_id,
+      appreciation: m.appreciation ?? null,
+      appreciation_unit: m.appreciation_unit ?? null,
+    };
+    if (!e.operators.has(oidx)) e.operators.set(oidx, []);
+    e.operators.get(oidx).push(m.value);
+    if (m.value_u != null) e.value_u = m.value_u;
+    const shared = e.scale_id === m.scale_id && e.appreciation === (m.appreciation ?? null) && e.appreciation_unit === (m.appreciation_unit ?? null);
+    if (!shared) e.mixed = true;
+  }
+  for (const e of map.values()) {
+    const pIdx = [...e.points.keys()].sort((a, b) => a - b);
+    e.pointGroups = pIdx.map((i) => e.points.get(i));
+    e.operatorGroups = Array.from({ length: Math.max(-1, ...e.operators.keys()) + 1 }, (_, i) => e.operators.get(i) ?? []);
+    e.values = e.pointGroups.flat();
+    if (e.mixed) e.appreciation = e.appreciation_unit = null;
+    delete e.mixed;
+    delete e.points;
+    delete e.operators;
+  }
+  return map;
+}
+
+export function submissionMeasurements(saved) {
+  const choice = ({ instrument_id, scale_id, appreciation, appreciation_unit }) => ({
+    instrument_id,
+    scale_id,
+    appreciation,
+    appreciation_unit,
+    retired: { instrument_id, scale_id },
+  });
+  return [...prefillByQuantity(saved)].map(([quantity_id, e]) => ({
+    quantity_id,
+    ...choice(e),
+    values: e.values,
+    given_u: e.value_u,
+    point_replicas: e.pointGroups,
+    operator_replicas: e.operatorGroups,
+    operator_instruments: Array.from(e.operatorInstruments, (o) => o && choice(o)),
+  }));
+}
+
+export function draftedKeys(measurements) {
+  return new Set((measurements ?? []).flatMap((m) => {
+    const own = (m.operator_replicas ?? []).flatMap((reps, i) => (reps.length ? `${m.quantity_id}#${i}` : []));
+    return m.values?.length || own.length ? [m.quantity_id, ...own] : [];
+  }));
 }
 
 export function analysisSections(analysis) {

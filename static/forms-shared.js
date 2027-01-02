@@ -285,7 +285,7 @@ export function syncAppreciationField(el) {
   if (!selectors) return;
   const scale = selectedScale(selectors);
   const current = selectors.querySelector(".measure-appreciation-field");
-  const field = selectors.closest(".operator-quantity") ? null : appreciationField(scale, "");
+  const field = appreciationField(scale, "");
   if (current?.dataset.scaleId === scale?.id && field) return;
   if (current) {
     selectors.dataset.typedAppreciations = rememberTyped(

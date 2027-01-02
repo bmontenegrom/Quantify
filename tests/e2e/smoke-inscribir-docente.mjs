@@ -17,6 +17,11 @@ const visit = async (page, tab, view) => {
   await page.click(`.tab:text-is("${tab}"):visible`);
   await page.waitForSelector(`#${view}-view.active`);
 };
+const visitRedrawn = async (page, selector) => {
+  const old = await page.$(selector);
+  await visit(page, "Prácticas", "practices");
+  await page.waitForFunction((el) => !el.isConnected, old);
+};
 const openRecord = async (page, id) => {
   await visit(page, "Estudiantes", "students");
   await page.click(`#student-directory [data-student-open][data-student-id="${id}"]`);
@@ -262,7 +267,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   const heldImport = await holdRoute(own, IMPORT);
   await own.click("#course-import-confirm");
   await heldImport.arrived;
-  await visit(own, "Prácticas", "practices");
+  await visitRedrawn(own, "#new-practice-form");
   assert((await buttonsOf(own, byImport.name)) === "Editar,Duplicar", "antes de importar debía poder editarla");
   const newName = '#new-practice-form [name="name"]';
   await revealFolds(own, newName);
@@ -324,7 +329,7 @@ await withE2E({ port: process.env.E2E_PORT ?? "8244", dbName: "quantify-inscribi
   };
   await expectLocked();
   await visit(own, "Estudiantes", "students");
-  await visit(own, "Prácticas", "practices");
+  await visitRedrawn(own, openDescription);
   await expectLocked();
   assert(await own.isEnabled("#practice-workspace-back"), "debía poder volver al listado");
   await post(`/api/academic/courses/${last.id}`, { name: LAST_NAME, term: "2026", active: false });

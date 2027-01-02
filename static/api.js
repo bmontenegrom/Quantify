@@ -24,7 +24,7 @@ export async function readJson(response) {
 
 export async function fetchJson(url, options) {
   const response = await send(url, options);
-  if (!response.ok) throw new Error(await errorText(response));
+  if (!response.ok) throw Object.assign(new Error(await errorText(response)), { status: response.status });
   return readJson(response);
 }
 
@@ -76,12 +76,12 @@ export async function deleteJson(url) {
 }
 
 export async function errorText(response) {
-  try {
-    const body = await response.json();
-    return body.error ?? response.statusText;
-  } catch {
-    return response.statusText;
-  }
+  const body = await response.json().catch(() => null);
+  if (body?.error) return body.error;
+  const { status } = response;
+  return status >= 500 || status === 408 || status === 429
+    ? `El servidor respondió con un error (${status}). Probá de nuevo.`
+    : `El servidor rechazó el pedido (${status}).`;
 }
 
 export async function downloadFile(url, filename) {
