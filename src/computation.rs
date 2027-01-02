@@ -67,6 +67,10 @@ pub fn with_fixed_values(
 pub struct InstrumentChoice {
     pub instrument_id: Option<String>,
     pub scale_id: Option<String>,
+    #[serde(default)]
+    pub appreciation: Option<f64>,
+    #[serde(default)]
+    pub appreciation_unit: Option<String>,
 }
 
 impl MeasurementInput {
@@ -74,7 +78,7 @@ impl MeasurementInput {
     ///
     /// ```
     /// use quantify::computation::{InstrumentChoice, MeasurementInput};
-    /// let choice = |s: Option<&str>| InstrumentChoice { instrument_id: s.map(Into::into), scale_id: s.map(Into::into) };
+    /// let choice = |s: Option<&str>| InstrumentChoice { instrument_id: s.map(Into::into), scale_id: s.map(Into::into), ..Default::default() };
     /// let m = MeasurementInput {
     ///     quantity_id: "m".into(), instrument_id: Some("comun".into()), scale_id: Some("comun".into()),
     ///     values: vec![], given_u: None, point_replicas: None, operator_replicas: None,
@@ -93,11 +97,12 @@ impl MeasurementInput {
         }
     }
 
-    /// Apreciación ingresada por el alumno, solo para las lecturas que usan la escala común de la magnitud.
+    /// Apreciación ingresada por el alumno: la propia de la determinación o, si no trae, la de la magnitud
+    /// para las lecturas que usan su escala común.
     ///
     /// ```
     /// use quantify::computation::{InstrumentChoice, MeasurementInput};
-    /// let choice = |s: Option<&str>| InstrumentChoice { instrument_id: s.map(Into::into), scale_id: s.map(Into::into) };
+    /// let choice = |s: Option<&str>| InstrumentChoice { instrument_id: s.map(Into::into), scale_id: s.map(Into::into), ..Default::default() };
     /// let m = MeasurementInput {
     ///     quantity_id: "m".into(), instrument_id: Some("comun".into()), scale_id: Some("comun".into()),
     ///     values: vec![], given_u: None, point_replicas: None, operator_replicas: None,
@@ -112,11 +117,35 @@ impl MeasurementInput {
     /// assert_eq!(m.appreciation_for(None), Some(0.5));
     /// let negative = MeasurementInput { appreciation: Some(-1.0), ..m };
     /// assert_eq!(negative.appreciation_for(None), None);
+    ///
+    /// let own = |s: &str, a: f64| InstrumentChoice { appreciation: Some(a), ..choice(Some(s)) };
+    /// let m = MeasurementInput {
+    ///     scale_id: Some("comun".into()), appreciation: Some(0.5),
+    ///     operator_instruments: Some(vec![
+    ///         own("comun", 0.2), own("balanza", 0.1), own("comun", 0.0),
+    ///         choice(Some("comun")), choice(Some("balanza")),
+    ///     ]),
+    ///     ..Default::default()
+    /// };
+    /// assert_eq!(m.appreciation_for(Some(0)), Some(0.2));
+    /// assert_eq!(m.appreciation_for(Some(1)), Some(0.1));
+    /// assert_eq!(m.appreciation_for(Some(2)), None);
+    /// assert_eq!(m.appreciation_for(Some(3)), Some(0.5));
+    /// assert_eq!(m.appreciation_for(Some(4)), None);
     /// ```
     pub fn appreciation_for(&self, operator: Option<usize>) -> Option<f64> {
-        self.appreciation
-            .filter(|a| a.is_finite() && *a > 0.0)
-            .filter(|_| self.on_common_scale(operator))
+        self.entered_appreciation(operator).map(|(a, _)| a)
+    }
+
+    fn entered_appreciation(&self, operator: Option<usize>) -> Option<(f64, Option<&str>)> {
+        operator
+            .and_then(|i| self.operator_instruments.as_ref()?.get(i))
+            .and_then(|c| Some((c.appreciation?, c.appreciation_unit.as_deref())))
+            .or_else(|| {
+                let common = (self.appreciation?, self.appreciation_unit.as_deref());
+                self.on_common_scale(operator).then_some(common)
+            })
+            .filter(|(a, _)| a.is_finite() && *a > 0.0)
     }
 
     pub(crate) fn on_common_scale(&self, operator: Option<usize>) -> bool {

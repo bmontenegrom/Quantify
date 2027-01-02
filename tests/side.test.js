@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hasBothSides, initialSide, teacherView } from "../static/lib.js";
-import { fetchList } from "../static/api.js";
+import { errorText, fetchList } from "../static/api.js";
 import { startSession, state, swapSide } from "../static/state.js";
 
 const USERS = {
@@ -84,4 +84,16 @@ test("startSession borra lo de la sesión anterior, de los dos lados", () => {
   assert.deepEqual([state.submissions, state.parked.submissions, state.activeCourseId], [[], [], null]);
   assert.equal(state.folds, folds);
   assert.deepEqual(folds, {});
+});
+
+test("un error del servidor siempre trae un mensaje", async () => {
+  assert.equal(await errorText(Response.json({ error: "No existe" }, { status: 404 })), "No existe");
+  const fallback = "El servidor respondió con un error (502). Probá de nuevo.";
+  for (const body of ["<html>", "", "null", "{}", '{"error":""}']) {
+    assert.equal(await errorText(new Response(body, { status: 502 })), fallback, body);
+  }
+  for (const status of [500, 503, 408, 429]) assert.match(await errorText(new Response("", { status })), /Probá de nuevo/);
+  for (const status of [400, 413, 422]) {
+    assert.equal(await errorText(new Response("", { status })), `El servidor rechazó el pedido (${status}).`);
+  }
 });

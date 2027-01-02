@@ -56,13 +56,15 @@ import {
   comparisonPairs,
   compareOptionGroups,
   draftMeasurementsByQuantity,
+  prefillByQuantity,
+  submissionMeasurements,
   draftInUnits,
   toDeclared,
   unitNow,
   withPreviousUnits,
   sameValue,
   unitChangeNote,
-  draftedQuantityIds,
+  draftedKeys,
   seriesStats,
   histogram,
   normalCurve,
@@ -717,6 +719,17 @@ test("draftMeasurementsByQuantity conserva el instrumento retirado para el aviso
   assert.deepEqual(draftMeasurementsByQuantity([{ quantity_id: "q1", values: [1], retired }]).get("q1").retired, retired);
 });
 
+test("draftMeasurementsByQuantity conserva la apreciación perdida para el aviso, por magnitud y por determinación", () => {
+  const lost_appreciation = { appreciation: 0.5, appreciation_unit: "mm" };
+  const e = draftMeasurementsByQuantity([
+    { quantity_id: "q1", values: [1], lost_appreciation },
+    { quantity_id: "q2", operator_replicas: [[1], [2]], operator_instruments: [{}, { lost_appreciation }] },
+  ]);
+  assert.deepEqual(e.get("q1").lost_appreciation, lost_appreciation);
+  assert.deepEqual(e.get("q2").operatorInstruments.map((o) => o.lost_appreciation), [undefined, lost_appreciation]);
+  assert.ok(!("lost_appreciation" in e.get("q2")));
+});
+
 test("draftMeasurementsByQuantity: columna con réplicas por punto", () => {
   const map = draftMeasurementsByQuantity([
     {
@@ -743,6 +756,44 @@ test("draftMeasurementsByQuantity: magnitud por operador (Motor D)", () => {
     },
   ]);
   assert.deepEqual(map.get("q1").operatorGroups, [[1, 1.1], [2, 2.1, 2.2]]);
+});
+
+const savedReading = (operator_index, appreciation, more = {}) => ({
+  quantity_id: "q1",
+  instrument_id: "regla",
+  scale_id: "A",
+  operator_index,
+  point_index: 0,
+  value: operator_index + 1,
+  value_u: null,
+  appreciation,
+  appreciation_unit: appreciation == null ? null : "mm",
+  ...more,
+});
+
+test("una entrega que vuelve como borrador conserva la apreciación de cada determinación", () => {
+  const saved = [savedReading(0, null), savedReading(1, 0.2), savedReading(1, 0.2)];
+  const e = draftMeasurementsByQuantity(submissionMeasurements(saved)).get("q1");
+  const own = (source) => source.operatorInstruments.map((o) => [o.scale_id, o.appreciation, o.appreciation_unit]);
+  assert.deepEqual(own(e), [["A", null, null], ["A", 0.2, "mm"]]);
+  assert.deepEqual(own(prefillByQuantity(saved).get("q1")), own(e));
+  assert.deepEqual(e.operatorInstruments[1].retired, { instrument_id: "regla", scale_id: "A" });
+  assert.deepEqual(e.operatorGroups, [[1], [2, 2]]);
+});
+
+test("prefillByQuantity repone la apreciación de la magnitud solo si la comparten todas las lecturas", () => {
+  const common = (...saved) => {
+    const e = prefillByQuantity(saved).get("q1");
+    const [draft] = submissionMeasurements(saved);
+    assert.deepEqual([draft.appreciation, draft.appreciation_unit], [e.appreciation, e.appreciation_unit]);
+    return [e.appreciation, e.appreciation_unit];
+  };
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, 0.2)), [0.2, "mm"]);
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, null)), [null, null]);
+  assert.deepEqual(common(savedReading(0, null), savedReading(1, 0.2)), [null, null]);
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, 0.3)), [null, null]);
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, 0.2, { scale_id: "B" })), [null, null]);
+  assert.deepEqual(common(savedReading(0, 0.2), savedReading(1, 0.2, { appreciation_unit: "cm" })), [null, null]);
 });
 
 test("draftMeasurementsByQuantity: instrumento por determinación", () => {
@@ -782,16 +833,16 @@ test("draftMeasurementsByQuantity: fila suelta medida con réplicas e instrument
   assert.equal(e.value_u, null);
 });
 
-test("draftedQuantityIds: solo las magnitudes con lecturas", () => {
-  const ids = draftedQuantityIds([
+test("draftedKeys: solo las magnitudes y determinaciones con lecturas", () => {
+  const ids = draftedKeys([
     { quantity_id: "con", values: [1] },
     { quantity_id: "vacia", values: [] },
     { quantity_id: "sin" },
     { quantity_id: "operadores", values: [], operator_replicas: [[1.2], []] },
     { quantity_id: "operadores_vacios", values: [], operator_replicas: [[], []] },
   ]);
-  assert.deepEqual([...ids], ["con", "operadores"]);
-  assert.equal(draftedQuantityIds(undefined).size, 0);
+  assert.deepEqual([...ids], ["con", "operadores", "operadores#0"]);
+  assert.equal(draftedKeys(undefined).size, 0);
 });
 
 test("draftMeasurementsByQuantity: lista vacía o ausente da un Map vacío", () => {
