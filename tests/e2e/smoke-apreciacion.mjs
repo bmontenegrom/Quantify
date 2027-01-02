@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ARTIFACTS, STUDENT, TEACHER, apiPost, assert, holdRoute, step, withE2E } from "./lib.mjs";
+import { ARTIFACTS, STUDENT, TEACHER, apiPost, assert, holdRoute, step, watchAlerts, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8182";
 const NAME = "Apreciación";
@@ -201,10 +201,16 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
 
   step("estudiante: al reintentar con el teclado el foco queda en el formulario");
   const focusIs = (selector) => sPage.waitForFunction((s) => document.activeElement.matches(s), `#measurement-fields ${selector}`);
-  const retried = await sPage.locator("#measurement-fields [data-form-retry]").elementHandle();
-  await retried.press("Enter");
-  await sPage.waitForFunction((el) => !el.isConnected, retried);
-  await focusIs("[data-form-retry]");
+  const alerts = await watchAlerts(sPage);
+  const retryFails = async (when) => {
+    await alerts.clear();
+    const retried = await sPage.locator("#measurement-fields [data-form-retry]").elementHandle();
+    await retried.press("Enter");
+    await sPage.waitForFunction((el) => !el.isConnected, retried);
+    await focusIs("[data-form-retry]");
+    await alerts.once(when);
+  };
+  await retryFails("al reintentar la carga");
   await sPage.unroute(INSTRUMENTS);
   const held = await holdRoute(sPage, /\/api\/instruments\?/, "Falla al leer los instrumentos");
   await sPage.keyboard.press("Enter");
@@ -565,18 +571,62 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   assert((await partReading.inputValue()) === "2.5", `al reintentar debía volver la lectura, vi "${await partReading.inputValue()}"`);
   await sPage.waitForLoadState("networkidle");
 
-  step("estudiante: si la consulta falla al cambiar de subgrupo, sigue el formulario abierto");
+  step("estudiante: si la consulta falla al cambiar de subgrupo, sigue el formulario abierto con un aviso para reintentar");
+  await sPage.waitForFunction(() => !document.querySelector(".toast"));
+  const formNotice = sPage.locator("#measurement-fields [data-form-notice]");
+  const pickSubgroup = async () => {
+    const other = await sPage.locator("#subgroup-select").evaluate((el) => [...el.options].find((o) => o.value && o.value !== el.value).value);
+    await sPage.selectOption("#subgroup-select", other);
+    return other;
+  };
+  const stillOpen = async (value, count) => {
+    assert((await partReading.getAttribute("data-same")) === "1" && (await partReading.inputValue()) === value, "no debía rehacer el formulario");
+    assert((await formNotice.count()) === count, `debía haber ${count} avisos, vi ${await formNotice.count()}`);
+    assert((await sPage.locator(".toast").count()) === 0, "no debía avisar también con un mensaje pasajero");
+    assert(!(await sPage.evaluate(() => document.querySelector("#measurement-fields").inert)), "el formulario no debía quedar bloqueado");
+  };
   await failExisting();
   await partReading.fill("2.75");
   await partReading.evaluate((el) => (el.dataset.same = "1"));
-  const otherSubgroup = await sPage.locator("#subgroup-select").evaluate((el) => [...el.options].find((o) => o.value && o.value !== el.value).value);
-  await sPage.selectOption("#subgroup-select", otherSubgroup);
-  await sPage.waitForSelector(`.toast:has-text("${LOST}")`, { timeout: 5_000 });
-  assert((await partReading.getAttribute("data-same")) === "1" && (await partReading.inputValue()) === "2.75", "no debía rehacer el formulario");
-  assert((await existingError.count()) === 0, "no debía reemplazar el formulario por el error");
-  assert(!(await sPage.evaluate(() => document.querySelector("#measurement-fields").inert)), "el formulario no debía quedar bloqueado");
+  await alerts.clear();
+  await pickSubgroup();
+  await existingError.waitFor({ timeout: 5_000 });
+  await alerts.once("al cambiar de subgrupo");
+  await stillOpen("2.75", 1);
+  await partReading.fill("2.8");
+  await sPage.waitForFunction(() => Object.entries(localStorage).some(([k, v]) => k.endsWith(":partida") && v.includes("2.8")));
+  await retryFails("al reintentar la consulta");
+  await stillOpen("2.8", 1);
+  await pickSubgroup();
+  await sPage.waitForLoadState("networkidle");
+  await stillOpen("2.8", 1);
   await sPage.unroute(EXISTING);
-  await sPage.waitForFunction(() => !document.querySelector(".toast"));
+  await sPage.focus("#measurement-fields [data-form-retry]");
+  await sPage.keyboard.press("Enter");
+  await formNotice.waitFor({ state: "detached" });
+  await focusIs(".measurement-row :is(input, select)");
+  await stillOpen("2.8", 0);
+
+  step("estudiante: la falla de una consulta vieja no deja un aviso si la siguiente salió bien");
+  const target = await sPage.locator("#subgroup-select").evaluate((el) => [...el.options].find((o) => o.value && o.value !== el.value).value);
+  const superseded = await holdRoute(sPage, EXISTING, LOST, (request) => request.url().includes(`subgroup_number=${target}`));
+  await pickSubgroup();
+  await superseded.arrived;
+  await Promise.all([sPage.waitForResponse((r) => EXISTING.test(r.url()) && r.status() === 200), pickSubgroup()]);
+  await superseded.release();
+  await sPage.waitForLoadState("networkidle");
+  await sPage.waitForTimeout(100);
+  await stillOpen("2.8", 0);
+  await sPage.unroute(EXISTING);
+
+  step("estudiante: el aviso se va al volver a armar el formulario");
+  await failExisting();
+  await pickSubgroup();
+  await existingError.waitFor();
+  await sPage.unroute(EXISTING);
+  await openParts();
+  await formNotice.waitFor({ state: "detached" });
+  await partReading.waitFor();
 
   step("estudiante: la falla de una consulta vieja no toca el formulario nuevo");
   for (const ask of [() => sPage.selectOption("#subgroup-select", { index: 1 }), openParts]) {
@@ -621,6 +671,33 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
     assert((await swing(target, 0).locator(".chrono-count").textContent()).startsWith("2 marcas"), "debían volver las marcas");
     assert((await swing(target, 1).locator(".chrono-start").count()) === 1, "la determinación sin marcas debía seguir con cronómetro");
   }
+
+  step("estudiante: al reintentar la consulta con un cronómetro en marcha, la barra espaciadora sigue marcando");
+  const spaceMarks = async (expected) => {
+    await sPage.keyboard.press("Space");
+    const text = await swing(sPage, 1).locator(".chrono-count").textContent();
+    assert(text.startsWith(expected), `la barra espaciadora debía dejar ${expected}, vi ${text}`);
+  };
+  await failExisting();
+  await swing(sPage, 1).locator(".chrono-start").click();
+  await pickSubgroup();
+  await existingError.waitFor();
+  await sPage.unroute(EXISTING);
+  const pending = await holdRoute(sPage, EXISTING, LOST);
+  await retry(sPage);
+  await pending.arrived;
+  await spaceMarks("1 marca ");
+  await pending.release();
+  await existingError.waitFor();
+  await sPage.waitForFunction(() => document.activeElement.id === "measurement-fields");
+  await spaceMarks("2 marcas");
+  await sPage.unroute(EXISTING);
+  await retry(sPage);
+  await formNotice.waitFor({ state: "detached" });
+  await sPage.waitForFunction(() => document.activeElement.id === "measurement-fields");
+  await spaceMarks("3 marcas");
+
+  step("docente: en la prueba las lecturas escritas siguen en su fila");
   page.removeAllListeners("dialog");
   page.once("dialog", (d) => d.accept());
   await page.click("#draft-preview-fill");

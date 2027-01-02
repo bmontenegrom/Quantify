@@ -327,23 +327,23 @@ async function buildSubmissionForm(request) {
     applyDraftPrefill(saved);
     restoreUnitChoices(measurementFields, saved, units);
     applyPartVisibility();
-    showDeniedNotice(report === "denied");
     measurementFields.dataset.practiceId = practiceId;
     measurementFields.dataset.groupId = groupSelect.value;
     if (fillButton && previewing) fillButton.disabled = false;
     unloadedPreview = null;
+    if (report === "denied") {
+      setFormLoading(false);
+      showFormNotice(SUBMIT_DENIED);
+    }
   } catch (error) {
     if (request !== latestFormRequest) return;
     state.practiceForm = null;
     if (previewing) unloadedPreview = { practiceId, carried };
     if (state.editingSubmissionId && studentComment) studentComment.value = state.editPrefillComment ?? "";
     renderPartTabs(null);
-    measurementFields.innerHTML = `
-      <div class="edit-banner" role="alert">
-        <div>${escapeHtml(error.message)}</div>
-        <button type="button" data-form-retry>Reintentar</button>
-      </div>`;
-    measurementFields.querySelector("[data-form-retry]").addEventListener("click", () => loadSubmissionForm().then(focusForm).catch(showError));
+    measurementFields.innerHTML = "";
+    setFormLoading(false);
+    showFormNotice(error.message, loadSubmissionForm);
   }
 }
 
@@ -351,7 +351,7 @@ function focusForm() {
   if (document.activeElement !== document.body) return;
   const timing = state.practiceForm && [...state.chronometers.values()].some((c) => c.state === "running");
   const usable = (selector) => [...measurementFields.querySelectorAll(selector)].find((el) => el.checkVisibility());
-  const control = timing ? null : usable("input:enabled, select:enabled, textarea:enabled") ?? usable("button:enabled");
+  const control = timing ? null : usable("[data-form-retry]") ?? usable("input:enabled, select:enabled, textarea:enabled") ?? usable("button:enabled");
   if (!control) measurementFields.tabIndex = -1;
   (control ?? measurementFields).focus();
 }
@@ -455,13 +455,17 @@ async function checkExistingReport(practiceId, request) {
   return "blocked";
 }
 
-function showDeniedNotice(denied) {
-  measurementFields.querySelector("[data-submit-denied]")?.remove();
-  if (!denied) return;
+const SUBMIT_DENIED = "Ya no podés entregar esta práctica en este grupo. Consultá con tu docente.";
+
+function showFormNotice(text, retry) {
+  measurementFields.querySelector("[data-form-notice]")?.remove();
+  if (!text) return;
   measurementFields.insertAdjacentHTML("afterbegin", `
-    <div class="edit-banner" role="alert" data-submit-denied>
-      <div>Ya no podés entregar en este grupo. Consultá con tu docente.</div>
+    <div class="edit-banner" role="alert" data-form-notice>
+      <div>${escapeHtml(text)}</div>
+      ${retry ? `<button type="button" data-form-retry>Reintentar</button>` : ""}
     </div>`);
+  measurementFields.querySelector("[data-form-retry]")?.addEventListener("click", () => retry().then(focusForm).catch(showError));
 }
 
 let activePart = null;
@@ -1862,23 +1866,25 @@ measurementFields.addEventListener("change", scheduleDraftSave);
 studentComment?.addEventListener("input", scheduleDraftSave);
 window.addEventListener("pagehide", flushDraftSave);
 courseSelect.addEventListener("change", updateStudentSelectors);
-function recheckExistingReport() {
+async function recheckExistingReport() {
   if (state.editingSubmissionId || !practiceSelect.value) return;
   if (!state.practiceForm || measurementFields.dataset.practiceId !== practiceSelect.value) {
-    return void loadSubmissionForm().catch(showError);
+    return loadSubmissionForm().catch(showError);
   }
   saveDraft();
   const request = ++latestFormRequest;
-  checkExistingReport(practiceSelect.value, request)
-    .then((report) => {
-      if (request === latestFormRequest) showDeniedNotice(report === "denied");
-    })
-    .catch((error) => {
-      if (request === latestFormRequest) showError(error);
-    })
-    .finally(() => {
-      if (request === latestFormRequest) setFormLoading(false);
-    });
+  let notice = [];
+  try {
+    if ((await checkExistingReport(practiceSelect.value, request)) === "denied") notice = [SUBMIT_DENIED];
+  } catch (error) {
+    notice = [error.message, () => {
+      showFormNotice();
+      return recheckExistingReport();
+    }];
+  }
+  if (request !== latestFormRequest) return;
+  setFormLoading(false);
+  showFormNotice(...notice);
 }
 groupSelect.addEventListener("change", () => {
   updateSubgroupSelector();

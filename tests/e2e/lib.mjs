@@ -101,6 +101,29 @@ export async function apiPost(page, url, body) {
   );
 }
 
+export async function watchAlerts(page) {
+  const install = () => {
+    window.formAlerts = [];
+    new MutationObserver((records) => {
+      for (const node of records.flatMap((record) => [...record.addedNodes])) {
+        if (node.nodeType !== 1) continue;
+        for (const el of [node, ...node.querySelectorAll('[role="alert"]')]) {
+          if (el.matches('#measurement-fields [role="alert"]')) window.formAlerts.push(Boolean(el.closest("[inert]")));
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
+  };
+  await page.addInitScript(install);
+  await page.evaluate(install);
+  return {
+    clear: () => page.evaluate(() => void (window.formAlerts = [])),
+    once: async (when) => {
+      const seen = await page.evaluate(() => window.formAlerts.splice(0));
+      assert(JSON.stringify(seen) === "[false]", `${when}: el aviso debía agregarse una vez y fuera de un contenedor inert, vi ${JSON.stringify(seen)}`);
+    },
+  };
+}
+
 export const askedFrom = (side) => (request) => (request.headers()["x-list-as"] === "student") === (side === "take");
 
 export const holdList = (page, { url, side }) => holdRoute(page, url, null, askedFrom(side));

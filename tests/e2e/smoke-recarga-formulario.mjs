@@ -1,4 +1,4 @@
-import { ADMIN, STUDENT, TEACHER, addStudentToSecondGroup, apiPost, assert, step, withE2E } from "./lib.mjs";
+import { ADMIN, STUDENT, TEACHER, addStudentToSecondGroup, apiPost, assert, step, watchAlerts, withE2E } from "./lib.mjs";
 
 const PORT = process.env.E2E_PORT ?? "8237";
 const L_VALUE = '.measurement-row--given:has-text("Longitud") .measure-given-value';
@@ -676,7 +676,7 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
   step("estudiante: si lo sacan del grupo mientras cancela, el formulario se abre con sus valores y un aviso");
   const { page: groupAdmin, context: groupAdminContext } = await login(ADMIN, "admin");
   const membership = (action) => apiPost(groupAdmin, `/api/academic/groups/${second}/members${action}`, { user_id: studentId });
-  const denied = page.locator("#measurement-fields [data-submit-denied]");
+  const denied = page.locator("#measurement-fields [data-form-notice]");
   const deniedCount = async (expected, when) => {
     assert((await page.locator("[data-form-retry]").count()) === 0, `${when}: no debía ofrecer «Reintentar»`);
     assert((await denied.count()) === expected, `${when}: debía haber ${expected} avisos, vi ${await denied.count()}`);
@@ -699,11 +699,14 @@ await withE2E({ port: PORT, dbName: "quantify-recarga-formulario.db" }, async ({
     await membership("/remove");
     await route.continue();
   });
+  const alerts = await watchAlerts(page);
   await answered(`group_id=${second}`, 403, () => page.click("#submission-detail-body .cancel-submission-btn"));
   await formOrError();
+  await page.waitForFunction(() => !document.querySelector("#measurement-fields").inert);
+  await alerts.once("al cancelar");
   await deniedCount(1, "al cancelar");
   assert(await denied.isVisible(), "el aviso debía verse");
-  assert((await denied.textContent()).trim() === "Ya no podés entregar en este grupo. Consultá con tu docente.", `vi el aviso "${await denied.textContent()}"`);
+  assert((await denied.textContent()).trim() === "Ya no podés entregar esta práctica en este grupo. Consultá con tu docente.", `vi el aviso "${await denied.textContent()}"`);
   await loaded();
   await same("sin estar en el grupo");
   await page.unroute(ownReport);
