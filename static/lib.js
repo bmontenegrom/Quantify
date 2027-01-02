@@ -1297,9 +1297,11 @@ export function submissionMeasurements(saved) {
   }));
 }
 
-export function draftedQuantityIds(measurements) {
-  const hasReadings = (m) => m.values?.length || m.operator_replicas?.some((reps) => reps.length);
-  return new Set((measurements ?? []).filter(hasReadings).map((m) => m.quantity_id));
+export function draftedKeys(measurements) {
+  return new Set((measurements ?? []).flatMap((m) => {
+    const own = (m.operator_replicas ?? []).flatMap((reps, i) => (reps.length ? `${m.quantity_id}#${i}` : []));
+    return m.values?.length || own.length ? [m.quantity_id, ...own] : [];
+  }));
 }
 
 export function analysisSections(analysis) {

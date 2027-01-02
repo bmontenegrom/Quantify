@@ -320,7 +320,7 @@ await withE2E({ port: PORT, dbName: "quantify-operadores.db" }, async ({ login }
     sPage.click("#submit-button"),
   ]);
   assert(saving.ok(), `guardar sin cambios debía andar: ${saving.status()}`);
-  await sPage.waitForSelector("text=Cambios guardados");
+  await sPage.waitForSelector(`.toast:has-text("Cambios guardados")`);
   assert(
     JSON.stringify((await ownDetail()).analysis) === JSON.stringify(before.analysis),
     "guardar sin tocar nada no debía cambiar el análisis",

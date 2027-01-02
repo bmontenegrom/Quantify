@@ -11,7 +11,7 @@ import {
   uLabel, definitionExpansion, exactNumber, unitText,
   escapeHtml, symbolHtml, setDisplaySymbols, setResultFormat, inlineMathHtml, unitHtml, teacherView,
   validateMeasurements,
-  draftMeasurementsByQuantity, prefillByQuantity, submissionMeasurements, draftedQuantityIds, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
+  draftMeasurementsByQuantity, prefillByQuantity, submissionMeasurements, draftedKeys, hasUncertainty, comparisonPairs, exampleMeasurements, POINT_KINDS,
   determinationsFor, expandDeterminationResults, cssEscape, symbolPart, groupError, subgroupLabel,
   openCourses, practiceFilesHtml, dueLabel, applyDueLock, setOtherDisabled, lateDraftMessage, dueGroupId, withDueDate, editingLate, nearly, draftInUnits, sameValue, unitChangeNote, unitKey, toDeclared,
 } from "./lib.js";
@@ -30,7 +30,7 @@ import {
   renderSeriesTable, collectSeriesPointResults, seriesRowHtml, wireSeriesRemove,
   refreshSeries, SERIES_INITIAL_ROWS,
 } from "./forms-series.js";
-import { draftKey, draftUnits, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, forgetOtherChronos, restoreChronoDraft } from "./forms-draft.js";
+import { draftKey, formDraft, storeDraft, loadDraft, clearDraft, saveDraft, scheduleDraftSave, flushDraftSave, forgetOtherChronos, restoreChronoDraft } from "./forms-draft.js";
 
 export function quantityNameHtml(q) {
   const base = inlineMathHtml(q.name);
@@ -207,6 +207,8 @@ export function selectedSubgroupAssignment() {
 
 const DEFAULT_SUBTITLE = practicaSubtitle?.textContent ?? "";
 let latestFormRequest = 0;
+let unloadedPreview = null;
+const previewChronoKey = (practiceId) => `preview:${practiceId}`;
 
 export async function loadSubmissionForm(prepare) {
   if (!measurementFields) return;
@@ -255,7 +257,7 @@ async function buildSubmissionForm(request) {
   if (fillButton) fillButton.disabled = true;
   const practiceId = practiceSelect.value;
   if (state.editingSubmissionId && state.editingPracticeId !== practiceId) exitEditMode();
-  const chronoKey = previewing || state.editingSubmissionId ? null : draftKey();
+  const chronoKey = previewing ? previewChronoKey(practiceId) : state.editingSubmissionId ? null : draftKey();
   forgetOtherChronos(chronoKey);
   syncSubmitLock();
   submitStatus.textContent = inFlight.has(submissionKey()) ? sendingText() : "";
@@ -283,16 +285,18 @@ async function buildSubmissionForm(request) {
   }
   renderPracticeFiles(practiceId);
 
-  if (!state.editingSubmissionId && !previewing) {
-    const blocked = await checkExistingReport(practiceId, request);
-    if (blocked || request !== latestFormRequest) return;
-  }
-
   const carried =
     previewing && state.practiceForm?.definition.practice_id === practiceId
-      ? { measurements: collectDraftMeasurements(), finalResults: collectFinalResults(), ...draftUnits() }
-      : null;
+      ? JSON.parse(JSON.stringify(formDraft()))
+      : previewing && unloadedPreview?.practiceId === practiceId
+        ? unloadedPreview.carried
+        : null;
   try {
+    let report = "free";
+    if (!state.editingSubmissionId && !previewing) {
+      report = await checkExistingReport(practiceId, request);
+      if (report === "blocked" || request !== latestFormRequest) return;
+    }
     const [definition, instruments] = await Promise.all([
       fetchJson(
         previewing
@@ -302,7 +306,7 @@ async function buildSubmissionForm(request) {
             : `/api/practices/${encodeURIComponent(practiceId)}/definition?published=true`,
       ),
       instrumentsCourseId
-        ? fetchJson(`/api/instruments?course_id=${encodeURIComponent(instrumentsCourseId)}`).catch(() => null)
+        ? fetchJson(`/api/instruments?course_id=${encodeURIComponent(instrumentsCourseId)}`)
         : null,
     ]);
     if (request !== latestFormRequest) return;
@@ -312,25 +316,44 @@ async function buildSubmissionForm(request) {
       courseId: instruments ? instrumentsCourseId : null,
     };
     if (practicaSubtitle) practicaSubtitle.textContent = definition.description || DEFAULT_SUBTITLE;
-    const draft = applicableDraft();
-    offerPreviousUnits(definition, draft ?? carried);
+    const draft = applicableDraft() ?? carried;
+    offerPreviousUnits(definition, draft);
     restoreChronoDraft(draft?.chrono, chronoKey);
     renderPartTabs(practiceId);
     renderMeasurementFields(draft);
     applyPrefill();
     const units = definitionUnits(definition);
-    const saved = draftInUnits(draft ?? carried, units);
+    const saved = draftInUnits(draft, units);
     applyDraftPrefill(saved);
     restoreUnitChoices(measurementFields, saved, units);
     applyPartVisibility();
     measurementFields.dataset.practiceId = practiceId;
     measurementFields.dataset.groupId = groupSelect.value;
     if (fillButton && previewing) fillButton.disabled = false;
+    unloadedPreview = null;
+    if (report === "denied") {
+      setFormLoading(false);
+      showFormNotice(SUBMIT_DENIED);
+    }
   } catch (error) {
     if (request !== latestFormRequest) return;
     state.practiceForm = null;
-    measurementFields.innerHTML = `<p class="submission-meta">${escapeHtml(error.message)}</p>`;
+    if (previewing) unloadedPreview = { practiceId, carried };
+    if (state.editingSubmissionId && studentComment) studentComment.value = state.editPrefillComment ?? "";
+    renderPartTabs(null);
+    measurementFields.innerHTML = "";
+    setFormLoading(false);
+    showFormNotice(error.message, loadSubmissionForm);
   }
+}
+
+function focusForm() {
+  if (document.activeElement !== document.body) return;
+  const timing = state.practiceForm && [...state.chronometers.values()].some((c) => c.state === "running");
+  const usable = (selector) => [...measurementFields.querySelectorAll(selector)].find((el) => el.checkVisibility());
+  const control = timing ? null : usable("[data-form-retry]") ?? usable("input:enabled, select:enabled, textarea:enabled") ?? usable("button:enabled");
+  if (!control) measurementFields.tabIndex = -1;
+  (control ?? measurementFields).focus();
 }
 
 let latestFilesRequest = 0;
@@ -375,63 +398,74 @@ async function renderPracticeFiles(practiceId) {
 async function checkExistingReport(practiceId, request) {
   const groupId = groupSelect.value;
   const subgroupNum = Number(subgroupSelect.value);
-  if (!groupId) return false;
-  try {
-    const subgroup = subgroupNum ? `&subgroup_number=${subgroupNum}` : "";
-    const existing = await fetchJson(
-      `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}${subgroup}`,
-    );
-    if (request !== latestFormRequest) return true;
-    if (existing && "due_date" in existing) {
-      const group = findGroup(groupId);
-      if (group) group.due_dates = withDueDate(group.due_dates, practiceId, existing.due_date);
-      syncDueState();
-    }
-    if (!existing?.submission_id) return false;
-    flushDraftSave();
-    const { submission_id, is_member, can_accept, late } = existing;
-    if (is_member) {
-      state.practiceForm = null;
-      measurementFields.innerHTML = `
-        <div class="edit-banner">
-          <div>Ya sos miembro del informe de este subgrupo.</div>
-          <button type="button" class="view-existing-btn" data-id="${escapeHtml(submission_id)}">Ver informe</button>
-        </div>`;
-      measurementFields.querySelector(".view-existing-btn")?.addEventListener("click", (e) => {
-        const id = e.currentTarget.dataset.id;
-        openSubmissionWorkspace(id).catch(showError);
-      });
-      return true;
-    }
-    if (late) {
-      state.practiceForm = null;
-      measurementFields.innerHTML = `<div class="edit-banner"><div>${escapeHtml(late)}</div></div>`;
-      return true;
-    }
-    if (can_accept) {
-      state.practiceForm = null;
-      measurementFields.innerHTML = `
-        <div class="edit-banner">
-          <div>Hay un informe para este subgrupo. Podés aceptar la invitación para ver las medidas.</div>
-          <button type="button" class="accept-existing-btn" data-id="${escapeHtml(submission_id)}">Aceptar invitación</button>
-        </div>`;
-      measurementFields.querySelector(".accept-existing-btn")?.addEventListener("click", async (e) => {
-        const id = e.currentTarget.dataset.id;
-        const { acceptInvitation } = await import("./invitations.js");
-        await acceptInvitation(id);
-        await loadSubmissionForm();
-      });
-      return true;
-    }
-    state.practiceForm = null;
+  if (!groupId) return "free";
+  const subgroup = subgroupNum ? `&subgroup_number=${subgroupNum}` : "";
+  const existing = await fetchJson(
+    `/api/submissions/existing?practice_id=${encodeURIComponent(practiceId)}&group_id=${encodeURIComponent(groupId)}${subgroup}`,
+  ).catch((error) => {
+    if (error.status !== 403) throw error;
+    return "denied";
+  });
+  if (request !== latestFormRequest) return "blocked";
+  if (existing === "denied") return existing;
+  if (existing && "due_date" in existing) {
+    const group = findGroup(groupId);
+    if (group) group.due_dates = withDueDate(group.due_dates, practiceId, existing.due_date);
+    syncDueState();
+  }
+  if (!existing?.submission_id) return "free";
+  flushDraftSave();
+  const { submission_id, is_member, can_accept, late } = existing;
+  state.practiceForm = null;
+  renderPartTabs(null);
+  if (is_member) {
     measurementFields.innerHTML = `
       <div class="edit-banner">
-        <div>Este subgrupo ya tiene un informe. Si corresponde, pedile al docente que te agregue.</div>
+        <div>Ya sos miembro del informe de este subgrupo.</div>
+        <button type="button" class="view-existing-btn" data-id="${escapeHtml(submission_id)}">Ver informe</button>
       </div>`;
-    return true;
-  } catch {
-    return false;
+    measurementFields.querySelector(".view-existing-btn")?.addEventListener("click", (e) => {
+      const id = e.currentTarget.dataset.id;
+      openSubmissionWorkspace(id).catch(showError);
+    });
+    return "blocked";
   }
+  if (late) {
+    measurementFields.innerHTML = `<div class="edit-banner"><div>${escapeHtml(late)}</div></div>`;
+    return "blocked";
+  }
+  if (can_accept) {
+    measurementFields.innerHTML = `
+      <div class="edit-banner">
+        <div>Hay un informe para este subgrupo. Podés aceptar la invitación para ver las medidas.</div>
+        <button type="button" class="accept-existing-btn" data-id="${escapeHtml(submission_id)}">Aceptar invitación</button>
+      </div>`;
+    measurementFields.querySelector(".accept-existing-btn")?.addEventListener("click", async (e) => {
+      const id = e.currentTarget.dataset.id;
+      const { acceptInvitation } = await import("./invitations.js");
+      await acceptInvitation(id);
+      await loadSubmissionForm();
+    });
+    return "blocked";
+  }
+  measurementFields.innerHTML = `
+    <div class="edit-banner">
+      <div>Este subgrupo ya tiene un informe. Si corresponde, pedile al docente que te agregue.</div>
+    </div>`;
+  return "blocked";
+}
+
+const SUBMIT_DENIED = "Ya no podés entregar esta práctica en este grupo. Consultá con tu docente.";
+
+function showFormNotice(text, retry) {
+  measurementFields.querySelector("[data-form-notice]")?.remove();
+  if (!text) return;
+  measurementFields.insertAdjacentHTML("afterbegin", `
+    <div class="edit-banner" role="alert" data-form-notice>
+      <div>${escapeHtml(text)}</div>
+      ${retry ? `<button type="button" data-form-retry>Reintentar</button>` : ""}
+    </div>`);
+  measurementFields.querySelector("[data-form-retry]")?.addEventListener("click", () => retry().then(focusForm).catch(showError));
 }
 
 let activePart = null;
@@ -563,13 +597,12 @@ function quantityRowRenderer(definition, instruments, draft) {
   const legendHtml = (q) => quantityNameHtml(q);
   const drafted = state.editPrefill
     ? new Set(state.editPrefill.map((m) => m.quantity_id))
-    : draftedQuantityIds(draft?.measurements);
+    : draftedKeys(draft?.measurements);
 
-  const rendersChrono = (q, opIndex) =>
-    q.repeated &&
-    q.input_widget === "cronometro" &&
-    !state.editingSubmissionId &&
-    (!drafted.has(q.id) || state.chronometers.has(opIndex != null ? `${q.id}#${opIndex}` : q.id));
+  const rendersChrono = (q, opIndex) => {
+    const key = opIndex != null ? `${q.id}#${opIndex}` : q.id;
+    return q.repeated && q.input_widget === "cronometro" && !state.editingSubmissionId && (!drafted.has(key) || state.chronometers.has(key));
+  };
 
   const measurementRowHtml = (q, opIndex, chrono = rendersChrono(q, opIndex)) => {
     const opAttr = opIndex != null ? ` data-operator-index="${opIndex}"` : "";
@@ -1093,6 +1126,10 @@ function buildMetaMap(measurements) {
 export async function submitFormSubmission() {
   const key = submissionKey();
   if (!practiceSelect.value || inFlight.has(key)) return;
+  if (!state.practiceForm) {
+    submitStatus.textContent = "No hay un formulario cargado.";
+    return;
+  }
   if (state.draftPreviewPracticeId) latestResult.classList.add("hidden");
 
   const measurements = collectMeasurements();
@@ -1295,7 +1332,7 @@ function fillExampleData() {
   latestResult.classList.add("hidden");
   submitStatus.textContent = "";
   for (const chrono of state.chronometers.values()) if (chrono.state === "running") chrono.stop();
-  restoreChronoDraft(null);
+  restoreChronoDraft(null, previewChronoKey(state.draftPreviewPracticeId));
   renderMeasurementFields(draft);
   applyDraftPrefill(draft);
   applyPartVisibility();
@@ -1388,9 +1425,14 @@ export async function startEditSubmission(submission, banner) {
 
 export function exitEditMode() {
   draftPreviewRequest++;
+  unloadedPreview = null;
   if (state.draftPreviewPracticeId) {
     showDraftPreviewChrome(false);
+    restoreChronoDraft(null);
+    measurementFields.innerHTML = "";
+    latestFormRequest++;
     state.practiceForm = null;
+    setFormLoading(false);
   }
   state.draftPreviewPracticeId = null;
   state.editingSubmissionId = null;
@@ -1824,18 +1866,25 @@ measurementFields.addEventListener("change", scheduleDraftSave);
 studentComment?.addEventListener("input", scheduleDraftSave);
 window.addEventListener("pagehide", flushDraftSave);
 courseSelect.addEventListener("change", updateStudentSelectors);
-function recheckExistingReport() {
+async function recheckExistingReport() {
   if (state.editingSubmissionId || !practiceSelect.value) return;
   if (!state.practiceForm || measurementFields.dataset.practiceId !== practiceSelect.value) {
-    return void loadSubmissionForm().catch(showError);
+    return loadSubmissionForm().catch(showError);
   }
   saveDraft();
   const request = ++latestFormRequest;
-  checkExistingReport(practiceSelect.value, request)
-    .then(() => {
-      if (request === latestFormRequest) setFormLoading(false);
-    })
-    .catch(showError);
+  let notice = [];
+  try {
+    if ((await checkExistingReport(practiceSelect.value, request)) === "denied") notice = [SUBMIT_DENIED];
+  } catch (error) {
+    notice = [error.message, () => {
+      showFormNotice();
+      return recheckExistingReport();
+    }];
+  }
+  if (request !== latestFormRequest) return;
+  setFormLoading(false);
+  showFormNotice(...notice);
 }
 groupSelect.addEventListener("change", () => {
   updateSubgroupSelector();
