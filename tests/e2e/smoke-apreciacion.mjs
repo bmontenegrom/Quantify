@@ -284,7 +284,7 @@ await withE2E({ port: PORT, dbName: "quantify-apreciacion.db" }, async ({ login 
   const edited = sPage.waitForResponse((r) => r.url().endsWith(`/api/submissions/${submission.id}/edit`));
   await sPage.click("#submit-button");
   assert((await edited).ok(), "debía guardar los cambios");
-  await sPage.waitForSelector("text=Cambios guardados");
+  await sPage.waitForSelector(`.toast:has-text("Cambios guardados")`);
   await sPage.waitForLoadState("networkidle");
 
   step("docente: cambia la unidad de la escala y al editar vuelve el valor de la escala");
