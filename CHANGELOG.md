@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.3.0](https://github.com/bmontenegrom/Quantify/compare/v2.2.0...v2.3.0) (2027-01-02)
+
+
+### Funcionalidades
+
+* **entregas:** apreciación del operador por determinación ([#259](https://github.com/bmontenegrom/Quantify/issues/259)) ([7d93b3b](https://github.com/bmontenegrom/Quantify/commit/7d93b3b947b461330ccb9f11dad868f2398d7976))
+
+
+### Correcciones
+
+* **frontend:** avisa si no cargan los instrumentos y conserva el borrador ([#260](https://github.com/bmontenegrom/Quantify/issues/260)) ([c08aff6](https://github.com/bmontenegrom/Quantify/commit/c08aff6bd5b1cf61ab57ce06a798f3cdb04986e7))
+
 ## [2.2.0](https://github.com/bmontenegrom/Quantify/compare/v2.1.0...v2.2.0) (2027-01-01)
 
 
